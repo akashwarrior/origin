@@ -1,0 +1,383 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id                  String               @id
+  name                String
+  email               String
+  emailVerified       Boolean              @default(false)
+  image               String?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  sessions            Session[]
+  accounts            Account[]
+  projects            Project[]
+  memoryNotes         MemoryNote[]
+  usage               UsageRecord[]
+  /// Default context size (tokens) at which the agent compacts a session; null uses the built-in default.
+  compactAt           Int?
+  /// How deep subagents may nest (0 turns them off, at most 3); null uses the built-in default.
+  subagentDepth       Int?
+
+  @@unique([email])
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([token])
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+/// One agent session: its machine, its threads (the main chat, subagents, side chats) and what
+/// it produced. Named Project for the routes (/api/projects); the UI calls it a session.
+model Project {
+  id            String       @id @default(cuid())
+  userId        String
+  title         String
+  /// The machine asked for (see lib/sessions/machines.ts): its system, vCPUs and memory in GB.
+  machineSystem String       @default("ubuntu-24.04")
+  cpus          Int          @default(2)
+  memoryGb      Int          @default(2)
+  machineState  MachineState @default(NONE)
+  machineError  String?
+  /// The repository ("owner/name") and branch chosen for this session, cloned into /workspace when its
+  /// machine is created; null when it started without one.
+  repository    String?
+  branch        String?
+  /// This session's compaction threshold (tokens); null follows the user's default.
+  compactAt     Int?
+  /// The main agent's plan: [{ title, status }].
+  plan          Json?
+  /// When the user pinned this session to the top of their list; null when it isn't pinned.
+  pinnedAt      DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  threads      Thread[]
+  assets       Asset[]
+  pullRequests SessionPullRequest[]
+  memoryNotes  MemoryNote[]
+
+  @@index([userId, updatedAt])
+}
+
+enum MachineState {
+  /// No machine has been created yet.
+  NONE
+  /// Creating the container.
+  BOOTING
+  RUNNING
+  /// The container is stopped; its disk is kept and the next message wakes it.
+  SLEEPING
+  FAILED
+}
+
+enum ThreadKind {
+  /// The session's conversation with the user. One per session, path "".
+  MAIN
+  /// A read-only subagent: research and questions.
+  EXPLORE
+  /// A subagent with full tools.
+  WORKER
+  /// A side conversation (/btw): questions about the session, answered without changing anything.
+  SIDE
+}
+
+enum ThreadStatus {
+  /// Nothing running; a subagent waiting for a follow-up, or the main chat between turns.
+  IDLE
+  /// A worker waiting for the machine (one worker runs at a time).
+  QUEUED
+  RUNNING
+  DONE
+  STOPPED
+  FAILED
+}
+
+/// A conversation in a session. Subagents are threads too: the parent's brief is their first
+/// message, and they nest through `parentId` ("Subagent 1.2" has path "1.2").
+model Thread {
+  id                String       @id @default(cuid())
+  projectId         String
+  kind              ThreadKind
+  /// The thread that started it: a subagent's parent, or the thread a side chat is about.
+  parentId          String?
+  /// The parent's tool call that started this subagent.
+  parentToolCallId  String?
+  /// Its place in the tree: "" for the main chat, "1" for Subagent 1, "1.2" for its second child.
+  /// Side chats get "side-<n>".
+  path              String
+  /// Subagents' nesting level: 1 under the main chat, at most the user's subagentDepth.
+  depth             Int          @default(0)
+  title             String?
+  /// The reasoning effort a subagent runs at.
+  effort            String?
+  status            ThreadStatus @default(IDLE)
+  /// A subagent's last report, kept until the parent has it: delivered into the parent's running
+  /// turn, or as a REPORT message that wakes it.
+  report            String?
+  reportDeliveredAt DateTime?
+  /// For side chats: where in the parent it branched from, { messageId, label }.
+  branchedFrom      Json?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  finishedAt        DateTime?
+
+  project           Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parent            Thread?            @relation("ThreadTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children          Thread[]           @relation("ThreadTree")
+  messages          ChatMessage[]
+  runs              ChatRun[]
+  contextCheckpoint ContextCheckpoint?
+
+  @@unique([projectId, path])
+  @@index([parentId])
+  @@index([projectId, kind, createdAt])
+}
+
+enum ChatMessageRole {
+  /// Written by the person.
+  USER
+  ASSISTANT
+  /// A task or follow-up from the parent agent (in a subagent thread).
+  BRIEF
+  /// A subagent's report, delivered to its idle parent (wakes it).
+  REPORT
+}
+
+model ChatMessage {
+  id           String          @id @default(cuid())
+  threadId     String
+  role         ChatMessageRole
+  /// Ordered UI message parts, validated in application code.
+  parts        Json
+  /// The assistant turn as Responses API items, for replay (reasoning, tool calls and outputs).
+  modelParts   Json?
+  /// The turn context sent just before this message (date, machine, repositories), so later turns
+  /// resend the same history and the provider's cache still holds. Server-only.
+  modelContext String?
+  metadata     Json?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  thread            Thread             @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  contextCheckpoint ContextCheckpoint?
+  targetedBy        ChatRun[]          @relation("RunTarget")
+  responseOf        ChatRun[]          @relation("RunResponse")
+
+  @@index([threadId, createdAt, id])
+}
+
+enum ChatRunStatus {
+  RUNNING
+  COMMITTED
+  FAILED
+  STOPPED
+}
+
+/// One agent turn on a thread, streamed through its own resumable stream. A thread has at most one
+/// running run.
+model ChatRun {
+  id                String        @id @default(uuid())
+  threadId          String
+  requestId         String
+  status            ChatRunStatus @default(RUNNING)
+  needsInput        Boolean       @default(false)
+  seen              Boolean       @default(false)
+  targetMessageId   String?
+  responseMessageId String?
+  /// What the person sent, so a failed or stopped run can be retried.
+  submission        Json?
+  /// Failed runs have no committed assistant message to read their activity from.
+  failedActivity    Json?
+  error             String?
+  leaseExpiresAt    DateTime?
+  stopRequestedAt   DateTime?
+  finishedAt        DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  thread          Thread       @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  responseMessage ChatMessage? @relation("RunResponse", fields: [responseMessageId], references: [id], onDelete: Cascade)
+  targetMessage   ChatMessage? @relation("RunTarget", fields: [targetMessageId], references: [id], onDelete: SetNull)
+
+  @@unique([threadId, requestId])
+  @@index([threadId, status])
+  @@index([threadId, createdAt, id])
+  @@index([targetMessageId])
+  @@index([responseMessageId])
+}
+
+/// A thread's compacted context: the summary that stands in for everything through a message.
+model ContextCheckpoint {
+  threadId           String   @id
+  throughMessageId   String   @unique
+  /// The compacted prefix plus any exact tail created after compaction in the same run.
+  checkpointMessages Json
+  retainedAssetIds   String[] @default([])
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  thread         Thread      @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  throughMessage ChatMessage @relation(fields: [throughMessageId], references: [id], onDelete: Cascade)
+}
+
+/// Something the agent should know in later sessions: about the user ("prefers small PRs") or
+/// about one repository ("tests need Postgres").
+model MemoryNote {
+  id              String   @id @default(cuid())
+  userId          String
+  /// "owner/name" for a note about a repository; null for a note about the user.
+  repository      String?
+  content         String
+  /// The session that saved or last changed it.
+  sourceProjectId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceProject Project? @relation(fields: [sourceProjectId], references: [id], onDelete: SetNull)
+
+  @@index([userId, repository])
+}
+
+enum PullState {
+  OPEN
+  DRAFT
+  CLOSED
+  MERGED
+}
+
+/// A pull request the agent opened during a session, with its latest GitHub snapshot.
+model SessionPullRequest {
+  id           String   @id @default(cuid())
+  projectId    String
+  repoFullName String
+  number       Int
+  url          String
+  title        String
+  branch       String
+  base         String
+  state        PullState @default(OPEN)
+  headSha      String?
+  review       String?
+  ci           String?
+  conflict     Boolean   @default(false)
+  checks       Json?
+  checkCount   Int       @default(0)
+  syncedAt     DateTime?
+  nextSyncAt   DateTime?
+  unread       Boolean   @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, repoFullName, number])
+  @@index([repoFullName, number])
+  @@index([repoFullName, headSha])
+  @@index([nextSyncAt])
+}
+
+
+/// A shell command run on a session machine, kept for the Shell view.
+
+enum AssetStatus {
+  PENDING
+  READY
+  FAILED
+  DELETING
+}
+
+/// A file the person attached to a session, stored in object storage. Unclaimed (not yet sent with a
+/// message) uploads expire after a day.
+model Asset {
+  id        String      @id @default(uuid())
+  projectId String
+  objectKey String      @unique
+  filename  String
+  mediaType String
+  size      Int
+  status    AssetStatus @default(PENDING)
+  /// When a message took it; null while it is only an upload.
+  claimedAt DateTime?
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+  @@index([projectId, claimedAt, updatedAt])
+}
+
+/// What each agent run cost. Kept when its session is deleted: Settings > Usage and the monthly cap read it.
+model UsageRecord {
+  id                String   @id @default(uuid())
+  userId            String
+  /// The session the run was in, which may since have been deleted (no foreign key, on purpose).
+  projectId         String
+  runId             String   @unique
+  inputTokens       BigInt
+  cachedInputTokens BigInt
+  outputTokens      BigInt
+  reasoningTokens   BigInt
+  costUsd           Float
+  /// The run's whole scorecard (steps, tool calls and errors, time).
+  scorecard         Json
+  /// When the run started.
+  createdAt         DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
