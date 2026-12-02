@@ -1,0 +1,278 @@
+import type { ResponseStreamEvent } from "openai/resources/responses/responses";
+
+import type { ModelClient, ModelRequest } from "@/ai/config";
+import type {
+  AgentEnvironment,
+  MemoryNote,
+  MemoryStore,
+} from "@/ai/environment";
+import type { ModelMessage } from "@/ai/model/messages";
+
+/** Test doubles for the agent core: a machine in memory and canned model responses. */
+
+type Usage = { input?: number; cached?: number; output?: number };
+
+/** One streamed response, as the Responses API sends it: a reply, or tool calls. */
+export function streamed(
+  step:
+    | {
+        text: string;
+        finish?: "stop" | "length";
+        reasoning?: { id: string; summary?: string; encrypted?: string };
+      }
+    | { toolName: string; input: unknown; toolCallId?: string }
+    | {
+        calls: Array<{ toolName: string; input: unknown; toolCallId?: string }>;
+      },
+  usage: Usage = {},
+): ResponseStreamEvent[] {
+  const response = (status: string) => ({
+    id: "resp",
+    model: "muse-test",
+    status,
+    incomplete_details:
+      status === "incomplete" ? { reason: "max_output_tokens" } : null,
+    usage: {
+      input_tokens: usage.input ?? 100,
+      input_tokens_details: { cached_tokens: usage.cached ?? 0 },
+      output_tokens: usage.output ?? 10,
+      output_tokens_details: { reasoning_tokens: 0 },
+      total_tokens: (usage.input ?? 100) + (usage.output ?? 10),
+    },
+  });
+  const events: unknown[] = [
+    { type: "response.created", response: response("in_progress") },
+  ];
+  if ("text" in step) {
+    if (step.reasoning) {
+      const item = {
+        type: "reasoning",
+        id: step.reasoning.id,
+        summary: step.reasoning.summary
+          ? [{ type: "summary_text", text: step.reasoning.summary }]
+          : [],
+        encrypted_content: step.reasoning.encrypted ?? null,
+      };
+      events.push({
+        type: "response.output_item.added",
+        item: { ...item, summary: [] },
+        output_index: 0,
+      });
+      if (step.reasoning.summary)
+        events.push({
+          type: "response.reasoning_summary_text.delta",
+          item_id: item.id,
+          delta: step.reasoning.summary,
+          summary_index: 0,
+        });
+      events.push({ type: "response.output_item.done", item, output_index: 0 });
+    }
+    const message = {
+      type: "message",
+      id: "msg",
+      role: "assistant",
+      status: "completed",
+      content: [{ type: "output_text", text: step.text, annotations: [] }],
+    };
+    events.push(
+      {
+        type: "response.output_item.added",
+        item: { ...message, content: [] },
+        output_index: 1,
+      },
+      {
+        type: "response.output_text.delta",
+        item_id: "msg",
+        delta: step.text,
+        output_index: 1,
+        content_index: 0,
+      },
+      { type: "response.output_item.done", item: message, output_index: 1 },
+      {
+        type:
+          step.finish === "length"
+            ? "response.incomplete"
+            : "response.completed",
+        response: response(
+          step.finish === "length" ? "incomplete" : "completed",
+        ),
+      },
+    );
+  } else {
+    const calls = "calls" in step ? step.calls : [step];
+    calls.forEach((call, index) => {
+      const id = call.toolCallId ?? (index ? `call-${index + 1}` : "call-1");
+      const item = {
+        type: "function_call",
+        id: `fc_${id}`,
+        call_id: id,
+        name: call.toolName,
+        arguments: JSON.stringify(call.input),
+        status: "completed",
+      };
+      events.push(
+        {
+          type: "response.output_item.added",
+          item: { ...item, arguments: "" },
+          output_index: index,
+        },
+        { type: "response.output_item.done", item, output_index: index },
+      );
+    });
+    events.push({
+      type: "response.completed",
+      response: response("completed"),
+    });
+  }
+  return events as ResponseStreamEvent[];
+}
+
+export type Reply =
+  | ResponseStreamEvent[]
+  | ((
+      request: ModelRequest,
+      signal?: AbortSignal,
+    ) => ResponseStreamEvent[] | Promise<ResponseStreamEvent[]>);
+
+/**
+ * A model that answers each request with the next reply (the last one repeats), recording every
+ * request. `route` picks the reply list for a request, e.g. subagents' by their instructions.
+ */
+export function fakeModel(
+  replies: Reply[] | ((request: ModelRequest, calls: ModelRequest[]) => Reply),
+) {
+  const calls: ModelRequest[] = [];
+  let next = 0;
+  const client: ModelClient & { calls: ModelRequest[] } = {
+    calls,
+    async stream(request, signal) {
+      calls.push(request);
+      const reply =
+        typeof replies === "function"
+          ? replies(request, calls)
+          : replies[Math.min(next++, replies.length - 1)];
+      const events = await (typeof reply === "function"
+        ? reply(request, signal)
+        : reply);
+      return (async function* () {
+        for (const event of events) {
+          signal?.throwIfAborted();
+          yield event;
+        }
+      })();
+    },
+  };
+  return client;
+}
+
+/** The text of what a request sent the model, for assertions. */
+export const sent = (request: ModelRequest) => JSON.stringify(request.input);
+
+export function memoryStore(
+  initial: MemoryNote[] = [],
+): MemoryStore & { notes: MemoryNote[] } {
+  const notes = [...initial];
+  let next = notes.length + 1;
+  return {
+    notes,
+    async list(repositories) {
+      return notes.filter(
+        (note) =>
+          note.repository === null || repositories.includes(note.repository),
+      );
+    },
+    async save({ id, repository, content }) {
+      const existing = id ? notes.find((note) => note.id === id) : undefined;
+      if (id && !existing) throw new Error(`No note ${id}.`);
+      const note = existing ?? {
+        id: `note-${next++}`,
+        repository,
+        content,
+        updatedAt: new Date(),
+      };
+      Object.assign(note, { repository, content, updatedAt: new Date() });
+      if (!existing) notes.unshift(note);
+      return note;
+    },
+    async delete(id) {
+      const index = notes.findIndex((note) => note.id === id);
+      if (index === -1) return false;
+      notes.splice(index, 1);
+      return true;
+    },
+  };
+}
+
+/** A machine whose files live in a map; `inspect` answers with whatever the test sets. */
+export function fakeEnv(
+  options: {
+    files?: Record<string, string>;
+    inspect?: (script: string) => string;
+  } = {},
+) {
+  const files = new Map(Object.entries(options.files ?? {}));
+  const log: string[] = [];
+  const env: AgentEnvironment & { files: Map<string, string>; log: string[] } =
+    {
+      files,
+      log,
+      workspace: "/workspace",
+      async run(command) {
+        log.push(`run:${command}`);
+        return { exitCode: 0, output: `ran ${command}`, timedOut: false };
+      },
+      async startBackground(name) {
+        return { logFile: `/tmp/${name}.log`, output: "" };
+      },
+      async inspect(script) {
+        return {
+          exitCode: 0,
+          stdout: options.inspect?.(script) ?? "",
+          stderr: "",
+        };
+      },
+      async readFile(path) {
+        log.push(`read:${path}`);
+        const content = files.get(path);
+        if (content === undefined) throw new Error(`ENOENT: ${path}`);
+        return { path, content };
+      },
+      async writeFile(path, content) {
+        log.push(`write:${path}`);
+        files.set(path, content);
+        return { path };
+      },
+    };
+  return env;
+}
+
+/** A finished step of the conversation: the model calls a tool and gets its result. */
+export function toolStep(
+  id: string,
+  toolName: string,
+  input: unknown,
+  output: string,
+): ModelMessage[] {
+  return [
+    {
+      role: "assistant",
+      content: [{ type: "tool-call", toolCallId: id, toolName, input }],
+    },
+    {
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: id,
+          toolName,
+          output: { type: "text", value: output },
+        },
+      ],
+    },
+  ];
+}
+
+/** About `tokens` tokens of text, by the estimate's 3 characters per token. */
+export function text(tokens: number, fill = "x") {
+  return fill.repeat(tokens * 3);
+}
