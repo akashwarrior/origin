@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+
+import { applyEdit, applyEdits } from "@/ai/tools/edit-match";
+
+const source = "function total(items) {\n  const label = 'Total';   \n  return items.length;\n}\n";
+
+describe("applyEdit", () => {
+  it("replaces an exact, unique match and reports its line", () => {
+    const result = applyEdit(source, { oldString: "  return items.length;", newString: "  return items.reduce((a, b) => a + b, 0);" });
+    expect(result).toMatchObject({ ok: true, line: 3, fuzzy: false, replacements: 1 });
+    expect(result.ok && result.content).toContain("items.reduce");
+  });
+
+  it("refuses an ambiguous match unless replaceAll is set", () => {
+    const text = "a();\na();\n";
+    expect(applyEdit(text, { oldString: "a();", newString: "b();" })).toMatchObject({ ok: false, code: "AMBIGUOUS_MATCH" });
+    expect(applyEdit(text, { oldString: "a();", newString: "b();", replaceAll: true })).toMatchObject({ ok: true, content: "b();\nb();\n", replacements: 2 });
+  });
+
+  it("forgives trailing whitespace and typographic quotes", () => {
+    const result = applyEdit(source, { oldString: "  const label = ‘Total’;\n  return items.length;", newString: "  const label = 'Sum';\n  return items.length;" });
+    expect(result).toMatchObject({ ok: true, fuzzy: true, line: 2 });
+    expect(result.ok && result.content).toBe("function total(items) {\n  const label = 'Sum';\n  return items.length;\n}\n");
+  });
+
+  it("keeps Windows line endings", () => {
+    const crlf = source.replace(/\n/g, "\r\n");
+    const result = applyEdit(crlf, { oldString: "  return items.length;\n}", newString: "  return 0;\n}" });
+    expect(result.ok && result.content).toBe("function total(items) {\r\n  const label = 'Total';   \r\n  return 0;\r\n}\r\n");
+  });
+
+  it("deletes lines cleanly on fuzzy match without leaving a blank line", () => {
+    const result = applyEdit(source, { oldString: "  const label = ‘Total’;\n", newString: "" });
+    expect(result).toMatchObject({ ok: true, fuzzy: true, line: 2 });
+    expect(result.ok && result.content).toBe("function total(items) {\n  return items.length;\n}\n");
+  });
+
+  it("shows the closest lines on a miss", () => {
+    const result = applyEdit(source, { oldString: "function total(list) {\n  return items.length;", newString: "x" });
+    expect(result).toMatchObject({ ok: false, code: "NO_MATCH" });
+    expect(!result.ok && result.recovery).toContain("3\t  return items.length;");
+  });
+});
+
+describe("applyEdits", () => {
+  it("applies edits in order, and none if one fails", () => {
+    expect(applyEdits("a\nb\n", [{ oldString: "a", newString: "x" }, { oldString: "x\nb", newString: "y" }])).toMatchObject({ ok: true, content: "y\n" });
+    expect(applyEdits("a\nb\n", [{ oldString: "a", newString: "x" }, { oldString: "missing", newString: "y" }])).toMatchObject({ ok: false, index: 1 });
+  });
+});
