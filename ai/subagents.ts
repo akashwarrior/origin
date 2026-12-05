@@ -1,0 +1,244 @@
+import { runAgent, type Scorecard } from "@/ai/agent";
+import type { ReasoningEffort } from "@/ai/config";
+import { agentInstructions } from "@/ai/context/instructions";
+import { BRIEF_PREFIX, type AgentEnvironment, type SubagentHandle, type SubagentHost, type SubagentKind } from "@/ai/environment";
+import { Inbox } from "@/ai/loop";
+import type { ModelMessage } from "@/ai/model/messages";
+import { EXPLORE_PROMPT, WORKER_PROMPT } from "@/ai/prompts/subagent";
+import { subagentReportMessage } from "@/ai/subagent-report";
+import type { TraceLogger } from "@/ai/trace-logger";
+
+import { DEFAULT_SUBAGENT_DEPTH } from "@/ai/subagent-limits";
+
+
+/** What the model and the user call the subagent at `path` ("1.2"): `subagent-1.2`, "Subagent 1.2". */
+export const subagentId = (path: string) => `subagent-${path}`;
+export const subagentName = (path: string) => `Subagent ${path}`;
+export const pathOfSubagentId = (id: string) => id.replace(/^subagent-/, "");
+/** The path of a parent's `number`th subagent: "3" under the session's agent, "1.3" under Subagent 1. */
+export const childPath = (parentPath: string, number: number) => (parentPath ? `${parentPath}.${number}` : String(number));
+
+/** The subagent's instructions: its role's prompt, plus the memory and repository guidance the agent has. */
+export function subagentInstructions(kind: SubagentKind, env: Pick<AgentEnvironment, "workspace" | "inspect" | "memory">, signal?: AbortSignal) {
+  return agentInstructions(env, signal, kind === "explore" ? EXPLORE_PROMPT : WORKER_PROMPT);
+}
+
+/** The kinds a subagent at `depth` (1 is a child of the session's agent) may start under `maxDepth`. */
+export function kindsAt(depth: number, maxDepth: number, parentKind: SubagentKind | "main"): SubagentKind[] {
+  if (depth > maxDepth) return [];
+  return parentKind === "explore" ? ["explore"] : ["explore", "worker"];
+}
+
+/** One worker at a time per session: workers share the machine's files. */
+export class WorkerSlot {
+  private tail: Promise<unknown> = Promise.resolve();
+  busy = false;
+
+  /** Runs `work` once the slot is free (`busy` says whether it would wait). */
+  run<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.tail.then(async () => {
+      this.busy = true;
+      try {
+        return await work();
+      } finally {
+        this.busy = false;
+      }
+    });
+    this.tail = turn.catch(() => undefined);
+    return turn;
+  }
+}
+
+type Child = {
+  handle: SubagentHandle;
+  kind: SubagentKind;
+  effort: ReasoningEffort;
+  title: string;
+  messages: ModelMessage[];
+  nested: LocalSubagents;
+  running?: Promise<void>;
+  /** Aborts its current run when its parent stops it. */
+  stopper?: AbortController;
+  /** Its running turn's inbox: where an interrupting message goes. */
+  inbox?: Inbox;
+  /** Messages that came in while it was busy; it takes them up once its turn ends. */
+  followUps: string[];
+};
+
+/**
+ * Subagents run in this process (tests, evals). The web app keeps them as threads instead
+ * (lib/project-chat/subagents.server.ts), with the same rules.
+ */
+export class LocalSubagents {
+  /** The parent's inbox while its turn runs; reports go there, or wait in `pending` to wake it. */
+  inbox?: Inbox;
+  pending: string[] = [];
+  readonly children = new Map<string, Child>();
+  private count = 0;
+  private interrupts = 0;
+
+  constructor(private options: {
+    env: AgentEnvironment;
+    logger: TraceLogger;
+    signal: AbortSignal;
+    maxDepth?: number;
+    /** 1 for the session agent's own subagents. */
+    depth?: number;
+    path?: string;
+    kind?: SubagentKind | "main";
+    promptCacheKey?: string;
+    slot?: WorkerSlot;
+    onUsage?: (scorecard: Scorecard) => void;
+    /** Called when a report is held because the parent's turn has ended: it should wake. */
+    onWake?: () => void;
+  }) {}
+
+  get host(): SubagentHost | undefined {
+    const depth = this.options.depth ?? 1;
+    const kinds = kindsAt(depth, this.options.maxDepth ?? DEFAULT_SUBAGENT_DEPTH, this.options.kind ?? "main");
+    if (!kinds.length) return undefined;
+    return {
+      kinds,
+      start: async ({ kind, effort, title, task }) => {
+        const number = ++this.count;
+        const path = childPath(this.options.path ?? "", number);
+        const slot = this.options.slot ?? (this.options.slot = new WorkerSlot());
+        const child: Child = {
+          handle: { id: subagentId(path), name: subagentName(path), status: kind === "worker" && slot.busy ? "queued" : "running" },
+          kind, effort, title, messages: [], followUps: [],
+          nested: new LocalSubagents({ ...this.options, depth: depth + 1, path, kind, slot, onWake: () => void this.continue(child) }),
+        };
+        this.children.set(child.handle.id, child);
+        child.running = this.work(child, task);
+        return child.handle;
+      },
+      message: async ({ id, message, interrupt }) => {
+        const child = this.children.get(id);
+        if (!child) throw new Error(`No subagent ${id}.`);
+        // Finished: it runs again, its conversation intact.
+        if (!child.running) {
+          child.running = this.work(child, message);
+          return { ...child.handle, status: "running", delivery: "resumed" };
+        }
+        // Waiting for the worker slot: the message joins its first turn.
+        if (!child.inbox) {
+          child.messages.push({ role: "user", content: message });
+          return { ...child.handle, status: "queued", delivery: "on-start" };
+        }
+        if (interrupt) {
+          child.inbox.steer(`${BRIEF_PREFIX}${++this.interrupts}`, { role: "user", content: message });
+          return { ...child.handle, status: "running", delivery: "now" };
+        }
+        child.followUps.push(message);
+        return { ...child.handle, status: "running", delivery: "after-turn" };
+      },
+      stop: async ({ id }) => {
+        const child = this.children.get(id);
+        if (!child) throw new Error(`No subagent ${id}.`);
+        this.stopTree(child);
+        return { ...child.handle, status: "stopped" };
+      },
+    };
+  }
+
+  /** Stops a subagent's run and every subagent below it. */
+  private stopTree(child: Child) {
+    child.followUps.length = 0;
+    child.stopper?.abort();
+    for (const grandchild of child.nested.children.values()) child.nested.stopTree(grandchild);
+  }
+
+  /** Reports held for the parent, plus any that reached its inbox after its last step. */
+  takeUndelivered() {
+    const late = this.inbox?.take(true).map(({ message }) => message.content as string) ?? [];
+    const reports = [...this.pending, ...late];
+    this.pending = [];
+    return reports;
+  }
+
+  /** Resolves once every subagent (and theirs) has finished. */
+  async settled() {
+    for (;;) {
+      const running = [...this.children.values()].flatMap((child) => child.running ?? []);
+      if (!running.length) return;
+      await Promise.all(running);
+    }
+  }
+
+  private async continue(child: Child) {
+    if (child.running) return;
+    const reports = child.nested.takeUndelivered();
+    if (reports.length) child.running = this.work(child, reports.join("\n\n"));
+  }
+
+  private async work(child: Child, message: string) {
+    child.messages.push({ role: "user", content: message });
+    const { env, logger } = this.options;
+    child.stopper = new AbortController();
+    const signal = AbortSignal.any([this.options.signal, child.stopper.signal]);
+    const run = async () => {
+      const inbox = new Inbox();
+      child.inbox = inbox;
+      child.nested.inbox = inbox;
+      try {
+        const outcome = await runAgent({
+          env: { ...env, subagents: child.nested.host },
+          role: child.kind,
+          messages: child.messages,
+          instructions: await subagentInstructions(child.kind, env, signal),
+          signal,
+          logger,
+          reasoningEffort: child.effort,
+          promptCacheKey: this.options.promptCacheKey && `${this.options.promptCacheKey}:${child.kind}`,
+          inbox,
+        });
+        child.messages.push(...outcome.responseMessages);
+        this.options.onUsage?.(outcome.scorecard);
+        return outcome;
+      } finally {
+        child.inbox = undefined;
+        child.nested.inbox = undefined;
+        child.nested.pending.push(...inbox.take(true).map(({ message }) => message.content as string));
+      }
+    };
+    let outcome: Awaited<ReturnType<typeof run>> | null = null;
+    try {
+      outcome = child.kind === "worker" ? await this.options.slot!.run(run) : await run();
+    } catch (error) {
+      // Stopped by its parent: it reports that, and nothing more. Anything else ends the whole run.
+      if (!child.stopper.signal.aborted || this.options.signal.aborted) throw error;
+    }
+    child.running = undefined;
+    if (!outcome) return this.report(child, "stopped", "");
+    if (child.followUps.length) {
+      child.running = this.work(child, child.followUps.splice(0).join("\n\n"));
+      return;
+    }
+    // A subagent waiting on its own subagents reports once they have, and it has carried on.
+    if (child.nested.pending.length) return this.continue(child);
+    const running = [...child.nested.children.values()].filter((grandchild) => grandchild.running);
+    if (running.length) return;
+    this.report(
+      child,
+      outcome.generationFailed ? "failed" : "done",
+      outcome.generationFailed ? (outcome.error ?? "unknown error") : outcome.text.trim() || "(no report)",
+    );
+  }
+
+  /** Hands the parent a subagent's report: into its running turn, or held to wake it. */
+  private report(child: Child, status: "done" | "stopped" | "failed", body: string) {
+    const text = subagentReportMessage({
+      id: child.handle.id,
+      name: child.handle.name,
+      title: child.title,
+      status,
+      text: body,
+      stillRunning: [...this.children.values()].filter((other) => other !== child && other.running).map((other) => ({ ...other.handle, title: other.title })),
+    });
+    if (this.inbox) this.inbox.steer(`subagent:${child.handle.id}`, { role: "user", content: text });
+    else {
+      this.pending.push(text);
+      this.options.onWake?.();
+    }
+  }
+}
