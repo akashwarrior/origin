@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    @media (prefers-color-scheme: dark) {
+      .mark { fill: #87a3ff; }
+    }
+  </style>
+  <mask id="m">
+    <g fill="white">
+      <circle cx="8.5" cy="8.5" r="8.5"/>
+      <circle cx="23.5" cy="8.5" r="8.5"/>
+      <circle cx="8.5" cy="23.5" r="8.5"/>
+      <circle cx="23.5" cy="23.5" r="8.5"/>
+      <rect x="8.5" y="8.5" width="15" height="15"/>
+    </g>
+    <rect x="10" y="10" width="12" height="12" rx="3.2" fill="black"/>
+  </mask>
+  <rect class="mark" width="32" height="32" fill="#1739ce" mask="url(#m)"/>
+</svg>
