@@ -1,0 +1,137 @@
+import "server-only";
+
+import { Inbox } from "@/ai/loop";
+import type { Prisma } from "@/generated/prisma/client";
+import prisma from "@/lib/prisma";
+
+const heartbeatMs = 5_000;
+const leaseMs = 90_000;
+
+export function nextChatRunLease() {
+  return new Date(Date.now() + leaseMs);
+}
+
+/** A run still working: running, with a lease some process keeps renewing. */
+export const liveRun = () => ({ status: "RUNNING" as const, leaseExpiresAt: { gt: new Date() } });
+
+export type ActiveRun = {
+  controller: AbortController;
+  id?: string;
+  /** Messages for the run's agent while it works: subagents' reports, follow-up briefs. */
+  inbox: Inbox;
+  startHeartbeat: (runId: string, expiresAt: Date) => void;
+};
+
+const local = globalThis as typeof globalThis & {
+  activeRuns?: Map<string, ActiveRun>;
+  recoveredAt?: Map<string, number>;
+};
+
+const activeRuns = (local.activeRuns ??= new Map());
+const recoveredAt = (local.recoveredAt ??= new Map());
+
+/** The run working on a thread in this process, if any. */
+export function activeChatRun(threadId: string): ActiveRun | undefined {
+  return activeRuns.get(threadId);
+}
+
+/** Claims the thread for a new run in this process, or returns null when one already works on it. */
+export function registerChatRun(threadId: string) {
+  if (activeRuns.has(threadId)) return null;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let finished = false;
+
+  const run: ActiveRun = {
+    controller,
+    inbox: new Inbox(),
+    startHeartbeat(runId, expiresAt) {
+      run.id = runId;
+      const heartbeat = async () => {
+        try {
+          const nextExpiry = nextChatRunLease();
+          const [active] = await prisma.chatRun.updateManyAndReturn({
+            where: { id: runId, ...liveRun() },
+            data: { leaseExpiresAt: nextExpiry },
+            select: { stopRequestedAt: true },
+          });
+          if (!active) {
+            controller.abort();
+            return;
+          }
+          expiresAt = nextExpiry;
+          if (active.stopRequestedAt) controller.abort();
+        } catch {
+          if (Date.now() >= expiresAt.getTime()) {
+            controller.abort();
+            return;
+          }
+        }
+        if (!finished) timer = setTimeout(heartbeat, heartbeatMs);
+      };
+      timer = setTimeout(heartbeat, heartbeatMs);
+    },
+  };
+  activeRuns.set(threadId, run);
+  return {
+    run,
+    unregister() {
+      finished = true;
+      clearTimeout(timer);
+      if (activeRuns.get(threadId) === run) activeRuns.delete(threadId);
+    },
+  };
+}
+
+/** Ends the running runs `where` matches: stopped if someone asked, failed with `error` otherwise. */
+function endRuns(where: Prisma.ChatRunWhereInput, error: string) {
+  const finishedAt = new Date();
+  return prisma.$transaction([
+    prisma.chatRun.updateMany({
+      where: { ...where, stopRequestedAt: { not: null } },
+      data: { status: "STOPPED", leaseExpiresAt: null, finishedAt, error: "You stopped this run." },
+    }),
+    prisma.chatRun.updateMany({ where, data: { status: "FAILED", leaseExpiresAt: null, finishedAt, error } }),
+  ]);
+}
+
+/**
+ * Runs of the session whose lease ran out (the server stopped mid-run) end as failed or stopped.
+ * A lease lasts 90s, so checking a session more than every 15s finds nothing new.
+ */
+export async function recoverInterruptedRuns(projectId: string) {
+  const now = Date.now();
+  if (now - (recoveredAt.get(projectId) ?? 0) < 15_000) return false;
+  recoveredAt.set(projectId, now);
+  if (recoveredAt.size > 500) {
+    for (const [id, at] of recoveredAt) if (now - at >= 60_000) recoveredAt.delete(id);
+  }
+  try {
+    await endRuns({
+      thread: { projectId },
+      status: "RUNNING",
+      OR: [
+        { leaseExpiresAt: { lte: new Date(now) } },
+        { leaseExpiresAt: null, createdAt: { lte: new Date(now - leaseMs) } },
+      ],
+    }, "The run was interrupted. You can retry.");
+    return true;
+  } catch (error) {
+    recoveredAt.delete(projectId);
+    throw error;
+  }
+}
+
+/** The thread's running run. */
+export function getActiveChatRunId(threadId: string) {
+  return prisma.chatRun.findFirst({ where: { threadId, ...liveRun() }, select: { id: true } });
+}
+
+/** Whether anything runs in the session: its chat or any subagent. */
+export async function sessionBusy(projectId: string) {
+  return Boolean(await prisma.chatRun.findFirst({ where: { thread: { projectId }, ...liveRun() }, select: { id: true } }));
+}
+
+export async function settleFailedRun(runId: string, error: string) {
+  await endRuns({ id: runId, ...liveRun() }, error);
+}
