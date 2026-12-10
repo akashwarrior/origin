@@ -1,0 +1,126 @@
+import "server-only";
+
+import { execFile, spawn } from "node:child_process";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
+import { Transform } from "node:stream";
+import { promisify } from "node:util";
+import { once } from "node:events";
+
+import { BRAND } from "@/lib/brand";
+import { gitAuthHeader } from "@/lib/github/client.server";
+import { exec, shellQuote as quote, type Container } from "./container";
+import { sshArgs } from "./daytona";
+
+export function repositoryUrl(repo: string) {
+  if (!/^[a-zA-Z0-9-]+\/(?!\.{1,2}$)[a-zA-Z0-9_.-]+$/.test(repo)) throw new Error("Invalid GitHub repository.");
+  return `https://github.com/${repo}.git`;
+}
+
+const run = promisify(execFile);
+const timeout = 600_000;
+
+// A new bare repo has no worktree, user config, remote helpers, or hooks from the machine.
+export async function withBareRepo<T>(work: (dir: string) => Promise<T>) {
+  const dir = await mkdtemp(join(tmpdir(), "origin-git-"));
+  try {
+    await hostGit(dir, ["init", "--bare", "--template="]);
+    return await work(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function hostGit(cwd: string, args: string[], token?: string, signal?: AbortSignal) {
+  const env = {
+    NODE_ENV: process.env.NODE_ENV, PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "https",
+    ...(token && { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader", GIT_CONFIG_VALUE_0: gitAuthHeader(token) }),
+  };
+  try {
+    const { stdout } = await run("git", ["-c", "core.hooksPath=/dev/null", "-c", "http.followRedirects=false", ...args], {
+      cwd, timeout, signal, env, encoding: "utf8",
+    });
+    return stdout.trim();
+  } catch {
+    signal?.throwIfAborted();
+    throw new Error(`Git ${args[0]} failed. Check the branch, GitHub permissions and remote history.`);
+  }
+}
+
+// Move binary bundles over stdin/stdout. Never extract an archive supplied by the sandbox on the host.
+async function transfer(machine: Container, command: string, file: string, intoMachine: boolean, signal?: AbortSignal) {
+  const args = machine.remote ? await sshArgs(machine.name, command) : ["exec", "-i", machine.name, "bash", "-c", command];
+  const child = spawn(machine.remote ? "ssh" : "docker", args, { stdio: ["pipe", "pipe", "ignore"], timeout, signal });
+  const finished = once(child, "close");
+  child.stdin.on("error", () => undefined);
+  if (!intoMachine) child.stdin.end();
+  else child.stdout.resume();
+  let bytes = 0;
+  const limit = new Transform({
+    transform(data, _encoding, done) {
+      bytes += data.length;
+      done(bytes > 256 * 1024 * 1024 ? new Error("The PR bundle exceeds 256 MiB.") : null, data);
+    },
+  });
+  try {
+    const [[code]] = await Promise.all([
+      finished,
+      intoMachine ? pipeline(createReadStream(file), child.stdin) : pipeline(child.stdout, limit, createWriteStream(file)),
+    ]);
+    if (code !== 0) throw new Error("Git transfer failed. Check the selected branch and repository.");
+  } finally {
+    if (child.exitCode === null) child.kill();
+  }
+}
+
+export async function dockerCheckout(machine: Container, repo: string, branch: string, path: string, token: string) {
+  const url = repositoryUrl(repo);
+  await withBareRepo(async dir => {
+    const file = join(dir, "checkout.bundle");
+    await hostGit(dir, ["check-ref-format", "--branch", branch]);
+    await hostGit(dir, ["fetch", "--no-tags", url, `refs/heads/${branch}:refs/heads/${branch}`], token);
+    await hostGit(dir, ["symbolic-ref", "HEAD", "refs/heads/" + branch]);
+    await hostGit(dir, ["bundle", "create", file, "HEAD", "refs/heads/" + branch]);
+    await transfer(machine, `set -eu
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp"
+git clone --quiet --branch ${quote(branch)} "$tmp" ${quote(path)}
+git -C ${quote(path)} remote set-url origin ${quote(url)}`, file, true);
+  });
+}
+
+export async function importCommits(dir: string, file: string, base: string, head: string) {
+  const refs = await hostGit(dir, ["-c", "fetch.fsckObjects=true", "bundle", "unbundle", file]);
+  if (refs !== head + " HEAD") throw new Error("The branch changed during transfer. Retry the PR.");
+  await hostGit(dir, ["merge-base", "--is-ancestor", base, head]);
+}
+
+export async function publishBranch(machine: Container, repo: string, repoPath: string, branch: string, base: string, token: string, signal?: AbortSignal) {
+  const url = repositoryUrl(repo);
+  if (branch === base || !branch.startsWith(BRAND.branchPrefix + "/")) throw new Error("Push a separate agent/<topic> branch.");
+  const cwd = quote(repoPath);
+  await withBareRepo(async dir => {
+    for (const name of [branch, base]) await hostGit(dir, ["check-ref-format", "--branch", name]);
+    const refs = await exec(machine,
+      `git rev-parse --verify ${quote("refs/heads/" + branch)} && git merge-base HEAD ${quote("refs/remotes/origin/" + base)}`,
+      { cwd: repoPath, signal, timeoutMs: 30_000 });
+    const [head, parent] = refs.stdout.trim().split("\n");
+    if (refs.exitCode || ![head, parent].every(id => /^[a-f0-9]{40}$/.test(id)) || head === parent) {
+      throw new Error("Make a commit on the PR branch and check the base branch before publishing.");
+    }
+    // Only new commits cross the sandbox boundary. Fetch the common ancestor from GitHub directly.
+    const file = join(dir, "changes.bundle");
+    await transfer(machine, `cd -- ${cwd} && git bundle create - HEAD ^${parent}`, file, false, signal);
+    await hostGit(dir, ["fetch", "--depth=1", "--no-tags", url, parent + ":refs/heads/ancestor"], token, signal);
+    await importCommits(dir, file, parent, head);
+    signal?.throwIfAborted();
+    await hostGit(dir, ["push", url, head + ":refs/heads/" + branch], token, signal);
+    await exec(machine, `git update-ref ${quote("refs/remotes/origin/" + branch)} ${head} && git branch --set-upstream-to=${quote("origin/" + branch)} ${quote(branch)}`,
+      { cwd: repoPath, timeoutMs: 15_000 }).catch(() => undefined);
+  });
+}
