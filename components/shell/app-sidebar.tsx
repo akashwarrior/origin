@@ -1,0 +1,433 @@
+"use client";
+
+import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
+import { PinIcon, PinOffIcon } from "lucide-react";
+import { useParams, usePathname, useRouter } from "next/navigation";
+import { useState } from "react";
+import {
+  ArrowLeftIcon,
+  BotIcon,
+  BrainIcon,
+  ChartPieIcon,
+  MoreHorizontalIcon,
+  PencilIcon,
+  ReviewIcon,
+  SearchIcon,
+  SlidersHorizontalIcon,
+  SquarePenIcon,
+  Trash2Icon,
+} from "@/components/common/contour";
+
+import { GitHubMark } from "@/components/common/github-mark";
+import { BrandMark } from "@/components/common/logo";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { pullDescription } from "@/lib/sessions/session-outcome";
+import { SessionStatusIcon, sessionStatusLabel } from "@/components/common/session-status";
+import { Keys } from "@/components/common/tooltip-button";
+import type { SignedInUser } from "@/components/shell/app-shell";
+import { CommandMenu } from "@/components/shell/command-menu";
+import { NavUser } from "@/components/shell/nav-user";
+import { DeleteSessionDialog, SessionTitleInput, useSessionPower } from "@/components/session/session-actions";
+import { SidebarToggle } from "@/components/shell/sidebar-toggle";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuAction,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarMenuSkeleton,
+  useSidebar,
+} from "@/components/ui/sidebar";
+import { useHotkeys } from "@/hooks/use-hotkeys";
+import { useSessions, useUpdateSession } from "@/hooks/use-sessions";
+import { prefetchReview } from "@/lib/queries";
+import { BRAND } from "@/lib/brand";
+import type { SessionSummary } from "@/lib/sessions/session-types";
+import { recencyGroup, shortTimeAgo } from "@/lib/sessions/time";
+import {
+  SETTINGS_SECTIONS,
+  type SettingsSectionId,
+} from "@/lib/settings-sections";
+import { cn } from "@/lib/utils";
+
+const SETTINGS_ICONS: Record<SettingsSectionId, React.ComponentType> = {
+  general: SlidersHorizontalIcon,
+  usage: ChartPieIcon,
+  agent: BotIcon,
+  memory: BrainIcon,
+  github: GitHubMark,
+};
+
+function SessionActionItems({
+  session,
+  menu,
+  onRename,
+  onDelete,
+}: {
+  session: SessionSummary;
+  menu: "context" | "dropdown";
+  onRename: () => void;
+  onDelete: () => void;
+}) {
+  const Item = menu === "context" ? ContextMenuItem : DropdownMenuItem;
+  const Separator = menu === "context" ? ContextMenuSeparator : DropdownMenuSeparator;
+  const update = useUpdateSession(session.id);
+  const power = useSessionPower(session);
+
+  return (
+    <>
+      <Item onClick={() => update.mutate({ pinned: !session.pinned })}>
+        {session.pinned ? <PinOffIcon /> : <PinIcon />}
+        {session.pinned ? "Unpin" : "Pin"}
+      </Item>
+      <Item onClick={onRename}>
+        <PencilIcon />
+        Rename
+      </Item>
+      <Separator />
+      {power && (
+        <Item onClick={power.run}>
+          <power.Icon />
+          {power.label}
+        </Item>
+      )}
+      <Item variant="destructive" onClick={onDelete}>
+        <Trash2Icon />
+        Delete
+      </Item>
+    </>
+  );
+}
+
+function SessionRow({
+  session,
+  active,
+}: {
+  session: SessionSummary;
+  active: boolean;
+}) {
+  const router = useRouter();
+  const [renaming, setRenaming] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const working = session.status === "working";
+  const actions = {
+    onRename: () => setRenaming(true),
+    onDelete: () => setConfirmDelete(true),
+  };
+
+  if (renaming)
+    return (
+      <SidebarMenuItem>
+        <SessionTitleInput
+          session={session}
+          onDone={() => setRenaming(false)}
+          className="h-8 max-w-none bg-background shadow-none"
+        />
+      </SidebarMenuItem>
+    );
+
+  return (
+    <SidebarMenuItem className="relative">
+      <ContextMenu>
+        <SidebarMenuButton
+          isActive={active}
+          render={
+            <ContextMenuTrigger
+              render={<Link href={`/sessions/${session.id}`} />}
+            />
+          }
+          className={cn(
+            working && "font-medium text-sidebar-accent-foreground",
+            session.unread && "text-sidebar-accent-foreground",
+          )}
+        >
+          <Tooltip>
+            <TooltipTrigger render={<span className="flex shrink-0" />}>
+              <SessionStatusIcon status={session.status} />
+            </TooltipTrigger>
+            <TooltipContent side="top" align="start" className="block max-w-72">
+              <div>{sessionStatusLabel(session.status)}{session.unread && " · Unread"}</div>
+              {session.featuredPull && (
+                <div className="mt-1 wrap-anywhere opacity-80">
+                  {session.featuredPull.repoFullName}#{session.featuredPull.number} · {pullDescription(session.featuredPull)}
+                  {session.pullRequestCount > 1 && ` · +${session.pullRequestCount - 1} more`}
+                </div>
+              )}
+              {session.machineState === "SLEEPING" && session.status !== "sleeping" && <div className="opacity-80">Machine asleep</div>}
+            </TooltipContent>
+          </Tooltip>
+          {session.unread && <span className="sr-only">Unread</span>}
+          <span
+            className={cn(
+              "flex-1 truncate",
+              session.unread && "font-semibold",
+              working && "shimmer shimmer-color-primary",
+            )}
+          >
+            {session.title}
+          </span>
+        </SidebarMenuButton>
+
+        <ContextMenuContent>
+          <SessionActionItems session={session} menu="context" {...actions} />
+        </ContextMenuContent>
+      </ContextMenu>
+
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <SidebarMenuAction
+              className="size-7 top-1/2! -translate-y-1/2 data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground"
+              aria-label="Session actions"
+            />
+          }
+        >
+          <time
+            suppressHydrationWarning
+            className="text-xs text-muted-foreground tabular-nums opacity-100 group-hover/menu-item:opacity-0 group-has-data-popup-open/menu-item:opacity-0 transition-opacity"
+          >
+            {shortTimeAgo(session.updatedAt)}
+          </time>
+
+          <MoreHorizontalIcon className="opacity-0 group-hover/menu-item:opacity-100 group-has-data-popup-open/menu-item:opacity-100 transition-opacity absolute m-auto" />
+        </DropdownMenuTrigger>
+
+        <DropdownMenuContent align="start" side="right" className="w-fit">
+          <SessionActionItems session={session} menu="dropdown" {...actions} />
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <DeleteSessionDialog
+        sessionId={session.id}
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        onDeleted={() => active && router.replace("/")}
+      />
+    </SidebarMenuItem>
+  );
+}
+
+function SessionList() {
+  const { id: activeId } = useParams<{ id?: string }>();
+  const sessions = useSessions();
+
+  const groups: { label: string; sessions: SessionSummary[] }[] = [];
+
+  for (const session of sessions.data ?? []) {
+    const label = session.pinned ? "Pinned" : recencyGroup(session.updatedAt);
+    if (groups.at(-1)?.label !== label) groups.push({ label, sessions: [] });
+    groups.at(-1)!.sessions.push(session);
+  }
+
+  if (sessions.isLoading)
+    return (
+      <SidebarGroup>
+        <SidebarMenu>
+          {Array.from({ length: 5 }, (_, index) => (
+            <SidebarMenuSkeleton key={index} showIcon />
+          ))}
+        </SidebarMenu>
+      </SidebarGroup>
+    );
+
+  if (sessions.isSuccess && !groups.length)
+    return (
+      <p className="px-4 py-2 text-sm text-muted-foreground">
+        Start a session and {BRAND.name} gets to work.
+      </p>
+    );
+
+  return (
+    <>
+      {groups.map((group) => (
+        <SidebarGroup key={group.label} className="py-0">
+          <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {group.sessions.map((session) => (
+                <SessionRow
+                  key={session.id}
+                  session={session}
+                  active={session.id === activeId}
+                />
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      ))}
+
+      {sessions.hasNextPage && (
+        <SidebarGroup className="py-0">
+          <SidebarMenuButton
+            className="text-muted-foreground"
+            disabled={sessions.isFetchingNextPage}
+            onClick={() => void sessions.fetchNextPage()}
+          >
+            {sessions.isFetchingNextPage ? "Loading…" : "Load older sessions"}
+          </SidebarMenuButton>
+        </SidebarGroup>
+      )}
+    </>
+  );
+}
+
+function SettingsNavigation() {
+  const pathname = usePathname();
+  const groups = [
+    ...new Set(SETTINGS_SECTIONS.map((section) => section.group)),
+  ];
+
+  return (
+    <>
+      <SidebarHeader className="flex-row items-center gap-1">
+        <SidebarMenu className="min-w-0 flex-1">
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              render={<Link href="/" />}
+              className="text-muted-foreground"
+            >
+              <ArrowLeftIcon />
+              <span>Back to workspace</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+        <SidebarToggle />
+      </SidebarHeader>
+      <SidebarContent>
+        {groups.map((group) => (
+          <SidebarGroup key={group}>
+            <SidebarGroupLabel>{group}</SidebarGroupLabel>
+            <SidebarMenu>
+              {SETTINGS_SECTIONS.filter(
+                (section) => section.group === group,
+              ).map((section) => {
+                const href = `/settings/${section.id}`;
+                const Icon = SETTINGS_ICONS[section.id];
+                return (
+                  <SidebarMenuItem key={section.id}>
+                    <SidebarMenuButton
+                      isActive={pathname === href}
+                      render={<Link href={href} />}
+                    >
+                      <Icon />
+                      <span>{section.title}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroup>
+        ))}
+      </SidebarContent>
+    </>
+  );
+}
+
+/**
+ * One column: the brand and the toggle, navigation, the sessions by recency, and the account at
+ * the foot; in Settings, its pages instead. Hidden, it slides away entirely; on mobile it is a sheet.
+ */
+export function AppSidebar({ user }: { user: SignedInUser }) {
+  const pathname = usePathname();
+  const { setOpenMobile } = useSidebar();
+  const client = useQueryClient();
+  const warmReview = () => {
+    if (pathname !== "/review") void prefetchReview(client);
+  };
+  const [commandOpen, setCommandOpen] = useState(false);
+
+  const openSearch = () => {
+    setOpenMobile(false);
+    setCommandOpen(true);
+  };
+
+  useHotkeys({ "mod+k": () => setCommandOpen((open) => !open) });
+
+  return (
+    <>
+      <Sidebar variant="inset">
+        {pathname.startsWith("/settings") ? (
+          <SettingsNavigation />
+        ) : (
+          <>
+            <SidebarHeader className="flex-row items-center justify-between">
+              <Link
+                href="/"
+                className="group/logo flex h-8 items-center gap-2 rounded-md px-2 text-lg font-semibold tracking-tight"
+              >
+                <BrandMark className="size-5" />
+                {BRAND.name}
+              </Link>
+              <SidebarToggle />
+            </SidebarHeader>
+
+            <SidebarGroup>
+              <SidebarMenu>
+                <SidebarMenuItem className="mb-1">
+                  <SidebarMenuButton
+                    variant="outline"
+                    render={<Link href="/" />}
+                    className="font-medium"
+                  >
+                    <SquarePenIcon className="text-primary" />
+                    <span>New session</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+
+                <SidebarMenuItem>
+                  <SidebarMenuButton onClick={openSearch}>
+                    <SearchIcon />
+                    <span>Search</span>
+                    <span className="ml-auto max-md:hidden">
+                      <Keys hotkey="mod+k" />
+                    </span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    isActive={pathname.startsWith("/review")}
+                    render={<Link href="/review" onMouseEnter={warmReview} onFocus={warmReview} />}
+                  >
+                    <ReviewIcon />
+                    <span>Review</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              </SidebarMenu>
+            </SidebarGroup>
+
+            <SidebarContent className="pb-4 scroll-fade-y">
+              <SessionList />
+            </SidebarContent>
+          </>
+        )}
+        <SidebarFooter>
+          <NavUser user={user} />
+        </SidebarFooter>
+      </Sidebar>
+
+      <CommandMenu open={commandOpen} onOpenChange={setCommandOpen} />
+    </>
+  );
+}
