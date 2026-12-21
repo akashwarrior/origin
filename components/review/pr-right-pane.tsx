@@ -1,0 +1,440 @@
+"use client";
+
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { useChat } from "@ai-sdk/react";
+import { DefaultChatTransport, type UIMessage } from "ai";
+import {
+  ArrowUpIcon,
+  BugIcon,
+  FileTextIcon,
+  LayersIcon,
+  PlayIcon,
+  PlusIcon,
+  SquareIcon,
+} from "lucide-react";
+import { ArrowUpRightIcon, PlayIcon as RunIcon } from "@/components/common/contour";
+
+import { Markdown } from "@/components/chat/markdown";
+import { BrandMark } from "@/components/common/logo";
+import { TooltipButton } from "@/components/common/tooltip-button";
+import { CheckStatusIcon } from "@/components/review/pr-badges";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
+import { BRAND } from "@/lib/brand";
+import type { PullRequestActivity, PullRequestRef, PullRequestSummary } from "@/lib/github/pull-request-review";
+import { cn } from "@/lib/utils";
+
+type PaneTab = "info" | "chat";
+
+const SUGGESTED_PROMPTS = [
+  { label: "Fix bugs", icon: BugIcon, prompt: "Scan this pull request for bugs, edge cases, race conditions, or security issues. Cite exact files and line numbers." },
+  { label: "Summarize changes", icon: FileTextIcon, prompt: "Summarize what this pull request changes, why it matters, and any risky areas to focus review on." },
+  { label: "Explain architecture", icon: LayersIcon, prompt: "Explain the architecture and data flow introduced or modified by this pull request." },
+] as const;
+
+function PrInfoTab({
+  summary,
+  activity,
+  loadingActivity,
+  openingSession,
+  onOpenInSession,
+}: {
+  summary: PullRequestSummary;
+  activity: PullRequestActivity | undefined;
+  loadingActivity: boolean;
+  openingSession: boolean;
+  onOpenInSession: (prompt?: string) => void;
+}) {
+  const checks = activity?.checks ?? [];
+  const reviewers = activity?.reviewers ?? [];
+  const passed = checks.filter((c) => {
+    const conclusion = (c.conclusion ?? "").toUpperCase();
+    return conclusion === "SUCCESS" || conclusion === "NEUTRAL" || conclusion === "SKIPPED";
+  }).length;
+  const total = checks.length;
+  const pct = total > 0 ? (passed / total) * 100 : 0;
+
+  return (
+    <ScrollArea className="min-h-0 flex-1">
+      <div className="flex flex-col gap-5 p-4 text-sm">
+        <section className="flex flex-col gap-2">
+          <h3 className="text-xs font-medium text-muted-foreground">Reviewers</h3>
+          {loadingActivity && !activity ? (
+            <Skeleton className="h-5 w-32" />
+          ) : reviewers.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No reviewers</p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {reviewers.map((reviewer) => (
+                <div key={reviewer.login} className="flex items-center gap-2">
+                  <Avatar className="size-5">
+                    <AvatarImage src={reviewer.avatarUrl} alt={reviewer.login} />
+                    <AvatarFallback className="text-[10px]">{reviewer.login[0]?.toUpperCase()}</AvatarFallback>
+                  </Avatar>
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium">{reviewer.login}</span>
+                  <Badge variant="outline" className="text-[10px] capitalize">
+                    {reviewer.state.toLowerCase().replace("_", " ")}
+                  </Badge>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <Separator />
+
+        <section className="flex flex-col gap-2">
+          <div className="flex items-center justify-between text-xs">
+            <h3 className="font-medium text-muted-foreground">Checks</h3>
+            {loadingActivity && !activity ? (
+              <Skeleton className="h-3.5 w-8" />
+            ) : (
+              <span className="tabular-nums text-muted-foreground">
+                {passed}/{total}
+              </span>
+            )}
+          </div>
+          <Progress value={pct} aria-label="Checks passing" />
+          {checks.length > 0 && (
+            <div className="flex flex-col gap-1 pt-1">
+              {checks.map((check, i) => (
+                <div key={`${check.name}-${i}`} className="flex items-center gap-2 text-xs">
+                  <CheckStatusIcon status={check.status} conclusion={check.conclusion} />
+                  <span className="min-w-0 flex-1 truncate">{check.name}</span>
+                  {check.url && (
+                    <a
+                      href={check.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-muted-foreground hover:text-foreground"
+                      aria-label={`View ${check.name}`}
+                    >
+                      <ArrowUpRightIcon className="size-3.5" />
+                    </a>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <Separator />
+
+        <section className="flex flex-col gap-2">
+          <h3 className="text-xs font-medium text-muted-foreground">Assignees</h3>
+          {summary.assignees.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No assignees</p>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              {summary.assignees.map((assignee) => (
+                <div key={assignee.login} className="flex items-center gap-2 text-xs">
+                  <Avatar className="size-5">
+                    <AvatarImage src={assignee.avatarUrl} alt={assignee.login} />
+                    <AvatarFallback className="text-[10px]">{assignee.login[0]?.toUpperCase()}</AvatarFallback>
+                  </Avatar>
+                  <span className="truncate font-medium">{assignee.login}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <Separator />
+
+        <section className="flex flex-col gap-2">
+          <h3 className="text-xs font-medium text-muted-foreground">Labels</h3>
+          {summary.labels.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No labels assigned</p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {summary.labels.map((label) => (
+                <Badge key={label.name} variant="secondary" className="gap-1.5 text-xs">
+                  <span
+                    className="size-2 rounded-full"
+                    style={{ backgroundColor: `#${label.color}` }}
+                  />
+                  {label.name}
+                </Badge>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <Separator />
+
+        <section className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3">
+          <div className="flex items-center gap-2 text-xs font-medium">
+            <BrandMark className="size-4" />
+            Work on this PR in {BRAND.name}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Boots a machine with <code className="font-mono">{summary.head.ref}</code> checked out so {BRAND.name} can run tests, fix issues, and push commits.
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={openingSession}
+            onClick={() => onOpenInSession()}
+          >
+            {openingSession ? <Spinner /> : <RunIcon />}
+            Open in {BRAND.name} session
+          </Button>
+        </section>
+      </div>
+    </ScrollArea>
+  );
+}
+
+function PrChatTab({
+  pullRef,
+  chatKey,
+  openingSession,
+  onOpenInSession,
+}: {
+  pullRef: PullRequestRef;
+  chatKey: number;
+  openingSession: boolean;
+  onOpenInSession: (prompt?: string) => void;
+}) {
+  const api = `/api/github/pulls/${encodeURIComponent(pullRef.owner)}/${encodeURIComponent(pullRef.repo)}/${pullRef.number}/chat`;
+  const transport = useMemo(() => new DefaultChatTransport<UIMessage>({ api }), [api]);
+  const chat = useChat({ id: `pr-${pullRef.owner}/${pullRef.repo}#${pullRef.number}-${chatKey}`, transport });
+  const [input, setInput] = useState("");
+  const endRef = useRef<HTMLDivElement>(null);
+
+  const busy = chat.status === "streaming" || chat.status === "submitted";
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [chat.messages.length, busy]);
+
+  const send = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || busy) return;
+    setInput("");
+    void chat.sendMessage({ text: trimmed });
+  };
+
+  const lastAssistantText = useMemo(() => {
+    const last = [...chat.messages].reverse().find((m) => m.role === "assistant");
+    if (!last) return "";
+    return last.parts
+      .filter((p): p is { type: "text"; text: string } => p.type === "text" && typeof p.text === "string")
+      .map((p) => p.text)
+      .join("\n")
+      .trim();
+  }, [chat.messages]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="flex flex-col gap-4 p-4 text-sm">
+          {chat.messages.length === 0 ? (
+            <div className="flex flex-col gap-4 pt-2">
+              <p className="leading-relaxed text-foreground/90">
+                Hey! I&apos;m {BRAND.name}. I&apos;ve read this pull request and I&apos;m ready to help. Ask me about the changes, or open it in a session to make edits directly.
+              </p>
+              <div className="flex flex-col gap-1.5 pt-2">
+                <span className="text-xs font-medium text-muted-foreground">Suggested prompts</span>
+                {SUGGESTED_PROMPTS.map(({ label, icon: Icon, prompt }) => (
+                  <Button
+                    key={label}
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="justify-start text-muted-foreground hover:text-foreground"
+                    onClick={() => send(prompt)}
+                  >
+                    <Icon />
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            chat.messages.map((message) => {
+              const textParts = message.parts.filter(
+                (p): p is { type: "text"; text: string } => p.type === "text" && typeof p.text === "string",
+              );
+              const toolCalls = message.parts.filter((p) => p.type.startsWith("tool-"));
+              return (
+                <div
+                  key={message.id}
+                  className={cn(
+                    "flex flex-col gap-1.5",
+                    message.role === "user" && "items-end",
+                  )}
+                >
+                  {message.role === "user" ? (
+                    <div className="max-w-[90%] rounded-xl bg-secondary px-3 py-2 text-sm text-secondary-foreground">
+                      {textParts.map((p) => p.text).join("\n")}
+                    </div>
+                  ) : (
+                    <div className="flex min-w-0 flex-col gap-1.5">
+                      {toolCalls.length > 0 && (
+                        <span className="text-xs text-muted-foreground">
+                          Read {toolCalls.length} {toolCalls.length === 1 ? "file" : "files"} from GitHub
+                        </span>
+                      )}
+                      {textParts.length > 0 && (
+                        <Markdown mode={busy ? "streaming" : "static"}>
+                          {textParts.map((p) => p.text).join("\n")}
+                        </Markdown>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+          {busy && (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Spinner className="size-3.5" />
+              Analyzing PR…
+            </div>
+          )}
+          <div ref={endRef} />
+        </div>
+      </ScrollArea>
+
+      <div className="flex flex-col gap-2 border-t p-3">
+        {lastAssistantText && !busy && (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className="w-full justify-center"
+            disabled={openingSession}
+            onClick={() =>
+              onOpenInSession(`Follow up on this PR review finding and implement the fix:\n\n${lastAssistantText.slice(0, 3_000)}`)
+            }
+          >
+            {openingSession ? <Spinner /> : <PlayIcon />}
+            Apply in {BRAND.name} session
+          </Button>
+        )}
+        <form
+          className="relative flex items-end gap-1.5 rounded-xl border bg-background p-1.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            send(input);
+          }}
+        >
+          <Textarea
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            placeholder="Ask anything about this PR…"
+            rows={2}
+            className="max-h-36 min-h-10 resize-none border-0 bg-transparent px-2 py-1.5 text-sm shadow-none focus-visible:ring-0"
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                send(input);
+              }
+            }}
+          />
+          {busy ? (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="secondary"
+              aria-label="Stop"
+              onClick={() => void chat.stop()}
+            >
+              <SquareIcon className="fill-current" />
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              size="icon-sm"
+              aria-label="Send"
+              disabled={!input.trim()}
+            >
+              <ArrowUpIcon />
+            </Button>
+          )}
+        </form>
+      </div>
+    </div>
+  );
+}
+
+export const PrRightPane = memo(function PrRightPane({
+  pullRef,
+  summary,
+  activity,
+  loadingActivity,
+  openingSession,
+  onOpenInSession,
+}: {
+  pullRef: PullRequestRef;
+  summary: PullRequestSummary;
+  activity: PullRequestActivity | undefined;
+  loadingActivity: boolean;
+  openingSession: boolean;
+  onOpenInSession: (prompt?: string) => void;
+}) {
+  const [tab, setTab] = useState<PaneTab>("info");
+  const [chatKey, setChatKey] = useState(0);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-background">
+      <div className="flex h-12 shrink-0 items-center gap-1 border-b px-3">
+        <Button
+          type="button"
+          size="sm"
+          variant={tab === "info" ? "secondary" : "ghost"}
+          className={cn(tab !== "info" && "text-muted-foreground")}
+          aria-pressed={tab === "info"}
+          onClick={() => setTab("info")}
+        >
+          Info
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={tab === "chat" ? "secondary" : "ghost"}
+          className={cn(tab !== "chat" && "text-muted-foreground")}
+          aria-pressed={tab === "chat"}
+          onClick={() => setTab("chat")}
+        >
+          Chat
+        </Button>
+        {tab === "chat" && (
+          <TooltipButton
+            label="New PR chat"
+            className="ml-auto"
+            onClick={() => setChatKey((k) => k + 1)}
+          >
+            <PlusIcon />
+          </TooltipButton>
+        )}
+      </div>
+
+      {tab === "info" ? (
+        <PrInfoTab
+          summary={summary}
+          activity={activity}
+          loadingActivity={loadingActivity}
+          openingSession={openingSession}
+          onOpenInSession={onOpenInSession}
+        />
+      ) : (
+        <PrChatTab
+          key={chatKey}
+          pullRef={pullRef}
+          chatKey={chatKey}
+          openingSession={openingSession}
+          onOpenInSession={onOpenInSession}
+        />
+      )}
+    </div>
+  );
+});

@@ -1,0 +1,303 @@
+"use client";
+
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ArrowRightIcon, GitPullRequestIcon, RefreshCwIcon, SearchIcon, XIcon } from "@/components/common/contour";
+import { toast } from "sonner";
+
+import { GitHubMark } from "@/components/common/github-mark";
+import { LoadingLines } from "@/components/common/states";
+import { TooltipButton } from "@/components/common/tooltip-button";
+import { CheckStatusIcon, PrStatusIcon } from "@/components/review/pr-badges";
+import { RepositoryFilter } from "@/components/review/repository-filter";
+import { SidebarOpenToggle } from "@/components/shell/sidebar-toggle";
+import { Badge } from "@/components/ui/badge";
+import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Spinner } from "@/components/ui/spinner";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useGitHubAccount } from "@/hooks/use-sessions";
+import { BRAND } from "@/lib/brand";
+import { connectGitHub } from "@/lib/github/connect.client";
+import { parsePullRequestInput, pullRequestPath, type PullRequestListItem } from "@/lib/github/pull-request-review";
+import { isOpenPull } from "@/lib/github/pull-state";
+import { pullsQuery, repositoriesQuery, reviewScope } from "@/lib/queries";
+import { shortTimeAgo } from "@/lib/sessions/time";
+import { cn, errorMessage } from "@/lib/utils";
+
+const STATES = ["open", "closed", "all"] as const;
+type StateFilter = (typeof STATES)[number];
+
+const GROUPS = ["Needs your review", "Open requests", "Closed"] as const;
+
+function groupOf(pull: PullRequestListItem): (typeof GROUPS)[number] {
+  if (!isOpenPull(pull.state)) return "Closed";
+  return pull.reviewDecision === "REVIEW_REQUIRED" ? "Needs your review" : "Open requests";
+}
+
+function Decision({ pull }: { pull: PullRequestListItem }) {
+  if (pull.state === "MERGED") return <Badge variant="secondary">Merged</Badge>;
+  if (pull.state === "CLOSED") return <Badge variant="secondary">Closed</Badge>;
+  if (pull.reviewDecision === "APPROVED") return <Badge variant="secondary" className="text-chart-2">Approved</Badge>;
+  if (pull.reviewDecision === "CHANGES_REQUESTED") return <Badge variant="destructive">Changes requested</Badge>;
+  if (pull.reviewDecision === "REVIEW_REQUIRED") return <Badge variant="secondary" className="bg-primary/10 text-primary">Review requested</Badge>;
+  return null;
+}
+
+function PullRow({ pull }: { pull: PullRequestListItem }) {
+  return (
+    <Link
+      href={pullRequestPath(pull)}
+      className="-mx-3 flex items-center gap-4 rounded-lg px-3 py-3.5 text-sm transition-colors hover:bg-muted"
+    >
+      <PrStatusIcon state={pull.state} />
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <strong className="truncate font-medium">{pull.title}</strong>
+        <span className="truncate text-xs text-muted-foreground">
+          {pull.owner}/{pull.repo} #{pull.number}
+          {pull.author && ` · ${pull.author.login}`}
+        </span>
+      </span>
+      <Decision pull={pull} />
+      <span className="text-xs font-medium whitespace-nowrap text-chart-2 tabular-nums max-sm:hidden">
+        +{pull.additions} {pull.deletions > 0 && <span className="text-destructive">−{pull.deletions}</span>}
+      </span>
+      {pull.checkState && <CheckStatusIcon conclusion={pull.checkState} />}
+      <time dateTime={pull.updatedAt} suppressHydrationWarning className="w-8 text-right text-xs text-muted-foreground tabular-nums">
+        {shortTimeAgo(pull.updatedAt)}
+      </time>
+    </Link>
+  );
+}
+
+/** The review queue: pull requests across connected repositories, grouped by what they need from you. */
+export function ReviewHome() {
+  const router = useRouter();
+  const account = useGitHubAccount();
+  const connected = Boolean(account.data);
+  const installed = Boolean(account.data?.installations.length);
+  const repositories = useQuery({ ...repositoriesQuery(), enabled: account.isPending || installed });
+  const [repo, setRepo] = useState<string | null>(null);
+  const [state, setState] = useState<StateFilter>("open");
+  const [query, setQuery] = useState("");
+  const [connecting, setConnecting] = useState(false);
+
+  const scope = repo ? [repo] : reviewScope(repositories.data?.repositories ?? []);
+  const enabled = scope.length > 0 && (account.isPending || installed);
+  const open = useQuery({ ...pullsQuery(scope, "open"), enabled });
+  const closed = useQuery({
+    ...pullsQuery(scope, "closed"),
+    enabled: enabled && (state !== "open" || !open.isPending),
+  });
+  const lists = { open: open.data ?? [], closed: closed.data ?? [] };
+  const byState = {
+    ...lists,
+    all: [...lists.open, ...lists.closed].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+  };
+  const counts = {
+    open: open.data?.length,
+    closed: closed.data?.length,
+    all: open.data && closed.data ? byState.all.length : undefined,
+  };
+  const visible = state === "all" ? [open, closed] : [state === "open" ? open : closed];
+  const waitingForRepos = !repo && repositories.isPending;
+  const loading = waitingForRepos || (account.isPending && !scope.length) || (enabled && visible.some((list) => list.isPending));
+  const fetching = repositories.isFetching || visible.some((list) => list.isFetching);
+  const failure = account.error ?? (repo ? null : repositories.error) ?? visible.find((list) => list.isError)?.error;
+  const refresh = () => {
+    if (account.isError) void account.refetch();
+    if (!repo && (!scope.length || repositories.isError)) void repositories.refetch();
+    if (enabled) {
+      void open.refetch();
+      void closed.refetch();
+    }
+  };
+
+  const link = parsePullRequestInput(query);
+  const term = query.trim().toLowerCase();
+  const items = link
+    ? []
+    : byState[state].filter((pull) =>
+        [pull.title, `${pull.owner}/${pull.repo}`, pull.author?.login ?? "", pull.headRef, `#${pull.number}`].some((field) =>
+          field.toLowerCase().includes(term),
+        ),
+      );
+  const groups = GROUPS.map((label) => ({ label, pulls: items.filter((pull) => groupOf(pull) === label) })).filter(
+    (group) => group.pulls.length,
+  );
+  const connect = () => {
+    setConnecting(true);
+    connectGitHub().catch((error) => {
+      toast.error(errorMessage(error, "Couldn't reach GitHub"));
+      setConnecting(false);
+    });
+  };
+
+  const submit = () => {
+    if (link) return router.push(pullRequestPath(link));
+    if (items[0]) return router.push(pullRequestPath(items[0]));
+    if (query.includes("github.com/")) toast.error("Paste a GitHub pull request URL like https://github.com/owner/repo/pull/123");
+  };
+
+  if (account.isSuccess && !installed)
+    return (
+      <div className="relative flex h-full items-center justify-center">
+        <SidebarOpenToggle className="absolute top-3 left-3" />
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <GitHubMark />
+            </EmptyMedia>
+            <EmptyTitle>{connected ? "Choose repositories to review" : "Connect GitHub to review pull requests"}</EmptyTitle>
+            <EmptyDescription>
+              Review diffs, comment inline, ask about the change, and open any pull request in {BRAND.name}.
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            {connected ? (
+              <Button nativeButton={false} render={<Link href="/settings/github" />}>
+                Open settings
+              </Button>
+            ) : (
+              <Button onClick={connect} disabled={connecting}>
+                {connecting ? <Spinner /> : <GitHubMark />}
+                Connect GitHub
+              </Button>
+            )}
+          </EmptyContent>
+        </Empty>
+      </div>
+    );
+
+  return (
+    <div className="relative flex h-full min-h-0 flex-col">
+      <SidebarOpenToggle className="absolute top-3 left-3 z-10" />
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="mx-auto flex w-full max-w-205 flex-col gap-8 px-6 pt-16 pb-12 lg:pt-24">
+          <div className="flex flex-col gap-5">
+            <div className="flex items-center justify-between gap-3">
+              <h1 className="text-2xl font-semibold tracking-tight">Pull requests</h1>
+              <div className="flex min-w-0 items-center gap-1">
+                <RepositoryFilter page={repositories.data} value={repo} onChange={setRepo} />
+                <TooltipButton
+                  label="Refresh pull requests"
+                  disabled={fetching}
+                  onClick={refresh}
+                >
+                  <RefreshCwIcon className={cn(fetching && "animate-spin")} />
+                </TooltipButton>
+              </div>
+            </div>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <form
+                className="flex-1"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  submit();
+                }}
+              >
+                <InputGroup>
+                  <InputGroupAddon>
+                    <SearchIcon />
+                  </InputGroupAddon>
+                  <InputGroupInput
+                    aria-label="Search or paste a GitHub pull request URL"
+                    placeholder="Search or paste a GitHub PR link"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                  {query && (
+                    <InputGroupAddon align="inline-end">
+                      <InputGroupButton size="icon-xs" aria-label="Clear search" onClick={() => setQuery("")}>
+                        <XIcon />
+                      </InputGroupButton>
+                      {(link || items.length > 0) && (
+                        <InputGroupButton type="submit" size="icon-xs" aria-label={link ? "Open pull request" : "Open first result"}>
+                          <ArrowRightIcon />
+                        </InputGroupButton>
+                      )}
+                    </InputGroupAddon>
+                  )}
+                </InputGroup>
+              </form>
+              <ToggleGroup
+                aria-label="Pull request state"
+                value={[state]}
+                onValueChange={(next: string[]) => next[0] && setState(next[0] as StateFilter)}
+              >
+                {STATES.map((value) => (
+                  <ToggleGroupItem key={value} value={value} className="capitalize">
+                    {value}
+                    <span className="text-xs text-muted-foreground tabular-nums">{counts[value]}</span>
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </div>
+          </div>
+
+          {failure && !link && (
+            <Alert>
+              <AlertDescription>{errorMessage(failure, "Couldn’t load pull requests")}</AlertDescription>
+              <AlertAction>
+                <Button size="xs" variant="outline" disabled={fetching} onClick={refresh}>Retry</Button>
+              </AlertAction>
+            </Alert>
+          )}
+          {groups.length ? (
+            groups.map((group) => (
+              <section key={group.label} className="flex flex-col">
+                <h2 className="flex items-center gap-2 pb-2 text-sm font-medium text-muted-foreground">
+                  {group.label}
+                  <span className="text-xs font-normal tabular-nums">{group.pulls.length}</span>
+                </h2>
+                <div className="flex flex-col divide-y">
+                  {group.pulls.map((pull) => (
+                    <PullRow key={`${pull.owner}/${pull.repo}#${pull.number}`} pull={pull} />
+                  ))}
+                </div>
+              </section>
+            ))
+          ) : !link && failure ? null : !link && loading ? (
+            <LoadingLines count={6} />
+          ) : (
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <GitPullRequestIcon />
+                </EmptyMedia>
+                <EmptyTitle>{link ? "Open this pull request" : "No matching pull requests"}</EmptyTitle>
+                <EmptyDescription>
+                  {link ? `${link.owner}/${link.repo}#${link.number}` : "Try another search, repository or state."}
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                {link ? (
+                  <Button onClick={submit}>
+                    Open pull request
+                    <ArrowRightIcon data-icon="inline-end" />
+                  </Button>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      setQuery("");
+                      setRepo(null);
+                      setState("open");
+                    }}
+                  >
+                    Reset filters
+                  </Button>
+                )}
+              </EmptyContent>
+            </Empty>
+          )}
+        </div>
+      </ScrollArea>
+    </div>
+  );
+}
