@@ -1,0 +1,36 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { HydrationBoundary } from "@tanstack/react-query";
+
+import { GeneralSettings } from "@/components/settings/general-settings";
+import { AgentSettings } from "@/components/settings/agent-settings";
+import { GitHubSettings } from "@/components/settings/github-settings";
+import { MemorySettings } from "@/components/settings/memory-settings";
+import { UsageSettings } from "@/components/settings/usage-settings";
+import { requireServerUser } from "@/lib/auth";
+import { dehydratedState, prefetch } from "@/lib/queries.server";
+import { SETTINGS_SECTIONS, type SettingsSectionId } from "@/lib/settings-sections";
+
+const PAGES: Record<SettingsSectionId, { render: () => React.ReactNode; prefetch?: (userId: string) => Promise<unknown> }> = {
+  general: { render: () => <GeneralSettings /> },
+  github: { render: () => <GitHubSettings />, prefetch: prefetch.github },
+  agent: { render: () => <AgentSettings /> },
+  memory: { render: () => <MemorySettings />, prefetch: prefetch.memory },
+  usage: { render: () => <UsageSettings />, prefetch: prefetch.usage },
+};
+
+const find = (id: string) => SETTINGS_SECTIONS.find((section) => section.id === id);
+
+export async function generateMetadata({ params }: PageProps<"/settings/[section]">): Promise<Metadata> {
+  const section = find((await params).section);
+  return { title: section ? `${section.title} settings` : "Settings" };
+}
+
+export default async function SettingsSectionPage({ params }: PageProps<"/settings/[section]">) {
+  const section = find((await params).section);
+  if (!section) notFound();
+  const page = PAGES[section.id];
+  const user = await requireServerUser();
+  await page.prefetch?.(user.id);
+  return <HydrationBoundary state={dehydratedState()}>{page.render()}</HydrationBoundary>;
+}
