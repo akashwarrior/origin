@@ -1,0 +1,7 @@
+{
+  "title": "Add options to a CLI",
+  "checks": 6,
+  "turns": [
+    "/workspace/wc/wordcount.py prints the number of words in a file. Add two options: --top N prints the N most common words instead, one per line as \"word count\", most common first and ties in alphabetical order; and --ignore-case counts words case-insensitively (printed in lowercase). A word is a run of letters, digits or apostrophes. Keep the current behaviour when no option is given. Add tests runnable with python3 -m unittest."
+  ]
+}

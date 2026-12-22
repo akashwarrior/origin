@@ -1,0 +1,7 @@
+{
+  "title": "Fix a pagination bug across modules",
+  "checks": 8,
+  "turns": [
+    "Users of /workspace/catalog report that GET /items?page=N&size=M repeats an item at the end of every page, and the last page is sometimes missing entirely. Pages are 1-based; a page past the end should return an empty list, and totalPages should count a final partial page. Find and fix the bug, and add a regression test. Run the existing tests with npm test. There is no network access."
+  ]
+}

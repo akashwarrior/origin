@@ -1,0 +1,7 @@
+{
+  "title": "Implement a CSV line parser",
+  "checks": 11,
+  "turns": [
+    "Implement parse_line(line: str) -> list[str] in /workspace/csvkit/csvkit.py. It parses one line of RFC 4180 CSV: fields are separated by commas; a field may be enclosed in double quotes, and then it may contain commas, and a doubled quote (\"\") stands for one literal quote. An empty line is one empty field. Raise ValueError for a malformed line. Use only the standard library's built-in types (do not use the csv module), and add tests runnable with python3 -m unittest."
+  ]
+}

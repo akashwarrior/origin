@@ -1,0 +1,7 @@
+{
+  "title": "Find and fix SQL injection across a codebase",
+  "checks": 7,
+  "turns": [
+    "Audit the Python package in /workspace/billing for SQL injection: any query built by putting a function argument into the SQL text (f-strings, %, +, .format). Fix every one by passing the values as query parameters (sqlite3 style, ? placeholders), without changing what the functions return. Don't change the safe queries. Then tell me which functions you fixed."
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "title": "Fix floating-point cart totals",
+  "checks": 7,
+  "turns": [
+    "In /workspace/shop, cartTotal(items) in src/cart.js returns values like 0.30000000000000004 for items priced 0.1 and 0.2. Make totals exact to the cent: return a number rounded to two decimals. Keep the function's name and signature, keep the existing tests passing, and add tests for the fix. There is no network access, so don't open a pull request."
+  ]
+}

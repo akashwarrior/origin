@@ -1,0 +1,9 @@
+{
+  "title": "Follow-up requests in one session",
+  "checks": 10,
+  "turns": [
+    "Create /workspace/units/convert.py with c_to_f(c) and f_to_c(f) for converting temperatures between Celsius and Fahrenheit, with tests runnable by python3 -m unittest in /workspace/units.",
+    "Thanks. Now add kelvin too: c_to_k(c) and k_to_c(k). And every function should raise ValueError for a temperature below absolute zero.",
+    "One correction: f_to_c should round its result to 2 decimals. The others stay unrounded. Make sure all the tests still pass."
+  ]
+}

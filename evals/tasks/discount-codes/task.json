@@ -1,0 +1,7 @@
+{
+  "title": "Add a feature across a large codebase",
+  "checks": 11,
+  "turns": [
+    "Add discount codes to the store package in /workspace/store. Order gets an optional discount_code field (default None). order_total(order) applies that code's percentage, from store/discounts.json, to the order's total and rounds to cents. validate_order(order) reports \"unknown discount code: <code>\" for a code that isn't in the file. daily_report(orders) gains a \"discounts\" entry: the total amount discounted that day, rounded to cents. Keep everything else working (python3 -m unittest discover -s tests), and add tests for the new behaviour."
+  ]
+}
