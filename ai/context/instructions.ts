@@ -15,8 +15,8 @@ import agentPrompt from "@/ai/prompts/agent";
 const GUIDANCE_FILES = ["AGENTS.md", "CLAUDE.md"];
 const SEPARATOR = "\u001e";
 
-export type Repository = { path: string; fullName: string | null };
-export type GuidanceFile = { path: string; content: string };
+type Repository = { path: string; fullName: string | null };
+type GuidanceFile = { path: string; content: string; truncated: boolean };
 
 /** "owner/name" from a GitHub remote URL. */
 export function repositoryName(remote: string) {
@@ -32,16 +32,27 @@ export async function readRepositories(
   const files = GUIDANCE_FILES.map((name) => JSON.stringify(name)).join(" ");
   const script = `find "$WORKSPACE" -maxdepth 3 -name .git -prune -printf '%h\\n' 2>/dev/null | sort | while IFS= read -r d; do
   printf '${SEPARATOR}repo\\t%s\\t%s\\n' "$d" "$(git -C "$d" remote get-url origin 2>/dev/null)"
-  for f in ${files}; do if [ -f "$d/$f" ]; then printf '${SEPARATOR}file\\t%s\\n' "$d/$f"; head -c ${CONTEXT_BUDGET.guidanceFileCharacters} "$d/$f"; break; fi; done
+  for f in ${files}; do if [ -f "$d/$f" ]; then printf '${SEPARATOR}file\\t%s\\n' "$d/$f"; head -c ${CONTEXT_BUDGET.guidanceFileBytes + 1} "$d/$f" | base64 -w0; break; fi; done
 done`;
-  const { stdout } = await env.inspect(script, { signal, env: { WORKSPACE: env.workspace } });
+  const { stdout } = await env.inspect(script, {
+    signal,
+    env: { WORKSPACE: env.workspace },
+  });
   const repositories: Repository[] = [];
   const guidance: GuidanceFile[] = [];
   for (const record of stdout.split(SEPARATOR).slice(1)) {
     const newline = record.indexOf("\n");
     const [kind, path, remote = ""] = record.slice(0, newline).split("\t");
     if (kind === "repo") repositories.push({ path, fullName: repositoryName(remote) });
-    if (kind === "file") guidance.push({ path, content: record.slice(newline + 1).trim() });
+    if (kind === "file") {
+      // Transfer bytes intact, including the extra byte used to detect a clipped file.
+      const bytes = Buffer.from(record.slice(newline + 1), "base64");
+      const truncated = bytes.length > CONTEXT_BUDGET.guidanceFileBytes;
+      const content = new TextDecoder().decode(bytes.subarray(0, CONTEXT_BUDGET.guidanceFileBytes), {
+        stream: truncated,
+      });
+      guidance.push({ path, content: content.trim(), truncated });
+    }
   }
   return { repositories, guidance };
 }
@@ -67,15 +78,15 @@ function guidanceSection(files: GuidanceFile[]) {
   const parts: string[] = [];
   let used = 0;
   for (const file of files) {
-    if (!file.content) continue;
+    if (!file.content && !file.truncated) continue;
     const room = CONTEXT_BUDGET.guidanceCharacters - used;
-    if (room <= 0) break;
-    const content =
-      file.content.length > room
-        ? `${file.content.slice(0, room)}\n…[truncated; read the file for the rest]`
-        : file.content;
+    const prefix = file.content.slice(0, room);
+    const content = prefix.isWellFormed() ? prefix : prefix.slice(0, -1);
+    const notice =
+      file.truncated || file.content.length > room ? "\n…[truncated; read the file for the rest]" : "";
     used += content.length;
-    parts.push(`## ${file.path}\n\n${content}`);
+    parts.push(`## ${file.path}\n\n${content}${notice}`);
+    if (room <= 0) break;
   }
   if (!parts.length) return null;
   return `# Repository guidance
@@ -85,7 +96,7 @@ Instructions the repositories on the machine give to coding agents. Follow them 
 ${parts.join("\n\n")}`;
 }
 
-/** Memory and guidance are best effort: a machine that can't be read leaves them out. */
+/** User memory is available even when the machine cannot provide repository names or guidance. */
 export async function agentInstructions(
   env: Pick<AgentEnvironment, "workspace" | "inspect" | "memory">,
   signal?: AbortSignal,
@@ -104,11 +115,9 @@ export async function agentInstructions(
   return [base, memorySection(notes), guidanceSection(guidance)].filter(Boolean).join("\n\n");
 }
 
-export const TURN_CONTEXT_OPEN = "<turn-context>";
-
 /** `session` is what the host knows about the session now (machine, accounts, repositories, pull requests). */
 export function turnContext(session: string, now = new Date()) {
-  return `${TURN_CONTEXT_OPEN}\nToday is ${now.toISOString().slice(0, 10)}.\n\n${session.trim()}\n</turn-context>`;
+  return `<turn-context>\nToday is ${now.toISOString().slice(0, 10)}.\n\n${session.trim()}\n</turn-context>`;
 }
 
 const MEMORY_HEADING = "\n\n# Memory\n";

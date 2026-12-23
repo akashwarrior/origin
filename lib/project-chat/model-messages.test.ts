@@ -17,11 +17,12 @@ it("puts a user message's stored turn context just before it, and keeps attachme
         url: "/api/assets/0b9f2a1e-3c4d-4e5f-8a6b-7c8d9e0f1a2b",
         mediaType: "image/png",
         filename: "a.png",
+        size: 123,
       },
     ]),
   });
   expect(messages).toEqual([
-    { role: "user", content: "<turn-context>1</turn-context>" },
+    { role: "user", origin: "context", content: "<turn-context>1</turn-context>" },
     {
       role: "user",
       content: [
@@ -31,6 +32,7 @@ it("puts a user message's stored turn context just before it, and keeps attachme
           assetId: "0b9f2a1e-3c4d-4e5f-8a6b-7c8d9e0f1a2b",
           mediaType: "image/png",
           filename: "a.png",
+          size: 123,
         },
       ],
     },
@@ -58,7 +60,7 @@ it("reads briefs and reports as user messages", () => {
       modelParts: null,
       modelContext: null,
     }),
-  ).toEqual([{ role: "user", content: [{ type: "text", text: "<subagent-report>…" }] }]);
+  ).toEqual([{ role: "user", origin: "report", content: [{ type: "text", text: "<subagent-report>…" }] }]);
 });
 
 it("turns the person's answers into the tool results the model continues from", () => {

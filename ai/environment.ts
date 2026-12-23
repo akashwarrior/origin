@@ -7,11 +7,11 @@ import type { ReasoningEffort } from "@/ai/config";
  * a worker or a benchmark, provides its own environment and can leave the hooks out.
  */
 
-export type CommandResult = { exitCode: number; output: string; timedOut: boolean };
+type CommandResult = { exitCode: number; output: string; timedOut: boolean };
 
 export type PlanItem = { title: string; status: "pending" | "in_progress" | "done" };
 
-export type PullRequestRequest = {
+type PullRequestRequest = {
   repoPath: string;
   signal: AbortSignal;
   /** "owner/name" on GitHub. */
@@ -52,6 +52,8 @@ export type MemoryStore = {
 export type AgentEnvironment = {
   /** Where the code lives; relative paths resolve from here. */
   workspace: string;
+  /** Upper bound for a foreground shell command on a time-limited worker. */
+  shellTimeoutSeconds?: number;
   /** A command the agent runs, in a login shell. */
   run(
     command: string,
@@ -121,21 +123,21 @@ export type BrowserScreenshot = {
   assetId?: string;
 };
 
-export type BrowserPortInfo = {
+type BrowserPortInfo = {
   port: number;
   process?: string;
   url: string;
   previewUrl?: string;
 };
 
-export type BrowserPreview = {
+type BrowserPreview = {
   url: string;
   title: string;
   port?: number;
   previewUrl?: string;
 };
 
-export type BrowserRunResult = BrowserPageState & {
+type BrowserRunResult = BrowserPageState & {
   /** Return value of the Playwright script, if any. */
   value?: unknown;
   /** Optional screenshot captured right after the script when requested. */

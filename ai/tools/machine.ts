@@ -76,8 +76,8 @@ export const shell = (env: AgentEnvironment, signal: AbortSignal) =>
         .number()
         .int()
         .min(1)
-        .max(1_800)
-        .default(180)
+        .max(env.shellTimeoutSeconds ?? 1_800)
+        .default(Math.min(180, env.shellTimeoutSeconds ?? 180))
         .describe("Kill the command after this many seconds."),
       background: z
         .strictObject({
@@ -390,15 +390,20 @@ export const findFiles = (env: AgentEnvironment, signal: AbortSignal) =>
     execute: async ({ pattern, path }) => {
       try {
         const result = await env.inspect(
-          `rg --files --sortr=modified -g "$FIND_GLOB" -- ${path ? '"$FIND_TARGET"' : "."} 2>/dev/null | head -n 500`,
+          `set -o pipefail; rg --files --sortr=modified -g "$FIND_GLOB" -- ${path ? '"$FIND_TARGET"' : "."} | head -n 500`,
           { signal, env: { FIND_GLOB: pattern, ...(path && { FIND_TARGET: path }) } },
         );
         const files = result.stdout.split("\n").filter(Boolean);
-        return {
-          count: files.length,
-          truncated: files.length >= 500,
-          files: files.join("\n") || "No files match.",
-        };
+        // rg exits 1 for no matches. A full page can also close the pipe early (SIGPIPE).
+        const truncated = files.length >= 500;
+        const diagnostic = result.stderr.trim();
+        if (!(truncated && result.exitCode === 141) && (result.exitCode > 1 || diagnostic)) {
+          return toolFailure(
+            "FIND_FAILED",
+            diagnostic.slice(0, 1_000) || `rg exited with status ${result.exitCode}`,
+          );
+        }
+        return { count: files.length, truncated, files: files.join("\n") || "No files match." };
       } catch (error) {
         return toolFailure("FIND_FAILED", error);
       }

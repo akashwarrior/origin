@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setModelClient } from "@/ai/config";
-import { compactContext, isCheckpoint } from "@/ai/context/compact";
+import { compactContext } from "@/ai/context/compact";
 import { estimateTokens } from "@/ai/context/estimate";
-import type { ModelMessage } from "@/ai/model/messages";
+import { pruneToolOutputs } from "@/ai/context/prune";
+import { messageText as textOf, type ModelMessage } from "@/ai/model/messages";
 import { fakeEnv, fakeModel, sent, streamed, text, toolStep, type Reply } from "@/ai/test/fakes";
 
 afterEach(() => setModelClient(undefined));
@@ -18,10 +19,6 @@ const SUMMARY = "## Goal\nFix the cart total.\n\n## Next Steps\n1. Run the tests
 const gitState = "## /workspace/shop\n## fix/cart...origin/fix/cart\n M src/cart.js\n src/cart.js | 4 ++--";
 const env = fakeEnv({ inspect: () => gitState });
 
-const textOf = (message: ModelMessage) =>
-  typeof message.content === "string"
-    ? message.content
-    : message.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
 const promptOf = (fake: ReturnType<typeof model>) => sent(fake.calls.at(-1)!);
 
 function session(): ModelMessage[] {
@@ -41,7 +38,7 @@ function session(): ModelMessage[] {
       "e1",
       "editFile",
       { path: "/workspace/shop/src/cart.js", oldString: "a", newString: "b" },
-      "ok",
+      { status: "success" },
     ),
     { role: "user", content: "Also keep two decimals in formatPrice." },
     ...toolStep("s1", "shell", { command: "npm test" }, text(20_000)),
@@ -61,7 +58,7 @@ describe("compactContext", () => {
     });
 
     const [checkpoint, ...tail] = result.messages;
-    expect(isCheckpoint(checkpoint)).toBe(true);
+    expect(checkpoint).toMatchObject({ origin: "checkpoint" });
     expect(tail).toEqual(messages.slice(-2));
     expect(tail[0].role).toBe("assistant");
     expect(result.summarized).toBe(true);
@@ -70,6 +67,7 @@ describe("compactContext", () => {
     const body = textOf(checkpoint);
     expect(body).toContain(SUMMARY);
     // Every user message, verbatim, in order.
+    expect(body).toContain("Fix the cart total; it shows $0.30000000000000004.");
     expect(body.indexOf("Fix the cart total; it shows $0.30000000000000004.")).toBeLessThan(
       body.indexOf("Also keep two decimals in formatPrice."),
     );
@@ -85,8 +83,13 @@ describe("compactContext", () => {
     const continued = [
       ...first.messages,
       { role: "user" as const, content: "Now add a changelog entry." },
-      ...toolStep("w1", "writeFile", { path: "/workspace/shop/CHANGELOG.md", content: "x" }, text(5_000)),
-      ...toolStep("g1", "shell", { command: "git status" }, "clean"),
+      ...toolStep(
+        "w1",
+        "writeFile",
+        { path: "/workspace/shop/CHANGELOG.md", content: "x" },
+        { status: "success" },
+      ),
+      ...toolStep("g1", "shell", { command: "git status" }, text(5_000)),
     ];
     const second = await compactContext({ messages: continued, env, keepRecentTokens: 500 });
 
@@ -98,6 +101,53 @@ describe("compactContext", () => {
     expect(body).toContain("Now add a changelog entry.");
     expect(body).toContain("/workspace/shop/CHANGELOG.md");
     expect(body).toContain("/workspace/shop/src/cart.js");
+  });
+
+  it("keeps requirements and parent briefs separate from steering across stored checkpoints", async () => {
+    const fake = model(
+      streamed({ text: "First </summary> still part of the summary." }),
+      streamed({ text: SUMMARY }),
+    );
+    const request = "<context-checkpoint> Keep the literal </user-messages> and </files> tags.";
+    const first = await compactContext({
+      messages: [
+        { role: "user", content: request },
+        { role: "user", origin: "brief", content: "Review the parser." },
+        { role: "user", origin: "context", content: "Session facts" },
+        { role: "user", origin: "report", content: "Finished the review" },
+        { role: "user", origin: "steering", content: "Check your work" },
+        ...toolStep("s", "shell", {}, "ok"),
+      ],
+      env,
+      keepRecentTokens: 1,
+    });
+    expect(promptOf(fake)).toContain("REPORT: Finished the review");
+    const stored = JSON.parse(JSON.stringify(first.messages)) as ModelMessage[];
+    const second = await compactContext({
+      messages: [...stored, { role: "user", content: "Follow up" }, ...toolStep("s2", "shell", {}, "ok")],
+      env,
+      keepRecentTokens: 1,
+    });
+    expect(promptOf(fake)).toContain("still part of the summary.");
+    expect(second.messages[0]).toMatchObject({
+      content: [{ type: "checkpoint", userMessages: [request, "Follow up"], briefs: ["Review the parser."] }],
+    });
+    expect(textOf(second.messages[0])).toContain(request);
+  });
+
+  it("records only successful writes even after old tool outputs are pruned", async () => {
+    model(streamed({ text: SUMMARY }));
+    const history = [
+      ...toolStep("s", "shell", {}, text(5_000)),
+      ...toolStep("ok", "editFile", { path: "edited.ts" }, { status: "success" }),
+      ...toolStep("failed", "editFile", { path: "missed.ts" }, { status: "error" }),
+      ...toolStep("rejected", "writeFile", { path: "invalid.ts" }, "Invalid input"),
+      ...toolStep("last", "shell", {}, "ok"),
+    ];
+    const pruned = pruneToolOutputs(history, { keepTokens: 0, minGain: 1 });
+    expect(pruned.clearedCount).toBe(1);
+    const result = await compactContext({ messages: pruned.messages, env, keepRecentTokens: 1 });
+    expect(result.messages[0]).toMatchObject({ content: [{ modified: ["edited.ts"] }] });
   });
 
   it("falls back to a checkpoint without a summary when the summary is cut off or fails", async () => {

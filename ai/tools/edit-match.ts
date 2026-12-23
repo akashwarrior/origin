@@ -5,9 +5,9 @@
  * lines in the file come back so the next attempt can copy them.
  */
 
-export type Edit = { oldString: string; newString: string; replaceAll?: boolean };
+type Edit = { oldString: string; newString: string; replaceAll?: boolean };
 
-export type EditResult =
+type EditResult =
   | { ok: true; content: string; replacements: number; line: number; fuzzy: boolean }
   | { ok: false; code: "NO_MATCH" | "AMBIGUOUS_MATCH"; message: string; recovery: string };
 
@@ -22,7 +22,7 @@ function normalizeLine(line: string) {
 
 const toLf = (text: string) => text.replace(/\r\n/g, "\n");
 
-/** Up to `limit` lines around the best partial match, numbered, to show on a miss. */
+/** The best partial match with two lines of context on each side, numbered. */
 function nearest(lines: string[], wanted: string[]) {
   const target = wanted.map((line) => line.trim()).filter(Boolean);
   if (!target.length) return null;

@@ -14,9 +14,10 @@ export const CONTEXT_BUDGET: Readonly<{
   keepRecentTokens: number;
   userMessageTokens: number;
   attachments: number;
+  textAttachmentBytes: number;
   summaryOutputTokens: number;
   memoryCharacters: number;
-  guidanceFileCharacters: number;
+  guidanceFileBytes: number;
   guidanceCharacters: number;
 }> = {
   /** Stage 1: clear old tool output from here on. */
@@ -33,12 +34,14 @@ export const CONTEXT_BUDGET: Readonly<{
   userMessageTokens: 20_000,
   /** Stage 2 keeps at most this many of the user's attachments. */
   attachments: 10,
+  /** Shared by all inline text uploads, including attachments retained across turns. */
+  textAttachmentBytes: 128_000,
   /** The compaction call's output cap. Its reasoning counts against it too, so it leaves room for both. */
   summaryOutputTokens: 32_000,
   /** Memory notes injected at the start of a turn. */
   memoryCharacters: 16_000,
   /** One repository guidance file, and all of them together. */
-  guidanceFileCharacters: 16_000,
+  guidanceFileBytes: 16_000,
   guidanceCharacters: 32_000,
 };
 
@@ -70,6 +73,7 @@ export function budgetFor(compactAt: number): ContextBudget {
   return {
     ...CONTEXT_BUDGET,
     compactAt,
+    textAttachmentBytes: Math.min(CONTEXT_BUDGET.textAttachmentBytes, Math.floor(compactAt / 3)),
     pruneAt: Math.round(compactAt * 0.4),
     keepToolOutputTokens: Math.min(CONTEXT_BUDGET.keepToolOutputTokens, Math.round(compactAt * 0.12)),
     minPruneGain: Math.min(CONTEXT_BUDGET.minPruneGain, Math.round(compactAt * 0.08)),

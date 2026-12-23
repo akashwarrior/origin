@@ -33,6 +33,29 @@ describe("pruneToolOutputs", () => {
     expect(messages[0]).toBe(history[0]);
   });
 
+  it("protects the entire newest parallel step even when it exceeds the keep budget", () => {
+    const calls = ["read1", "read2"].map((toolCallId) => ({
+      type: "tool-call" as const,
+      toolCallId,
+      toolName: "readFile",
+      input: { path: toolCallId },
+    }));
+    const results = calls.map(({ toolCallId, toolName }) => ({
+      type: "tool-result" as const,
+      toolCallId,
+      toolName,
+      output: { type: "text" as const, value: text(17_000) },
+    }));
+    const latest: ModelMessage[] = [
+      { role: "assistant", content: calls },
+      { role: "tool", content: results },
+      { role: "user", origin: "steering", content: "Note" },
+    ];
+    const result = pruneToolOutputs([...history, ...latest], { keepTokens: 6_000, minGain: 4_000 });
+    expect(result.clearedCount).toBe(3);
+    expect(result.messages.slice(-3)).toEqual(latest);
+  });
+
   it("does nothing when the gain is too small to be worth breaking the cache", () => {
     const result = pruneToolOutputs(history, { keepTokens: 40_000, minGain: 200_000 });
     expect(result.clearedCount).toBe(0);

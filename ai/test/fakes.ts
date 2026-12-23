@@ -220,7 +220,12 @@ export function fakeEnv(
 }
 
 /** A finished step of the conversation: the model calls a tool and gets its result. */
-export function toolStep(id: string, toolName: string, input: unknown, output: string): ModelMessage[] {
+export function toolStep(
+  id: string,
+  toolName: string,
+  input: unknown,
+  output: string | Record<string, unknown>,
+): ModelMessage[] {
   return [
     {
       role: "assistant",
@@ -233,7 +238,8 @@ export function toolStep(id: string, toolName: string, input: unknown, output: s
           type: "tool-result",
           toolCallId: id,
           toolName,
-          output: { type: "text", value: output },
+          output:
+            typeof output === "string" ? { type: "text", value: output } : { type: "json", value: output },
         },
       ],
     },

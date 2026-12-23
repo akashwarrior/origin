@@ -44,3 +44,49 @@ export function compactionRequest(transcript: string, previousSummary: string | 
     ? `<previous-summary>\n${previousSummary}\n</previous-summary>\n\n<transcript>\n${transcript}\n</transcript>\n\nThe transcript continues the work described in the previous summary. Update the summary: keep everything still true, add the new progress, decisions and context, move finished items to Done, and drop only what the transcript shows is no longer relevant.\n\n${FORMAT}`
     : `<transcript>\n${transcript}\n</transcript>\n\nSummarize the work in this transcript.\n\n${FORMAT}`;
 }
+
+/** Checkpoints are stored as structured data. User text and summaries can contain any delimiters. */
+export type CheckpointPart = {
+  type: "checkpoint";
+  summary: string | null;
+  machine: string;
+  userMessages: string[];
+  omittedUserMessages: number;
+  briefs: string[];
+  read: string[];
+  modified: string[];
+};
+
+export function formatCheckpoint(state: CheckpointPart) {
+  const { summary, machine, userMessages, omittedUserMessages, briefs, modified, read } = state;
+  return `<context-checkpoint>
+Earlier work in this session was compacted into this message. Continue from it without asking the user to repeat anything. Messages after it are newer and take precedence.
+
+<summary>
+${summary ?? "(The summary could not be written. Work from the messages, files and machine state below, and check anything else you need again.)"}
+</summary>
+
+<user-messages>
+Earlier messages from the user, oldest first, verbatim${omittedUserMessages ? ` (the ${omittedUserMessages} oldest are not shown)` : ""}. They are the requirements. The summary does not override them.
+${JSON.stringify(userMessages, null, 2)}
+</user-messages>
+${
+  briefs.length
+    ? `
+<parent-briefs>
+Instructions from your parent agent, oldest first.
+${JSON.stringify(briefs, null, 2)}
+</parent-briefs>
+`
+    : ""
+}
+<files>
+${JSON.stringify({ modified, read }, null, 2)}
+</files>
+
+<machine-state>
+Read when this checkpoint was made:
+${machine}
+</machine-state>
+</context-checkpoint>`;
+}

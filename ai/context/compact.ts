@@ -3,8 +3,7 @@ import { estimateTextTokens, estimateTokens, isRecord, readableJson } from "@/ai
 import type { AgentEnvironment } from "@/ai/environment";
 import { generate, type LoopOptions } from "@/ai/loop";
 import { messageText, type FilePart, type ModelMessage } from "@/ai/model/messages";
-import { TURN_CONTEXT_OPEN } from "@/ai/context/instructions";
-import { COMPACTION_SYSTEM, compactionRequest } from "@/ai/prompts/compaction";
+import { COMPACTION_SYSTEM, compactionRequest, type CheckpointPart } from "@/ai/prompts/compaction";
 import { FILE_CHANGE_TOOLS, FILE_READ_TOOLS } from "@/ai/tools/machine";
 import type { TraceLogger } from "@/ai/trace-logger";
 import { errorMessage } from "@/lib/utils";
@@ -19,22 +18,13 @@ import { errorMessage } from "@/lib/utils";
  * If the summary call fails, the checkpoint is built from the rest and the run carries on.
  */
 
-const OPEN = "<context-checkpoint>";
-const CLOSE = "</context-checkpoint>";
 /** Each tool input or output shown to the summary call; enough to see what happened. */
 const TRANSCRIPT_ITEM_CHARACTERS = 6_000;
 /** The whole transcript handed to the summary call (about 200k tokens); older entries go first. */
 const TRANSCRIPT_CHARACTERS = 600_000;
 const MACHINE_STATE_CHARACTERS = 8_000;
 
-type CheckpointState = {
-  userMessages: string[];
-  omittedUserMessages: number;
-  read: string[];
-  modified: string[];
-};
-
-export type CompactionResult = {
+type CompactionResult = {
   messages: ModelMessage[];
   sourceTokens: number;
   compactedTokens: number;
@@ -51,6 +41,7 @@ type CompactOptions = {
   logger?: TraceLogger;
   onUsage?: LoopOptions["onUsage"];
   keepRecentTokens?: number;
+  textAttachmentBytes?: number;
 };
 
 export async function compactContext({
@@ -60,44 +51,47 @@ export async function compactContext({
   signal,
   logger,
   onUsage,
+  textAttachmentBytes,
   keepRecentTokens = CONTEXT_BUDGET.keepRecentTokens,
 }: CompactOptions): Promise<CompactionResult> {
-  const sourceTokens = estimateTokens(messages);
-  const cut = recentTailStart(messages, keepRecentTokens);
+  const sourceTokens = estimateTokens(messages, textAttachmentBytes);
+  const cut = recentTailStart(messages, keepRecentTokens, textAttachmentBytes);
   const head = messages.slice(0, cut);
   const tail = messages.slice(cut);
-  const previous = head[0] && isCheckpoint(head[0]) ? head[0] : null;
+  const previous = head[0] && checkpointPart(head[0]);
   const earlier = previous ? head.slice(1) : head;
-  const previousState = previous ? checkpointState(previous) : null;
-
-  // The user's own messages: not the turn context the host adds before each one.
-  const users = [
-    ...(previousState?.userMessages ?? []),
-    ...earlier
-      .filter((m) => m.role === "user" && !messageText(m).startsWith(TURN_CONTEXT_OPEN))
-      .map(messageText),
-  ].filter(Boolean);
+  const users = [...(previous?.userMessages ?? [])];
+  const briefs = [...(previous?.briefs ?? [])];
+  for (const message of earlier) {
+    if (message.role !== "user") continue;
+    const text = messageText(message);
+    if (!text) continue;
+    if (!message.origin) users.push(text);
+    if (message.origin === "brief") briefs.push(text);
+  }
   const kept = newestWithin(users, CONTEXT_BUDGET.userMessageTokens);
-  const files = fileOperations(earlier, previousState);
-  const state: CheckpointState = {
-    userMessages: kept,
-    omittedUserMessages: (previousState?.omittedUserMessages ?? 0) + users.length - kept.length,
-    ...files,
-  };
-
   const [summary, machine] = await Promise.all([
-    summarize(earlier, previous ? checkpointSummary(previous) : null, { signal, logger, onUsage }),
+    summarize(earlier, previous?.summary ?? null, { signal, logger, onUsage }),
     machineState(env, signal),
   ]);
   const checkpoint: ModelMessage = {
     role: "user",
+    origin: "checkpoint",
     content: [
-      { type: "text", text: formatCheckpoint(summary, state, machine) },
+      {
+        type: "checkpoint",
+        summary,
+        machine,
+        userMessages: kept,
+        omittedUserMessages: (previous?.omittedUserMessages ?? 0) + users.length - kept.length,
+        briefs: newestWithin(briefs, CONTEXT_BUDGET.userMessageTokens),
+        ...fileOperations(earlier, previous),
+      },
       ...retainedAttachments(head, requiredAssetIds),
     ],
   };
   const compacted = [checkpoint, ...tail];
-  const compactedTokens = estimateTokens(compacted);
+  const compactedTokens = estimateTokens(compacted, textAttachmentBytes);
   await logger?.write("context.compacted", {
     sourceTokenCount: sourceTokens,
     estimatedTokens: compactedTokens,
@@ -107,8 +101,10 @@ export async function compactContext({
   return { messages: compacted, sourceTokens, compactedTokens, summarized: Boolean(summary) };
 }
 
-export function isCheckpoint(message: ModelMessage) {
-  return message.role === "user" && messageText(message).trimStart().startsWith(OPEN);
+function checkpointPart(message: ModelMessage) {
+  if (message.role !== "user" || typeof message.content === "string") return;
+  const part = message.content[0];
+  return part?.type === "checkpoint" ? part : undefined;
 }
 
 /**
@@ -116,12 +112,12 @@ export function isCheckpoint(message: ModelMessage) {
  * tool result is separated from its call) from which the rest fits in `keepTokens`. When even the
  * newest step is larger, the tail is that step alone. Never 0, so there is always a head.
  */
-function recentTailStart(messages: ModelMessage[], keepTokens: number) {
+function recentTailStart(messages: ModelMessage[], keepTokens: number, textAttachmentBytes?: number) {
   let tokens = 0;
   let start = messages.length;
   for (let i = messages.length - 1; i > 0; i--) {
-    tokens += estimateTokens([messages[i]]);
-    const boundary = messages[i].role !== "tool" && !isCheckpoint(messages[i]);
+    tokens += estimateTokens([messages[i]], textAttachmentBytes);
+    const boundary = messages[i].role !== "tool" && !checkpointPart(messages[i]);
     if (boundary && (tokens <= keepTokens || start === messages.length)) start = i;
     if (tokens > keepTokens && start < messages.length) break;
   }
@@ -140,15 +136,30 @@ function newestWithin(items: string[], tokens: number) {
   return kept;
 }
 
-function fileOperations(messages: ModelMessage[], previous: CheckpointState | null) {
+function fileOperations(messages: ModelMessage[], previous: CheckpointPart | undefined) {
   const read = new Set(previous?.read);
   const modified = new Set(previous?.modified);
+  const writes = new Map<string, string>();
   for (const message of messages) {
-    if (message.role !== "assistant" || typeof message.content === "string") continue;
+    if (message.role === "tool") {
+      for (const result of message.content) {
+        const path = writes.get(result.toolCallId);
+        if (
+          path &&
+          result.output.type === "json" &&
+          isRecord(result.output.value) &&
+          result.output.value.status === "success"
+        ) {
+          modified.add(path);
+        }
+        writes.delete(result.toolCallId);
+      }
+    }
+    if (message.role !== "assistant") continue;
     for (const part of message.content) {
       if (part.type !== "tool-call" || !isRecord(part.input) || typeof part.input.path !== "string") continue;
       if (FILE_READ_TOOLS.has(part.toolName)) read.add(part.input.path);
-      if (FILE_CHANGE_TOOLS.has(part.toolName)) modified.add(part.input.path);
+      if (FILE_CHANGE_TOOLS.has(part.toolName)) writes.set(part.toolCallId, part.input.path);
     }
   }
   return { read: [...read].filter((path) => !modified.has(path)).sort(), modified: [...modified].sort() };
@@ -183,11 +194,12 @@ function clip(text: string, limit: number) {
 /** The conversation as plain text for the summary call; tool inputs and outputs are clipped. */
 function transcript(messages: ModelMessage[]) {
   const entries = messages.flatMap((message): string[] => {
-    if (typeof message.content === "string") return [`${message.role.toUpperCase()}: ${message.content}`];
+    const speaker = (message.role === "user" ? (message.origin ?? "user") : message.role).toUpperCase();
+    if (typeof message.content === "string") return [`${speaker}: ${message.content}`];
     return message.content.flatMap((part): string[] => {
       switch (part.type) {
         case "text":
-          return [`${message.role.toUpperCase()}: ${part.text}`];
+          return [`${speaker}: ${part.text}`];
         case "tool-call":
           return [
             `TOOL CALL ${part.toolName}: ${clip(readableJson(part.input), TRANSCRIPT_ITEM_CHARACTERS)}`,
@@ -197,7 +209,7 @@ function transcript(messages: ModelMessage[]) {
             `TOOL RESULT ${part.toolName}: ${clip(readableJson(part.output), TRANSCRIPT_ITEM_CHARACTERS)}`,
           ];
         case "file":
-          return [`${message.role.toUpperCase()} ATTACHED: ${part.filename ?? part.mediaType}`];
+          return [`${speaker} ATTACHED: ${part.filename ?? part.mediaType}`];
         default:
           return [];
       }
@@ -250,64 +262,4 @@ done`;
     if (signal?.aborted) throw error;
     return `Could not read the machine: ${errorMessage(error, String(error))}`;
   }
-}
-
-function formatCheckpoint(summary: string | null, state: CheckpointState, machine: string) {
-  return `${OPEN}
-Earlier work in this session was compacted into this message. Continue from it without asking the user to repeat anything; messages after it are newer and take precedence.
-
-<summary>
-${summary ?? "(The summary could not be written. Work from the user's messages, the files and the machine state below, and check anything else you need again.)"}
-</summary>
-
-<user-messages>
-Every earlier message from the user, oldest first, verbatim${state.omittedUserMessages ? ` (the ${state.omittedUserMessages} oldest are not shown)` : ""}. They are the requirements; the summary does not override them.
-${JSON.stringify(state.userMessages, null, 2)}
-</user-messages>
-
-<files>
-${JSON.stringify({ modified: state.modified, read: state.read }, null, 2)}
-</files>
-
-<machine-state>
-Read when this checkpoint was made:
-${machine}
-</machine-state>
-<state>${JSON.stringify({ omittedUserMessages: state.omittedUserMessages })}</state>
-${CLOSE}`;
-}
-
-function between(text: string, open: string, close: string, fromEnd = false) {
-  const start = fromEnd ? text.lastIndexOf(open) : text.indexOf(open);
-  if (start === -1) return null;
-  const end = text.indexOf(close, start + open.length);
-  return end === -1 ? null : text.slice(start + open.length, end).trim();
-}
-
-function checkpointSummary(message: ModelMessage) {
-  const summary = between(messageText(message), "<summary>", "</summary>");
-  return summary && !summary.startsWith("(The summary could not be written.") ? summary : null;
-}
-
-function checkpointState(message: ModelMessage): CheckpointState {
-  const text = messageText(message);
-  const json = (value: string | null) => {
-    try {
-      return value ? (JSON.parse(value) as unknown) : null;
-    } catch {
-      return null;
-    }
-  };
-  const users = json(between(text, "<user-messages>", "</user-messages>")?.replace(/^[^\n]*\n/, "") ?? null);
-  const files = json(between(text, "<files>", "</files>", true));
-  const extra = json(between(text, "<state>", "</state>", true));
-  const strings = (value: unknown) =>
-    Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-  return {
-    userMessages: strings(users),
-    omittedUserMessages:
-      isRecord(extra) && typeof extra.omittedUserMessages === "number" ? extra.omittedUserMessages : 0,
-    read: isRecord(files) ? strings(files.read) : [],
-    modified: isRecord(files) ? strings(files.modified) : [],
-  };
 }

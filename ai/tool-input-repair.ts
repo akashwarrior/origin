@@ -85,6 +85,8 @@ export function repairToolInput(input: string, properties: Record<string, Proper
   let changed = result.escaped;
 
   for (const [key, value] of Object.entries(parsed)) {
+    const type = properties?.[key]?.type;
+    if (type !== "array" && type !== "object") continue;
     if (typeof value !== "string" || !/^\s*[{[]/.test(value)) continue;
     const unwrapped = parseNested(value);
     if (!unwrapped || typeof unwrapped !== "object") continue;
@@ -95,12 +97,9 @@ export function repairToolInput(input: string, properties: Record<string, Proper
   if (properties) {
     // One edit sent the common way (oldString/newString at the top level) to a tool that takes a list.
     if (Object.hasOwn(properties, "edits") && !("edits" in parsed) && typeof parsed.oldString === "string") {
+      if (typeof parsed.newString !== "string") return null;
       parsed.edits = [
-        {
-          oldString: parsed.oldString,
-          newString: parsed.newString ?? "",
-          replaceAll: parsed.replaceAll ?? false,
-        },
+        { oldString: parsed.oldString, newString: parsed.newString, replaceAll: parsed.replaceAll ?? false },
       ];
       delete parsed.oldString;
       delete parsed.newString;
@@ -127,5 +126,5 @@ export function repairToolInput(input: string, properties: Record<string, Proper
     }
   }
 
-  return changed ? JSON.stringify(parsed) : null;
+  return changed ? parsed : null;
 }

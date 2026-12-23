@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
 import { fakeEnv } from "@/ai/test/fakes";
-import { editFile, readFile, searchCode, shell } from "@/ai/tools/machine";
+import { editFile, findFiles, readFile, searchCode, shell } from "@/ai/tools/machine";
 import { cleanOutput, headTail } from "@/ai/tools/output";
 
 const options = { toolCallId: "call_1", messages: [], context: {} } as never;
@@ -223,5 +223,24 @@ describe("searchCode errors", () => {
       status: "error",
       error: { code: "SEARCH_FAILED", message: "regex parse error: unclosed group" },
     });
+  });
+});
+
+describe("findFiles", () => {
+  it("preserves diagnostics and distinguishes errors from a glob with no matches", async () => {
+    const env = fakeEnv();
+    const find = findFiles(env, signal).execute!;
+    env.inspect = async (script) => {
+      expect(script).not.toContain("2>/dev/null");
+      expect(script).toContain("pipefail");
+      return { exitCode: 2, stdout: "", stderr: "rg: unclosed character class" };
+    };
+    expect(await find({ pattern: "[" }, options)).toMatchObject({
+      error: { code: "FIND_FAILED", message: "rg: unclosed character class" },
+    });
+    env.inspect = async () => ({ exitCode: 1, stdout: "", stderr: "" });
+    expect(await find({ pattern: "*.lua" }, options)).toMatchObject({ count: 0, files: "No files match." });
+    env.inspect = async () => ({ exitCode: 141, stdout: "file\n".repeat(500), stderr: "" });
+    expect(await find({ pattern: "*" }, options)).toMatchObject({ count: 500, truncated: true });
   });
 });

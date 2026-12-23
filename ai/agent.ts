@@ -295,14 +295,8 @@ export async function runAgent({
           typeof input === "string" ? input : JSON.stringify(input),
           toolProperties(tools, toolName),
         );
-        if (!repaired) return null;
-        try {
-          const parsed: unknown = JSON.parse(repaired);
-          void logger.write("tool.call_repaired", { toolName });
-          return parsed;
-        } catch {
-          return null;
-        }
+        if (repaired) void logger.write("tool.call_repaired", { toolName });
+        return repaired;
       },
 
       prepareStep: async ({ messages: stepMessages, steps }) => {

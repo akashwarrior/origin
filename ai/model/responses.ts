@@ -4,15 +4,13 @@ import type {
   ResponseInputItem,
 } from "openai/resources/responses/responses";
 
+import { textAttachmentLimits } from "@/ai/context/estimate";
 import type { FilePart, ModelMessage, ToolOutput } from "@/ai/model/messages";
+import { formatCheckpoint } from "@/ai/prompts/compaction";
 import { toolParameters, type ToolSet } from "@/ai/tools/tool";
 
 /** Reads a stored attachment's bytes (the session's asset store). */
 export type ReadAsset = (assetId: string) => Promise<Uint8Array>;
-
-function base64(bytes: Uint8Array) {
-  return Buffer.from(bytes).toString("base64");
-}
 
 function textAttachment(filename: string | undefined, text: string) {
   const name = filename || "attachment.txt";
@@ -21,6 +19,7 @@ function textAttachment(filename: string | undefined, text: string) {
 
 async function fileContent(
   part: FilePart,
+  textLimit: number | undefined,
   readAsset: ReadAsset | undefined,
   cache: Map<string, string>,
 ): Promise<ResponseInputContent> {
@@ -29,17 +28,21 @@ async function fileContent(
     data = cache.get(part.assetId);
     if (!data) {
       if (!readAsset) throw new Error(`No asset store to read attachment ${part.assetId}`);
-      data = base64(await readAsset(part.assetId));
+      data = Buffer.from(await readAsset(part.assetId)).toString("base64");
       cache.set(part.assetId, data);
     }
   }
   if (!data) throw new Error("An attachment has no content");
   // The model takes images and PDFs as files, but not text: text attachments are inlined.
-  if (part.mediaType.startsWith("text/")) {
-    return {
-      type: "input_text",
-      text: textAttachment(part.filename, Buffer.from(data, "base64").toString("utf8")),
-    };
+  if (textLimit !== undefined) {
+    // Decode at most the allowance and one extra base64 group to detect truncation.
+    const bytes = Buffer.from(data.slice(0, 4 * Math.ceil((textLimit + 1) / 3)), "base64");
+    const truncated = bytes.length > textLimit;
+    const text = new TextDecoder().decode(bytes.subarray(0, textLimit), { stream: truncated });
+    const notice = truncated
+      ? "\n[Attachment truncated to fit the context. Ask for an excerpt if needed.]"
+      : "";
+    return { type: "input_text", text: textAttachment(part.filename, text + notice) };
   }
   const url = `data:${part.mediaType};base64,${data}`;
   if (part.mediaType.startsWith("image/")) return { type: "input_image", image_url: url, detail: "auto" };
@@ -57,8 +60,13 @@ function outputText(output: ToolOutput) {
 export async function responsesInput(
   instructions: string,
   messages: ModelMessage[],
-  { readAsset, cache = new Map() }: { readAsset?: ReadAsset; cache?: Map<string, string> } = {},
+  {
+    readAsset,
+    cache = new Map(),
+    textAttachmentBytes,
+  }: { readAsset?: ReadAsset; cache?: Map<string, string>; textAttachmentBytes?: number } = {},
 ): Promise<ResponseInputItem[]> {
+  const { limits } = textAttachmentLimits(messages, textAttachmentBytes);
   const items: ResponseInputItem[] = instructions ? [{ role: "developer", content: instructions }] : [];
   for (const message of messages) {
     if (message.role === "user") {
@@ -68,11 +76,12 @@ export async function responsesInput(
           : message.content;
       const content: ResponseInputContent[] = [];
       for (const part of parts) {
-        content.push(
-          part.type === "text"
-            ? { type: "input_text", text: part.text }
-            : await fileContent(part, readAsset, cache),
-        );
+        if (part.type === "file") content.push(await fileContent(part, limits.get(part), readAsset, cache));
+        else
+          content.push({
+            type: "input_text",
+            text: part.type === "checkpoint" ? formatCheckpoint(part) : part.text,
+          });
       }
       if (content.length) items.push({ role: "user", content });
       continue;

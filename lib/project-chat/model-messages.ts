@@ -1,10 +1,8 @@
 import type { FilePart, ModelMessage, TextPart } from "@/ai/model/messages";
 import { ChatMessageRole } from "@/generated/prisma/enums";
-import { getAssetIdFromUrl } from "@/lib/assets";
+import { getAssetIdFromUrl, type ChatFilePart } from "@/lib/assets";
 
 import type { ProjectChatMessage } from "./protocol";
-
-/** How stored chat messages become the model's conversation. */
 
 export type StoredRow = {
   role: ChatMessageRole;
@@ -18,7 +16,7 @@ export type StoredRow = {
 function userModelMessage(
   parts: ProjectChatMessage["parts"],
   metadata?: ProjectChatMessage["metadata"] | null,
-): ModelMessage {
+): Extract<ModelMessage, { role: "user" }> {
   const content: Array<TextPart | FilePart> = [];
   const reply = metadata?.replyTo;
   if (reply) {
@@ -30,7 +28,13 @@ function userModelMessage(
     if (part.type === "file") {
       const assetId = getAssetIdFromUrl(part.url);
       if (assetId)
-        content.push({ type: "file", assetId, mediaType: part.mediaType, filename: part.filename });
+        content.push({
+          type: "file",
+          assetId,
+          mediaType: part.mediaType,
+          filename: part.filename,
+          size: (part as ChatFilePart).size,
+        });
     }
   }
   return { role: "user", content };
@@ -43,7 +47,11 @@ export function rowModelMessages(row: StoredRow): ModelMessage[] {
     row.parts as ProjectChatMessage["parts"],
     row.metadata as ProjectChatMessage["metadata"],
   );
-  return row.modelContext ? [{ role: "user", content: row.modelContext }, message] : [message];
+  if (row.role === ChatMessageRole.BRIEF) message.origin = "brief";
+  if (row.role === ChatMessageRole.REPORT) message.origin = "report";
+  return row.modelContext
+    ? [{ role: "user", origin: "context", content: row.modelContext }, message]
+    : [message];
 }
 
 /**

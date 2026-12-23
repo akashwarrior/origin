@@ -1,9 +1,10 @@
-import type { ModelMessage } from "@/ai/model/messages";
+import { CONTEXT_BUDGET } from "@/ai/context/budget";
+import type { FilePart, ModelMessage } from "@/ai/model/messages";
 
 /**
  * Token estimates without a tokenizer (there is no synchronous one for the model): about 3
- * characters per token for text, which overestimates on purpose, plus a flat allowance per
- * attachment, counted wherever it sits (images can be nested in tool results).
+ * characters per token for ordinary text. Count a full token per byte of possibly dense text
+ * uploads and a flat allowance per image or document.
  */
 
 const CHARS_PER_TOKEN = 3;
@@ -65,13 +66,42 @@ export function estimateTextTokens(text: string) {
   return Math.ceil(text.length / CHARS_PER_TOKEN);
 }
 
-export function estimateTokens(messages: ModelMessage[]) {
+/** Small files fit in full. Split the remaining space evenly among larger uploads. */
+export function textAttachmentLimits(messages: ModelMessage[], budget = CONTEXT_BUDGET.textAttachmentBytes) {
+  const files: { part: FilePart; size: number }[] = [];
+  for (const message of messages) {
+    if (message.role !== "user" || typeof message.content === "string") continue;
+    for (const part of message.content) {
+      if (part.type !== "file" || !part.mediaType.startsWith("text/")) continue;
+      const size = part.data ? Buffer.byteLength(part.data, "base64") : (part.size ?? budget);
+      files.push({ part, size: Number.isSafeInteger(size) && size >= 0 ? size : budget });
+    }
+  }
+  const limits = new Map<FilePart, number>();
+  let remaining = budget;
+  files.sort((a, b) => a.size - b.size);
+  for (const [i, { part, size }] of files.entries()) {
+    const limit = Math.min(size, Math.floor(remaining / (files.length - i)));
+    limits.set(part, limit);
+    remaining -= limit;
+  }
+  return { limits, bytes: budget - remaining };
+}
+
+export function estimateTokens(
+  messages: ModelMessage[],
+  textAttachmentBytes = CONTEXT_BUDGET.textAttachmentBytes,
+) {
   let attachments = 0;
   visitContextValues(messages, (value) => {
     if (isRecord(value) && value.type === "file") {
       const mediaType = typeof value.mediaType === "string" ? value.mediaType : "";
-      attachments += mediaType.startsWith("image/") ? IMAGE_TOKENS : FILE_TOKENS;
+      if (!mediaType.startsWith("text/"))
+        attachments += mediaType.startsWith("image/") ? IMAGE_TOKENS : FILE_TOKENS;
     }
   });
-  return estimateTextTokens(readableJson(messages)) + attachments + messages.length * TOKENS_PER_MESSAGE;
+  const { bytes } = textAttachmentLimits(messages, textAttachmentBytes);
+  return (
+    estimateTextTokens(readableJson(messages)) + bytes + attachments + messages.length * TOKENS_PER_MESSAGE
+  );
 }

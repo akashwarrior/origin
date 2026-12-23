@@ -1,5 +1,6 @@
-import type { ModelMessage } from "@/ai/model/messages";
+import type { ModelMessage, ToolResultPart } from "@/ai/model/messages";
 
+import { FILE_CHANGE_TOOLS } from "@/ai/tools/machine";
 import { CONTEXT_BUDGET } from "@/ai/context/budget";
 import { estimateTextTokens, readableJson } from "@/ai/context/estimate";
 
@@ -12,8 +13,8 @@ import { estimateTextTokens, readableJson } from "@/ai/context/estimate";
 
 export const CLEARED_TOOL_OUTPUT = "[Output cleared to save context. Run the tool again if you need it.]";
 
-/** Answers the user gave; clearing them would lose what only the user knows. */
-const KEPT_TOOLS = new Set(["requestUserInput"]);
+/** Keep user answers and the small write receipts compaction uses to verify file changes. */
+const KEPT_TOOLS = new Set(["requestUserInput", ...FILE_CHANGE_TOOLS]);
 
 type Options = { keepTokens?: number; minGain?: number };
 
@@ -22,7 +23,9 @@ export function pruneToolOutputs(
   { keepTokens = CONTEXT_BUDGET.keepToolOutputTokens, minGain = CONTEXT_BUDGET.minPruneGain }: Options = {},
 ) {
   // Newest first: the first `keepTokens` of tool output stay, everything older is a candidate.
-  const cleared = new Set<string>();
+  // All results from the latest step must reach the model, even after a steering message.
+  const lastStep = messages.findLastIndex((message) => message.role === "assistant");
+  const cleared = new Set<ToolResultPart>();
   let kept = 0;
   let gain = 0;
   /** Steps before this message are old: their outputs are cleared, and so is their reasoning. */
@@ -35,23 +38,22 @@ export function pruneToolOutputs(
       if (part.type !== "tool-result" || KEPT_TOOLS.has(part.toolName)) continue;
       if (part.output.type === "text" && part.output.value === CLEARED_TOOL_OUTPUT) continue;
       const tokens = estimateTextTokens(readableJson(part.output));
-      if (kept + tokens <= keepTokens) {
+      if (m > lastStep || kept + tokens <= keepTokens) {
         kept += tokens;
         continue;
       }
       // Once the budget is spent, every older output goes, so the kept ones are a contiguous tail.
       kept = keepTokens;
       oldBefore = Math.max(oldBefore, m);
-      cleared.add(part.toolCallId);
+      cleared.add(part);
       gain += tokens - estimateTextTokens(CLEARED_TOOL_OUTPUT);
     }
   }
   // Old reasoning goes too, but isn't counted: its encrypted form says little about its token count.
-  if (gain < minGain) return { messages, clearedCount: 0, gain: 0 };
+  if (gain < minGain) return { messages, clearedCount: 0 };
 
   return {
     clearedCount: cleared.size,
-    gain,
     messages: messages.flatMap((message, m): ModelMessage[] => {
       if (message.role === "assistant" && m < oldBefore && typeof message.content !== "string") {
         const content = message.content.filter((part) => part.type !== "reasoning");
@@ -62,7 +64,7 @@ export function pruneToolOutputs(
         {
           ...message,
           content: message.content.map((part) =>
-            part.type === "tool-result" && cleared.has(part.toolCallId)
+            part.type === "tool-result" && cleared.has(part)
               ? { ...part, output: { type: "text" as const, value: CLEARED_TOOL_OUTPUT } }
               : part,
           ),

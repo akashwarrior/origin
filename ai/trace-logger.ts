@@ -22,7 +22,6 @@ const metadataFields = new Set([
   "tokenLimit",
   "finalTextCharacters",
   "textCharacters",
-  "detail",
   "modelId",
   "steps",
   "toolCalls",
@@ -41,13 +40,11 @@ function metadataOnly(data: unknown) {
   return Object.fromEntries(
     Object.entries(data).flatMap(([key, value]) => {
       if (key === "error" && value instanceof Error) {
-        return [
-          ["errorType", value.name],
-          ...(value.message ? [["errorMessage", value.message.slice(0, 300)]] : []),
-        ];
+        return [["errorType", /^[A-Za-z]+Error$/.test(value.name) ? value.name : "Error"]];
       }
+      if (key === "errorCode" && !/^[A-Z][A-Z0-9_]{0,79}$/.test(String(value))) return [];
       if (!metadataFields.has(key) || !["number", "boolean", "string"].includes(typeof value)) return [];
-      return [[key, typeof value === "string" ? value.slice(0, key === "detail" ? 400 : 128) : value]];
+      return [[key, typeof value === "string" ? value.slice(0, 128) : value]];
     }),
   );
 }
@@ -72,6 +69,10 @@ export class TraceLogger {
       event,
       data: metadataOnly(data),
     });
+    if (process.env.VERCEL === "1") {
+      console.info(line);
+      return this.#queue;
+    }
     this.#queue = this.#queue
       .then(async () => {
         this.#dirReady ??= mkdir(path.dirname(this.filePath), { recursive: true });
