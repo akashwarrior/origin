@@ -28,7 +28,11 @@ import { Keys } from "@/components/common/tooltip-button";
 import type { SignedInUser } from "@/components/shell/app-shell";
 import { CommandMenu } from "@/components/shell/command-menu";
 import { NavUser } from "@/components/shell/nav-user";
-import { DeleteSessionDialog, SessionTitleInput, useSessionPower } from "@/components/session/session-actions";
+import {
+  DeleteSessionDialog,
+  SessionTitleInput,
+  useSessionPower,
+} from "@/components/session/session-actions";
 import { SidebarToggle } from "@/components/shell/sidebar-toggle";
 import {
   ContextMenu,
@@ -65,10 +69,7 @@ import { prefetchReview } from "@/lib/queries";
 import { BRAND } from "@/lib/brand";
 import type { SessionSummary } from "@/lib/sessions/session-types";
 import { recencyGroup, shortTimeAgo } from "@/lib/sessions/time";
-import {
-  SETTINGS_SECTIONS,
-  type SettingsSectionId,
-} from "@/lib/settings-sections";
+import { SETTINGS_SECTIONS, type SettingsSectionId } from "@/lib/settings-sections";
 import { cn } from "@/lib/utils";
 
 const SETTINGS_ICONS: Record<SettingsSectionId, React.ComponentType> = {
@@ -120,13 +121,7 @@ function SessionActionItems({
   );
 }
 
-function SessionRow({
-  session,
-  active,
-}: {
-  session: SessionSummary;
-  active: boolean;
-}) {
+function SessionRow({ session, active }: { session: SessionSummary; active: boolean }) {
   const router = useRouter();
   const [renaming, setRenaming] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -152,11 +147,7 @@ function SessionRow({
       <ContextMenu>
         <SidebarMenuButton
           isActive={active}
-          render={
-            <ContextMenuTrigger
-              render={<Link href={`/sessions/${session.id}`} />}
-            />
-          }
+          render={<ContextMenuTrigger render={<Link href={`/sessions/${session.id}`} />} />}
           className={cn(
             working && "font-medium text-sidebar-accent-foreground",
             session.unread && "text-sidebar-accent-foreground",
@@ -167,14 +158,20 @@ function SessionRow({
               <SessionStatusIcon status={session.status} />
             </TooltipTrigger>
             <TooltipContent side="top" align="start" className="block max-w-72">
-              <div>{sessionStatusLabel(session.status)}{session.unread && " · Unread"}</div>
+              <div>
+                {sessionStatusLabel(session.status)}
+                {session.unread && " · Unread"}
+              </div>
               {session.featuredPull && (
                 <div className="mt-1 wrap-anywhere opacity-80">
-                  {session.featuredPull.repoFullName}#{session.featuredPull.number} · {pullDescription(session.featuredPull)}
+                  {session.featuredPull.repoFullName}#{session.featuredPull.number} ·{" "}
+                  {pullDescription(session.featuredPull)}
                   {session.pullRequestCount > 1 && ` · +${session.pullRequestCount - 1} more`}
                 </div>
               )}
-              {session.machineState === "SLEEPING" && session.status !== "sleeping" && <div className="opacity-80">Machine asleep</div>}
+              {session.machineState === "SLEEPING" && session.status !== "sleeping" && (
+                <div className="opacity-80">Machine asleep</div>
+              )}
             </TooltipContent>
           </Tooltip>
           {session.unread && <span className="sr-only">Unread</span>}
@@ -266,11 +263,7 @@ function SessionList() {
           <SidebarGroupContent>
             <SidebarMenu>
               {group.sessions.map((session) => (
-                <SessionRow
-                  key={session.id}
-                  session={session}
-                  active={session.id === activeId}
-                />
+                <SessionRow key={session.id} session={session} active={session.id === activeId} />
               ))}
             </SidebarMenu>
           </SidebarGroupContent>
@@ -294,19 +287,14 @@ function SessionList() {
 
 function SettingsNavigation() {
   const pathname = usePathname();
-  const groups = [
-    ...new Set(SETTINGS_SECTIONS.map((section) => section.group)),
-  ];
+  const groups = [...new Set(SETTINGS_SECTIONS.map((section) => section.group))];
 
   return (
     <>
       <SidebarHeader className="flex-row items-center gap-1">
         <SidebarMenu className="min-w-0 flex-1">
           <SidebarMenuItem>
-            <SidebarMenuButton
-              render={<Link href="/" />}
-              className="text-muted-foreground"
-            >
+            <SidebarMenuButton render={<Link href="/" />} className="text-muted-foreground">
               <ArrowLeftIcon />
               <span>Back to workspace</span>
             </SidebarMenuButton>
@@ -319,17 +307,12 @@ function SettingsNavigation() {
           <SidebarGroup key={group}>
             <SidebarGroupLabel>{group}</SidebarGroupLabel>
             <SidebarMenu>
-              {SETTINGS_SECTIONS.filter(
-                (section) => section.group === group,
-              ).map((section) => {
+              {SETTINGS_SECTIONS.filter((section) => section.group === group).map((section) => {
                 const href = `/settings/${section.id}`;
                 const Icon = SETTINGS_ICONS[section.id];
                 return (
                   <SidebarMenuItem key={section.id}>
-                    <SidebarMenuButton
-                      isActive={pathname === href}
-                      render={<Link href={href} />}
-                    >
+                    <SidebarMenuButton isActive={pathname === href} render={<Link href={href} />}>
                       <Icon />
                       <span>{section.title}</span>
                     </SidebarMenuButton>
@@ -385,11 +368,7 @@ export function AppSidebar({ user }: { user: SignedInUser }) {
             <SidebarGroup>
               <SidebarMenu>
                 <SidebarMenuItem className="mb-1">
-                  <SidebarMenuButton
-                    variant="outline"
-                    render={<Link href="/" />}
-                    className="font-medium"
-                  >
+                  <SidebarMenuButton variant="outline" render={<Link href="/" />} className="font-medium">
                     <SquarePenIcon className="text-primary" />
                     <span>New session</span>
                   </SidebarMenuButton>

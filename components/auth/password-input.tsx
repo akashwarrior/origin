@@ -2,12 +2,7 @@
 
 import { useState } from "react";
 import { EyeIcon, EyeOffIcon } from "@/components/common/contour";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@/components/ui/input-group";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 
 export function PasswordInput(props: React.ComponentProps<typeof InputGroupInput>) {
   const [visible, setVisible] = useState(false);

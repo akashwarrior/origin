@@ -19,7 +19,10 @@ export default function NotFound() {
         {BRAND.name}
       </Link>
       <section className="flex flex-1 flex-col items-center justify-center pt-8 pb-28 text-center">
-        <div aria-hidden="true" className="flex items-center gap-[0.055em] text-[clamp(6rem,25vw,10rem)] leading-none font-light">
+        <div
+          aria-hidden="true"
+          className="flex items-center gap-[0.055em] text-[clamp(6rem,25vw,10rem)] leading-none font-light"
+        >
           4<BrandMark className="size-[0.68em]" />4
         </div>
         <h1 className="mt-6 text-3xl font-light tracking-tight text-balance sm:text-4xl">

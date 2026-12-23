@@ -85,15 +85,10 @@ function PrActionBar({
   return (
     <>
       <div
-        className={cn(
-          "flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3.5 py-2.5",
-          className,
-        )}
+        className={cn("flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3.5 py-2.5", className)}
       >
         <PrStateBadge state={summary.state} />
-        {open && conflicted && (
-          <span className="text-xs text-destructive">Has merge conflicts</span>
-        )}
+        {open && conflicted && <span className="text-xs text-destructive">Has merge conflicts</span>}
         {summary.mergedAt && (
           <span className="text-xs text-muted-foreground">Merged {timeAgo(summary.mergedAt)}</span>
         )}
@@ -102,7 +97,14 @@ function PrActionBar({
           {open && canUpdate && (
             <DropdownMenu>
               <DropdownMenuTrigger
-                render={<Button type="button" size="icon-sm" variant="ghost" aria-label="Pull request state options" />}
+                render={
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="Pull request state options"
+                  />
+                }
               >
                 <MoreHorizontalIcon />
               </DropdownMenuTrigger>
@@ -127,22 +129,14 @@ function PrActionBar({
           )}
 
           {draft && (
-            <Button
-              size="sm"
-              disabled={updating || !canUpdate}
-              onClick={() => onToggleDraft(false)}
-            >
+            <Button size="sm" disabled={updating || !canUpdate} onClick={() => onToggleDraft(false)}>
               {updating && <Spinner />}
               Mark ready for review
             </Button>
           )}
 
           {summary.state === "OPEN" && (
-            <Button
-              size="sm"
-              disabled={merging || conflicted}
-              onClick={() => setConfirmMerge(true)}
-            >
+            <Button size="sm" disabled={merging || conflicted} onClick={() => setConfirmMerge(true)}>
               {merging ? <Spinner /> : <GitMergeIcon />}
               {MERGE_LABELS[mergeMethod]}
             </Button>
@@ -155,8 +149,11 @@ function PrActionBar({
           <AlertDialogHeader>
             <AlertDialogTitle>Merge pull request #{summary.number}?</AlertDialogTitle>
             <AlertDialogDescription>
-              {MERGE_LABELS[mergeMethod]}: <code className="font-mono text-xs">{summary.head.ref} @ {summary.head.sha.slice(0, 7)}</code> into{" "}
-              <code className="font-mono text-xs">{summary.base.ref}</code>.
+              {MERGE_LABELS[mergeMethod]}:{" "}
+              <code className="font-mono text-xs">
+                {summary.head.ref} @ {summary.head.sha.slice(0, 7)}
+              </code>{" "}
+              into <code className="font-mono text-xs">{summary.base.ref}</code>.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -184,9 +181,7 @@ function BranchPill({ name }: { name: string }) {
     <Button
       variant="secondary"
       size="xs"
-      onClick={() =>
-        void navigator.clipboard.writeText(name).then(() => toast.success("Branch name copied"))
-      }
+      onClick={() => void navigator.clipboard.writeText(name).then(() => toast.success("Branch name copied"))}
       className="max-w-full gap-1.5 font-mono font-normal"
       title={`Copy ${name}`}
     >
@@ -345,7 +340,12 @@ export const PrOverview = memo(function PrOverview({
                   className="font-mono text-xs"
                 />
                 <div className="flex justify-end gap-2">
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setEditingDescription(false)}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setEditingDescription(false)}
+                  >
                     Cancel
                   </Button>
                   <Button type="submit" size="sm" disabled={updating}>
@@ -379,7 +379,9 @@ export const PrOverview = memo(function PrOverview({
                       onClick={() => setExpandedDescription((value) => !value)}
                     >
                       {expandedDescription ? "Show less" : "Read more"}
-                      <ChevronDownIcon className={cn("transition-transform", expandedDescription && "rotate-180")} />
+                      <ChevronDownIcon
+                        className={cn("transition-transform", expandedDescription && "rotate-180")}
+                      />
                     </Button>
                   </div>
                 )}
@@ -518,7 +520,8 @@ export const PrOverview = memo(function PrOverview({
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="truncate font-medium">{commit.messageHeadline}</span>
                     <span className="text-xs text-muted-foreground">
-                      {commit.author?.login ?? commit.authorName ?? "unknown"} · {timeAgo(commit.committedDate)}
+                      {commit.author?.login ?? commit.authorName ?? "unknown"} ·{" "}
+                      {timeAgo(commit.committedDate)}
                     </span>
                   </div>
                   <Button

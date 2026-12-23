@@ -20,10 +20,7 @@ export async function normalizeSubmittedMessageAssets(
   if (fileParts.length > MAX_CHAT_ATTACHMENTS) return null;
 
   const assetIds = fileParts.map((part) => getAssetIdFromUrl(part.url));
-  if (
-    assetIds.some((assetId) => !assetId) ||
-    new Set(assetIds).size !== assetIds.length
-  ) {
+  if (assetIds.some((assetId) => !assetId) || new Set(assetIds).size !== assetIds.length) {
     return null;
   }
 
@@ -45,8 +42,7 @@ export async function normalizeSubmittedMessageAssets(
   if (
     assets.length !== trustedAssetIds.length ||
     assets.some((asset) => !isSupportedChatAttachmentType(asset.mediaType)) ||
-    assets.reduce((total, asset) => total + asset.size, 0) >
-    MAX_CHAT_ATTACHMENTS_SIZE
+    assets.reduce((total, asset) => total + asset.size, 0) > MAX_CHAT_ATTACHMENTS_SIZE
   ) {
     return null;
   }

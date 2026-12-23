@@ -32,7 +32,12 @@ export type ToolCallPart = { type: "tool-call"; toolCallId: string; toolName: st
 
 export type ToolOutput = { type: "text"; value: string } | { type: "json"; value: unknown };
 
-export type ToolResultPart = { type: "tool-result"; toolCallId: string; toolName: string; output: ToolOutput };
+export type ToolResultPart = {
+  type: "tool-result";
+  toolCallId: string;
+  toolName: string;
+  output: ToolOutput;
+};
 
 export type UserMessage = { role: "user"; content: string | Array<TextPart | FilePart> };
 export type AssistantMessage = { role: "assistant"; content: Array<TextPart | ReasoningPart | ToolCallPart> };

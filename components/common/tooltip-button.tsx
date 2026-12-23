@@ -4,11 +4,7 @@ import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsApple } from "@/hooks/use-hotkeys";
 import { hotkeyLabels } from "@/lib/hotkey";
 
@@ -53,15 +49,7 @@ export function TooltipButton({
   return (
     <Tooltip>
       <TooltipTrigger
-        render={
-          <Button
-            type="button"
-            size={size}
-            variant={variant}
-            aria-label={label}
-            {...props}
-          />
-        }
+        render={<Button type="button" size={size} variant={variant} aria-label={label} {...props} />}
       >
         {children}
       </TooltipTrigger>

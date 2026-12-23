@@ -7,7 +7,11 @@ export function previewStore(): Promise<PreviewStore> {
   if (connecting) return connecting;
   const url = process.env.REDIS_URL;
   if (!url) throw new Error("Set REDIS_URL to enable authenticated previews.");
-  const client = createClient({ url, disableOfflineQueue: true, socket: { connectTimeout: 5000, reconnectStrategy: false } });
+  const client = createClient({
+    url,
+    disableOfflineQueue: true,
+    socket: { connectTimeout: 5000, reconnectStrategy: false },
+  });
   const reset = () => {
     if (connecting === pending) connecting = undefined;
   };

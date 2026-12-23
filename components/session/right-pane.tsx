@@ -63,8 +63,7 @@ export function RightPane({
       inert={!open}
       className={cn(
         "relative flex shrink-0 justify-start overflow-hidden",
-        animate && !dragging &&
-          "transition-[width] duration-300 ease-out motion-reduce:transition-none",
+        animate && !dragging && "transition-[width] duration-300 ease-out motion-reduce:transition-none",
         expanded && open && "min-w-0 flex-1",
         "max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full! max-md:bg-background",
         !open && "max-md:hidden",

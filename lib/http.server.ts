@@ -46,9 +46,7 @@ export function parseSearchParams<Schema extends z.ZodType>(
 }
 
 /** Turns thrown HttpErrors into their response and anything else into a logged 500. */
-export function route<Context>(
-  handler: (request: NextRequest, context: Context) => Promise<Response>,
-) {
+export function route<Context>(handler: (request: NextRequest, context: Context) => Promise<Response>) {
   return async (request: NextRequest, context: Context) => {
     try {
       return await handler(request, context);
@@ -106,6 +104,10 @@ export function eventStream(
     cancel: cleanup,
   });
   return new Response(stream, {
-    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive" },
+    headers: {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    },
   });
 }

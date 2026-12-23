@@ -18,5 +18,6 @@ const storedPreferencesAtom = atomWithStorage<Partial<Preferences>>("preferences
 /** Per-device preferences. They load after hydration, so the first render always uses the defaults. */
 export const preferencesAtom = atom(
   (get) => ({ ...DEFAULT_PREFERENCES, ...get(storedPreferencesAtom) }),
-  (get, set, update: Partial<Preferences>) => set(storedPreferencesAtom, { ...get(storedPreferencesAtom), ...update }),
+  (get, set, update: Partial<Preferences>) =>
+    set(storedPreferencesAtom, { ...get(storedPreferencesAtom), ...update }),
 );

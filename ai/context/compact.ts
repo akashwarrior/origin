@@ -27,8 +27,12 @@ const TRANSCRIPT_ITEM_CHARACTERS = 6_000;
 const TRANSCRIPT_CHARACTERS = 600_000;
 const MACHINE_STATE_CHARACTERS = 8_000;
 
-
-type CheckpointState = { userMessages: string[]; omittedUserMessages: number; read: string[]; modified: string[] };
+type CheckpointState = {
+  userMessages: string[];
+  omittedUserMessages: number;
+  read: string[];
+  modified: string[];
+};
 
 export type CompactionResult = {
   messages: ModelMessage[];
@@ -50,7 +54,13 @@ type CompactOptions = {
 };
 
 export async function compactContext({
-  messages, env, requiredAssetIds = [], signal, logger, onUsage, keepRecentTokens = CONTEXT_BUDGET.keepRecentTokens,
+  messages,
+  env,
+  requiredAssetIds = [],
+  signal,
+  logger,
+  onUsage,
+  keepRecentTokens = CONTEXT_BUDGET.keepRecentTokens,
 }: CompactOptions): Promise<CompactionResult> {
   const sourceTokens = estimateTokens(messages);
   const cut = recentTailStart(messages, keepRecentTokens);
@@ -61,8 +71,12 @@ export async function compactContext({
   const previousState = previous ? checkpointState(previous) : null;
 
   // The user's own messages: not the turn context the host adds before each one.
-  const users = [...(previousState?.userMessages ?? []), ...earlier.filter((m) => m.role === "user" && !messageText(m).startsWith(TURN_CONTEXT_OPEN)).map(messageText)]
-    .filter(Boolean);
+  const users = [
+    ...(previousState?.userMessages ?? []),
+    ...earlier
+      .filter((m) => m.role === "user" && !messageText(m).startsWith(TURN_CONTEXT_OPEN))
+      .map(messageText),
+  ].filter(Boolean);
   const kept = newestWithin(users, CONTEXT_BUDGET.userMessageTokens);
   const files = fileOperations(earlier, previousState);
   const state: CheckpointState = {
@@ -85,7 +99,10 @@ export async function compactContext({
   const compacted = [checkpoint, ...tail];
   const compactedTokens = estimateTokens(compacted);
   await logger?.write("context.compacted", {
-    sourceTokenCount: sourceTokens, estimatedTokens: compactedTokens, messageCount: compacted.length, status: summary ? "success" : "error",
+    sourceTokenCount: sourceTokens,
+    estimatedTokens: compactedTokens,
+    messageCount: compacted.length,
+    status: summary ? "success" : "error",
   });
   return { messages: compacted, sourceTokens, compactedTokens, summarized: Boolean(summary) };
 }
@@ -169,17 +186,27 @@ function transcript(messages: ModelMessage[]) {
     if (typeof message.content === "string") return [`${message.role.toUpperCase()}: ${message.content}`];
     return message.content.flatMap((part): string[] => {
       switch (part.type) {
-        case "text": return [`${message.role.toUpperCase()}: ${part.text}`];
-        case "tool-call": return [`TOOL CALL ${part.toolName}: ${clip(readableJson(part.input), TRANSCRIPT_ITEM_CHARACTERS)}`];
-        case "tool-result": return [`TOOL RESULT ${part.toolName}: ${clip(readableJson(part.output), TRANSCRIPT_ITEM_CHARACTERS)}`];
-        case "file": return [`${message.role.toUpperCase()} ATTACHED: ${part.filename ?? part.mediaType}`];
-        default: return [];
+        case "text":
+          return [`${message.role.toUpperCase()}: ${part.text}`];
+        case "tool-call":
+          return [
+            `TOOL CALL ${part.toolName}: ${clip(readableJson(part.input), TRANSCRIPT_ITEM_CHARACTERS)}`,
+          ];
+        case "tool-result":
+          return [
+            `TOOL RESULT ${part.toolName}: ${clip(readableJson(part.output), TRANSCRIPT_ITEM_CHARACTERS)}`,
+          ];
+        case "file":
+          return [`${message.role.toUpperCase()} ATTACHED: ${part.filename ?? part.mediaType}`];
+        default:
+          return [];
       }
     });
   });
   let length = 0;
   let first = entries.length;
-  while (first > 0 && length + entries[first - 1].length <= TRANSCRIPT_CHARACTERS) length += entries[--first].length + 2;
+  while (first > 0 && length + entries[first - 1].length <= TRANSCRIPT_CHARACTERS)
+    length += entries[--first].length + 2;
   return (first > 0 ? `[${first} earlier entries omitted]\n\n` : "") + entries.slice(first).join("\n\n");
 }
 
@@ -266,7 +293,7 @@ function checkpointState(message: ModelMessage): CheckpointState {
   const text = messageText(message);
   const json = (value: string | null) => {
     try {
-      return value ? JSON.parse(value) as unknown : null;
+      return value ? (JSON.parse(value) as unknown) : null;
     } catch {
       return null;
     }
@@ -274,10 +301,12 @@ function checkpointState(message: ModelMessage): CheckpointState {
   const users = json(between(text, "<user-messages>", "</user-messages>")?.replace(/^[^\n]*\n/, "") ?? null);
   const files = json(between(text, "<files>", "</files>", true));
   const extra = json(between(text, "<state>", "</state>", true));
-  const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  const strings = (value: unknown) =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
   return {
     userMessages: strings(users),
-    omittedUserMessages: isRecord(extra) && typeof extra.omittedUserMessages === "number" ? extra.omittedUserMessages : 0,
+    omittedUserMessages:
+      isRecord(extra) && typeof extra.omittedUserMessages === "number" ? extra.omittedUserMessages : 0,
     read: isRecord(files) ? strings(files.read) : [],
     modified: isRecord(files) ? strings(files.modified) : [],
   };

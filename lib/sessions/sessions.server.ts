@@ -9,17 +9,34 @@ import prisma from "@/lib/prisma";
 
 import { capMachineSize, type MachineConfig } from "./machines";
 import { featuredPull, sessionOutcome } from "./session-outcome";
-import type { PlanItem, SessionDetails, SessionPullRequest, SessionSummary, SubagentSummary } from "./session-types";
+import type {
+  PlanItem,
+  SessionDetails,
+  SessionPullRequest,
+  SessionSummary,
+  SubagentSummary,
+} from "./session-types";
 
 /** Reads for sessions, shared by the API routes and by server components that prefetch them. */
 
 /** A subagent thread idle without a report is waiting on its own subagents. */
 const SUBAGENT_STATUS = {
-  RUNNING: "running", QUEUED: "queued", IDLE: "waiting", DONE: "done", STOPPED: "stopped", FAILED: "failed",
+  RUNNING: "running",
+  QUEUED: "queued",
+  IDLE: "waiting",
+  DONE: "done",
+  STOPPED: "stopped",
+  FAILED: "failed",
 } as const satisfies Record<ThreadStatus, SubagentSummary["status"]>;
 
 const pullFields = {
-  repoFullName: true, number: true, state: true, conflict: true, review: true, ci: true, unread: true,
+  repoFullName: true,
+  number: true,
+  state: true,
+  conflict: true,
+  review: true,
+  ci: true,
+  unread: true,
 } satisfies Prisma.SessionPullRequestSelect;
 
 const summarySelect = {
@@ -40,11 +57,17 @@ const summarySelect = {
     take: 1,
     select: {
       status: true,
-      runs: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1, select: { id: true, status: true, leaseExpiresAt: true, needsInput: true, seen: true } },
+      runs: {
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 1,
+        select: { id: true, status: true, leaseExpiresAt: true, needsInput: true, seen: true },
+      },
     },
   },
   // Subagents still at work keep the session "working" after its own turn ends.
-  _count: { select: { threads: { where: { kind: { in: [...SUBAGENT_KINDS] }, status: { in: ACTIVE_STATUSES } } } } },
+  _count: {
+    select: { threads: { where: { kind: { in: [...SUBAGENT_KINDS] }, status: { in: ACTIVE_STATUSES } } } },
+  },
 } satisfies Prisma.ProjectSelect;
 
 type SummaryRow = Prisma.ProjectGetPayload<{ select: typeof summarySelect }>;
@@ -56,8 +79,16 @@ function unreadRun(row: SummaryRow) {
 
 function toSummary(row: SummaryRow): SessionSummary {
   const thread = row.threads[0];
-  const pull = featuredPull(row.pullRequests.map(({ repoFullName, number, state, ci, review, conflict }) =>
-    ({ repoFullName, number, state, ci, review, conflict })));
+  const pull = featuredPull(
+    row.pullRequests.map(({ repoFullName, number, state, ci, review, conflict }) => ({
+      repoFullName,
+      number,
+      state,
+      ci,
+      review,
+      conflict,
+    })),
+  );
   return {
     id: row.id,
     title: row.title,
@@ -65,11 +96,15 @@ function toSummary(row: SummaryRow): SessionSummary {
     machineState: row.machineState,
     repository: row.repository && row.branch ? { fullName: row.repository, branch: row.branch } : null,
     status: sessionOutcome({
-      run: thread?.runs[0], thread: thread?.status, subagents: row._count.threads, machine: row.machineState, pull,
+      run: thread?.runs[0],
+      thread: thread?.status,
+      subagents: row._count.threads,
+      machine: row.machineState,
+      pull,
     }),
     featuredPull: pull,
     pullRequestCount: row.pullRequests.length,
-    unread: !!unreadRun(row) || row.pullRequests.some(pr => pr.unread),
+    unread: !!unreadRun(row) || row.pullRequests.some((pr) => pr.unread),
     pinned: row.pinnedAt !== null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -84,10 +119,12 @@ export async function listSessions(
   const rows = await prisma.project.findMany({
     where: {
       userId,
-      ...(query && { OR: [
-        { title: { contains: query, mode: "insensitive" } },
-        { id: { contains: query, mode: "insensitive" } },
-      ] }),
+      ...(query && {
+        OR: [
+          { title: { contains: query, mode: "insensitive" } },
+          { id: { contains: query, mode: "insensitive" } },
+        ],
+      }),
     },
     // Pinned sessions first, most recently pinned on top; then the rest, most recently active first.
     orderBy: [{ pinnedAt: { sort: "desc", nulls: "last" } }, { updatedAt: "desc" }, { id: "desc" }],
@@ -101,11 +138,19 @@ export async function listSessions(
 
 export async function createSession(
   userId: string,
-  { machine, ...data }: { title: string; machine: MachineConfig; repository: string | null; branch: string | null },
+  {
+    machine,
+    ...data
+  }: { title: string; machine: MachineConfig; repository: string | null; branch: string | null },
 ) {
   // Every session starts with its main thread: the conversation with the user.
   const size = { machineSystem: machine.system, cpus: machine.cpus, memoryGb: machine.memoryGb };
-  return toSummary(await prisma.project.create({ data: { userId, ...data, ...size, threads: { create: { kind: "MAIN", path: "" } } }, select: summarySelect }));
+  return toSummary(
+    await prisma.project.create({
+      data: { userId, ...data, ...size, threads: { create: { kind: "MAIN", path: "" } } },
+      select: summarySelect,
+    }),
+  );
 }
 
 /** A session with what its page shows beyond the list row: plan, pull requests, machine ports. */
@@ -120,14 +165,34 @@ export async function getSessionDetails(id: string): Promise<SessionDetails> {
       plan: true,
       pullRequests: {
         orderBy: { createdAt: "desc" },
-        select: { ...pullFields, id: true, title: true, headSha: true, syncedAt: true, updatedAt: true, checks: true, checkCount: true },
+        select: {
+          ...pullFields,
+          id: true,
+          title: true,
+          headSha: true,
+          syncedAt: true,
+          updatedAt: true,
+          checks: true,
+          checkCount: true,
+        },
       },
     },
   });
   const subagentsQuery = prisma.thread.findMany({
     where: { projectId: id, kind: { in: [...SUBAGENT_KINDS] } },
     orderBy: { createdAt: "asc" },
-    select: { id: true, parentId: true, path: true, title: true, kind: true, effort: true, status: true, parentToolCallId: true, createdAt: true, finishedAt: true },
+    select: {
+      id: true,
+      parentId: true,
+      path: true,
+      title: true,
+      kind: true,
+      effort: true,
+      status: true,
+      parentToolCallId: true,
+      createdAt: true,
+      finishedAt: true,
+    },
   });
   // Each thread's latest run, so an open chat notices a run it didn't start (a subagent's report waking it).
   const latestRunsQuery = prisma.chatRun.findMany({
@@ -145,12 +210,22 @@ export async function getSessionDetails(id: string): Promise<SessionDetails> {
     defaultCompactAt: resolveCompactAt(null, row.user.compactAt),
     plan: Array.isArray(row.plan) ? (row.plan as PlanItem[]) : null,
     unreadRunId: unreadRun(row),
-    unreadPulls: row.pullRequests.filter(pr => pr.unread).map(pr => ({ id: pr.id, version: pr.updatedAt.toISOString() })),
-    pullRequests: row.pullRequests.map(pr => ({
-      id: pr.id, title: pr.title, number: pr.number, repoFullName: pr.repoFullName, state: pr.state,
-      conflict: pr.conflict, ci: pr.ci, review: pr.review, headSha: pr.headSha, checkCount: pr.checkCount,
+    unreadPulls: row.pullRequests
+      .filter((pr) => pr.unread)
+      .map((pr) => ({ id: pr.id, version: pr.updatedAt.toISOString() })),
+    pullRequests: row.pullRequests.map((pr) => ({
+      id: pr.id,
+      title: pr.title,
+      number: pr.number,
+      repoFullName: pr.repoFullName,
+      state: pr.state,
+      conflict: pr.conflict,
+      ci: pr.ci,
+      review: pr.review,
+      headSha: pr.headSha,
+      checkCount: pr.checkCount,
       syncedAt: pr.syncedAt?.toISOString() ?? null,
-      checks: Array.isArray(pr.checks) ? pr.checks as SessionPullRequest["checks"] : [],
+      checks: Array.isArray(pr.checks) ? (pr.checks as SessionPullRequest["checks"]) : [],
     })),
     latestRuns: Object.fromEntries(latestRuns.map((run) => [run.threadId, run.id])),
     subagents: subagents.map((thread) => ({
@@ -167,4 +242,3 @@ export async function getSessionDetails(id: string): Promise<SessionDetails> {
     })),
   };
 }
-

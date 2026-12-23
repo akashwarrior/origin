@@ -25,7 +25,9 @@ describe("readRepositories", () => {
       { path: "/workspace/app", fullName: "acme/app" },
       { path: "/workspace/lib", fullName: "acme/lib" },
     ]);
-    expect(result.guidance).toEqual([{ path: "/workspace/app/AGENTS.md", content: "Use pnpm. Run pnpm test before pushing." }]);
+    expect(result.guidance).toEqual([
+      { path: "/workspace/app/AGENTS.md", content: "Use pnpm. Run pnpm test before pushing." },
+    ]);
   });
 });
 
@@ -41,7 +43,9 @@ describe("agentInstructions", () => {
     const instructions = await agentInstructions(env);
     expect(instructions).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     expect(await agentInstructions(env)).toBe(instructions);
-    const order = ["# Tasks", "# Memory", "# Repository guidance"].map((heading) => instructions.indexOf(heading));
+    const order = ["# Tasks", "# Memory", "# Repository guidance"].map((heading) =>
+      instructions.indexOf(heading),
+    );
     expect(order.every((index, i) => index > 0 && (i === 0 || index > order[i - 1]))).toBe(true);
     expect(instructions).toContain("[n1] (about the user) Prefers small pull requests.");
     expect(instructions).toContain("[n2] (acme/app) Tests need Postgres running.");
@@ -50,7 +54,13 @@ describe("agentInstructions", () => {
   });
 
   it("leaves out memory and guidance when the machine can't be read", async () => {
-    const env = { ...fakeEnv(), inspect: async () => { throw new Error("machine asleep"); }, memory: memoryStore(notes) };
+    const env = {
+      ...fakeEnv(),
+      inspect: async () => {
+        throw new Error("machine asleep");
+      },
+      memory: memoryStore(notes),
+    };
     const instructions = await agentInstructions(env);
     expect(instructions).not.toContain("# Repository guidance");
     // Notes about the user don't depend on the machine.
@@ -67,6 +77,8 @@ describe("agentInstructions", () => {
 
 describe("turnContext", () => {
   it("carries the date and the session's state", () => {
-    expect(turnContext("# This session\nMachine: test.", new Date("2026-11-28T10:00:00Z"))).toBe("<turn-context>\nToday is 2026-11-28.\n\n# This session\nMachine: test.\n</turn-context>");
+    expect(turnContext("# This session\nMachine: test.", new Date("2026-11-28T10:00:00Z"))).toBe(
+      "<turn-context>\nToday is 2026-11-28.\n\n# This session\nMachine: test.\n</turn-context>",
+    );
   });
 });

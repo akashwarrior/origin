@@ -1,4 +1,10 @@
-import { infiniteQueryOptions, isServer, MutationCache, QueryClient, queryOptions } from "@tanstack/react-query";
+import {
+  infiniteQueryOptions,
+  isServer,
+  MutationCache,
+  QueryClient,
+  queryOptions,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { REVIEW_REPO_LIMIT, type PullRequestListItem } from "@/lib/github/pull-request-review";
@@ -28,7 +34,14 @@ export const keys = {
   agentSettings: ["agent-settings"],
   github: ["github"],
   pulls: (repos: string[], state: "open" | "closed") => ["github", "pulls", repos, state],
-  pull: (owner: string, repo: string, number: number, ...scope: string[]) => ["github", "pull", owner, repo, number, ...scope],
+  pull: (owner: string, repo: string, number: number, ...scope: string[]) => [
+    "github",
+    "pull",
+    owner,
+    repo,
+    number,
+    ...scope,
+  ],
 } as const;
 
 /** Throws the API's `{ error }` message, or `fallback`, when the response is not ok. */
@@ -49,11 +62,19 @@ export async function fetchJson<T>(url: string, fallback: string, signal?: Abort
 }
 
 /** Sends a JSON body (or none) and returns the parsed reply, if any. */
-export async function sendJson<T = void>(url: string, method: string, body: unknown, fallback: string, signal?: AbortSignal) {
+export async function sendJson<T = void>(
+  url: string,
+  method: string,
+  body: unknown,
+  fallback: string,
+  signal?: AbortSignal,
+) {
   const response = await fetch(url, {
     method,
     signal,
-    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    ...(body === undefined
+      ? {}
+      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
   await ensureResponseOk(response, fallback);
   return (response.status === 204 ? undefined : await response.json()) as T;
@@ -67,7 +88,9 @@ export const sessionsQuery = (query = "") =>
       const params = new URLSearchParams({ query, limit: "50" });
       if (pageParam) params.set("cursor", pageParam);
       return fetchJson<{ sessions: SessionSummary[]; nextCursor: string | null }>(
-        `/api/projects?${params}`, "Failed to load sessions", signal,
+        `/api/projects?${params}`,
+        "Failed to load sessions",
+        signal,
       );
     },
     getNextPageParam: (page) => page.nextCursor,
@@ -76,9 +99,14 @@ export const sessionsQuery = (query = "") =>
     refetchInterval: ({ state }) => {
       if (state.error) return false;
       const sessions = state.data?.pages.flatMap((page) => page.sessions) ?? [];
-      if (sessions.some(session => session.status === "working" || session.status === "queued")) return 15_000;
-      if (sessions.some(session => session.pullRequestCount)) return 30_000;
-      return sessions.some((session) => session.machineState === "RUNNING" || session.machineState === "BOOTING") ? 60_000 : false;
+      if (sessions.some((session) => session.status === "working" || session.status === "queued"))
+        return 15_000;
+      if (sessions.some((session) => session.pullRequestCount)) return 30_000;
+      return sessions.some(
+        (session) => session.machineState === "RUNNING" || session.machineState === "BOOTING",
+      )
+        ? 60_000
+        : false;
     },
   });
 
@@ -86,21 +114,25 @@ export const sessionQuery = (id: string) =>
   queryOptions({
     queryKey: keys.session(id, "details"),
     refetchOnWindowFocus: true,
-    queryFn: ({ signal }) => fetchJson<SessionDetails>(`/api/projects/${id}`, "Failed to load the session", signal),
+    queryFn: ({ signal }) =>
+      fetchJson<SessionDetails>(`/api/projects/${id}`, "Failed to load the session", signal),
     refetchInterval: (query) => {
       if (query.state.error) return false;
       const data = query.state.data;
       if (!data) return false;
       if (data.machineState === "BOOTING") return 4_000;
       if (data.status === "working" || data.status === "queued") return 15_000;
-      if (data.pullRequests.some(pr => !pr.syncedAt || pr.ci === "PENDING" || pr.ci === "EXPECTED")) return 15_000;
+      if (data.pullRequests.some((pr) => !pr.syncedAt || pr.ci === "PENDING" || pr.ci === "EXPECTED"))
+        return 15_000;
       return data.pullRequestCount || data.machineState === "RUNNING" ? 30_000 : false;
     },
   });
 
 export function repositoryPage(page: number, signal: AbortSignal) {
   return fetchJson<{ repositories: GitHubRepository[]; nextPage: number | null }>(
-    `/api/github/repos?page=${page}`, "Failed to load repositories", signal,
+    `/api/github/repos?page=${page}`,
+    "Failed to load repositories",
+    signal,
   );
 }
 
@@ -123,7 +155,9 @@ export const pullsQuery = (repos: string[], state: "open" | "closed") =>
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({ state, repos: repos.join(",") });
       return fetchJson<{ pulls: PullRequestListItem[] }>(
-        `/api/github/pulls?${params}`, "Failed to load pull requests", signal,
+        `/api/github/pulls?${params}`,
+        "Failed to load pull requests",
+        signal,
       ).then((data) => data.pulls);
     },
     staleTime: 30_000,
@@ -142,13 +176,18 @@ export const memoryQuery = () =>
   queryOptions({
     queryKey: keys.memory,
     queryFn: ({ signal }) =>
-      fetchJson<{ notes: MemoryNoteView[] }>("/api/memory", "Could not load memory notes", signal).then((data) => data.notes),
+      fetchJson<{ notes: MemoryNoteView[] }>("/api/memory", "Could not load memory notes", signal).then(
+        (data) => data.notes,
+      ),
   });
 
 export const usageQuery = () =>
   queryOptions({
     queryKey: keys.usage,
-    queryFn: ({ signal }) => fetchJson<{ usage: UsageSummary }>("/api/usage", "Could not load usage", signal).then((data) => data.usage),
+    queryFn: ({ signal }) =>
+      fetchJson<{ usage: UsageSummary }>("/api/usage", "Could not load usage", signal).then(
+        (data) => data.usage,
+      ),
   });
 
 export type AgentSettings = { compactAt: number; custom: boolean; subagentDepth: number };
@@ -156,14 +195,17 @@ export type AgentSettings = { compactAt: number; custom: boolean; subagentDepth:
 export const agentSettingsQuery = () =>
   queryOptions({
     queryKey: keys.agentSettings,
-    queryFn: ({ signal }) => fetchJson<AgentSettings>("/api/agent-settings", "Could not load agent settings", signal),
+    queryFn: ({ signal }) =>
+      fetchJson<AgentSettings>("/api/agent-settings", "Could not load agent settings", signal),
   });
 
 export const githubQuery = () =>
   queryOptions({
     queryKey: keys.github,
     queryFn: ({ signal }) =>
-      fetchJson<{ account: GitHubAccount | null }>("/api/github", "Failed to load GitHub", signal).then((data) => data.account),
+      fetchJson<{ account: GitHubAccount | null }>("/api/github", "Failed to load GitHub", signal).then(
+        (data) => data.account,
+      ),
   });
 
 /** Shell commands have no reliable list of changed files. Reconcile those when the turn ends. */

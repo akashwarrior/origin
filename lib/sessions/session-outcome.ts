@@ -19,8 +19,15 @@ export function pullDescription(pull: PullSummary) {
     pull.review === "CHANGES_REQUESTED" && "Changes requested",
     pull.review === "APPROVED" && "Approved",
     pull.review === "REVIEW_REQUIRED" && "Review required",
-    pull.ci && (pull.ci === "SUCCESS" ? "Checks passed" : ["PENDING", "EXPECTED"].includes(pull.ci) ? "Checks pending" : "Checks failed"),
-  ].filter(Boolean).join(" · ");
+    pull.ci &&
+      (pull.ci === "SUCCESS"
+        ? "Checks passed"
+        : ["PENDING", "EXPECTED"].includes(pull.ci)
+          ? "Checks pending"
+          : "Checks failed"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function priority(pull: PullSummary) {
@@ -32,7 +39,10 @@ function priority(pull: PullSummary) {
 
 /** Most recent first. Keep the first on ties. */
 export function featuredPull(pulls: PullSummary[]) {
-  return pulls.reduce<PullSummary | null>((best, pull) => !best || priority(pull) > priority(best) ? pull : best, null);
+  return pulls.reduce<PullSummary | null>(
+    (best, pull) => (!best || priority(pull) > priority(best) ? pull : best),
+    null,
+  );
 }
 
 export function sessionOutcome(input: {
@@ -43,7 +53,8 @@ export function sessionOutcome(input: {
   pull: PullSummary | null;
 }): SessionStatus {
   const { run, thread, subagents, machine, pull } = input;
-  if (subagents || (run?.status === "RUNNING" && run.leaseExpiresAt && run.leaseExpiresAt > new Date())) return "working";
+  if (subagents || (run?.status === "RUNNING" && run.leaseExpiresAt && run.leaseExpiresAt > new Date()))
+    return "working";
   if (thread === "QUEUED") return "queued";
   if (run?.needsInput) return "awaiting";
   if (run?.status === "FAILED" || machine === "FAILED") return "failed";

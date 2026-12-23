@@ -25,7 +25,8 @@ const IDLE_SLEEP_MS = Number(process.env.MACHINE_IDLE_SLEEP_MS ?? 10 * 60_000);
 /** Prints each git repository under /workspace (at most 3 levels down), relative to it; "." for /workspace itself. */
 const FIND_REPOS = `find . -maxdepth 3 -name node_modules -prune -o -type d -name .git -print 2>/dev/null | sed 's#/\\.git$##; s#^\\./##' | head -n 20`;
 
-const nestedDockerEnabled = () => process.env.NODE_ENV !== "production" && process.env.MACHINE_ENABLE_DOCKER === "1";
+const nestedDockerEnabled = () =>
+  process.env.NODE_ENV !== "production" && process.env.MACHINE_ENABLE_DOCKER === "1";
 
 /** The session's container and its /workspace volume share this name. */
 const machineName = (projectId: string) => `agent-session-${projectId}`;
@@ -33,7 +34,11 @@ const machineName = (projectId: string) => `agent-session-${projectId}`;
 const dockerVolumeName = (projectId: string) => `agent-docker-${projectId}`;
 
 /** The session's container. It exists only once `ensureMachine` has booted it. */
-const sessionContainer = (projectId: string): container.Container => ({ name: machineName(projectId), workspace: WORKSPACE, remote: usesDaytona() });
+const sessionContainer = (projectId: string): container.Container => ({
+  name: machineName(projectId),
+  workspace: WORKSPACE,
+  remote: usesDaytona(),
+});
 
 const local = globalThis as typeof globalThis & {
   machineBoots?: Map<string, Promise<container.Container>>;
@@ -49,41 +54,65 @@ async function containerState(name: string, forBoot = false) {
     const remote = await findSandbox(name);
     return !remote ? "missing" : remote.state === "started" ? "running" : "stopped";
   }
-  const result = await docker(["inspect", "--type", "container", "--format", "{{.State.Running}} {{.HostConfig.Privileged}}", name], { timeoutMs: 15_000 });
+  const result = await docker(
+    ["inspect", "--type", "container", "--format", "{{.State.Running}} {{.HostConfig.Privileged}}", name],
+    { timeoutMs: 15_000 },
+  );
   if (result.exitCode !== 0) {
     if (/no such (object|container)/i.test(result.stderr)) return "missing" as const;
     throw dockerFailure("Inspecting the session machine", result);
   }
   const [running, privileged] = result.stdout.trim().split(" ");
   if (forBoot && privileged === "true" && !nestedDockerEnabled()) {
-    throw new Error("This session requires privileged Docker access, which is disabled. Start a new session.");
+    throw new Error(
+      "This session requires privileged Docker access, which is disabled. Start a new session.",
+    );
   }
-  return running === "true" ? "running" as const : "stopped" as const;
+  return running === "true" ? ("running" as const) : ("stopped" as const);
 }
 
-async function setState(projectId: string, machineState: "BOOTING" | "RUNNING" | "SLEEPING" | "FAILED" | "NONE", machineError: string | null = null) {
-  await prisma.project.update({ where: { id: projectId }, data: { machineState, machineError } }).catch(() => undefined);
+async function setState(
+  projectId: string,
+  machineState: "BOOTING" | "RUNNING" | "SLEEPING" | "FAILED" | "NONE",
+  machineError: string | null = null,
+) {
+  await prisma.project
+    .update({ where: { id: projectId }, data: { machineState, machineError } })
+    .catch(() => undefined);
 }
 
 const remoteReady = new Map<string, number>();
 const readerRefresh = new Map<string, number>();
 
-async function prepareCheckout(machine: container.Container, project: {
-  userId: string; repository: string | null; branch: string | null;
-}) {
+async function prepareCheckout(
+  machine: container.Container,
+  project: {
+    userId: string;
+    repository: string | null;
+    branch: string | null;
+  },
+) {
   const { repository, branch, userId } = project;
   if (!repository || !branch) return;
   const url = repositoryUrl(repository);
   const path = sessionCheckout(repository);
-  const exists = await container.exec(machine, `test -d ${container.shellQuote(path)}/.git`, { timeoutMs: 15_000 });
+  const exists = await container.exec(machine, `test -d ${container.shellQuote(path)}/.git`, {
+    timeoutMs: 15_000,
+  });
   if (exists.exitCode === 0) return;
   if (!machine.remote) return dockerCheckout(machine, repository, branch, path, await userToken(userId));
-  const result = await container.exec(machine, `set -eu
+  const result = await container.exec(
+    machine,
+    `set -eu
 test -n "$GH_TOKEN"
 git config --global credential.https://github.com.helper '!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=$GH_TOKEN"; fi; }; f'
 GIT_TERMINAL_PROMPT=0 git clone --branch ${container.shellQuote(branch)} -- ${container.shellQuote(url)} ${container.shellQuote(path)}`,
-    { timeoutMs: 600_000 });
-  if (result.exitCode) throw new Error("Daytona could not check out the selected branch. Verify the GitHub installation and Secrets mount.");
+    { timeoutMs: 600_000 },
+  );
+  if (result.exitCode)
+    throw new Error(
+      "Daytona could not check out the selected branch. Verify the GitHub installation and Secrets mount.",
+    );
 }
 
 async function bootRemote(projectId: string, machine: container.Container) {
@@ -139,19 +168,39 @@ async function boot(projectId: string) {
   const size = await machineSize(project);
   await ensureImage();
   const nestedDocker = nestedDockerEnabled();
-  const created = await docker([
-    "run", "--detach", "--init",
-    ...(nestedDocker ? ["--privileged", "--env", "MACHINE_ENABLE_DOCKER=1"] : []),
-    "--name", machine.name,
-    "--hostname", BRAND.slug,
-    "--label", `${MACHINE_LABEL}=${projectId}`,
-    "--memory", `${size.memoryGb}g`, "--cpus", String(size.cpus), "--pids-limit", "4096",
-    "--shm-size", "512m",
-    "--mount", `type=volume,source=${machineName(projectId)},target=${WORKSPACE}`,
-    ...(nestedDocker ? ["--mount", `type=volume,source=${dockerVolumeName(projectId)},target=/var/lib/docker`] : []),
-    "--publish", `127.0.0.1::${BROWSER_CDP_PORT}`,
-    IMAGE, "sleep", "infinity",
-  ], { timeoutMs: 2 * 60_000 });
+  const created = await docker(
+    [
+      "run",
+      "--detach",
+      "--init",
+      ...(nestedDocker ? ["--privileged", "--env", "MACHINE_ENABLE_DOCKER=1"] : []),
+      "--name",
+      machine.name,
+      "--hostname",
+      BRAND.slug,
+      "--label",
+      `${MACHINE_LABEL}=${projectId}`,
+      "--memory",
+      `${size.memoryGb}g`,
+      "--cpus",
+      String(size.cpus),
+      "--pids-limit",
+      "4096",
+      "--shm-size",
+      "512m",
+      "--mount",
+      `type=volume,source=${machineName(projectId)},target=${WORKSPACE}`,
+      ...(nestedDocker
+        ? ["--mount", `type=volume,source=${dockerVolumeName(projectId)},target=/var/lib/docker`]
+        : []),
+      "--publish",
+      `127.0.0.1::${BROWSER_CDP_PORT}`,
+      IMAGE,
+      "sleep",
+      "infinity",
+    ],
+    { timeoutMs: 2 * 60_000 },
+  );
   if (created.exitCode !== 0) throw dockerFailure("Creating the session machine", created);
   try {
     await prepareCheckout(machine, project);
@@ -166,16 +215,18 @@ async function boot(projectId: string) {
 
 /** What the Docker host has: a machine never gets more vCPUs or memory than this. Read once. */
 function hostCapacity() {
-  local.hostCapacity ??= docker(["info", "--format", "{{.NCPU}} {{.MemTotal}}"], { timeoutMs: 15_000 }).then((result) => {
-    const [cpus, bytes] = result.stdout.trim().split(" ").map(Number);
-    if (result.exitCode !== 0 || !cpus || !bytes) {
-      throw dockerFailure("Reading the machine host's capacity", result);
-    }
-    return { cpus, memoryGb: Math.floor(bytes / 1024 ** 3) };
-  }).catch((error) => {
-    local.hostCapacity = undefined;
-    throw error;
-  });
+  local.hostCapacity ??= docker(["info", "--format", "{{.NCPU}} {{.MemTotal}}"], { timeoutMs: 15_000 })
+    .then((result) => {
+      const [cpus, bytes] = result.stdout.trim().split(" ").map(Number);
+      if (result.exitCode !== 0 || !cpus || !bytes) {
+        throw dockerFailure("Reading the machine host's capacity", result);
+      }
+      return { cpus, memoryGb: Math.floor(bytes / 1024 ** 3) };
+    })
+    .catch((error) => {
+      local.hostCapacity = undefined;
+      throw error;
+    });
   return local.hostCapacity;
 }
 
@@ -184,7 +235,10 @@ export async function machineSize(requested: MachineSize) {
   const size = capMachineSize(requested);
   if (usesDaytona()) return size;
   const host = await hostCapacity();
-  return { cpus: Math.min(size.cpus, host.cpus), memoryGb: Math.max(1, Math.min(size.memoryGb, host.memoryGb)) };
+  return {
+    cpus: Math.min(size.cpus, host.cpus),
+    memoryGb: Math.max(1, Math.min(size.memoryGb, host.memoryGb)),
+  };
 }
 
 /** Where the session's repository ("owner/name") is cloned. */
@@ -219,7 +273,11 @@ export async function ensureMachine(projectId: string, signal?: AbortSignal): Pr
   if (!pending) {
     pending = boot(projectId)
       .catch(async (error) => {
-        await setState(projectId, "FAILED", error instanceof Error ? error.message.slice(0, 2_000) : String(error));
+        await setState(
+          projectId,
+          "FAILED",
+          error instanceof Error ? error.message.slice(0, 2_000) : String(error),
+        );
         throw error;
       })
       .finally(() => boots.delete(projectId));
@@ -236,13 +294,16 @@ function cancelIdleSleep(projectId: string) {
 /** Restarts the idle countdown after which the machine is put to sleep. */
 export function touchMachine(projectId: string) {
   cancelIdleSleep(projectId);
-  idleTimers.set(projectId, setTimeout(() => {
-    idleTimers.delete(projectId);
-    // A run can go quiet for a long model step; its machine (and the servers it started) stays up.
-    void sessionBusy(projectId)
-      .then((busy) => (busy ? touchMachine(projectId) : sleepMachine(projectId)))
-      .catch((error) => console.error("[machine] Failed to sleep machine", error));
-  }, IDLE_SLEEP_MS));
+  idleTimers.set(
+    projectId,
+    setTimeout(() => {
+      idleTimers.delete(projectId);
+      // A run can go quiet for a long model step; its machine (and the servers it started) stays up.
+      void sessionBusy(projectId)
+        .then((busy) => (busy ? touchMachine(projectId) : sleepMachine(projectId)))
+        .catch((error) => console.error("[machine] Failed to sleep machine", error));
+    }, IDLE_SLEEP_MS),
+  );
 }
 
 const stopListeners = new Set<(projectId: string) => void>();
@@ -368,12 +429,14 @@ print(json.dumps([{"port": p, "process": ports[p]} for p in sorted(ports)]))
   } catch {
     return [];
   }
-  return parsed.filter(({ port }) => previewablePort(port)).map(({ port, process }) => ({
-    port,
-    ...(process ? { process } : {}),
-    url: `http://localhost:${port}`,
-    previewUrl: getPreviewUrl(projectId, port),
-  }));
+  return parsed
+    .filter(({ port }) => previewablePort(port))
+    .map(({ port, process }) => ({
+      port,
+      ...(process ? { process } : {}),
+      url: `http://localhost:${port}`,
+      previewUrl: getPreviewUrl(projectId, port),
+    }));
 }
 
 /** The loopback port on the host mapped to this session container's internal CDP port, if published. */
@@ -384,15 +447,28 @@ export async function browserCdpHostPort(projectId: string) {
 }
 
 /** Runs a shell command for the agent on its machine, without GitHub credentials. */
-export async function runOnMachine(projectId: string, command: string, options: {
-  cwd?: string; timeoutMs: number; signal?: AbortSignal;
-}) {
+export async function runOnMachine(
+  projectId: string,
+  command: string,
+  options: {
+    cwd?: string;
+    timeoutMs: number;
+    signal?: AbortSignal;
+  },
+) {
   return runCommand(projectId, await ensureMachine(projectId, options.signal), command, options);
 }
 
-async function runCommand(projectId: string, machine: container.Container, command: string, options: {
-  cwd?: string; timeoutMs: number; signal?: AbortSignal;
-}) {
+async function runCommand(
+  projectId: string,
+  machine: container.Container,
+  command: string,
+  options: {
+    cwd?: string;
+    timeoutMs: number;
+    signal?: AbortSignal;
+  },
+) {
   const result = await container.runCommand(machine, command, {
     cwd: options.cwd,
     timeoutMs: options.timeoutMs,
@@ -404,7 +480,12 @@ async function runCommand(projectId: string, machine: container.Container, comma
 }
 
 /** Starts a detached process for the agent (a server, a watcher) that logs to a file. */
-export async function startBackground(projectId: string, name: string, command: string, options: { cwd?: string }) {
+export async function startBackground(
+  projectId: string,
+  name: string,
+  command: string,
+  options: { cwd?: string },
+) {
   const machine = await ensureMachine(projectId);
   return container.startBackground(machine, name, command, {
     run: (script) => runCommand(projectId, machine, script, { cwd: options.cwd, timeoutMs: 30_000 }),
@@ -415,8 +496,20 @@ export async function readMachineFile(projectId: string, target: string, signal?
   return container.readFile(await ensureMachine(projectId, signal), target, signal);
 }
 
-export async function writeMachineFile(projectId: string, target: string, content: string, signal?: AbortSignal, expectedRevision?: string) {
-  const written = await container.writeFile(await ensureMachine(projectId, signal), target, content, signal, expectedRevision);
+export async function writeMachineFile(
+  projectId: string,
+  target: string,
+  content: string,
+  signal?: AbortSignal,
+  expectedRevision?: string,
+) {
+  const written = await container.writeFile(
+    await ensureMachine(projectId, signal),
+    target,
+    content,
+    signal,
+    expectedRevision,
+  );
   touchMachine(projectId);
   return written;
 }
@@ -435,33 +528,60 @@ export async function stopBackgroundProcess(projectId: string, name: string) {
 }
 
 /** A read-only helper command on the machine (search, git checks). */
-export async function inspectMachine(projectId: string, script: string, options: {
-  cwd?: string; timeoutMs?: number; signal?: AbortSignal; outputLimit?: number; env?: Record<string, string>;
-} = {}) {
+export async function inspectMachine(
+  projectId: string,
+  script: string,
+  options: {
+    cwd?: string;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    outputLimit?: number;
+    env?: Record<string, string>;
+  } = {},
+) {
   const machine = await ensureMachine(projectId, options.signal);
   return container.exec(machine, script, { ...options, timeoutMs: options.timeoutMs ?? 30_000 });
 }
 
-const PRUNED = ["node_modules", ".git", ".venv", "venv", "__pycache__", ".next", ".turbo", "dist", "build", "target", ".cache", ".pnpm-store"];
+const PRUNED = [
+  "node_modules",
+  ".git",
+  ".venv",
+  "venv",
+  "__pycache__",
+  ".next",
+  ".turbo",
+  "dist",
+  "build",
+  "target",
+  ".cache",
+  ".pnpm-store",
+];
 
 /** Files under /workspace, skipping dependency and build directories. Paths are relative to /workspace. */
 export async function listMachineFiles(projectId: string, signal?: AbortSignal) {
   const prune = PRUNED.map((name) => `-name ${container.shellQuote(name)}`).join(" -o ");
-  const result = await inspectMachine(projectId,
+  const result = await inspectMachine(
+    projectId,
     `find . \\( ${prune} \\) -prune -o -type f -print 2>/dev/null | sed 's#^\\./##' | head -n 20000`,
-    { signal, outputLimit: 4 * 1024 * 1024 });
+    { signal, outputLimit: 4 * 1024 * 1024 },
+  );
   if (result.exitCode !== 0) throw new Error(result.stderr.trim() || "Could not list files");
   return result.stdout.split("\n").filter(Boolean).sort();
 }
 
 /** Git status of every repository under /workspace: path (relative to /workspace) → "M" | "A" | "D" | "U". */
 export async function machineGitStatus(projectId: string, signal?: AbortSignal) {
-  const result = await inspectMachine(projectId, `
+  const result = await inspectMachine(
+    projectId,
+    `
 ${FIND_REPOS} | while read -r repo; do
   [ -z "$repo" ] && repo=.
   git -C "$repo" status --porcelain=v1 -uall 2>/dev/null | head -n 2000 | sed "s#^#$repo\t#"
 done
-true`, { signal, outputLimit: 1024 * 1024 });
+true`,
+    { signal, outputLimit: 1024 * 1024 },
+  );
   const status: Record<string, string> = {};
   for (const line of result.stdout.split("\n")) {
     const [repo, entry] = line.split("\t");
@@ -477,20 +597,29 @@ true`, { signal, outputLimit: 1024 * 1024 });
 /** A file's bytes, base64-encoded on the machine so binary content survives the trip. */
 export async function readMachineFileBytes(projectId: string, target: string, signal?: AbortSignal) {
   const file = container.resolvePath(sessionContainer(projectId), target);
-  const result = await inspectMachine(projectId,
+  const result = await inspectMachine(
+    projectId,
     `f="$AGENT_PATH"; [ -f "$f" ] || exit 2; [ "$(stat -c %s "$f")" -le 15728640 ] || exit 3; base64 -w0 "$f"`,
-    { env: { AGENT_PATH: file }, signal, outputLimit: 21 * 1024 * 1024 });
-  if (result.exitCode !== 0) throw new Error(result.exitCode === 3 ? "The file is larger than 15 MB." : `Could not read ${file}`);
+    { env: { AGENT_PATH: file }, signal, outputLimit: 21 * 1024 * 1024 },
+  );
+  if (result.exitCode !== 0)
+    throw new Error(result.exitCode === 3 ? "The file is larger than 15 MB." : `Could not read ${file}`);
   return Buffer.from(result.stdout.trim(), "base64");
 }
 
 type SearchMatch = { path: string; line: number; text: string };
 
 /** Lines matching a literal query in /workspace (ripgrep, .gitignore honored). */
-export async function searchMachineFiles(projectId: string, query: string, signal?: AbortSignal): Promise<{ matches: SearchMatch[]; truncated: boolean }> {
-  const result = await inspectMachine(projectId,
+export async function searchMachineFiles(
+  projectId: string,
+  query: string,
+  signal?: AbortSignal,
+): Promise<{ matches: SearchMatch[]; truncated: boolean }> {
+  const result = await inspectMachine(
+    projectId,
     `rg --no-heading --line-number --color=never --max-columns=240 --max-columns-preview --fixed-strings --smart-case -g '!node_modules' -e "$AGENT_QUERY" . | head -n 500`,
-    { env: { AGENT_QUERY: query }, signal, outputLimit: 2 * 1024 * 1024 });
+    { env: { AGENT_QUERY: query }, signal, outputLimit: 2 * 1024 * 1024 },
+  );
   const matches = result.stdout.split("\n").flatMap((line): SearchMatch[] => {
     const match = line.match(/^\.\/(.+?):(\d+):(.*)$/);
     return match ? [{ path: match[1], line: Number(match[2]), text: match[3] }] : [];
@@ -502,8 +631,13 @@ const DIFF_BASE = `def=$(git symbolic-ref --quiet --short refs/remotes/origin/HE
 base=$(git merge-base HEAD "$def" 2>/dev/null || git rev-parse --verify --quiet HEAD || git hash-object -t tree /dev/null)`;
 
 /** Keep the file index independent of patch sizes. NUL-delimited paths can contain tabs and quotes. */
-export async function machineDiff(projectId: string, signal?: AbortSignal): Promise<{ repos: RepoDiff[]; truncated: boolean }> {
-  const result = await inspectMachine(projectId, `set -e
+export async function machineDiff(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<{ repos: RepoDiff[]; truncated: boolean }> {
+  const result = await inspectMachine(
+    projectId,
+    `set -e
 ${FIND_REPOS} | while IFS= read -r repo; do
   [ -z "$repo" ] && repo=.
   cd "${WORKSPACE}/$repo" || continue
@@ -511,7 +645,9 @@ ${FIND_REPOS} | while IFS= read -r repo; do
   printf 'R%s\\0%s\\0%s\\0' "$repo" "$(git branch --show-current)" "\${def:-HEAD}"
   git diff --numstat --no-renames --no-ext-diff -z "$base" | sed -z 's/^/F/'
   git ls-files --others --exclude-standard -z | sed -z 's/^/U/'
-done`, { signal, outputLimit: 4 * 1024 * 1024, timeoutMs: 60_000 });
+done`,
+    { signal, outputLimit: 4 * 1024 * 1024, timeoutMs: 60_000 },
+  );
   if (result.exitCode) throw new Error("Could not list repository changes.");
   const repos: RepoDiff[] = [];
   const fields = result.stdout.split("\0");
@@ -535,7 +671,9 @@ done`, { signal, outputLimit: 4 * 1024 * 1024, timeoutMs: 60_000 });
 /** A bounded preview of one literal changed path, fetched only when its row is expanded. */
 export async function machineFileDiff(projectId: string, repo: string, path: string, signal?: AbortSignal) {
   const limit = 256 * 1024;
-  const result = await inspectMachine(projectId, `set -eo pipefail
+  const result = await inspectMachine(
+    projectId,
+    `set -eo pipefail
 cd -- "$REPO"
 [ -d .git ]
 ${DIFF_BASE}
@@ -543,15 +681,22 @@ if git --literal-pathspecs ls-files --others --exclude-standard -- "$FILE" | gre
   git diff --no-ext-diff --no-color --no-index -- /dev/null "$FILE" | head -c ${limit + 1} || { code=$?; [ "$code" = 1 ] || [ "$code" = 141 ]; }
 else
   git --literal-pathspecs diff --no-ext-diff --no-color --no-renames "$base" -- "$FILE" | head -c ${limit + 1} || [ "$?" = 141 ]
-fi`, { signal, env: { REPO: repo, FILE: path }, outputLimit: limit + 1024, timeoutMs: 30_000 });
+fi`,
+    { signal, env: { REPO: repo, FILE: path }, outputLimit: limit + 1024, timeoutMs: 30_000 },
+  );
   if (result.exitCode) throw new Error("Could not load the file diff.");
   const lines = result.stdout.split("\n", 2_001);
-  return { chunk: lines.slice(0, 2_000).join("\n"), truncated: lines.length > 2_000 || Buffer.byteLength(result.stdout) > limit };
+  return {
+    chunk: lines.slice(0, 2_000).join("\n"),
+    truncated: lines.length > 2_000 || Buffer.byteLength(result.stdout) > limit,
+  };
 }
 
 /** What is on the machine now, for the agent's context at the start of a turn. */
 export async function describeMachine(projectId: string, signal?: AbortSignal) {
-  const result = await inspectMachine(projectId, `
+  const result = await inspectMachine(
+    projectId,
+    `
 echo "$MACHINE_ENABLE_DOCKER"
 shopt -s nullglob
 for d in */; do
@@ -565,7 +710,9 @@ done 2>/dev/null | head -n 30
 for f in /tmp/agent/bg-*.pid; do
   n=$(basename "$f" .pid); p=$(cat "$f"); kill -0 -- -"$p" 2>/dev/null && echo "- background process '\${n#bg-}' is running (log /tmp/agent/$n.log)"
 done
-true`, { signal, timeoutMs: 20_000 });
+true`,
+    { signal, timeoutMs: 20_000 },
+  );
   if (result.exitCode !== 0) throw new Error(result.stderr.trim() || "Could not inspect the session machine");
   // Read the switch used by the machine's Docker wrapper without starting the daemon.
   const [dockerFlag, ...lines] = result.stdout.split("\n");

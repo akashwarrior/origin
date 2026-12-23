@@ -20,16 +20,28 @@ it("uses the same lifecycle for GitHub search, session sync and REST review deta
     const draft = state !== "OPEN";
     expect(isOpenPull(state)).toBe(active);
     expect(graphPullState({ state: state === "DRAFT" ? "OPEN" : state, isDraft: draft })).toBe(state);
-    expect(restPullState({
-      state: active ? "open" : "closed", draft, merged_at: state === "MERGED" ? "2026-12-01T00:00:00Z" : null,
-    })).toBe(state);
+    expect(
+      restPullState({
+        state: active ? "open" : "closed",
+        draft,
+        merged_at: state === "MERGED" ? "2026-12-01T00:00:00Z" : null,
+      }),
+    ).toBe(state);
   }
 });
 
 describe("parsePullRequestInput", () => {
   it("parses GitHub PR URLs with or without protocol or subpaths", () => {
-    expect(parsePullRequestInput("https://github.com/acme/web/pull/42")).toEqual({ owner: "acme", repo: "web", number: 42 });
-    expect(parsePullRequestInput("github.com/acme/web/pull/42/files#diff-123")).toEqual({ owner: "acme", repo: "web", number: 42 });
+    expect(parsePullRequestInput("https://github.com/acme/web/pull/42")).toEqual({
+      owner: "acme",
+      repo: "web",
+      number: 42,
+    });
+    expect(parsePullRequestInput("github.com/acme/web/pull/42/files#diff-123")).toEqual({
+      owner: "acme",
+      repo: "web",
+      number: 42,
+    });
     expect(parsePullRequestInput("acme/web#42")).toEqual({ owner: "acme", repo: "web", number: 42 });
     expect(parsePullRequestInput("acme/web/pull/42")).toEqual({ owner: "acme", repo: "web", number: 42 });
   });

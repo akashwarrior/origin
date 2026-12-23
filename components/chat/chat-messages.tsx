@@ -1,14 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
-import {
-  createContext,
-  Fragment,
-  memo,
-  use,
-  useCallback,
-  useMemo,
-  useState,
-} from "react";
+import { createContext, Fragment, memo, use, useCallback, useMemo, useState } from "react";
 import type { FileUIPart } from "ai";
 import {
   ArrowUpRightIcon,
@@ -37,11 +29,7 @@ import type { ReplyTo } from "@/ai/message/metadata";
 import { parseSubagentReport } from "@/ai/subagent-report";
 import type { UserInputResponse } from "@/ai/tools/request-user-input";
 import { FailedRunActivity, WorkGroup } from "@/components/chat/run-activity";
-import {
-  ThinkingMark,
-  WaitingDots,
-  WorkingMark,
-} from "@/components/common/glyphs";
+import { ThinkingMark, WaitingDots, WorkingMark } from "@/components/common/glyphs";
 import { Button } from "@/components/ui/button";
 import { TooltipButton } from "@/components/common/tooltip-button";
 import { Markdown } from "@/components/chat/markdown";
@@ -112,21 +100,11 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { BRAND } from "@/lib/brand";
 import { BrandMark } from "@/components/common/logo";
-import {
-  parsePullRequestInput,
-  pullRequestPath,
-} from "@/lib/github/pull-request-review";
+import { parsePullRequestInput, pullRequestPath } from "@/lib/github/pull-request-review";
 import { PublishedPull } from "@/components/chat/published-pull";
 import type { SessionPullRequest } from "@/lib/sessions/session-types";
-import {
-  conversationSegments,
-  type ConversationSegment,
-} from "@/lib/project-chat/activity";
-import {
-  getMessageFiles,
-  getMessageText,
-  isImageMediaType,
-} from "@/lib/project-chat/message";
+import { conversationSegments, type ConversationSegment } from "@/lib/project-chat/activity";
+import { getMessageFiles, getMessageText, isImageMediaType } from "@/lib/project-chat/message";
 import {
   BRIEF_PREFIX,
   type ProjectChatMessage as ChatMessage,
@@ -161,14 +139,8 @@ const TOOLS = {
   "tool-browser": { icon: GlobeIcon, doing: "Using the browser" },
 } satisfies Record<string, { icon: LucideIcon; doing: string }>;
 type ToolActivityPart = Extract<ChatMessagePart, { type: keyof typeof TOOLS }>;
-type UserInputPart = Extract<
-  ChatMessagePart,
-  { type: "tool-requestUserInput" }
->;
-type SubmitUserInput = (
-  toolCallId: string,
-  output: UserInputResponse,
-) => void | PromiseLike<void>;
+type UserInputPart = Extract<ChatMessagePart, { type: "tool-requestUserInput" }>;
+type SubmitUserInput = (toolCallId: string, output: UserInputResponse) => void | PromiseLike<void>;
 
 type ChatMessagesProps = {
   projectId: string;
@@ -189,9 +161,7 @@ function isToolActivityPart(part: ChatMessagePart): part is ToolActivityPart {
 }
 
 function shortPath(path: unknown) {
-  return typeof path === "string"
-    ? path.replace(/^\/workspace\//, "")
-    : "a file";
+  return typeof path === "string" ? path.replace(/^\/workspace\//, "") : "a file";
 }
 
 function getToolFailureMessage(part: ToolActivityPart) {
@@ -208,11 +178,7 @@ function getToolFailureMessage(part: ToolActivityPart) {
   ) {
     return output.error.message.split("\n").slice(-3).join("\n");
   }
-  if (
-    part.type === "tool-shell" &&
-    "exitCode" in output &&
-    output.exitCode !== 0
-  ) {
+  if (part.type === "tool-shell" && "exitCode" in output && output.exitCode !== 0) {
     return "timedOut" in output && output.timedOut
       ? "Timed out"
       : `Exited with code ${String(output.exitCode)}`;
@@ -223,17 +189,8 @@ function getToolFailureMessage(part: ToolActivityPart) {
 type StepState = "loading" | "complete" | "error";
 
 /** "Reading" while it runs, "Read" once done, "Could not read" if it failed. */
-function verb(
-  state: StepState,
-  loading: string,
-  complete: string,
-  error: string,
-) {
-  return state === "loading"
-    ? loading
-    : state === "complete"
-      ? complete
-      : error;
+function verb(state: StepState, loading: string, complete: string, error: string) {
+  return state === "loading" ? loading : state === "complete" ? complete : error;
 }
 
 function text(value: unknown, fallback: string) {
@@ -242,14 +199,9 @@ function text(value: unknown, fallback: string) {
 
 function getToolActivityLabel(part: ToolActivityPart, state: StepState) {
   const input = part.input as Record<string, unknown> | undefined;
-  if (
-    part.state === "output-available" &&
-    (part.type === "tool-browser" || part.type === "tool-readFile")
-  ) {
+  if (part.state === "output-available" && (part.type === "tool-browser" || part.type === "tool-readFile")) {
     const failure =
-      part.output && typeof part.output === "object" && "error" in part.output
-        ? part.output.error
-        : null;
+      part.output && typeof part.output === "object" && "error" in part.output ? part.output.error : null;
     if (typeof failure === "object" && failure?.code === "IMAGE_SAVE_FAILED") {
       return part.type === "tool-browser"
         ? "Could not save screenshot"
@@ -308,52 +260,30 @@ function getToolActivityLabel(part: ToolActivityPart, state: StepState) {
         part.state === "output-available"
           ? (part.output as { url?: string; number?: number; status?: string })
           : null;
-      const pull =
-        state === "complete" && output?.url
-          ? parsePullRequestInput(output.url)
-          : null;
+      const pull = state === "complete" && output?.url ? parsePullRequestInput(output.url) : null;
       if (pull) {
         return (
-          <Link
-            href={pullRequestPath(pull)}
-            className="underline underline-offset-2"
-          >
-            {output?.status === "updated" ? "Updated" : "Opened"} pull request #
-            {pull.number}
+          <Link href={pullRequestPath(pull)} className="underline underline-offset-2">
+            {output?.status === "updated" ? "Updated" : "Opened"} pull request #{pull.number}
           </Link>
         );
       }
-      return state === "loading"
-        ? "Pushing and opening a pull request"
-        : "Pull request failed";
+      return state === "loading" ? "Pushing and opening a pull request" : "Pull request failed";
     }
     case "tool-webSearch":
       return `${verb(state, "Searching the web for", "Searched the web for", "Web search failed for")} ${text(input?.query, "the web")}`;
     case "tool-browser": {
       const action = text(input?.action, "browse");
-      const url =
-        typeof input?.url === "string"
-          ? input.url.replace(/^https?:\/\//, "").slice(0, 80)
-          : "";
+      const url = typeof input?.url === "string" ? input.url.replace(/^https?:\/\//, "").slice(0, 80) : "";
       switch (action) {
         case "open":
           return `${verb(state, "Opening", "Opened", "Could not open")} ${url || "a page"}`;
         case "preview":
           return `${verb(state, "Opening preview for", "Ready preview:", "Preview failed for")} ${text(input?.title, url || "app")}`;
         case "screenshot":
-          return verb(
-            state,
-            "Taking a screenshot",
-            "Took a screenshot",
-            "Screenshot failed",
-          );
+          return verb(state, "Taking a screenshot", "Took a screenshot", "Screenshot failed");
         case "snapshot":
-          return verb(
-            state,
-            "Inspecting the page",
-            "Inspected the page",
-            "Could not inspect the page",
-          );
+          return verb(state, "Inspecting the page", "Inspected the page", "Could not inspect the page");
         case "run":
           return verb(
             state,
@@ -369,19 +299,9 @@ function getToolActivityLabel(part: ToolActivityPart, state: StepState) {
             "Could not read browser console",
           );
         case "ports":
-          return verb(
-            state,
-            "Checking active ports",
-            "Checked active ports",
-            "Could not check active ports",
-          );
+          return verb(state, "Checking active ports", "Checked active ports", "Could not check active ports");
         case "close":
-          return verb(
-            state,
-            "Closing the browser",
-            "Closed the browser",
-            "Could not close the browser",
-          );
+          return verb(state, "Closing the browser", "Closed the browser", "Could not close the browser");
         default:
           return `${verb(state, "Using", "Used", "Browser failed on")} browser (${action})`;
       }
@@ -389,11 +309,7 @@ function getToolActivityLabel(part: ToolActivityPart, state: StepState) {
   }
 }
 
-const MessageAttachment = memo(function MessageAttachment({
-  part,
-}: {
-  part: FilePart;
-}) {
+const MessageAttachment = memo(function MessageAttachment({ part }: { part: FilePart }) {
   const filename = part.filename || "Attachment";
   const isImage = isImageMediaType(part.mediaType);
 
@@ -480,8 +396,7 @@ function MessageActions({
           : cn(
               "top-0 right-0",
               SHOW_ON_MESSAGE_HOVER,
-              touchVisible &&
-                "pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
+              touchVisible && "pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
             ),
       )}
     >
@@ -490,10 +405,7 @@ function MessageActions({
         <time
           dateTime={new Date(createdAt).toISOString()}
           suppressHydrationWarning
-          className={cn(
-            "mr-1 whitespace-nowrap tabular-nums",
-            assistant && "pointer-coarse:hidden",
-          )}
+          className={cn("mr-1 whitespace-nowrap tabular-nums", assistant && "pointer-coarse:hidden")}
         >
           {MESSAGE_TIME.format(createdAt)}
         </time>
@@ -501,20 +413,11 @@ function MessageActions({
 
       {assistant ? (
         <>
-          <TooltipButton
-            label="Copy"
-            tooltip="Copy"
-            size="icon-xs"
-            onClick={() => void onCopy(text)}
-          >
+          <TooltipButton label="Copy" tooltip="Copy" size="icon-xs" onClick={() => void onCopy(text)}>
             <CopyIcon />
           </TooltipButton>
           {onReply && (
-            <TooltipButton
-              label="Reply"
-              size="icon-xs"
-              onClick={() => onReply(message)}
-            >
+            <TooltipButton label="Reply" size="icon-xs" onClick={() => onReply(message)}>
               <ReplyIcon />
             </TooltipButton>
           )}
@@ -522,20 +425,11 @@ function MessageActions({
       ) : (
         <>
           {onReply && (
-            <TooltipButton
-              label="Reply"
-              size="icon-xs"
-              onClick={() => onReply(message)}
-            >
+            <TooltipButton label="Reply" size="icon-xs" onClick={() => onReply(message)}>
               <ReplyIcon />
             </TooltipButton>
           )}
-          <TooltipButton
-            label="Copy"
-            tooltip="Copy"
-            size="icon-xs"
-            onClick={() => void onCopy(text)}
-          >
+          <TooltipButton label="Copy" tooltip="Copy" size="icon-xs" onClick={() => void onCopy(text)}>
             <CopyIcon />
           </TooltipButton>
         </>
@@ -575,11 +469,7 @@ const AnswerContext = createContext<{
 });
 
 /** The agent's questions, one at a time, with keyboard shortcuts for the choices. */
-const UserInputRequest = memo(function UserInputRequest({
-  part,
-}: {
-  part: UserInputPart;
-}) {
+const UserInputRequest = memo(function UserInputRequest({ part }: { part: UserInputPart }) {
   const { busy, onSubmit } = use(AnswerContext);
   const [submitting, setSubmitting] = useState(false);
 
@@ -592,19 +482,13 @@ const UserInputRequest = memo(function UserInputRequest({
             <TraceIcon>
               <MessageCircleQuestionIcon />
             </TraceIcon>
-            <TraceTitle>
-              Answered {count === 1 ? "a question" : `${count} questions`}
-            </TraceTitle>
+            <TraceTitle>Answered {count === 1 ? "a question" : `${count} questions`}</TraceTitle>
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent className="flex flex-col gap-1 text-sm">
           {part.output.answers.map((answer) => {
-            const question = part.input.questions.find(
-              (item) => item.id === answer.questionId,
-            );
-            const option = question?.options?.find(
-              (item) => item.id === answer.selectedOptionId,
-            );
+            const question = part.input.questions.find((item) => item.id === answer.questionId);
+            const option = question?.options?.find((item) => item.id === answer.selectedOptionId);
             return (
               <p key={answer.questionId}>
                 <span>{question?.header || answer.questionId}:</span>{" "}
@@ -649,12 +533,8 @@ const UserInputRequest = memo(function UserInputRequest({
     const form = new FormData(event.currentTarget);
     const answers = questions.map((question) => {
       const values = form.getAll(question.id).map(String);
-      const option = values.find((value) =>
-        question.options?.some((item) => item.id === value),
-      );
-      const text = values
-        .find((value) => value !== option && value.trim())
-        ?.trim();
+      const option = values.find((value) => question.options?.some((item) => item.id === value));
+      const text = values.find((value) => value !== option && value.trim())?.trim();
       return {
         questionId: question.id,
         ...(text ? { text } : option ? { selectedOptionId: option } : {}),
@@ -682,12 +562,7 @@ const UserInputRequest = memo(function UserInputRequest({
     >
       {questions.length > 1 && <QuestionnaireProgress />}
       {questions.map((question) => (
-        <QuestionnaireItem
-          key={question.id}
-          name={question.id}
-          required
-          disabled={submitting || busy}
-        >
+        <QuestionnaireItem key={question.id} name={question.id} required disabled={submitting || busy}>
           <QuestionnaireTitle>{question.question}</QuestionnaireTitle>
           <QuestionnaireDescription>{question.header}</QuestionnaireDescription>
           {question.options && (
@@ -696,9 +571,7 @@ const UserInputRequest = memo(function UserInputRequest({
                 <QuestionnaireChoice key={option.id} value={option.id}>
                   {option.label}
                   {option.description && (
-                    <QuestionnaireChoiceDescription>
-                      {option.description}
-                    </QuestionnaireChoiceDescription>
+                    <QuestionnaireChoiceDescription>{option.description}</QuestionnaireChoiceDescription>
                   )}
                 </QuestionnaireChoice>
               ))}
@@ -706,11 +579,7 @@ const UserInputRequest = memo(function UserInputRequest({
           )}
           {question.allowFreeText && (
             <QuestionnaireInput
-              placeholder={
-                question.options
-                  ? "Or describe another choice…"
-                  : "Your answer…"
-              }
+              placeholder={question.options ? "Or describe another choice…" : "Your answer…"}
             />
           )}
         </QuestionnaireItem>
@@ -728,28 +597,17 @@ const UserInputRequest = memo(function UserInputRequest({
 });
 
 /** A shell command's output, under its trace line. */
-function ShellOutput({
-  part,
-}: {
-  part: Extract<ToolActivityPart, { type: "tool-shell" }>;
-}) {
+function ShellOutput({ part }: { part: Extract<ToolActivityPart, { type: "tool-shell" }> }) {
   const input = part.input as { command?: string } | undefined;
   const output =
     part.state === "output-available"
       ? (part.output as { output?: string; exitCode?: number } | undefined)
       : undefined;
-  const text = [
-    input?.command ? `$ ${input.command}` : "",
-    output?.output?.trim() ?? "",
-  ]
+  const text = [input?.command ? `$ ${input.command}` : "", output?.output?.trim() ?? ""]
     .filter(Boolean)
     .join("\n\n");
   return (
-    <CodeBlock
-      size="sm"
-      variant={output?.exitCode ? "destructive" : "default"}
-      className="max-h-72"
-    >
+    <CodeBlock size="sm" variant={output?.exitCode ? "destructive" : "default"} className="max-h-72">
       <CodeBlockActions>
         <CodeBlockCopyButton value={text} />
       </CodeBlockActions>
@@ -760,14 +618,9 @@ function ShellOutput({
   );
 }
 
-function BrowserPreviewChip({
-  part,
-}: {
-  part: Extract<ToolActivityPart, { type: "tool-browser" }>;
-}) {
+function BrowserPreviewChip({ part }: { part: Extract<ToolActivityPart, { type: "tool-browser" }> }) {
   const openPreview = use(ChatWorkspaceContext)?.openPreview;
-  const input = part.input as
-    { url?: string; port?: number; title?: string } | undefined;
+  const input = part.input as { url?: string; port?: number; title?: string } | undefined;
   const output =
     part.state === "output-available"
       ? (part.output as
@@ -797,13 +650,9 @@ function BrowserPreviewChip({
   }
 
   const loading = part.state !== "output-available";
-  const url =
-    output?.url ??
-    input?.url ??
-    (input?.port ? `http://localhost:${input.port}` : "");
+  const url = output?.url ?? input?.url ?? (input?.port ? `http://localhost:${input.port}` : "");
   const port = output?.port ?? input?.port;
-  const title =
-    output?.title || input?.title || (port ? `Preview :${port}` : "Preview");
+  const title = output?.title || input?.title || (port ? `Preview :${port}` : "Preview");
   const externalUrl = output?.previewUrl;
 
   return (
@@ -843,18 +692,12 @@ function BrowserPreviewChip({
   );
 }
 
-const AssistantMessagePart = memo(function AssistantMessagePart({
-  part,
-}: {
-  part: ChatMessagePart;
-}) {
+const AssistantMessagePart = memo(function AssistantMessagePart({ part }: { part: ChatMessagePart }) {
   if (part.type === "text") {
     return (
       <Bubble variant="ghost">
         <BubbleContent>
-          <Markdown mode={part.state === "streaming" ? "streaming" : "static"}>
-            {part.text}
-          </Markdown>
+          <Markdown mode={part.state === "streaming" ? "streaming" : "static"}>{part.text}</Markdown>
         </BubbleContent>
       </Bubble>
     );
@@ -900,9 +743,7 @@ const AssistantMessagePart = memo(function AssistantMessagePart({
     return (
       <SubagentFinished
         threadId={part.id.slice("subagent:".length)}
-        text={part.parts
-          .map((entry) => (entry.type === "text" ? entry.text : ""))
-          .join("")}
+        text={part.parts.map((entry) => (entry.type === "text" ? entry.text : "")).join("")}
       />
     );
   }
@@ -922,9 +763,7 @@ const AssistantMessagePart = memo(function AssistantMessagePart({
   if (part.type === "steering-message" && part.id.startsWith(BRIEF_PREFIX)) {
     return (
       <SubagentInterrupt
-        text={part.parts
-          .map((entry) => (entry.type === "text" ? entry.text : ""))
-          .join("")}
+        text={part.parts.map((entry) => (entry.type === "text" ? entry.text : "")).join("")}
       />
     );
   }
@@ -947,23 +786,12 @@ const AssistantMessagePart = memo(function AssistantMessagePart({
 
   if (isToolActivityPart(part)) {
     const outputError = getToolFailureMessage(part);
-    const failed =
-      part.state === "output-error" ||
-      part.state === "output-denied" ||
-      outputError !== null;
+    const failed = part.state === "output-error" || part.state === "output-denied" || outputError !== null;
     const complete = part.state === "output-available" && !outputError;
     const state = failed ? "error" : complete ? "complete" : "loading";
     const Icon = TOOLS[part.type].icon;
     const line = (
-      <TraceLine
-        status={
-          state === "loading"
-            ? "running"
-            : state === "error"
-              ? "error"
-              : undefined
-        }
-      >
+      <TraceLine status={state === "loading" ? "running" : state === "error" ? "error" : undefined}>
         <TraceIcon>
           <Icon />
         </TraceIcon>
@@ -1027,8 +855,7 @@ const AssistantMessagePart = memo(function AssistantMessagePart({
       }
     }
 
-    if (part.type === "tool-updatePlan" && complete)
-      return <PlanStep line={line} />;
+    if (part.type === "tool-updatePlan" && complete) return <PlanStep line={line} />;
 
     if (outputError) {
       return (
@@ -1046,10 +873,14 @@ const AssistantMessagePart = memo(function AssistantMessagePart({
   return null;
 });
 
-function SessionPullResult({ pull }: { pull: Extract<ConversationSegment, { type: "pull-request" }>["pull"] }) {
+function SessionPullResult({
+  pull,
+}: {
+  pull: Extract<ConversationSegment, { type: "pull-request" }>["pull"];
+}) {
   const repo = `${pull.owner}/${pull.repo}`.toLowerCase();
-  const current = use(ChatWorkspaceContext)?.pulls?.find(pr =>
-    pr.number === pull.number && pr.repoFullName.toLowerCase() === repo,
+  const current = use(ChatWorkspaceContext)?.pulls?.find(
+    (pr) => pr.number === pull.number && pr.repoFullName.toLowerCase() === repo,
   );
   return <PublishedPull pull={pull} current={current} />;
 }
@@ -1085,10 +916,8 @@ function steeringLabel(id: string) {
   if (id === "completion-check") return "Checking the work before finishing";
   if (id.startsWith("image:")) return "Looking at an image";
   if (id.startsWith("continue:")) return "Continuing a reply that was cut off";
-  if (id.startsWith("incomplete-plan:"))
-    return "Continuing unfinished plan steps";
-  if (id.startsWith("stuck:"))
-    return "Trying a different approach after repeated failures";
+  if (id.startsWith("incomplete-plan:")) return "Continuing unfinished plan steps";
+  if (id.startsWith("stuck:")) return "Trying a different approach after repeated failures";
   return "Note from the harness";
 }
 
@@ -1109,16 +938,12 @@ function ChatStatusLine({
   if (busy) {
     const parts = last?.role === "assistant" ? last.parts : [];
     const current = parts.findLast(
-      (part) =>
-        part.type.startsWith("tool-") ||
-        part.type === "text" ||
-        part.type === "reasoning",
+      (part) => part.type.startsWith("tool-") || part.type === "text" || part.type === "reasoning",
     );
     const running =
       current &&
       "state" in current &&
-      (current.state === "input-streaming" ||
-        current.state === "input-available");
+      (current.state === "input-streaming" || current.state === "input-available");
     const label =
       current?.type === "reasoning" && current.state === "streaming"
         ? "Thinking"
@@ -1131,9 +956,7 @@ function ChatStatusLine({
             : "Deciding what to do next";
     return (
       <TraceLine status="running" className="mt-4 text-foreground">
-        <TraceIcon>
-          {label === "Thinking" ? <ThinkingMark /> : <WorkingMark />}
-        </TraceIcon>
+        <TraceIcon>{label === "Thinking" ? <ThinkingMark /> : <WorkingMark />}</TraceIcon>
         <TraceTitle>{label}</TraceTitle>
       </TraceLine>
     );
@@ -1142,8 +965,7 @@ function ChatStatusLine({
   if (working.length) return <WaitingOnSubagents subagents={working} />;
   if (last?.role !== "assistant") return null;
   const awaitingAnswer = last.parts.some(
-    (part) =>
-      part.type === "tool-requestUserInput" && part.state === "input-available",
+    (part) => part.type === "tool-requestUserInput" && part.state === "input-available",
   );
   return (
     <Marker className="mt-4">
@@ -1183,49 +1005,29 @@ const ChatMessageItem = memo(function ChatMessageItem({
     () => (isUserMessage ? [] : conversationSegments(message.parts)),
     [isUserMessage, message.parts],
   );
-  const report =
-    isUserMessage && message.metadata?.kind === "report"
-      ? message.metadata.subagent
-      : undefined;
+  const report = isUserMessage && message.metadata?.kind === "report" ? message.metadata.subagent : undefined;
   if (report && absorbed) return null;
   if (report)
-    return (
-      <SubagentFinished
-        threadId={report.threadId}
-        text={getMessageText(message)}
-        className="my-1"
-      />
-    );
+    return <SubagentFinished threadId={report.threadId} text={getMessageText(message)} className="my-1" />;
   const attachments = isUserMessage ? getMessageFiles(message) : [];
   const text = isUserMessage ? getMessageText(message) : "";
 
   return (
     // The space above each message keeps them apart and holds its toolbar.
-    <Message
-      align={isUserMessage ? "end" : "start"}
-      className="group/message pt-5"
-    >
+    <Message align={isUserMessage ? "end" : "start"} className="group/message pt-5">
       <MessageContent className={cn("gap-1.5", isUserMessage && "py-2")}>
         {isUserMessage ? (
           <>
             {attachments.length > 0 && (
               <AttachmentGroup className="max-w-full">
                 {attachments.map((part, index) => (
-                  <MessageAttachment
-                    key={`${message.id}:file:${index}`}
-                    part={part}
-                  />
+                  <MessageAttachment key={`${message.id}:file:${index}`} part={part} />
                 ))}
               </AttachmentGroup>
             )}
-            {message.metadata?.replyTo && (
-              <ReplyQuote replyTo={message.metadata.replyTo} />
-            )}
+            {message.metadata?.replyTo && <ReplyQuote replyTo={message.metadata.replyTo} />}
             {text && (
-              <Bubble
-                variant="muted"
-                onClick={() => setTouchActionsOpen((open) => !open)}
-              >
+              <Bubble variant="muted" onClick={() => setTouchActionsOpen((open) => !open)}>
                 <BubbleContent>{text}</BubbleContent>
               </Bubble>
             )}
@@ -1282,23 +1084,16 @@ function ReplySegments({
   onReply?: (message: ChatMessage) => void;
   reports?: ChatMessage[];
 }) {
-  const runs = new Map<
-    string,
-    Extract<ConversationSegment, { type: "run" }>["activity"]
-  >();
+  const runs = new Map<string, Extract<ConversationSegment, { type: "run" }>["activity"]>();
   for (const segment of segments) {
-    if (segment.type === "run")
-      runs.set(segment.activity.runId, segment.activity);
+    if (segment.type === "run") runs.set(segment.activity.runId, segment.activity);
   }
   const lastText = segments.findLastIndex(
     (segment) => segment.type === "part" && segment.part.type === "text",
   );
   // The reports that woke the run go first among its first steps, or above the reply when it opens with text.
-  const firstShown = segments.findIndex(
-    (segment) => segment.type === "work" || segment.type === "part",
-  );
-  const reportsInGroup =
-    Boolean(reports?.length) && segments[firstShown]?.type === "work";
+  const firstShown = segments.findIndex((segment) => segment.type === "work" || segment.type === "part");
+  const reportsInGroup = Boolean(reports?.length) && segments[firstShown]?.type === "work";
   const waking = reports?.length ? <WakingReports reports={reports} /> : null;
 
   return (
@@ -1308,12 +1103,7 @@ function ReplySegments({
         if (segment.type === "run" || segment.type === "data") return null;
         if (segment.type === "pull-request") {
           const { runId, pull } = segment;
-          return (
-            <SessionPullResult
-              key={`${runId}:${pullRequestPath(pull)}`}
-              pull={pull}
-            />
-          );
+          return <SessionPullResult key={`${runId}:${pullRequestPath(pull)}`} pull={pull} />;
         }
         if (segment.type === "work") {
           const run = runs.get(segment.runId);
@@ -1326,17 +1116,13 @@ function ReplySegments({
               run={run}
               live={live}
               renderParts={renderSteps}
-              leading={
-                reportsInGroup && index === firstShown ? waking : undefined
-              }
+              leading={reportsInGroup && index === firstShown ? waking : undefined}
             />
           );
         }
         const { part } = segment;
         if (part.type !== "text" || !showActions)
-          return (
-            <AssistantMessagePart key={`${part.type}:${index}`} part={part} />
-          );
+          return <AssistantMessagePart key={`${part.type}:${index}`} part={part} />;
         // Each block's toolbar sits on its own text, not over the steps above it.
         return (
           <div key={`text:${index}`} className="group/reply relative">
@@ -1408,8 +1194,7 @@ function groupWakingReports(messages: ChatMessage[]) {
       for (const report of pending) absorbed.add(report.id);
       // A stopped subagent's report shows nothing (its "Stopped …" step says it).
       const shown = pending.filter(
-        (report) =>
-          parseSubagentReport(getMessageText(report))?.status !== "stopped",
+        (report) => parseSubagentReport(getMessageText(report))?.status !== "stopped",
       );
       if (shown.length) byReply.set(message.id, shown);
     }
@@ -1428,17 +1213,11 @@ export const ChatMessages = memo(function ChatMessages({
   onSubmitUserInput,
   onReply,
 }: ChatMessagesProps) {
-  const answers = useMemo(
-    () => ({ busy, onSubmit: onSubmitUserInput }),
-    [busy, onSubmitUserInput],
-  );
+  const answers = useMemo(() => ({ busy, onSubmit: onSubmitUserInput }), [busy, onSubmitUserInput]);
   const failedByMessage = useMemo(() => {
     const byMessage = new Map<string, FailedChatRun[]>();
     for (const run of failedRuns)
-      byMessage.set(run.targetMessageId, [
-        ...(byMessage.get(run.targetMessageId) ?? []),
-        run,
-      ]);
+      byMessage.set(run.targetMessageId, [...(byMessage.get(run.targetMessageId) ?? []), run]);
     return byMessage;
   }, [failedRuns]);
   const waking = useMemo(() => groupWakingReports(messages), [messages]);
@@ -1470,11 +1249,7 @@ export const ChatMessages = memo(function ChatMessages({
             <MessageScrollerContent className="mx-auto w-full max-w-177 gap-0 px-4 pt-4 pb-10">
               {messages.map((message, index) => (
                 // Each message the person sends anchors its turn at the top as the reply streams in.
-                <MessageScrollerItem
-                  key={message.id}
-                  messageId={message.id}
-                  data-message-id={message.id}
-                >
+                <MessageScrollerItem key={message.id} messageId={message.id} data-message-id={message.id}>
                   <ChatMessageItem
                     projectId={projectId}
                     message={message}
@@ -1496,17 +1271,13 @@ export const ChatMessages = memo(function ChatMessages({
                             finishedAt: run.finishedAt,
                             steps: run.steps,
                           }}
-                          outcome={
-                            run.status === "STOPPED" ? "Stopped" : "Failed"
-                          }
+                          outcome={run.status === "STOPPED" ? "Stopped" : "Failed"}
                           renderParts={renderSteps}
                         />
                       </div>
                       {run.error && (
                         <Alert
-                          variant={
-                            run.status === "STOPPED" ? "default" : "destructive"
-                          }
+                          variant={run.status === "STOPPED" ? "default" : "destructive"}
                           className="mb-2"
                         >
                           <TriangleAlertIcon />
@@ -1517,12 +1288,7 @@ export const ChatMessages = memo(function ChatMessages({
                   ))}
                 </MessageScrollerItem>
               ))}
-              <ChatStatusLine
-                messages={messages}
-                busy={busy}
-                threadId={threadId}
-                idleLabel={idleLabel}
-              />
+              <ChatStatusLine messages={messages} busy={busy} threadId={threadId} idleLabel={idleLabel} />
             </MessageScrollerContent>
           </ScrollArea>
           <MessageScrollerButton />

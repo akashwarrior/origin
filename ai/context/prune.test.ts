@@ -7,7 +7,8 @@ import { text, toolStep } from "@/ai/test/fakes";
 const outputOf = (messages: ModelMessage[], id: string) => {
   for (const message of messages) {
     if (message.role !== "tool") continue;
-    for (const part of message.content) if (part.type === "tool-result" && part.toolCallId === id) return part.output;
+    for (const part of message.content)
+      if (part.type === "tool-result" && part.toolCallId === id) return part.output;
   }
 };
 
@@ -26,7 +27,9 @@ describe("pruneToolOutputs", () => {
     expect(outputOf(messages, "b")).toEqual({ type: "text", value: CLEARED_TOOL_OUTPUT });
     expect(outputOf(messages, "c")).toEqual(outputOf(history, "c"));
     // The calls themselves, and the user's message, stay.
-    expect(messages.filter((m) => m.role === "assistant")).toEqual(history.filter((m) => m.role === "assistant"));
+    expect(messages.filter((m) => m.role === "assistant")).toEqual(
+      history.filter((m) => m.role === "assistant"),
+    );
     expect(messages[0]).toBe(history[0]);
   });
 
@@ -48,12 +51,21 @@ describe("pruneToolOutputs", () => {
   });
 
   it("drops the replayed reasoning of old steps along with their output", () => {
-    const thinking = (id: string) => ({ type: "reasoning" as const, text: "", id: "rs", encrypted: text(10_000, id) });
-    const withReasoning: ModelMessage[] = history.map((message) => message.role === "assistant" && typeof message.content !== "string"
-      ? { ...message, content: [thinking("r"), ...message.content] }
-      : message);
+    const thinking = (id: string) => ({
+      type: "reasoning" as const,
+      text: "",
+      id: "rs",
+      encrypted: text(10_000, id),
+    });
+    const withReasoning: ModelMessage[] = history.map((message) =>
+      message.role === "assistant" && typeof message.content !== "string"
+        ? { ...message, content: [thinking("r"), ...message.content] }
+        : message,
+    );
     const { messages } = pruneToolOutputs(withReasoning, { keepTokens: 40_000, minGain: 1_000 });
-    const reasoningIn = messages.filter((m) => m.role === "assistant").map((m) => Array.isArray(m.content) && m.content.some((p) => p.type === "reasoning"));
+    const reasoningIn = messages
+      .filter((m) => m.role === "assistant")
+      .map((m) => Array.isArray(m.content) && m.content.some((p) => p.type === "reasoning"));
     expect(reasoningIn).toEqual([false, false, true]);
   });
 });

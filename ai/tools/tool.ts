@@ -14,23 +14,15 @@ export type ToolCallOptions = {
 export type AgentTool<Input = unknown, Output = unknown> = {
   description: string;
   inputSchema: z.ZodType<Input>;
-  execute?: (
-    input: Input,
-    options: ToolCallOptions,
-  ) => Promise<Output> | Output;
-  toModelOutput?: (options: {
-    output: Output;
-    toolCallId: string;
-  }) => ToolOutput;
+  execute?: (input: Input, options: ToolCallOptions) => Promise<Output> | Output;
+  toModelOutput?: (options: { output: Output; toolCallId: string }) => ToolOutput;
 };
 
 // Tools differ in their input and output types; a set holds any of them.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type ToolSet = Record<string, AgentTool<any, any>>;
 
-export function tool<Input, Output>(
-  definition: AgentTool<Input, Output>,
-): AgentTool<Input, Output> {
+export function tool<Input, Output>(definition: AgentTool<Input, Output>): AgentTool<Input, Output> {
   return definition;
 }
 
@@ -51,11 +43,7 @@ export function toolParameters(schema: z.ZodType): Record<string, unknown> {
 }
 
 /** A tool's result as the model reads it. */
-export function modelOutputOf(
-  tool: ToolSet[string],
-  output: unknown,
-  toolCallId: string,
-): ToolOutput {
+export function modelOutputOf(tool: ToolSet[string], output: unknown, toolCallId: string): ToolOutput {
   if (tool.toModelOutput) return tool.toModelOutput({ output, toolCallId });
   return typeof output === "string"
     ? { type: "text", value: output }

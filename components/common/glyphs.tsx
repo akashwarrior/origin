@@ -133,7 +133,13 @@ const ringOf = (count: number, radius: number): Point[] =>
  * Dots on the 20×20 grid. `motion`: "pulse" holds the first dot while the rest pulse together;
  * "breathe" rises and falls slowly, all together. `dim` draws every dot faint. Still under reduced motion.
  */
-function Dots({ dots, motion: mode, dim, className, ...props }: GlyphProps & {
+function Dots({
+  dots,
+  motion: mode,
+  dim,
+  className,
+  ...props
+}: GlyphProps & {
   dots: Point[];
   motion?: "pulse" | "breathe";
   dim?: boolean;
@@ -141,10 +147,18 @@ function Dots({ dots, motion: mode, dim, className, ...props }: GlyphProps & {
   const reduce = useReducedMotion();
   const r = dots.length > 6 ? 1.45 : 1.75;
   return (
-    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden className={cn("size-4 shrink-0", className)} {...props}>
+    <svg
+      viewBox="0 0 20 20"
+      fill="currentColor"
+      aria-hidden
+      className={cn("size-4 shrink-0", className)}
+      {...props}
+    >
       {dots.map(([cx, cy], index) => {
         if (!mode || reduce || (mode === "pulse" && index === 0))
-          return <circle key={index} cx={cx} cy={cy} r={r} opacity={dim ? 0.35 : mode === "breathe" ? 0.45 : 1} />;
+          return (
+            <circle key={index} cx={cx} cy={cy} r={r} opacity={dim ? 0.35 : mode === "breathe" ? 0.45 : 1} />
+          );
         const opacity = mode === "breathe" ? [0.25, 0.6, 0.25] : [0.2, 1, 0.2];
         return (
           <motion.circle
@@ -176,7 +190,13 @@ export function WorkingDots({ className, ...props }: GlyphProps) {
   const reduce = useReducedMotion();
   const cycle = 1.2;
   return (
-    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden className={cn("size-4 shrink-0", className)} {...props}>
+    <svg
+      viewBox="0 0 20 20"
+      fill="currentColor"
+      aria-hidden
+      className={cn("size-4 shrink-0", className)}
+      {...props}
+    >
       {[...MATRIX_CENTRE, ...MATRIX_RING].map((index) => {
         const cx = MATRIX[index % 4];
         const cy = MATRIX[Math.floor(index / 4)];
@@ -190,7 +210,13 @@ export function WorkingDots({ className, ...props }: GlyphProps) {
             r={1.7}
             initial={{ opacity: 0.25 }}
             animate={{ opacity: [0.25, 1, 0.25, 0.25] }}
-            transition={{ duration: cycle, times: [0, 0.15, 0.45, 1], ease: "easeInOut", repeat: Infinity, delay: (step * cycle) / 8 }}
+            transition={{
+              duration: cycle,
+              times: [0, 0.15, 0.45, 1],
+              ease: "easeInOut",
+              repeat: Infinity,
+              delay: (step * cycle) / 8,
+            }}
           />
         );
       })}
@@ -199,10 +225,35 @@ export function WorkingDots({ className, ...props }: GlyphProps) {
 }
 
 const NOT_STARTED_DOTS = ringOf(8, 6.5);
-const WAITING_DOTS: Point[] = [[10, 10], [10, 5], [15, 10], [10, 15], [5, 10]];
-const SLEEPING_DOTS: Point[] = [[5, 7.5], [10, 7.5], [15, 7.5], [5, 12.5], [10, 12.5], [15, 12.5]];
-const DONE_DOTS: Point[] = [[3.5, 10], [7, 13.5], [10.5, 10], [14, 6.5], [17.5, 3]];
-const FAILED_DOTS: Point[] = [[10, 10], [5, 5], [15, 5], [15, 15], [5, 15]];
+const WAITING_DOTS: Point[] = [
+  [10, 10],
+  [10, 5],
+  [15, 10],
+  [10, 15],
+  [5, 10],
+];
+const SLEEPING_DOTS: Point[] = [
+  [5, 7.5],
+  [10, 7.5],
+  [15, 7.5],
+  [5, 12.5],
+  [10, 12.5],
+  [15, 12.5],
+];
+const DONE_DOTS: Point[] = [
+  [3.5, 10],
+  [7, 13.5],
+  [10.5, 10],
+  [14, 6.5],
+  [17.5, 3],
+];
+const FAILED_DOTS: Point[] = [
+  [10, 10],
+  [5, 5],
+  [15, 5],
+  [15, 15],
+  [5, 15],
+];
 
 /** Not started: a ring of dots, faint. */
 export function NotStartedDots(props: GlyphProps) {
@@ -232,8 +283,24 @@ export function FailedDots(props: GlyphProps) {
 /* A subagent's mark: its own dot shape and tint (from its id), so it reads as itself everywhere */
 
 const SUBAGENT_SHAPES: Point[][] = [
-  [[10, 4.5], [7.5, 9], [12.5, 9], [5, 13.5], [10, 13.5], [15, 13.5]],
-  [[5, 5], [10, 5], [15, 5], [15, 10], [15, 15], [10, 15], [5, 15], [5, 10]],
+  [
+    [10, 4.5],
+    [7.5, 9],
+    [12.5, 9],
+    [5, 13.5],
+    [10, 13.5],
+    [15, 13.5],
+  ],
+  [
+    [5, 5],
+    [10, 5],
+    [15, 5],
+    [15, 10],
+    [15, 15],
+    [10, 15],
+    [5, 15],
+    [5, 10],
+  ],
   [[10, 10], ...ringOf(6, 4.6)],
   ringOf(5, 6),
 ];
@@ -244,7 +311,12 @@ const SUBAGENT_TINTS = ["text-chart-1", "text-chart-2", "text-chart-3", "text-ch
  * it only names the subagent (a link, a tab), pulsing while it waits on its own subagents, faint while
  * it is queued.
  */
-export function SubagentDots({ seed = 0, pace = "still", className, ...props }: GlyphProps & {
+export function SubagentDots({
+  seed = 0,
+  pace = "still",
+  className,
+  ...props
+}: GlyphProps & {
   seed?: number;
   pace?: "still" | "wait" | "queued";
 }) {
@@ -253,7 +325,10 @@ export function SubagentDots({ seed = 0, pace = "still", className, ...props }: 
       dots={SUBAGENT_SHAPES[seed % SUBAGENT_SHAPES.length]}
       motion={pace === "wait" ? "pulse" : undefined}
       dim={pace === "queued"}
-      className={cn(pace === "queued" ? "text-muted-foreground" : SUBAGENT_TINTS[seed % SUBAGENT_TINTS.length], className)}
+      className={cn(
+        pace === "queued" ? "text-muted-foreground" : SUBAGENT_TINTS[seed % SUBAGENT_TINTS.length],
+        className,
+      )}
       {...props}
     />
   );
@@ -266,7 +341,13 @@ export function SubagentDots({ seed = 0, pace = "still", className, ...props }: 
 export function PulsingDots({ className, ...props }: GlyphProps) {
   const reduce = useReducedMotion();
   return (
-    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden className={cn("size-4 shrink-0", className)} {...props}>
+    <svg
+      viewBox="0 0 20 20"
+      fill="currentColor"
+      aria-hidden
+      className={cn("size-4 shrink-0", className)}
+      {...props}
+    >
       {Array.from({ length: 16 }, (_, index) => {
         const cx = MATRIX[index % 4];
         const cy = MATRIX[Math.floor(index / 4)];

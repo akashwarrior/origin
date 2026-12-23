@@ -33,12 +33,7 @@ import {
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  useBackgroundProcesses,
-  useFileDiff,
-  useMachineAction,
-  useSessionDiff,
-} from "@/hooks/use-sessions";
+import { useBackgroundProcesses, useFileDiff, useMachineAction, useSessionDiff } from "@/hooks/use-sessions";
 import type { WorkspaceTabs } from "@/hooks/use-workspace-tabs";
 import { pullRequestPath } from "@/lib/github/pull-request-review";
 import { describeMachine } from "@/lib/sessions/machines";
@@ -49,14 +44,31 @@ import { cn } from "@/lib/utils";
 export function MachineUnavailable({ session, icon }: { session: SessionDetails; icon: LucideIcon }) {
   const machine = useMachineAction(session.id);
   if (session.machineState === "BOOTING") {
-    return <Placeholder icon={icon} title="Booting the machine" description="This takes a few seconds; the first machine ever takes a few minutes." />;
+    return (
+      <Placeholder
+        icon={icon}
+        title="Booting the machine"
+        description="This takes a few seconds; the first machine ever takes a few minutes."
+      />
+    );
   }
   if (session.machineState === "NONE") {
-    return <Placeholder icon={icon} title="No machine yet" description="The machine starts with the first task." />;
+    return (
+      <Placeholder icon={icon} title="No machine yet" description="The machine starts with the first task." />
+    );
   }
   return (
-    <Placeholder icon={MoonIcon} title="The machine is asleep" description="Everything in /workspace is kept. Resume to pick up where it left off.">
-      <Button size="sm" variant="outline" disabled={machine.isPending} onClick={() => machine.mutate("resume")}>
+    <Placeholder
+      icon={MoonIcon}
+      title="The machine is asleep"
+      description="Everything in /workspace is kept. Resume to pick up where it left off."
+    >
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={machine.isPending}
+        onClick={() => machine.mutate("resume")}
+      >
         {machine.isPending && <Spinner />}
         Resume
       </Button>
@@ -64,7 +76,12 @@ export function MachineUnavailable({ session, icon }: { session: SessionDetails;
   );
 }
 
-function FileChanges({ id, repo, file, expanded }: {
+function FileChanges({
+  id,
+  repo,
+  file,
+  expanded,
+}: {
   id: string;
   repo: string;
   file: RepoDiff["files"][number];
@@ -74,9 +91,16 @@ function FileChanges({ id, repo, file, expanded }: {
   const diff = useFileDiff(id, repo, file.path, open);
   return (
     <FilePatch file={file} open={open} onOpenChange={setOpen}>
-      {diff.isError ? <p className="p-3 text-xs text-destructive">{diff.error.message}</p>
-        : diff.data ? <DiffLines chunk={diff.data.chunk || "No changes remaining."} /> : <LoadingLines />}
-      {diff.data?.truncated && <p className="p-3 text-xs text-muted-foreground">Only the beginning of this patch is shown.</p>}
+      {diff.isError ? (
+        <p className="p-3 text-xs text-destructive">{diff.error.message}</p>
+      ) : diff.data ? (
+        <DiffLines chunk={diff.data.chunk || "No changes remaining."} />
+      ) : (
+        <LoadingLines />
+      )}
+      {diff.data?.truncated && (
+        <p className="p-3 text-xs text-muted-foreground">Only the beginning of this patch is shown.</p>
+      )}
     </FilePatch>
   );
 }
@@ -107,16 +131,32 @@ function ChangesView({ session, enabled }: { session: SessionDetails; enabled: b
   if (!running) return <MachineUnavailable session={session} icon={FileDiffIcon} />;
   if (diff.isLoading) return <LoadingLines />;
   if (diff.isError || (diff.data?.truncated && !diff.data.repos.length)) {
-    return <Placeholder icon={FileDiffIcon} title="Couldn’t show changes" description={diff.error?.message ?? "The list of changed files is too large to display."} />;
+    return (
+      <Placeholder
+        icon={FileDiffIcon}
+        title="Couldn’t show changes"
+        description={diff.error?.message ?? "The list of changed files is too large to display."}
+      />
+    );
   }
   if (!diff.data?.repos.length) {
-    return <Placeholder icon={FileDiffIcon} title="No changes yet" description="Edits to repositories in /workspace show up here as a diff against their default branch." />;
+    return (
+      <Placeholder
+        icon={FileDiffIcon}
+        title="No changes yet"
+        description="Edits to repositories in /workspace show up here as a diff against their default branch."
+      />
+    );
   }
   return (
     <ScrollArea className="h-full">
       <div className="flex flex-col gap-6 p-4">
-        {diff.data.repos.map((repo) => <RepoChanges id={session.id} key={repo.repo} repo={repo} />)}
-        {diff.data.truncated && <p className="text-xs text-muted-foreground">The diff is too large to show in full.</p>}
+        {diff.data.repos.map((repo) => (
+          <RepoChanges id={session.id} key={repo.repo} repo={repo} />
+        ))}
+        {diff.data.truncated && (
+          <p className="text-xs text-muted-foreground">The diff is too large to show in full.</p>
+        )}
       </div>
     </ScrollArea>
   );
@@ -124,7 +164,15 @@ function ChangesView({ session, enabled }: { session: SessionDetails; enabled: b
 
 /* Progress: what the agent is doing now, its plan, and what it has done so far */
 
-function Section({ title, aside, children }: { title: string; aside?: React.ReactNode; children: React.ReactNode }) {
+function Section({
+  title,
+  aside,
+  children,
+}: {
+  title: string;
+  aside?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2 px-1 text-xs font-medium text-muted-foreground">
@@ -142,7 +190,14 @@ const openRow = "cursor-pointer text-left hover:bg-muted";
 function PlanList({ plan }: { plan: PlanItem[] }) {
   const done = plan.filter((item) => item.status === "done").length;
   return (
-    <Section title="Plan" aside={<span className="tabular-nums">{done}/{plan.length} done</span>}>
+    <Section
+      title="Plan"
+      aside={
+        <span className="tabular-nums">
+          {done}/{plan.length} done
+        </span>
+      }
+    >
       <Progress value={(done / plan.length) * 100} className="mx-1 w-auto" />
       <ItemGroup className="gap-0.5">
         {plan.map((item, index) => (
@@ -157,7 +212,13 @@ function PlanList({ plan }: { plan: PlanItem[] }) {
               )}
             </ItemMedia>
             <ItemContent>
-              <ItemTitle className={cn("font-normal", item.status === "done" && "text-muted-foreground line-through", item.status === "in_progress" && "font-medium")}>
+              <ItemTitle
+                className={cn(
+                  "font-normal",
+                  item.status === "done" && "text-muted-foreground line-through",
+                  item.status === "in_progress" && "font-medium",
+                )}
+              >
                 {item.title}
               </ItemTitle>
             </ItemContent>
@@ -170,16 +231,26 @@ function PlanList({ plan }: { plan: PlanItem[] }) {
 
 const ACTIVE_SUBAGENTS = new Set(["running", "queued", "waiting"]);
 
-export function ProgressView({ session, active, onOpenTab }: {
+export function ProgressView({
+  session,
+  active,
+  onOpenTab,
+}: {
   session: SessionDetails;
   active: boolean;
   onOpenTab: WorkspaceTabs["open"];
 }) {
   const running = session.machineState === "RUNNING";
   const machineLabel = {
-    RUNNING: "running", BOOTING: "booting", FAILED: "failed", NONE: "not started", SLEEPING: "asleep",
+    RUNNING: "running",
+    BOOTING: "booting",
+    FAILED: "failed",
+    NONE: "not started",
+    SLEEPING: "asleep",
   }[session.machineState];
-  const processes = (useBackgroundProcesses(session.id, active && running).data ?? []).filter((process) => process.running);
+  const processes = (useBackgroundProcesses(session.id, active && running).data ?? []).filter(
+    (process) => process.running,
+  );
   const diff = useSessionDiff(session.id, active && running);
   const subagents = session.subagents.filter((agent) => ACTIVE_SUBAGENTS.has(agent.status));
   const changes = (diff.data?.repos ?? []).map((repo) => ({
@@ -199,7 +270,9 @@ export function ProgressView({ session, active, onOpenTab }: {
           </ItemMedia>
           <ItemContent>
             <ItemTitle>{sessionStatusLabel(session.status)}</ItemTitle>
-            <ItemDescription>{describeMachine(session.machine)} · machine {machineLabel}</ItemDescription>
+            <ItemDescription>
+              {describeMachine(session.machine)} · machine {machineLabel}
+            </ItemDescription>
           </ItemContent>
         </Item>
 
@@ -213,15 +286,27 @@ export function ProgressView({ session, active, onOpenTab }: {
                   key={agent.threadId}
                   size="xs"
                   className={openRow}
-                  render={<button type="button" onClick={() => onOpenTab("subagent", { threadId: agent.threadId, title: agent.name })} />}
+                  render={
+                    <button
+                      type="button"
+                      onClick={() => onOpenTab("subagent", { threadId: agent.threadId, title: agent.name })}
+                    />
+                  }
                 >
                   <ItemMedia>
-                    <SubagentDots seed={orbSeed(agent.threadId)} pace={agent.status === "queued" ? "queued" : agent.status === "waiting" ? "wait" : "still"} />
+                    <SubagentDots
+                      seed={orbSeed(agent.threadId)}
+                      pace={
+                        agent.status === "queued" ? "queued" : agent.status === "waiting" ? "wait" : "still"
+                      }
+                    />
                   </ItemMedia>
                   <ItemContent>
                     <ItemTitle className="font-normal">{agent.title}</ItemTitle>
                   </ItemContent>
-                  <ItemActions className="text-xs text-muted-foreground">{agent.name} · {agent.status}</ItemActions>
+                  <ItemActions className="text-xs text-muted-foreground">
+                    {agent.name} · {agent.status}
+                  </ItemActions>
                 </Item>
               ))}
               {processes.map((process) => (
@@ -229,7 +314,9 @@ export function ProgressView({ session, active, onOpenTab }: {
                   key={process.name}
                   size="xs"
                   className={openRow}
-                  render={<button type="button" onClick={() => onOpenTab("process", { process: process.name })} />}
+                  render={
+                    <button type="button" onClick={() => onOpenTab("process", { process: process.name })} />
+                  }
                 >
                   <ItemMedia>
                     <SquareTerminalIcon className="size-4 text-muted-foreground" />
@@ -248,7 +335,12 @@ export function ProgressView({ session, active, onOpenTab }: {
           <Section title="Changes">
             <ItemGroup className="gap-0.5">
               {changes.map(({ repo, added, removed }) => (
-                <Item key={repo.repo} size="xs" className={openRow} render={<button type="button" onClick={() => onOpenTab("changes")} />}>
+                <Item
+                  key={repo.repo}
+                  size="xs"
+                  className={openRow}
+                  render={<button type="button" onClick={() => onOpenTab("changes")} />}
+                >
                   <ItemMedia>
                     <FileDiffIcon className="size-4 text-muted-foreground" />
                   </ItemMedia>
@@ -259,7 +351,9 @@ export function ProgressView({ session, active, onOpenTab }: {
                     </ItemTitle>
                   </ItemContent>
                   <ItemActions className="text-xs tabular-nums">
-                    <span className="text-muted-foreground">{repo.files.length} {repo.files.length === 1 ? "file" : "files"}</span>
+                    <span className="text-muted-foreground">
+                      {repo.files.length} {repo.files.length === 1 ? "file" : "files"}
+                    </span>
                     <span className="text-chart-2">+{added}</span>
                     <span className="text-destructive">−{removed}</span>
                   </ItemActions>
@@ -275,7 +369,11 @@ export function ProgressView({ session, active, onOpenTab }: {
               {session.pullRequests.map((pr) => {
                 const [owner, repo] = pr.repoFullName.split("/");
                 return (
-                  <Item key={pr.id} size="xs" render={<Link href={pullRequestPath({ owner, repo, number: pr.number })} />}>
+                  <Item
+                    key={pr.id}
+                    size="xs"
+                    render={<Link href={pullRequestPath({ owner, repo, number: pr.number })} />}
+                  >
                     <ItemMedia>
                       <PrStatusIcon state={pr.state} />
                     </ItemMedia>
@@ -283,7 +381,9 @@ export function ProgressView({ session, active, onOpenTab }: {
                       <ItemTitle className="font-normal">{pr.title}</ItemTitle>
                       <ItemDescription>{pullDescription(pr)}</ItemDescription>
                     </ItemContent>
-                    <ItemActions className="text-xs text-muted-foreground">{repo}#{pr.number}</ItemActions>
+                    <ItemActions className="text-xs text-muted-foreground">
+                      {repo}#{pr.number}
+                    </ItemActions>
                   </Item>
                 );
               })}

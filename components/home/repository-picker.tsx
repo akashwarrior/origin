@@ -3,12 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  ChevronDownIcon,
-  FolderIcon,
-  GitBranchIcon,
-  SettingsIcon,
-} from "@/components/common/contour";
+import { ChevronDownIcon, FolderIcon, GitBranchIcon, SettingsIcon } from "@/components/common/contour";
 import { toast } from "sonner";
 
 import { CommandPopoverContent } from "@/components/common/command-popover";
@@ -92,9 +87,7 @@ function RepositoryMenu({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={triggerButton("max-w-56 font-medium")}>
         <GitHubMark />
-        <span className="truncate">
-          {value ? value.fullName.split("/")[1] : "Empty workspace"}
-        </span>
+        <span className="truncate">{value ? value.fullName.split("/")[1] : "Empty workspace"}</span>
         <ChevronDownIcon data-icon="inline-end" className="text-muted-foreground" />
       </PopoverTrigger>
       <CommandPopoverContent align="start">
@@ -109,20 +102,14 @@ function RepositoryMenu({
               <CommandSeparator />
               <CommandGroup>
                 {account.isPending ? null : !connected ? (
-                  <CommandItem
-                    value="connect github"
-                    disabled={connecting}
-                    onSelect={connect}
-                  >
+                  <CommandItem value="connect github" disabled={connecting} onSelect={connect}>
                     {connecting ? <Spinner /> : <GitHubMark />}
                     Connect GitHub to use your repositories
                   </CommandItem>
                 ) : !installed ? (
                   <CommandItem
                     value="choose repositories"
-                    onSelect={() =>
-                      window.location.assign(account.data!.installUrl)
-                    }
+                    onSelect={() => window.location.assign(account.data!.installUrl)}
                   >
                     <GitHubMark />
                     Choose repositories on GitHub
@@ -149,9 +136,7 @@ function RepositoryMenu({
           >
             <FolderIcon />
             <span>Empty workspace</span>
-            <span className="truncate text-xs text-muted-foreground">
-              No repository
-            </span>
+            <span className="truncate text-xs text-muted-foreground">No repository</span>
           </CommandItem>
         </RepositoryCommand>
       </CommandPopoverContent>
@@ -187,9 +172,7 @@ function BranchMenu({
                 <Spinner />
               </div>
             ) : branches.isError ? (
-              <p className="p-3 text-sm text-destructive">
-                {branches.error.message}
-              </p>
+              <p className="p-3 text-sm text-destructive">{branches.error.message}</p>
             ) : (
               <CommandEmpty>No branches found.</CommandEmpty>
             )}

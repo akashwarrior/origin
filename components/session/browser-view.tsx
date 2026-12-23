@@ -14,10 +14,7 @@ import {
   TerminalIcon,
 } from "@/components/common/contour";
 
-import {
-  BrowserInspectorOverlay,
-  type BrowserToolMode,
-} from "@/components/session/browser-inspector";
+import { BrowserInspectorOverlay, type BrowserToolMode } from "@/components/session/browser-inspector";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -48,7 +45,9 @@ type BrowserLog = {
 const DEFAULT_VIEWPORT: BrowserViewport = { width: 1280, height: 800 };
 
 /** Parses a browser URL into scheme + host/origin badge + path for display in the URL bar. */
-function formatSegmentedUrl(raw: string): { scheme: string; host: string; path: string; port?: number } | null {
+function formatSegmentedUrl(
+  raw: string,
+): { scheme: string; host: string; path: string; port?: number } | null {
   if (!raw || raw === "about:blank") return null;
   try {
     const parsed = new URL(raw);
@@ -59,7 +58,7 @@ function formatSegmentedUrl(raw: string): { scheme: string; host: string; path: 
       scheme: `${parsed.protocol}//`,
       host,
       path: `${parsed.pathname}${parsed.search}${parsed.hash}` || "/",
-      port: isLocal ? port ?? (parsed.protocol === "https:" ? 443 : 80) : undefined,
+      port: isLocal ? (port ?? (parsed.protocol === "https:" ? 443 : 80)) : undefined,
     };
   } catch {
     return null;
@@ -116,7 +115,7 @@ export function BrowserView({
   const notifyTitle = useEffectEvent((next: string) => onTitleChange?.(next));
 
   const postAction = useCallback(
-    async <T = null>(payload: Record<string, unknown>): Promise<T | null> => {
+    async <T = null,>(payload: Record<string, unknown>): Promise<T | null> => {
       try {
         const res = await fetch(`/api/projects/${projectId}/browser`, {
           method: "POST",
@@ -408,9 +407,21 @@ export function BrowserView({
       return;
     }
     if (
-      ["Enter", "Backspace", "Delete", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(
-        event.key,
-      )
+      [
+        "Enter",
+        "Backspace",
+        "Delete",
+        "Tab",
+        "Escape",
+        "ArrowUp",
+        "ArrowDown",
+        "ArrowLeft",
+        "ArrowRight",
+        "Home",
+        "End",
+        "PageUp",
+        "PageDown",
+      ].includes(event.key)
     ) {
       event.preventDefault();
       void postAction({ type: "key", key: event.key });
@@ -502,8 +513,11 @@ export function BrowserView({
 
   const segmented = formatSegmentedUrl(currentUrl);
   const matchedPort = segmented?.port ? ports.find((p) => p.port === segmented.port) : ports[0];
-  const previewUrl = matchedPort?.previewUrl && matchedPort.previewUrl + (segmented?.port ? segmented.path : "");
-  const errorCount = logs.filter((l) => l.level === "error" || l.level === "pageerror" || l.level === "network").length;
+  const previewUrl =
+    matchedPort?.previewUrl && matchedPort.previewUrl + (segmented?.port ? segmented.path : "");
+  const errorCount = logs.filter(
+    (l) => l.level === "error" || l.level === "pageerror" || l.level === "network",
+  ).length;
   const scaleX = viewport.width ? displaySize.width / viewport.width : 1;
   const scaleY = viewport.height ? displaySize.height / viewport.height : 1;
 
@@ -561,9 +575,7 @@ export function BrowserView({
             }
           />
           <DropdownMenuContent align="start" className="w-64">
-            <div className="px-2 py-1.5 text-[11px] font-medium text-muted-foreground">
-              Active ports
-            </div>
+            <div className="px-2 py-1.5 text-[11px] font-medium text-muted-foreground">Active ports</div>
             {ports.length ? (
               ports.map((entry) => (
                 <DropdownMenuItem
@@ -572,8 +584,7 @@ export function BrowserView({
                   className="flex items-center justify-between gap-2"
                 >
                   <span className="flex items-center gap-2 font-mono text-xs">
-                    <span className="size-1.5 rounded-full bg-emerald-500" />
-                    :{entry.port}
+                    <span className="size-1.5 rounded-full bg-emerald-500" />:{entry.port}
                   </span>
                   <span className="truncate text-[11px] text-muted-foreground">
                     {entry.process || "Live"}
@@ -606,7 +617,7 @@ export function BrowserView({
               size="xs"
               aria-label="Edit browser URL"
               onClick={() => {
-                setUrlInput(currentUrl === "about:blank" ? ports[0]?.url ?? "" : currentUrl);
+                setUrlInput(currentUrl === "about:blank" ? (ports[0]?.url ?? "") : currentUrl);
                 setEditingUrl(true);
               }}
               className="h-7 w-full justify-start gap-0.5 overflow-hidden bg-muted/40 font-mono font-normal text-muted-foreground"
@@ -653,9 +664,7 @@ export function BrowserView({
           />
           <DropdownMenuContent align="end" className="w-52">
             {matchedPort && previewUrl ? (
-              <DropdownMenuItem
-                onClick={() => window.open(previewUrl, "_blank", "noopener,noreferrer")}
-              >
+              <DropdownMenuItem onClick={() => window.open(previewUrl, "_blank", "noopener,noreferrer")}>
                 <ExternalLinkIcon className="size-3.5" />
                 Open port {matchedPort.port} in new tab
               </DropdownMenuItem>
@@ -715,10 +724,7 @@ export function BrowserView({
           onKeyDown={handleKeyDown}
           onContextMenu={(event) => event.preventDefault()}
           aria-label={title ? `Live browser: ${title}` : "Live browser viewport"}
-          className={cn(
-            "size-full block outline-none",
-            selecting ? "cursor-crosshair" : "cursor-default",
-          )}
+          className={cn("size-full block outline-none", selecting ? "cursor-crosshair" : "cursor-default")}
           style={{ display: hasFrame ? "block" : "none" }}
         />
 

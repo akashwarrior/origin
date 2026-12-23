@@ -13,9 +13,12 @@ export type Task = z.infer<typeof taskSchema> & { id: string; dir: string };
 const TASKS = path.join(import.meta.dirname, "..", "tasks");
 
 export function loadTasks(names?: string[]): Task[] {
-  const ids = readdirSync(TASKS, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
+  const ids = readdirSync(TASKS, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
   if (!ids.length) throw new Error("No eval tasks found.");
-  return (names ?? ids).map(id => {
+  return (names ?? ids).map((id) => {
     if (!ids.includes(id)) throw new Error(`Unknown task ${id}. Available tasks: ${ids.join(", ")}`);
     const dir = path.join(TASKS, id);
     for (const file of ["task.json", "setup.sh", "reference.sh", "grade/grade.sh"]) {
@@ -37,6 +40,7 @@ export function parseChecks(output: string, expected: number) {
     checks[name] = status === "ok";
   }
   const count = Object.keys(checks).length;
-  if (count !== expected) throw new Error(`Grader returned ${count} of ${expected} checks.\n${output.slice(-500)}`);
+  if (count !== expected)
+    throw new Error(`Grader returned ${count} of ${expected} checks.\n${output.slice(-500)}`);
   return checks;
 }

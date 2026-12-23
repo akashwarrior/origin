@@ -26,12 +26,18 @@ export async function beginPreview(store: PreviewStore, config: PreviewConfig, t
   const verifier = opaqueId();
   const cookies = previewCookies(config);
   await store.set("preview:request:" + id, JSON.stringify({ verifier, target, path }), { EX: 600 });
-  return { location: new URL("/preview/" + id, config.app).href, cookie: cookies.cookie(cookies.verifier, verifier, 600) };
+  return {
+    location: new URL("/preview/" + id, config.app).href,
+    cookie: cookies.cookie(cookies.verifier, verifier, 600),
+  };
 }
 
 // Only the signed-in app can issue a code. A separate host-only cookie binds it to the requesting browser.
 export async function authorizePreview(
-  store: PreviewStore, config: PreviewConfig, id: string, sessionId: string,
+  store: PreviewStore,
+  config: PreviewConfig,
+  id: string,
+  sessionId: string,
   canOpen: (target: Target) => Promise<boolean>,
 ) {
   if (!isPreviewId(id)) return null;
@@ -41,12 +47,18 @@ export async function authorizePreview(
   const origin = previewOrigin(target, config);
   if (!(await canOpen(target)) || !(await store.getDel("preview:request:" + id))) return null;
   const code = opaqueId();
-  await store.set(`preview:code:${origin}:${verifier}:${code}`, JSON.stringify({ sessionId, path }), { EX: 60 });
+  await store.set(`preview:code:${origin}:${verifier}:${code}`, JSON.stringify({ sessionId, path }), {
+    EX: 60,
+  });
   return `${origin}${callbackPath}?code=${code}`;
 }
 
 export async function redeemPreview(
-  store: PreviewStore, config: PreviewConfig, target: Target, verifier: string, code: string,
+  store: PreviewStore,
+  config: PreviewConfig,
+  target: Target,
+  verifier: string,
+  code: string,
 ) {
   if (!isPreviewId(verifier) || !isPreviewId(code)) return null;
   const origin = previewOrigin(target, config);
@@ -62,7 +74,12 @@ export async function redeemPreview(
   };
 }
 
-export async function readGrant(store: PreviewStore, config: PreviewConfig, target: Target, key: string): Promise<Grant | null> {
+export async function readGrant(
+  store: PreviewStore,
+  config: PreviewConfig,
+  target: Target,
+  key: string,
+): Promise<Grant | null> {
   if (!isPreviewId(key)) return null;
   const sessionId = await store.get(`preview:grant:${previewOrigin(target, config)}:${key}`);
   return sessionId ? { sessionId, target } : null;

@@ -11,7 +11,10 @@ export function BrandArt({ className, sizes }: { className?: string; sizes: stri
       alt=""
       preload
       sizes={sizes}
-      className={cn("pointer-events-none select-none mix-blend-multiply dark:mix-blend-screen dark:invert dark:hue-rotate-180", className)}
+      className={cn(
+        "pointer-events-none select-none mix-blend-multiply dark:mix-blend-screen dark:invert dark:hue-rotate-180",
+        className,
+      )}
     />
   );
 }

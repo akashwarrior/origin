@@ -12,7 +12,10 @@ import type { ToolSet } from "@/ai/tools/tool";
  */
 it("keeps the preamble small", async () => {
   const tools = agentTools(fakeEnv(), new AbortController().signal);
-  const toolCharacters = responsesTools(tools as ToolSet).reduce((total, tool) => total + (tool.description ?? "").length + JSON.stringify(tool.parameters).length, 0);
+  const toolCharacters = responsesTools(tools as ToolSet).reduce(
+    (total, tool) => total + (tool.description ?? "").length + JSON.stringify(tool.parameters).length,
+    0,
+  );
   const promptCharacters = agentPrompt.trim().length;
   // Roughly four characters per token. Keep the prompt to what the model can't infer.
   expect(promptCharacters).toBeLessThan(4_000);

@@ -13,12 +13,7 @@ import {
   SelectLabel,
   SelectTrigger,
 } from "@/components/ui/select";
-import {
-  DEFAULT_MACHINE,
-  MACHINE_PRESETS,
-  systemLabel,
-  type MachineConfig,
-} from "@/lib/sessions/machines";
+import { DEFAULT_MACHINE, MACHINE_PRESETS, systemLabel, type MachineConfig } from "@/lib/sessions/machines";
 
 const machineAtom = atomWithStorage("machine", DEFAULT_MACHINE);
 
@@ -33,8 +28,9 @@ function sizeLabel(machine: MachineConfig) {
 /** Only use saved sizes that are offered in the picker. */
 export function useMachineChoice() {
   const [stored, setMachine] = useAtom(machineAtom);
-  const machine = MACHINE_PRESETS.find((preset) =>
-    preset.system === stored?.system && preset.cpus === stored.cpus && preset.memoryGb === stored.memoryGb
+  const machine = MACHINE_PRESETS.find(
+    (preset) =>
+      preset.system === stored?.system && preset.cpus === stored.cpus && preset.memoryGb === stored.memoryGb,
   );
   return [machine ?? DEFAULT_MACHINE, setMachine] as const;
 }
@@ -60,11 +56,15 @@ export function CloudMachinePicker({
       <SelectTrigger
         size="sm"
         aria-label={`Cloud machine, ${sizeLabel(machine)}`}
-        className={showSize ? "tabular-nums" : buttonVariants({
-          variant: "ghost",
-          size: "sm",
-          className: "pr-1.5 text-muted-foreground shadow-none dark:bg-transparent",
-        })}
+        className={
+          showSize
+            ? "tabular-nums"
+            : buttonVariants({
+                variant: "ghost",
+                size: "sm",
+                className: "pr-1.5 text-muted-foreground shadow-none dark:bg-transparent",
+              })
+        }
       >
         <CloudIcon />
         {showSize ? sizeLabel(machine) : "Cloud"}
@@ -79,7 +79,9 @@ export function CloudMachinePicker({
             <SelectItem key={machineKey(preset)} value={preset} className="py-2 tabular-nums">
               <BoxIcon className="text-muted-foreground" />
               {sizeLabel(preset)}
-              {preset === DEFAULT_MACHINE && <span className="ml-auto text-xs text-muted-foreground">Default</span>}
+              {preset === DEFAULT_MACHINE && (
+                <span className="ml-auto text-xs text-muted-foreground">Default</span>
+              )}
             </SelectItem>
           ))}
         </SelectGroup>

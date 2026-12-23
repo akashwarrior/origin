@@ -15,12 +15,7 @@ import type { ModelMessage } from "@/ai/model/messages";
 import { subagentInstructions } from "@/ai/subagents";
 import { validateUserInputResponse } from "@/ai/tools/request-user-input";
 import { TraceLogger } from "@/ai/trace-logger";
-import {
-  sseStream,
-  UIMessageBuilder,
-  type UIChunk,
-  type UIPart,
-} from "@/ai/ui-stream";
+import { sseStream, UIMessageBuilder, type UIChunk, type UIPart } from "@/ai/ui-stream";
 import { Prisma } from "@/generated/prisma/client";
 import { AssetStatus, ChatMessageRole } from "@/generated/prisma/enums";
 import { HttpError, parseJson, parseSearchParams } from "@/lib/http.server";
@@ -30,20 +25,12 @@ import { requireProject } from "@/lib/projects/access.server";
 import { sessionEnvironment } from "@/lib/sessions/agent-environment.server";
 import { ensureMachine, touchMachine } from "@/lib/sessions/machine.server";
 import { buildSessionContext } from "@/lib/sessions/session-context.server";
-import {
-  titleSessionFromMessage,
-  UNTITLED_SESSION,
-} from "@/lib/sessions/session-title.server";
+import { titleSessionFromMessage, UNTITLED_SESSION } from "@/lib/sessions/session-title.server";
 import { sideChatInstructions } from "@/lib/sessions/side-chat.server";
 import { checkFrequency } from "@/lib/sessions/limits.server";
 import { checkRunBudget, recordUsage, usageLimitReached } from "@/lib/sessions/usage.server";
 
-import {
-  failedRunActivity,
-  getRunParts,
-  stepCount,
-  type ActivityMarker,
-} from "./activity";
+import { failedRunActivity, getRunParts, stepCount, type ActivityMarker } from "./activity";
 import { checkpointForStorage, checkpointMessages } from "./checkpoint.server";
 import { getMessageText, visibleAssistantParts } from "./message";
 import { normalizeSubmittedMessageAssets } from "./message-assets.server";
@@ -72,18 +59,8 @@ import {
   settleFailedRun,
   type ActiveRun,
 } from "./runs.server";
-import {
-  chatStreams,
-  chatUnavailable,
-  resumeChatStream,
-  streamResponse,
-} from "./streams.server";
-import {
-  afterThreadRun,
-  recoverSubagents,
-  subagentHost,
-  type RunEnd,
-} from "./subagents.server";
+import { chatStreams, chatUnavailable, resumeChatStream, streamResponse } from "./streams.server";
+import { afterThreadRun, recoverSubagents, subagentHost, type RunEnd } from "./subagents.server";
 import {
   agentRole,
   isSubagent,
@@ -144,15 +121,9 @@ type RouteContext = { params: Promise<{ id: string }> };
 
 const invalidMessage = () => new HttpError(400, "Invalid message");
 
-function canRetryRun(run: {
-  status: string;
-  targetMessageId: string | null;
-  submission: unknown;
-}) {
+function canRetryRun(run: { status: string; targetMessageId: string | null; submission: unknown }) {
   return Boolean(
-    run.targetMessageId &&
-    run.submission &&
-    (run.status === "FAILED" || run.status === "STOPPED"),
+    run.targetMessageId && run.submission && (run.status === "FAILED" || run.status === "STOPPED"),
   );
 }
 
@@ -164,15 +135,15 @@ type Trigger =
   | { kind: "background" };
 
 /** The thread's messages and run, as the chat loads them. */
-export async function getProjectChat(
-  request: NextRequest,
-  { params }: RouteContext,
-) {
+export async function getProjectChat(request: NextRequest, { params }: RouteContext) {
   const { id } = await requireProject(request, (await params).id);
-  const cursor = parseSearchParams(request, z.object({
-    after: z.string().max(100).optional(),
-    updatedAt: z.coerce.number().int().nonnegative().max(8.64e15).optional(),
-  }));
+  const cursor = parseSearchParams(
+    request,
+    z.object({
+      after: z.string().max(100).optional(),
+      updatedAt: z.coerce.number().int().nonnegative().max(8.64e15).optional(),
+    }),
+  );
   // The chat polls this; recovery after a restart runs at most every few seconds per session.
   const [recovered, thread] = await Promise.all([
     recoverInterruptedRuns(id),
@@ -222,12 +193,13 @@ export async function getProjectChat(
           : null,
       ]);
       // Question answers can rewrite the last reply. Only append if its revision still matches.
-      const boundary = cursor.after && cursor.updatedAt && !isSubagent(thread)
-        ? await tx.chatMessage.findFirst({
-            where: { threadId: thread.id, id: cursor.after, updatedAt: new Date(cursor.updatedAt) },
-            select: { id: true, createdAt: true },
-          })
-        : null;
+      const boundary =
+        cursor.after && cursor.updatedAt && !isSubagent(thread)
+          ? await tx.chatMessage.findFirst({
+              where: { threadId: thread.id, id: cursor.after, updatedAt: new Date(cursor.updatedAt) },
+              select: { id: true, createdAt: true },
+            })
+          : null;
       return {
         ...(boundary && { after: boundary.id }),
         messages: await getThreadMessages(thread.id, tx, boundary ?? undefined),
@@ -241,9 +213,7 @@ export async function getProjectChat(
                   error: attempt.error,
                   startedAt: attempt.createdAt.getTime(),
                   finishedAt: attempt.finishedAt.getTime(),
-                  steps: Array.isArray(attempt.failedActivity)
-                    ? attempt.failedActivity.length
-                    : 0,
+                  steps: Array.isArray(attempt.failedActivity) ? attempt.failedActivity.length : 0,
                 },
               ]
             : [],
@@ -264,8 +234,7 @@ export async function getProjectChat(
           title: thread.title,
           status: thread.status,
           parentName: parent ? threadName(parent) : null,
-          branchedFrom:
-            (thread.branchedFrom as ChatThread["branchedFrom"]) ?? null,
+          branchedFrom: (thread.branchedFrom as ChatThread["branchedFrom"]) ?? null,
         },
       } satisfies ProjectChatSnapshot;
     },
@@ -275,19 +244,13 @@ export async function getProjectChat(
 }
 
 /** The person sends a message, answers the agent's questions, or retries a failed turn: in the session's chat or a side chat. */
-export async function startProjectChat(
-  request: Request,
-  { params }: RouteContext,
-) {
+export async function startProjectChat(request: Request, { params }: RouteContext) {
   const project = await requireProject(request, (await params).id);
   const id = project.id;
   const parsedBody = await parseJson(request, chatRequestSchema, "Invalid message");
-  const thread = await requireThread(id, threadParam(request)).catch(
-    () => null,
-  );
+  const thread = await requireThread(id, threadParam(request)).catch(() => null);
   // Subagents' conversations are read-only: only their parent agent writes to them.
-  if (!thread || isSubagent(thread))
-    throw new HttpError(400, "This conversation doesn't take messages.");
+  if (!thread || isSubagent(thread)) throw new HttpError(400, "This conversation doesn't take messages.");
 
   const { requestId } = parsedBody;
   await recoverInterruptedRuns(id);
@@ -326,8 +289,7 @@ export async function startProjectChat(
       latestRun?.id === parsedBody.retryRunId && canRetryRun(latestRun)
         ? submissionSchema.safeParse(latestRun.submission)
         : null;
-    if (!retry?.success)
-      throw new HttpError(409, "This turn is no longer available to retry.");
+    if (!retry?.success) throw new HttpError(409, "This turn is no longer available to retry.");
     body = retry.data;
   } else {
     body = parsedBody.submission;
@@ -341,10 +303,7 @@ export async function startProjectChat(
     return stream ? streamResponse(stream) : chatUnavailable();
   } catch (error) {
     // Two requests raced for the same message or run.
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2002"
-    )
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")
       return workspaceBusy();
     throw error;
   }
@@ -359,13 +318,8 @@ async function submissionTrigger(
 ): Promise<Trigger | null> {
   const user = userMessageSchema.safeParse(message);
   if (user.success) {
-    const normalized = await normalizeSubmittedMessageAssets(
-      projectId,
-      user.data as ProjectChatMessage,
-    );
-    return normalized
-      ? { kind: "user", message: normalized, continuation: false }
-      : null;
+    const normalized = await normalizeSubmittedMessageAssets(projectId, user.data as ProjectChatMessage);
+    return normalized ? { kind: "user", message: normalized, continuation: false } : null;
   }
   const continuation = continuationSchema.safeParse(message);
   if (!continuation.success) {
@@ -391,15 +345,9 @@ async function submissionTrigger(
     ),
   );
   const pending = parts.filter(
-    (part) =>
-      part.type === "tool-requestUserInput" && part.state === "input-available",
+    (part) => part.type === "tool-requestUserInput" && part.state === "input-available",
   );
-  if (
-    !pending.length ||
-    pending.some(
-      (part) => !submitted.has((part as { toolCallId: string }).toolCallId),
-    )
-  )
+  if (!pending.length || pending.some((part) => !submitted.has((part as { toolCallId: string }).toolCallId)))
     return null;
   try {
     const answered = parts.map((part) =>
@@ -407,10 +355,7 @@ async function submissionTrigger(
         ? {
             ...part,
             state: "output-available" as const,
-            output: validateUserInputResponse(
-              part.input,
-              submitted.get(part.toolCallId),
-            ),
+            output: validateUserInputResponse(part.input, submitted.get(part.toolCallId)),
           }
         : part,
     );
@@ -429,9 +374,7 @@ async function submissionTrigger(
 
 /** Starts a queued thread whose latest brief or reports are already stored. */
 export async function startBackgroundRun(thread: ThreadRef): Promise<void> {
-  const logger = new TraceLogger(
-    path.join(process.cwd(), "logs", thread.projectId),
-  );
+  const logger = new TraceLogger(path.join(process.cwd(), "logs", thread.projectId));
   await startRun({
     thread,
     requestId: crypto.randomUUID(),
@@ -446,15 +389,21 @@ async function openRunStream(id: string) {
   let output: ReadableStreamDefaultController<UIChunk> | undefined;
   const stream = await context.createNewResumableStream(id, () => {
     const chunks = new ReadableStream<UIChunk>({
-      start(controller) { output = controller; },
-      cancel() { output = undefined; },
+      start(controller) {
+        output = controller;
+      },
+      cancel() {
+        output = undefined;
+      },
     });
     return sseStream(chunks);
   });
   if (!stream) return null;
   return {
     stream,
-    write(chunk: UIChunk) { output?.enqueue(chunk); },
+    write(chunk: UIChunk) {
+      output?.enqueue(chunk);
+    },
     close() {
       output?.close();
       output = undefined;
@@ -481,11 +430,7 @@ async function startRun({
   if (overLimit) throw new HttpError(429, overLimit);
   await checkFrequency(userId, "runs");
   const registered = registerChatRun(thread.id);
-  if (!registered)
-    throw new HttpError(
-      409,
-      "The thread is busy. Try again when the current run finishes.",
-    );
+  if (!registered) throw new HttpError(409, "The thread is busy. Try again when the current run finishes.");
   const { run, unregister } = registered;
   const runId = crypto.randomUUID();
   const feed = await openRunStream(runId).catch((error) => {
@@ -501,8 +446,7 @@ async function startRun({
   try {
     const message = trigger.kind === "user" ? trigger.message : null;
     // A new message is stored with the run; answers to the agent's questions update its stored reply instead.
-    const newMessage =
-      trigger.kind === "user" && !trigger.continuation ? trigger.message : null;
+    const newMessage = trigger.kind === "user" && !trigger.continuation ? trigger.message : null;
     const leaseExpiresAt = nextChatRunLease();
     const runRecord = await prisma.$transaction(async (tx) => {
       await lockWorkspace(tx, thread.projectId);
@@ -526,18 +470,17 @@ async function startRun({
         });
         if (!queued) return null;
       }
-      const target = message?.id ?? (await tx.chatMessage.findFirst({
-        where: { threadId: thread.id },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        select: { id: true },
-      }))?.id ?? null;
-      if (newMessage)
-        await storeUserMessage(
-          tx,
-          thread,
-          newMessage,
-          messageAssetIds([newMessage]),
-        );
+      const target =
+        message?.id ??
+        (
+          await tx.chatMessage.findFirst({
+            where: { threadId: thread.id },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            select: { id: true },
+          })
+        )?.id ??
+        null;
+      if (newMessage) await storeUserMessage(tx, thread, newMessage, messageAssetIds([newMessage]));
       await tx.thread.update({
         where: { id: thread.id },
         data: { status: "RUNNING", finishedAt: null },
@@ -550,9 +493,7 @@ async function startRun({
           leaseExpiresAt,
           targetMessageId: target,
           submission: message
-            ? (JSON.parse(
-                JSON.stringify({ message } satisfies ChatSubmission),
-              ) as Prisma.InputJsonValue)
+            ? (JSON.parse(JSON.stringify({ message } satisfies ChatSubmission)) as Prisma.InputJsonValue)
             : Prisma.DbNull,
         },
         select: { id: true, createdAt: true },
@@ -560,10 +501,7 @@ async function startRun({
     });
     if (!runRecord) return null;
     run.startHeartbeat(runRecord.id, leaseExpiresAt);
-    if (newMessage)
-      void nameFromFirstMessage(thread, getMessageText(newMessage)).catch(
-        () => undefined,
-      );
+    if (newMessage) void nameFromFirstMessage(thread, getMessageText(newMessage)).catch(() => undefined);
 
     started = true;
     void execute({
@@ -618,8 +556,7 @@ async function nameFromFirstMessage(thread: ThreadRef, text: string) {
       where: { id: thread.projectId },
       select: { title: true },
     });
-    if (project?.title === UNTITLED_SESSION)
-      await titleSessionFromMessage(thread.projectId, text);
+    if (project?.title === UNTITLED_SESSION) await titleSessionFromMessage(thread.projectId, text);
   }
 }
 
@@ -660,10 +597,7 @@ async function storeUserMessage(
         threadId: thread.id,
         role: ChatMessageRole.USER,
         parts: message.parts as unknown as Prisma.InputJsonValue,
-        metadata:
-          message.metadata == null
-            ? Prisma.DbNull
-            : (message.metadata as Prisma.InputJsonValue),
+        metadata: message.metadata == null ? Prisma.DbNull : (message.metadata as Prisma.InputJsonValue),
       },
     });
     return;
@@ -704,12 +638,9 @@ async function execute({
   write: (chunk: UIChunk) => void;
 }) {
   const signal = run.controller.signal;
-  const continuation =
-    trigger.kind === "user" && trigger.continuation ? trigger.message : null;
+  const continuation = trigger.kind === "user" && trigger.continuation ? trigger.message : null;
   const responseId = continuation?.id ?? crypto.randomUUID();
-  const builder = new UIMessageBuilder(
-    continuation ? (continuation.parts as UIPart[]) : [],
-  );
+  const builder = new UIMessageBuilder(continuation ? (continuation.parts as UIPart[]) : []);
   // The reply's text is held back until it is saved, then sent whole (so a reload never shows a reply that was lost).
   const write = (chunk: UIChunk) => {
     builder.apply(chunk);
@@ -751,9 +682,7 @@ async function execute({
       reasoningEffort: isSubagent(thread)
         ? ((thread.effort as ReasoningEffort | null) ?? undefined)
         : undefined,
-      promptCacheKey: isSubagent(thread)
-        ? `${thread.projectId}:${agentRole(thread)}`
-        : thread.id,
+      promptCacheKey: isSubagent(thread) ? `${thread.projectId}:${agentRole(thread)}` : thread.id,
       inbox: run.inbox,
       write,
     });
@@ -761,9 +690,7 @@ async function execute({
     const finalText = outcome.text.trim();
     const complete =
       outcome.awaitingUserInput ||
-      (!outcome.generationFailed &&
-        outcome.finishReason === "stop" &&
-        finalText.length > 0);
+      (!outcome.generationFailed && outcome.finishReason === "stop" && finalText.length > 0);
     if (!complete) {
       await logger.write("generation.incomplete", {
         finishReason: outcome.finishReason,
@@ -798,22 +725,11 @@ async function execute({
         },
       })
       .catch(console.error);
-    await settleFailedRun(
-      runId,
-      aborted
-        ? "You stopped this run."
-        : failure,
-    ).catch(console.error);
+    await settleFailedRun(runId, aborted ? "You stopped this run." : failure).catch(console.error);
   } finally {
     // What the run cost, however it ended: failed and stopped runs spend tokens too.
     if (outcome || scorecard.steps)
-      await recordUsage(
-        userId,
-        thread.projectId,
-        runId,
-        startedAt,
-        scorecard,
-      ).catch(console.error);
+      await recordUsage(userId, thread.projectId, runId, startedAt, scorecard).catch(console.error);
     touchMachine(thread.projectId);
     await logger.flush();
   }
@@ -839,19 +755,11 @@ async function execute({
   } else {
     send({
       type: aborted ? "abort" : "error",
-      ...(aborted
-        ? {}
-        : { errorText: failure }),
+      ...(aborted ? {} : { errorText: failure }),
     } as UIChunk);
   }
   return {
-    status: saved
-      ? outcome?.awaitingUserInput
-        ? "awaiting"
-        : "done"
-      : aborted
-        ? "stopped"
-        : "failed",
+    status: saved ? (outcome?.awaitingUserInput ? "awaiting" : "done") : aborted ? "stopped" : "failed",
     text: saved?.reply ?? outcome?.error ?? "",
     startedAt,
     ...(saved && { finishedAt: new Date(saved.finishedAt) }),
@@ -868,8 +776,7 @@ async function prepareContext(
   signal: AbortSignal,
   logger: TraceLogger,
 ) {
-  const continuation =
-    trigger.kind === "user" && trigger.continuation ? trigger.message : null;
+  const continuation = trigger.kind === "user" && trigger.continuation ? trigger.message : null;
   const checkpoint = await prisma.contextCheckpoint.findUnique({
     where: { threadId: thread.id },
     select: {
@@ -881,10 +788,7 @@ async function prepareContext(
   });
   // A continuation rewrites the checkpointed reply's ending, so its checkpoint no longer holds.
   const usable =
-    checkpoint &&
-    (!continuation || checkpoint.throughMessageId !== continuation.id)
-      ? checkpoint
-      : null;
+    checkpoint && (!continuation || checkpoint.throughMessageId !== continuation.id) ? checkpoint : null;
   const { rows, messages: history } = await getModelMessages(thread.id, {
     after: usable?.throughMessage,
   });
@@ -895,11 +799,8 @@ async function prepareContext(
   let storedModelParts: ModelMessage[] = [];
   if (continuation) {
     const last = rows.at(-1);
-    if (last?.id !== continuation.id)
-      throw new Error("The questionnaire is no longer the latest message.");
-    storedModelParts = Array.isArray(last.modelParts)
-      ? (last.modelParts as ModelMessage[])
-      : [];
+    if (last?.id !== continuation.id) throw new Error("The questionnaire is no longer the latest message.");
+    storedModelParts = Array.isArray(last.modelParts) ? (last.modelParts as ModelMessage[]) : [];
     const answers = answeredQuestions(storedModelParts, continuation.parts);
     if (answers) {
       messages.push(answers);
@@ -908,9 +809,7 @@ async function prepareContext(
   }
   // Boot or wake the session's machine before the agent starts, so the first tool call does not pay for it.
   await ensureMachine(thread.projectId, signal);
-  const latestUser = rows.findLast(
-    (row) => row.role !== ChatMessageRole.ASSISTANT,
-  );
+  const latestUser = rows.findLast((row) => row.role !== ChatMessageRole.ASSISTANT);
   // A new message from the person gets this turn's context, stored with it so later turns resend the same history.
   let currentTurnContext: string | undefined;
   // The session's own turns only: a side chat reads the session, it doesn't change it.
@@ -921,9 +820,7 @@ async function prepareContext(
     thread.kind === "MAIN" &&
     !(latestUser?.id === trigger.message.id && latestUser.modelContext)
   ) {
-    currentTurnContext = turnContext(
-      await buildSessionContext(thread.projectId, signal),
-    );
+    currentTurnContext = turnContext(await buildSessionContext(thread.projectId, signal));
     await prisma.chatMessage.update({
       where: { id: trigger.message.id },
       data: { modelContext: currentTurnContext },
@@ -933,10 +830,7 @@ async function prepareContext(
     where: { id: thread.projectId },
     select: { compactAt: true, user: { select: { compactAt: true } } },
   });
-  const compactAt = resolveCompactAt(
-    settings.compactAt,
-    settings.user.compactAt,
-  );
+  const compactAt = resolveCompactAt(settings.compactAt, settings.user.compactAt);
   await logger.write("generation.prepared", { messageCount: messages.length });
   return {
     messages,
@@ -945,9 +839,7 @@ async function prepareContext(
     instructions: await instructionsFor(thread, env, signal),
     turnContext: currentTurnContext,
     requiredAssetIds: latestUser
-      ? messageAssetIds([
-          { parts: latestUser.parts as ProjectChatMessage["parts"] },
-        ])
+      ? messageAssetIds([{ parts: latestUser.parts as ProjectChatMessage["parts"] }])
       : [],
     features: { budget: budgetFor(compactAt) },
   };
@@ -978,9 +870,7 @@ async function saveTurn({
   signal: AbortSignal;
 }) {
   const checkpoint =
-    outcome.compacted && outcome.completedStep
-      ? checkpointForStorage(outcome.finalMessages)
-      : null;
+    outcome.compacted && outcome.completedStep ? checkpointForStorage(outcome.finalMessages) : null;
   return prisma.$transaction(async (tx) => {
     signal.throwIfAborted();
     const committed = await tx.chatRun.updateMany({
@@ -1013,8 +903,7 @@ async function saveTurn({
         ...outcome.responseMessages,
       ] as unknown as Prisma.InputJsonValue,
     };
-    if (continuation)
-      await tx.chatMessage.update({ where: { id: continuation.id }, data });
+    if (continuation) await tx.chatMessage.update({ where: { id: continuation.id }, data });
     else
       await tx.chatMessage.create({
         data: {
@@ -1071,26 +960,17 @@ async function saveTurn({
     const reply = outcome.awaitingUserInput
       ? ""
       : getMessageText({
-          parts: visibleAssistantParts(
-            getRunParts(parts as ProjectChatMessage["parts"], runId),
-          ),
+          parts: visibleAssistantParts(getRunParts(parts as ProjectChatMessage["parts"], runId)),
         }).trim();
     return { reply, finishedAt: now.getTime(), steps };
   });
 }
 
 /** What a thread's agent is told before the conversation, by its role. */
-function instructionsFor(
-  thread: ThreadRef,
-  env: ReturnType<typeof sessionEnvironment>,
-  signal: AbortSignal,
-) {
+function instructionsFor(thread: ThreadRef, env: ReturnType<typeof sessionEnvironment>, signal: AbortSignal) {
   const role = agentRole(thread);
   if (role === "side")
-    return sideChatInstructions(
-      thread.projectId,
-      thread.branchedFrom as { label?: string } | null,
-    );
+    return sideChatInstructions(thread.projectId, thread.branchedFrom as { label?: string } | null);
   if (role === "main") return agentInstructions(env, signal);
   return subagentInstructions(role, env, signal);
 }

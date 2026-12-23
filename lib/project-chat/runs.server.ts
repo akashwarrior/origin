@@ -107,14 +107,17 @@ export async function recoverInterruptedRuns(projectId: string) {
     for (const [id, at] of recoveredAt) if (now - at >= 60_000) recoveredAt.delete(id);
   }
   try {
-    await endRuns({
-      thread: { projectId },
-      status: "RUNNING",
-      OR: [
-        { leaseExpiresAt: { lte: new Date(now) } },
-        { leaseExpiresAt: null, createdAt: { lte: new Date(now - leaseMs) } },
-      ],
-    }, "The run was interrupted. You can retry.");
+    await endRuns(
+      {
+        thread: { projectId },
+        status: "RUNNING",
+        OR: [
+          { leaseExpiresAt: { lte: new Date(now) } },
+          { leaseExpiresAt: null, createdAt: { lte: new Date(now - leaseMs) } },
+        ],
+      },
+      "The run was interrupted. You can retry.",
+    );
     return true;
   } catch (error) {
     recoveredAt.delete(projectId);
@@ -129,7 +132,9 @@ export function getActiveChatRunId(threadId: string) {
 
 /** Whether anything runs in the session: its chat or any subagent. */
 export async function sessionBusy(projectId: string) {
-  return Boolean(await prisma.chatRun.findFirst({ where: { thread: { projectId }, ...liveRun() }, select: { id: true } }));
+  return Boolean(
+    await prisma.chatRun.findFirst({ where: { thread: { projectId }, ...liveRun() }, select: { id: true } }),
+  );
 }
 
 export async function settleFailedRun(runId: string, error: string) {

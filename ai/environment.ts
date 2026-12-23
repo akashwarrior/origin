@@ -29,7 +29,11 @@ export type PullRequestResult = { status: "opened" | "updated"; number: number; 
 export type AssetStore = {
   describe(ids: string[]): Promise<Array<{ id: string; filename: string; mediaType: string }>>;
   read(id: string): Promise<Uint8Array>;
-  save?(file: { filename: string; mediaType: string; bytes: Uint8Array }): Promise<{ id: string; url: string }>;
+  save?(file: {
+    filename: string;
+    mediaType: string;
+    bytes: Uint8Array;
+  }): Promise<{ id: string; url: string }>;
 };
 
 /** A note saved for later sessions: about the user (`repository` null) or about one repository. */
@@ -49,15 +53,32 @@ export type AgentEnvironment = {
   /** Where the code lives; relative paths resolve from here. */
   workspace: string;
   /** A command the agent runs, in a login shell. */
-  run(command: string, options: {
-    cwd?: string; timeoutMs: number; signal?: AbortSignal;
-  }): Promise<CommandResult>;
+  run(
+    command: string,
+    options: {
+      cwd?: string;
+      timeoutMs: number;
+      signal?: AbortSignal;
+    },
+  ): Promise<CommandResult>;
   /** A process that keeps running (a dev server, a watcher), logging to a file. */
-  startBackground(name: string, command: string, options: { cwd?: string }): Promise<{ logFile: string; output: string }>;
+  startBackground(
+    name: string,
+    command: string,
+    options: { cwd?: string },
+  ): Promise<{ logFile: string; output: string }>;
   /** A quiet helper command for the tools themselves (search, git checks). */
-  inspect(script: string, options?: { cwd?: string; signal?: AbortSignal; env?: Record<string, string>; outputLimit?: number }): Promise<{ exitCode: number; stdout: string; stderr: string }>;
+  inspect(
+    script: string,
+    options?: { cwd?: string; signal?: AbortSignal; env?: Record<string, string>; outputLimit?: number },
+  ): Promise<{ exitCode: number; stdout: string; stderr: string }>;
   readFile(path: string, signal?: AbortSignal): Promise<{ path: string; content: string; revision?: string }>;
-  writeFile(path: string, content: string, signal?: AbortSignal, expectedRevision?: string): Promise<{ path: string }>;
+  writeFile(
+    path: string,
+    content: string,
+    signal?: AbortSignal,
+    expectedRevision?: string,
+  ): Promise<{ path: string }>;
 
   /** Shows the agent's plan to the user. */
   savePlan?(items: PlanItem[]): Promise<void>;
@@ -123,11 +144,21 @@ export type BrowserRunResult = BrowserPageState & {
 
 export type BrowserHost = {
   open(url: string, signal?: AbortSignal): Promise<BrowserPageState>;
-  preview(options: { port?: number; url?: string; title?: string }, signal?: AbortSignal): Promise<BrowserPreview>;
+  preview(
+    options: { port?: number; url?: string; title?: string },
+    signal?: AbortSignal,
+  ): Promise<BrowserPreview>;
   snapshot(signal?: AbortSignal): Promise<BrowserPageState>;
-  screenshot(options?: { url?: string; fullPage?: boolean; signal?: AbortSignal }): Promise<BrowserScreenshot>;
+  screenshot(options?: {
+    url?: string;
+    fullPage?: boolean;
+    signal?: AbortSignal;
+  }): Promise<BrowserScreenshot>;
   /** Executes an async Playwright script with `(page, context, browser)` inside the sandboxed container. */
-  run(script: string, options?: { screenshot?: boolean; fullPage?: boolean; signal?: AbortSignal }): Promise<BrowserRunResult>;
+  run(
+    script: string,
+    options?: { screenshot?: boolean; fullPage?: boolean; signal?: AbortSignal },
+  ): Promise<BrowserRunResult>;
   console(signal?: AbortSignal): Promise<{ url: string; title: string; entries: BrowserLogEntry[] }>;
   ports(signal?: AbortSignal): Promise<{ ports: BrowserPortInfo[]; currentUrl: string; title: string }>;
   close(): Promise<void>;
@@ -164,12 +195,23 @@ export const BRIEF_PREFIX = "brief:";
 export type SubagentHost = {
   /** The kinds this agent may start (explore subagents only start explore subagents). */
   kinds: SubagentKind[];
-  start(request: { kind: SubagentKind; effort: ReasoningEffort; title: string; task: string; toolCallId: string }): Promise<SubagentHandle>;
+  start(request: {
+    kind: SubagentKind;
+    effort: ReasoningEffort;
+    title: string;
+    task: string;
+    toolCallId: string;
+  }): Promise<SubagentHandle>;
   /**
    * Sends one of this agent's subagents a message, running or finished; it continues with what it
    * already learned. `interrupt` delivers it to a running subagent before its next step.
    */
-  message(request: { id: string; message: string; interrupt: boolean; toolCallId: string }): Promise<SubagentHandle & { delivery: SubagentDelivery }>;
+  message(request: {
+    id: string;
+    message: string;
+    interrupt: boolean;
+    toolCallId: string;
+  }): Promise<SubagentHandle & { delivery: SubagentDelivery }>;
   /** Stops one of this agent's subagents, and any it started; its report then says it was stopped. */
   stop(request: { id: string }): Promise<SubagentHandle>;
 };

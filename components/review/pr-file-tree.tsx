@@ -1,6 +1,15 @@
 "use client";
 
-import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import Link from "next/link";
 import {
@@ -102,7 +111,7 @@ export const PrFileTreePane = memo(function PrFileTreePane({
     if (!open || !loadingMore || deferredFilter || collapsedDirs.size) return visible;
 
     // Reserve one row per pending file, keeping directory headers next to their children.
-    const pending: (typeof visible[number] | { type: "pending"; index: number })[] = [];
+    const pending: ((typeof visible)[number] | { type: "pending"; index: number })[] = [];
     let cursor = 0;
     for (const [index, file] of slots.entries()) {
       if (!file) {
@@ -216,7 +225,10 @@ export const PrFileTreePane = memo(function PrFileTreePane({
 
   if (!open) return null;
 
-  const firstRow = Math.min(Math.floor(viewport.scrollTop / ROW_HEIGHT), rows.length - Math.ceil(viewport.height / ROW_HEIGHT));
+  const firstRow = Math.min(
+    Math.floor(viewport.scrollTop / ROW_HEIGHT),
+    rows.length - Math.ceil(viewport.height / ROW_HEIGHT),
+  );
   const startIndex = Math.max(0, firstRow - ROW_OVERSCAN);
   const endIndex = Math.min(
     rows.length,
@@ -258,12 +270,7 @@ export const PrFileTreePane = memo(function PrFileTreePane({
           >
             <InboxIcon />
           </TooltipButton>
-          <TooltipButton
-            label="Hide file tree"
-            size="icon-xs"
-            className="md:hidden"
-            onClick={onClose}
-          >
+          <TooltipButton label="Hide file tree" size="icon-xs" className="md:hidden" onClick={onClose}>
             <XIcon />
           </TooltipButton>
         </div>
@@ -296,7 +303,12 @@ export const PrFileTreePane = memo(function PrFileTreePane({
             {visibleRows.map((row) => {
               if (row.type === "pending") {
                 return (
-                  <div key={`pending:${row.index}`} style={{ height: ROW_HEIGHT }} className="flex items-center px-2" aria-hidden="true">
+                  <div
+                    key={`pending:${row.index}`}
+                    style={{ height: ROW_HEIGHT }}
+                    className="flex items-center px-2"
+                    aria-hidden="true"
+                  >
                     <Skeleton className="h-3 w-3/4" />
                   </div>
                 );

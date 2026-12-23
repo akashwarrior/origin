@@ -41,9 +41,7 @@ function callOrder() {
         const settled = new Promise<void>((resolve) => (finish = resolve));
         everything = Promise.all([everything, settled]);
         if (changes) lastChange = settled;
-        const started = turn.then(
-          () => execute(input, options) as Promise<Output> | Output,
-        );
+        const started = turn.then(() => execute(input, options) as Promise<Output> | Output);
         started.then(finish, finish);
         return started;
       },
@@ -107,19 +105,9 @@ export function agentTools(
       searchCode: read.searchCode,
       findFiles: read.findFiles,
     } as AgentToolSet;
-  if (role === "explore")
-    return { ...read, ...subagents } as AgentToolSet;
-  if (role === "worker")
-    return { ...read, ...write, ...browserTool, ...subagents } as AgentToolSet;
-  return mainTools(
-    env,
-    signal,
-    inOrder,
-    read,
-    write,
-    browserTool,
-    subagents,
-  ) as AgentToolSet;
+  if (role === "explore") return { ...read, ...subagents } as AgentToolSet;
+  if (role === "worker") return { ...read, ...write, ...browserTool, ...subagents } as AgentToolSet;
+  return mainTools(env, signal, inOrder, read, write, browserTool, subagents) as AgentToolSet;
 }
 
 function mainTools(
@@ -173,9 +161,7 @@ type MainTools = Omit<
   stopSubagent: ReturnType<typeof stopSubagent>;
 };
 
-type ToolIO<T> = T extends AgentTool<infer Input, infer Output>
-  ? { input: Input; output: Output }
-  : never;
+type ToolIO<T> = T extends AgentTool<infer Input, infer Output> ? { input: Input; output: Output } : never;
 
 /** The tools as the chat's messages type them: each tool's input and output. */
 export type ToolSet = {

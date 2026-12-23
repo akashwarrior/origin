@@ -4,13 +4,7 @@ import { cookies } from "next/headers";
 import { AppShell, type SignedInUser } from "@/components/shell/app-shell";
 import { dehydratedState, prefetch } from "@/lib/queries.server";
 
-export async function Workspace({
-  user,
-  children,
-}: {
-  user: SignedInUser;
-  children: React.ReactNode;
-}) {
+export async function Workspace({ user, children }: { user: SignedInUser; children: React.ReactNode }) {
   const [cookieStore] = await Promise.all([cookies(), prefetch.sessions(user.id)]);
   const { name, email, emailVerified, image } = user;
 

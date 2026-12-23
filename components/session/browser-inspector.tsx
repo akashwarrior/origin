@@ -51,7 +51,11 @@ function parseCssColor(raw: string): { hex: string; alpha: number } {
   const match = trimmed.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
   if (!match) return { hex: "#000000", alpha: 0 };
   const hex = `#${[match[1], match[2], match[3]]
-    .map((n) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, "0"))
+    .map((n) =>
+      Math.max(0, Math.min(255, Number(n)))
+        .toString(16)
+        .padStart(2, "0"),
+    )
     .join("")}`;
   const alpha = match[4] !== undefined ? Math.round(Math.max(0, Math.min(1, Number(match[4]))) * 100) : 100;
   return { hex, alpha };
@@ -145,7 +149,7 @@ export function BrowserInspectorOverlay({
     }
     return scaled({ x: minX, y: minY, width: Math.max(12, maxX - minX), height: Math.max(12, maxY - minY) });
   })();
-  const popoverAnchor = selected ? scaled(selected.rect) : regionBox ?? strokeBox;
+  const popoverAnchor = selected ? scaled(selected.rect) : (regionBox ?? strokeBox);
 
   const cardWidth = expanded && selected ? 308 : 300;
   const cardHeight = expanded && selected ? 310 : 44;
@@ -199,7 +203,9 @@ export function BrowserInspectorOverlay({
   };
 
   const currentVal = (cssProp: string, fallback: string) => styleEdits[cssProp] ?? fallback;
-  const textColor = selected ? parseCssColor(currentVal("color", selected.styles.color)) : { hex: "#ededed", alpha: 100 };
+  const textColor = selected
+    ? parseCssColor(currentVal("color", selected.styles.color))
+    : { hex: "#ededed", alpha: 100 };
   const bgColor = selected
     ? parseCssColor(currentVal("background-color", selected.styles.backgroundColor))
     : { hex: "#000000", alpha: 0 };
@@ -213,10 +219,46 @@ export function BrowserInspectorOverlay({
       {/* Blue dashed guide lines + element outline */}
       {guideBox ? (
         <svg className="absolute inset-0 size-full">
-          <line x1={guideBox.x} y1={0} x2={guideBox.x} y2={displayHeight} stroke="#3b82f6" strokeOpacity="0.45" strokeWidth="1" strokeDasharray="3 3" />
-          <line x1={guideBox.x + guideBox.width} y1={0} x2={guideBox.x + guideBox.width} y2={displayHeight} stroke="#3b82f6" strokeOpacity="0.45" strokeWidth="1" strokeDasharray="3 3" />
-          <line x1={0} y1={guideBox.y} x2={displayWidth} y2={guideBox.y} stroke="#3b82f6" strokeOpacity="0.45" strokeWidth="1" strokeDasharray="3 3" />
-          <line x1={0} y1={guideBox.y + guideBox.height} x2={displayWidth} y2={guideBox.y + guideBox.height} stroke="#3b82f6" strokeOpacity="0.45" strokeWidth="1" strokeDasharray="3 3" />
+          <line
+            x1={guideBox.x}
+            y1={0}
+            x2={guideBox.x}
+            y2={displayHeight}
+            stroke="#3b82f6"
+            strokeOpacity="0.45"
+            strokeWidth="1"
+            strokeDasharray="3 3"
+          />
+          <line
+            x1={guideBox.x + guideBox.width}
+            y1={0}
+            x2={guideBox.x + guideBox.width}
+            y2={displayHeight}
+            stroke="#3b82f6"
+            strokeOpacity="0.45"
+            strokeWidth="1"
+            strokeDasharray="3 3"
+          />
+          <line
+            x1={0}
+            y1={guideBox.y}
+            x2={displayWidth}
+            y2={guideBox.y}
+            stroke="#3b82f6"
+            strokeOpacity="0.45"
+            strokeWidth="1"
+            strokeDasharray="3 3"
+          />
+          <line
+            x1={0}
+            y1={guideBox.y + guideBox.height}
+            x2={displayWidth}
+            y2={guideBox.y + guideBox.height}
+            stroke="#3b82f6"
+            strokeOpacity="0.45"
+            strokeWidth="1"
+            strokeDasharray="3 3"
+          />
           <rect
             x={guideBox.x}
             y={guideBox.y}
@@ -384,7 +426,9 @@ export function BrowserInspectorOverlay({
                     <Trash2Icon className="size-3.5" />
                   </TooltipButton>
                 </div>
-                <Button variant="ghost" size="xs" onClick={handleClear}>Cancel</Button>
+                <Button variant="ghost" size="xs" onClick={handleClear}>
+                  Cancel
+                </Button>
               </div>
             </div>
           ) : null}
@@ -429,7 +473,10 @@ export function BrowserInspectorOverlay({
 }
 
 function InspectorSelect({
-  label, value, options, onChange,
+  label,
+  value,
+  options,
+  onChange,
 }: {
   label: string;
   value: string;
@@ -438,13 +485,21 @@ function InspectorSelect({
 }) {
   return (
     <InspectorRow label={label}>
-      <Select items={options} value={value} onValueChange={(next) => { if (next !== null) onChange(next); }}>
+      <Select
+        items={options}
+        value={value}
+        onValueChange={(next) => {
+          if (next !== null) onChange(next);
+        }}
+      >
         <SelectTrigger aria-label={label} size="sm" className="w-full min-w-0 text-xs data-[size=sm]:h-7">
           <SelectValue className="truncate" />
         </SelectTrigger>
         <SelectContent>
           {options.map((option) => (
-            <SelectItem key={option.value} value={option.value} className="text-xs">{option.label}</SelectItem>
+            <SelectItem key={option.value} value={option.value} className="text-xs">
+              {option.label}
+            </SelectItem>
           ))}
         </SelectContent>
       </Select>
@@ -462,7 +517,9 @@ function InspectorRow({ label, children }: { label: string; children: React.Reac
 }
 
 function InspectorInput({
-  label, value, onChange,
+  label,
+  value,
+  onChange,
 }: {
   label: string;
   value: string;
@@ -519,7 +576,9 @@ function ColorField({
         onBlur={() => setDraft(null)}
         className="h-7 min-w-0 font-mono text-xs md:text-xs"
       />
-      <InputGroupAddon align="inline-end" className="font-mono text-[11px]">{alpha}%</InputGroupAddon>
+      <InputGroupAddon align="inline-end" className="font-mono text-[11px]">
+        {alpha}%
+      </InputGroupAddon>
     </InputGroup>
   );
 }

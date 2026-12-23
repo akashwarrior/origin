@@ -172,8 +172,10 @@ export function isLargeOrGeneratedFile(file: PullRequestFile, patch: string | nu
   return false;
 }
 
-const PR_URL_PATTERN = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)\/pull\/(\d+)(?:[/?#].*)?$/i;
-const PR_SHORTHAND_PATTERN = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)(?:#|\/pull\/)(\d+)$/i;
+const PR_URL_PATTERN =
+  /^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)\/pull\/(\d+)(?:[/?#].*)?$/i;
+const PR_SHORTHAND_PATTERN =
+  /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)(?:#|\/pull\/)(\d+)$/i;
 
 /** Parses a GitHub PR URL (`https://github.com/owner/repo/pull/123`) or shorthand (`owner/repo#123`). */
 export function parsePullRequestInput(raw: string): PullRequestRef | null {
@@ -197,7 +199,9 @@ export function toGitPatch(file: PullRequestFile, patch: string | null) {
     `diff --git a/${file.previousPath ?? file.path} b/${file.path}`,
     ...(file.status === "added" ? ["new file mode 100644"] : []),
     ...(file.status === "deleted" ? ["deleted file mode 100644"] : []),
-    ...(file.status === "renamed" && file.previousPath ? [`rename from ${file.previousPath}`, `rename to ${file.path}`] : []),
+    ...(file.status === "renamed" && file.previousPath
+      ? [`rename from ${file.previousPath}`, `rename to ${file.path}`]
+      : []),
     `--- ${from}`,
     `+++ ${to}`,
   ].join("\n");
@@ -290,7 +294,9 @@ export function enrichWithContents(diff: FileDiffMetadata, content: string): Fil
 }
 
 /** Splits a comment body into alternating markdown text and GitHub `suggestion` fenced blocks. */
-export function parseCommentSegments(body: string): Array<{ type: "markdown"; text: string } | { type: "suggestion"; lines: string[] }> {
+export function parseCommentSegments(
+  body: string,
+): Array<{ type: "markdown"; text: string } | { type: "suggestion"; lines: string[] }> {
   const segments: Array<{ type: "markdown"; text: string } | { type: "suggestion"; lines: string[] }> = [];
   const regex = /```suggestion\r?\n([\s\S]*?)```/g;
   let lastIndex = 0;
@@ -343,7 +349,11 @@ function compressTrieDir(dir: TrieDir) {
   return { label, current };
 }
 
-function buildNodes(parent: TrieDir, prefix: string, depth: number): { nodes: FileTreeNode[]; count: number } {
+function buildNodes(
+  parent: TrieDir,
+  prefix: string,
+  depth: number,
+): { nodes: FileTreeNode[]; count: number } {
   const nodes: FileTreeNode[] = [];
   let total = 0;
 

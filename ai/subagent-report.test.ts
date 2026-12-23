@@ -22,8 +22,13 @@ describe("parseSubagentReport", () => {
   });
 
   it("returns the error of a failed subagent and nothing for a stopped one", () => {
-    expect(parseSubagentReport(subagentReportMessage({ ...base, status: "failed", text: "Out of steps" }))?.returned).toBe("Out of steps");
-    expect(parseSubagentReport(subagentReportMessage({ ...base, status: "stopped", text: "" }))?.returned).toBe("");
+    expect(
+      parseSubagentReport(subagentReportMessage({ ...base, status: "failed", text: "Out of steps" }))
+        ?.returned,
+    ).toBe("Out of steps");
+    expect(
+      parseSubagentReport(subagentReportMessage({ ...base, status: "stopped", text: "" }))?.returned,
+    ).toBe("");
   });
 
   it("ignores other text", () => {

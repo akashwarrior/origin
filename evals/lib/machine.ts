@@ -22,14 +22,32 @@ export type EvalMachine = {
 export async function startMachine(): Promise<EvalMachine> {
   await ensureImage();
   const name = `eval-${randomUUID().slice(0, 8)}`;
-  await run("docker", ["run", "-d", "--rm", "--label", "agent.eval=1", "--name", name, ...LIMITS, IMAGE, "sleep", "infinity"]);
+  await run("docker", [
+    "run",
+    "-d",
+    "--rm",
+    "--label",
+    "agent.eval=1",
+    "--name",
+    name,
+    ...LIMITS,
+    IMAGE,
+    "sleep",
+    "infinity",
+  ]);
   const c = { name, workspace: WORKSPACE };
   const env: AgentEnvironment = {
     workspace: WORKSPACE,
     run: (command, options) => container.runCommand(c, command, options),
-    startBackground: (processName, command, options) => container.startBackground(c, processName, command, options),
+    startBackground: (processName, command, options) =>
+      container.startBackground(c, processName, command, options),
     inspect: async (script, options) => {
-      const result = await container.exec(c, script, { cwd: options?.cwd, env: options?.env, signal: options?.signal, timeoutMs: 120_000 });
+      const result = await container.exec(c, script, {
+        cwd: options?.cwd,
+        env: options?.env,
+        signal: options?.signal,
+        timeoutMs: 120_000,
+      });
       return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
     },
     readFile: (path, signal) => container.readFile(c, path, signal),

@@ -9,13 +9,23 @@ import { importCommits, repositoryUrl, withBareRepo } from "./git.server";
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ auth: {} }));
 
-const git = (cwd: string, ...args: string[]) => execFileSync("git", args, {
-  cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000,
-}).trim();
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 5000,
+  }).trim();
 
 it("accepts only a GitHub owner and repository, never remote URLs or path traversal", () => {
   expect(repositoryUrl("acme/app")).toBe("https://github.com/acme/app.git");
-  for (const invalid of ["acme/..", "foo/.", "acme/a?redirect=1", "https://other.example/acme/app", "a/b/c"]) {
+  for (const invalid of [
+    "acme/..",
+    "foo/.",
+    "acme/a?redirect=1",
+    "https://other.example/acme/app",
+    "a/b/c",
+  ]) {
     expect(() => repositoryUrl(invalid)).toThrow();
   }
 });
@@ -40,7 +50,7 @@ it("transfers new commits twice without copying sandbox config, hooks or working
       git(source, "commit", "-m", change);
       writeFileSync(join(source, "draft"), "uncommitted");
       const head = git(source, "rev-parse", "HEAD");
-      await withBareRepo(async work => {
+      await withBareRepo(async (work) => {
         const file = join(work, "changes.bundle");
         git(source, "bundle", "create", file, "HEAD", "^" + base);
         git(work, "fetch", "--depth=1", "--no-tags", remote, base + ":refs/heads/ancestor");

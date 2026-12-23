@@ -40,8 +40,10 @@ function connection(server: Server) {
 async function visit(server: Server, path: string, cookie = "", hostname = host, extra = "") {
   const client = connection(server);
   const chunks: Buffer[] = [];
-  client.on("data", data => chunks.push(data));
-  client.write(`GET ${path} HTTP/1.1\r\nHost: ${hostname}\r\nConnection: close\r\nCookie: ${cookie}\r\n${extra}\r\n`);
+  client.on("data", (data) => chunks.push(data));
+  client.write(
+    `GET ${path} HTTP/1.1\r\nHost: ${hostname}\r\nConnection: close\r\nCookie: ${cookie}\r\n${extra}\r\n`,
+  );
   await once(client, "end");
   client.destroy();
   const raw = Buffer.concat(chunks).toString();
@@ -56,7 +58,11 @@ function setup() {
   const store = memoryStore();
   const active = vi.fn(async () => true);
   const sandbox = createServer((req, res) => {
-    res.setHeader("Set-Cookie", ["__Host-origin-preview=stolen", "bad=1; Domain=originpreview.example", "app=test; HttpOnly"]);
+    res.setHeader("Set-Cookie", [
+      "__Host-origin-preview=stolen",
+      "bad=1; Domain=originpreview.example",
+      "app=test; HttpOnly",
+    ]);
     res.end(JSON.stringify({ path: req.url, cookie: req.headers.cookie, host: req.headers.host }));
   });
   const connect = vi.fn(() => {
@@ -94,7 +100,13 @@ afterEach(() => {
 describe("private previews", () => {
   it("validates the exact domain, project, and allowed port", () => {
     expect(parseTarget(host, config)).toEqual(target);
-    for (const bad of [host + ".other", "x." + host, "x-3000.localhost", "x-3000." + host, "x-03000.originpreview.example"]) {
+    for (const bad of [
+      host + ".other",
+      "x." + host,
+      "x-3000.localhost",
+      "x-3000." + host,
+      "x-03000.originpreview.example",
+    ]) {
       expect(parseTarget(bad, config)).toBeNull();
     }
     for (const port of [22, 2375, 5432, 9222, 9223, 22222, 65536]) {
@@ -109,15 +121,23 @@ describe("private previews", () => {
     const { server, login, active, connect } = setup();
     const { path, verifier } = await login();
     expect((await visit(server, path)).raw).toContain("403 Forbidden");
-    expect((await visit(server, path, verifier, host.replace("3000", "3001"))).raw).toContain("403 Forbidden");
+    expect((await visit(server, path, verifier, host.replace("3000", "3001"))).raw).toContain(
+      "403 Forbidden",
+    );
     const result = await visit(server, path, verifier);
     expect(result.location).toBe(url.origin + "/docs/page?q=1");
     expect((await visit(server, path, verifier)).raw).toContain("403 Forbidden");
     expect((await visit(server, "/docs/page?q=1")).location).toMatch(/\/preview\//);
-    expect((await visit(server, "/", result.cookie, host.replace("3000", "3001"))).location).toMatch(/\/preview\//);
+    expect((await visit(server, "/", result.cookie, host.replace("3000", "3001"))).location).toMatch(
+      /\/preview\//,
+    );
     expect(connect).not.toHaveBeenCalled();
 
-    const response = await visit(server, "/docs/page?q=1", result.cookie + "; app=test; __Secure-better-auth.session_token=private; " + verifier);
+    const response = await visit(
+      server,
+      "/docs/page?q=1",
+      result.cookie + "; app=test; __Secure-better-auth.session_token=private; " + verifier,
+    );
     expect(response.raw).toContain('{"path":"/docs/page?q=1","cookie":"app=test","host":"localhost:3000"}');
     expect(response.cookie).toBe("app=test");
     expect(response.raw).not.toMatch(/origin-preview|bad=1/);
@@ -128,7 +148,9 @@ describe("private previews", () => {
   it("bounds concurrent connections during a page load and keeps the port and path intact", async () => {
     const { server, grant, connect } = setup();
     const cookie = await grant();
-    const pages = await Promise.all(Array.from({ length: 20 }, (_, i) => visit(server, "/assets/" + i, cookie)));
+    const pages = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => visit(server, "/assets/" + i, cookie)),
+    );
     pages.forEach(({ raw }, i) => expect(raw).toContain(`"path":"/assets/${i}"`));
     expect(connect.mock.calls.length).toBeLessThanOrEqual(8);
   });
@@ -143,7 +165,10 @@ describe("private previews", () => {
     vi.setSystemTime(Date.now() + 61000);
     expect((await visit(server, path, verifier)).raw).toContain("403 Forbidden");
     const cookie = await grant();
-    expect((await visit(server, "/", cookie, host, "Origin: https://other.example\r\nSec-Fetch-Mode: cors\r\n")).raw).toContain("403 Forbidden");
+    expect(
+      (await visit(server, "/", cookie, host, "Origin: https://other.example\r\nSec-Fetch-Mode: cors\r\n"))
+        .raw,
+    ).toContain("403 Forbidden");
     active.mockResolvedValue(false);
     expect((await visit(server, "/", cookie)).location).toMatch(/\/preview\//);
     expect(connect).not.toHaveBeenCalled();
@@ -155,7 +180,9 @@ describe("private previews", () => {
     const cookie = await grant();
     const handshake = (origin: string, value: string) => {
       const client = connection(server);
-      client.write(`GET /hmr HTTP/1.1\r\nHost: ${host}\r\nOrigin: ${origin}\r\nCookie: ${value}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
+      client.write(
+        `GET /hmr HTTP/1.1\r\nHost: ${host}\r\nOrigin: ${origin}\r\nCookie: ${value}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`,
+      );
       return client;
     };
     expect(String((await once(handshake("https://other.example", cookie), "data"))[0])).toMatch(/403/);
@@ -164,7 +191,7 @@ describe("private previews", () => {
     sandbox.on("upgrade", (req, socket) => {
       expect(req.headers.cookie).toBeUndefined();
       socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
-      socket.on("data", chunk => socket.write(chunk));
+      socket.on("data", (chunk) => socket.write(chunk));
     });
     const client = handshake(url.origin, cookie);
     expect(String((await once(client, "data"))[0])).toMatch(/101 Switching/);

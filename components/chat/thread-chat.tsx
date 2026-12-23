@@ -27,12 +27,7 @@ import type { ReplyTo } from "@/ai/message/metadata";
 import { GitHubMark } from "@/components/common/github-mark";
 import { Loading } from "@/components/common/states";
 import { TooltipButton } from "@/components/common/tooltip-button";
-import {
-  isActive,
-  SUBAGENT_STATUS_LABEL,
-  SubagentChip,
-  useSubagents,
-} from "@/components/chat/subagents";
+import { isActive, SUBAGENT_STATUS_LABEL, SubagentChip, useSubagents } from "@/components/chat/subagents";
 import { ChatMessages } from "@/components/chat/chat-messages";
 import { ContextMeter } from "@/components/chat/context-meter";
 import {
@@ -56,11 +51,7 @@ import {
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  useSession,
-  useUpdateAgentSettings,
-  useUpdateSession,
-} from "@/hooks/use-sessions";
+import { useSession, useUpdateAgentSettings, useUpdateSession } from "@/hooks/use-sessions";
 import { useThreadChat } from "@/hooks/use-thread-chat";
 import {
   CHAT_ATTACHMENT_ACCEPT,
@@ -71,15 +62,8 @@ import {
 import { BRAND } from "@/lib/brand";
 import { preferencesAtom } from "@/lib/preferences";
 import { getMessageText } from "@/lib/project-chat/message";
-import {
-  acceptFirstPrompt,
-  readFirstPrompt,
-  type PendingMessage,
-} from "@/lib/sessions/first-prompt";
-import type {
-  ChatThread,
-  ProjectChatMessage,
-} from "@/lib/project-chat/protocol";
+import { acceptFirstPrompt, readFirstPrompt, type PendingMessage } from "@/lib/sessions/first-prompt";
+import type { ChatThread, ProjectChatMessage } from "@/lib/project-chat/protocol";
 import { uploadProjectAsset } from "@/lib/projects/uploads.client";
 import { errorMessage } from "@/lib/utils";
 
@@ -96,9 +80,7 @@ function isFilePart(value: unknown): value is ChatFilePart {
 function latestContextUsage(messages: ProjectChatMessage[]) {
   for (let index = messages.length - 1; index >= 0; index--) {
     if (messages[index].role !== "assistant") continue;
-    const part = messages[index].parts.findLast(
-      (part) => part.type === "data-context-usage",
-    );
+    const part = messages[index].parts.findLast((part) => part.type === "data-context-usage");
     if (part) return part.data;
   }
   return undefined;
@@ -113,7 +95,6 @@ export type ThreadChatHandle = {
  * subagent's thread (read-only). What differs is passed in: a composer or not, the empty state, and
  * whatever sits above the messages.
  */
-
 
 function playChime() {
   const context = new AudioContext();
@@ -138,18 +119,26 @@ function playChime() {
 function useCompletionAlert() {
   const { completionSound, completionNotification } = useAtomValue(preferencesAtom);
 
-  return useCallback((title: string, body: string) => {
-    if (completionSound) {
-      try {
-        playChime();
-      } catch {
-        // Audio can be blocked until the page has had a user gesture.
+  return useCallback(
+    (title: string, body: string) => {
+      if (completionSound) {
+        try {
+          playChime();
+        } catch {
+          // Audio can be blocked until the page has had a user gesture.
+        }
       }
-    }
-    if (completionNotification && document.hidden && "Notification" in window && Notification.permission === "granted") {
-      new Notification(title, { body, icon: "/icon.svg" });
-    }
-  }, [completionNotification, completionSound]);
+      if (
+        completionNotification &&
+        document.hidden &&
+        "Notification" in window &&
+        Notification.permission === "granted"
+      ) {
+        new Notification(title, { body, icon: "/icon.svg" });
+      }
+    },
+    [completionNotification, completionSound],
+  );
 }
 
 /** `/plan task`: asks for a plan to approve before any change is made. */
@@ -158,8 +147,7 @@ const planCommand: PromptCommand = {
   argument: "task",
   description: "Get a plan to approve before any change",
   icon: ListChecksIcon,
-  expand: (task) =>
-    `Before changing anything, write a plan for this and wait for my go-ahead:\n\n${task}`,
+  expand: (task) => `Before changing anything, write a plan for this and wait for my go-ahead:\n\n${task}`,
 };
 
 export function ThreadChat({
@@ -201,15 +189,9 @@ export function ThreadChat({
     projectId,
     threadId,
     initialMessages,
-    latestRunId: knownThreadId
-      ? session.data?.latestRuns[knownThreadId]
-      : undefined,
+    latestRunId: knownThreadId ? session.data?.latestRuns[knownThreadId] : undefined,
     onFinished: main
-      ? () =>
-          alertCompletion(
-            "Run finished",
-            "Open your workspace to see the result.",
-          )
+      ? () => alertCompletion("Run finished", "Open your workspace to see the result.")
       : undefined,
   });
   const { messages, busy, streaming, settling, run, thread } = chat;
@@ -263,9 +245,7 @@ export function ThreadChat({
             icon: MessageCircleQuestionIcon,
             run: (question: string) => {
               const latest = messages.at(-1);
-              const label = latest
-                ? getMessageText(latest).trim().split("\n")[0].slice(0, 200)
-                : undefined;
+              const label = latest ? getMessageText(latest).trim().split("\n")[0].slice(0, 200) : undefined;
               onSideQuestion(question, label || undefined);
             },
           },
@@ -296,22 +276,26 @@ export function ThreadChat({
   const sendPending = useEffectEvent(() => {
     const pending = takePendingMessage?.();
     if (pending?.text || pending?.files?.length)
-      void chat
-        .send(pending.text, pending.files, undefined, pending.requestId)
-        .catch((error: unknown) => {
-          const status =
-            typeof error === "object" && error !== null && "status" in error
-              ? Number((error as { status?: unknown }).status)
-              : NaN;
-          // Clear permanently rejected or already-accepted prompts so reloads don't retry them forever.
-          if (pending.requestId && (status === 400 || status === 409 || status === 429)) {
-            acceptFirstPrompt(projectId, pending.requestId);
-          }
-          if (status === 409) return;
-          toast.error(errorMessage(error, "Could not send your message"), {
-            action: { label: "Retry", onClick: () => void chat.send(pending.text, pending.files, undefined, pending.requestId).catch(() => undefined) },
-          });
+      void chat.send(pending.text, pending.files, undefined, pending.requestId).catch((error: unknown) => {
+        const status =
+          typeof error === "object" && error !== null && "status" in error
+            ? Number((error as { status?: unknown }).status)
+            : NaN;
+        // Clear permanently rejected or already-accepted prompts so reloads don't retry them forever.
+        if (pending.requestId && (status === 400 || status === 409 || status === 429)) {
+          acceptFirstPrompt(projectId, pending.requestId);
+        }
+        if (status === 409) return;
+        toast.error(errorMessage(error, "Could not send your message"), {
+          action: {
+            label: "Retry",
+            onClick: () =>
+              void chat
+                .send(pending.text, pending.files, undefined, pending.requestId)
+                .catch(() => undefined),
+          },
         });
+      });
   });
   useEffect(() => {
     if (!chat.loaded) return;
@@ -323,11 +307,7 @@ export function ThreadChat({
   const subagents = useSubagents();
   const summary = threadId ? subagents?.byThread.get(threadId) : undefined;
   const idleLabel =
-    summary && !isActive(summary)
-      ? SUBAGENT_STATUS_LABEL[summary.status]
-      : summary
-        ? "Waiting"
-        : undefined;
+    summary && !isActive(summary) ? SUBAGENT_STATUS_LABEL[summary.status] : summary ? "Waiting" : undefined;
 
   if (!chat.loaded) return <Loading description="Loading the conversation…" />;
 
@@ -354,10 +334,7 @@ export function ThreadChat({
         {!readOnly && (
           <>
             {settling && !streaming && (
-              <p
-                role="status"
-                className="mb-2 px-3 text-xs text-muted-foreground"
-              >
+              <p role="status" className="mb-2 px-3 text-xs text-muted-foreground">
                 Checking whether the run was saved…
               </p>
             )}
@@ -366,12 +343,7 @@ export function ThreadChat({
                 <TriangleAlertIcon />
                 <AlertDescription>{run.error}</AlertDescription>
                 <AlertAction>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => void chat.retry()}
-                  >
+                  <Button type="button" size="xs" variant="outline" onClick={() => void chat.retry()}>
                     <RotateCcwIcon />
                     Retry
                   </Button>
@@ -379,12 +351,7 @@ export function ThreadChat({
               </Alert>
             )}
             <div ref={composer}>
-              {replyTo && (
-                <ReplyChip
-                  replyTo={replyTo}
-                  onCancel={() => setReplyTo(null)}
-                />
-              )}
+              {replyTo && <ReplyChip replyTo={replyTo} onCancel={() => setReplyTo(null)} />}
               <Composer
                 projectId={projectId}
                 draftKey={threadId ?? projectId}
@@ -394,9 +361,7 @@ export function ThreadChat({
                 withCompaction={main}
                 placeholder={
                   placeholder?.(busy) ??
-                  (busy
-                    ? `Messages wait until ${BRAND.name} finishes this step`
-                    : `Message ${BRAND.name}`)
+                  (busy ? `Messages wait until ${BRAND.name} finishes this step` : `Message ${BRAND.name}`)
                 }
                 onSubmit={send}
                 onStop={() => void chat.stop()}
@@ -412,13 +377,7 @@ export function ThreadChat({
 }
 
 /** Above the message box: what the next message replies to, with a way to drop it. */
-function ReplyChip({
-  replyTo,
-  onCancel,
-}: {
-  replyTo: ReplyTo;
-  onCancel: () => void;
-}) {
+function ReplyChip({ replyTo, onCancel }: { replyTo: ReplyTo; onCancel: () => void }) {
   return (
     <div className="mb-2 flex items-center gap-2 rounded-lg border bg-muted/50 py-1 pr-1 pl-3 text-xs text-muted-foreground">
       <ReplyIcon className="size-3.5 shrink-0" />
@@ -470,8 +429,7 @@ function Composer({
           value: session.data.compactAt,
           defaultValue: session.data.defaultCompactAt,
           // Applies from the agent's next run.
-          onChange: (compactAt: number | null) =>
-            updateSession.mutate({ compactAt }),
+          onChange: (compactAt: number | null) => updateSession.mutate({ compactAt }),
           // Becomes the default, and this session follows it.
           onSaveAsDefault: (compactAt: number) =>
             updateAgentSettings.mutate(
@@ -482,10 +440,8 @@ function Composer({
       : undefined;
 
   const upload = useCallback(
-    (
-      file: File,
-      options: { signal: AbortSignal; onProgress: (progress: number) => void },
-    ) => uploadProjectAsset(projectId, file, options),
+    (file: File, options: { signal: AbortSignal; onProgress: (progress: number) => void }) =>
+      uploadProjectAsset(projectId, file, options),
     [projectId],
   );
 

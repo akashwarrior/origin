@@ -21,17 +21,30 @@ function budget(key: string, standard: number) {
 const monthlyLimitUsd = () => budget("MONTHLY_USAGE_LIMIT_USD", 25);
 
 /** Checkpoint completed model calls before another one starts. A provider call already in flight can cross a limit. */
-export async function checkRunBudget(userId: string, projectId: string, runId: string, startedAt: Date, card: Scorecard) {
+export async function checkRunBudget(
+  userId: string,
+  projectId: string,
+  runId: string,
+  startedAt: Date,
+  card: Scorecard,
+) {
   if (!card.steps) return;
   await recordUsage(userId, projectId, runId, startedAt, card);
   const cap = budget("RUN_USAGE_LIMIT_USD", 5);
-  if (card.costUsd >= cap) throw new HttpError(429, `This run reached its $${cap.toFixed(2)} spending limit.`);
+  if (card.costUsd >= cap)
+    throw new HttpError(429, `This run reached its $${cap.toFixed(2)} spending limit.`);
   const reached = await usageLimitReached(userId);
   if (reached) throw new HttpError(429, reached);
 }
 
 /** Saves what a run cost to the user's ledger, which outlives the session. */
-export async function recordUsage(userId: string, projectId: string, runId: string, startedAt: Date, card: Scorecard) {
+export async function recordUsage(
+  userId: string,
+  projectId: string,
+  runId: string,
+  startedAt: Date,
+  card: Scorecard,
+) {
   const amounts = {
     inputTokens: card.inputTokens,
     cachedInputTokens: card.cachedInputTokens,
@@ -52,7 +65,11 @@ export async function monthlyUsage(userId: string): Promise<UsageSummary> {
   const since = startOfMonth();
   const where = { userId, createdAt: { gte: since } };
   const [totals, sessions] = await Promise.all([
-    prisma.usageRecord.aggregate({ where, _count: true, _sum: { inputTokens: true, cachedInputTokens: true, outputTokens: true, costUsd: true } }),
+    prisma.usageRecord.aggregate({
+      where,
+      _count: true,
+      _sum: { inputTokens: true, cachedInputTokens: true, outputTokens: true, costUsd: true },
+    }),
     prisma.usageRecord.findMany({ where, distinct: ["projectId"], select: { projectId: true } }),
   ]);
   return {
@@ -75,5 +92,7 @@ export async function usageLimitReached(userId: string) {
     _sum: { costUsd: true },
   });
   const costUsd = totals._sum.costUsd ?? 0;
-  return costUsd >= limit ? `This month's agent usage limit ($${limit.toFixed(2)}) is reached. It resets on the 1st.` : null;
+  return costUsd >= limit
+    ? `This month's agent usage limit ($${limit.toFixed(2)}) is reached. It resets on the 1st.`
+    : null;
 }

@@ -14,7 +14,11 @@ import { BRAND } from "@/lib/brand";
 import { errorMessage } from "@/lib/utils";
 
 import type { PullRequestDetails, PullRequestFilesPayload, PullRequestRef } from "./pull-request-review";
-import { getPullRequestDetails, getPullRequestFileContent, getPullRequestFiles } from "./pull-request-review.server";
+import {
+  getPullRequestDetails,
+  getPullRequestFileContent,
+  getPullRequestFiles,
+} from "./pull-request-review.server";
 
 const DIFF_BUDGET = 60_000;
 const FILE_READ_LIMIT = 24_000;
@@ -40,7 +44,9 @@ function buildPrContext(details: PullRequestDetails, filesPayload: PullRequestFi
     lines.push("", "## Inline review threads");
     for (const thread of details.threads.slice(0, 25)) {
       const first = thread.comments[0];
-      lines.push(`- ${thread.path}:${thread.line} (${thread.isResolved ? "resolved" : "open"}): ${first?.author?.login ?? "user"}: ${first?.body.slice(0, 300) ?? ""}`);
+      lines.push(
+        `- ${thread.path}:${thread.line} (${thread.isResolved ? "resolved" : "open"}): ${first?.author?.login ?? "user"}: ${first?.body.slice(0, 300) ?? ""}`,
+      );
     }
   }
 
@@ -63,10 +69,14 @@ function buildPrContext(details: PullRequestDetails, filesPayload: PullRequestFi
 function prChatTools(userId: string, ref: PullRequestRef, details: PullRequestDetails): ToolSet {
   return {
     readPrFile: tool({
-      description: "Read a file from the pull request's head (or base) branch on GitHub when the diff does not show enough context.",
+      description:
+        "Read a file from the pull request's head (or base) branch on GitHub when the diff does not show enough context.",
       inputSchema: z.strictObject({
         path: z.string().min(1).max(1_000).describe("Repository-relative file path, e.g. src/app.ts."),
-        ref: z.enum(["head", "base"]).default("head").describe("Which commit to read from (head = PR branch, base = target branch)."),
+        ref: z
+          .enum(["head", "base"])
+          .default("head")
+          .describe("Which commit to read from (head = PR branch, base = target branch)."),
         offset: z.number().int().min(1).default(1).describe("1-based start line."),
         limit: z.number().int().min(1).max(500).default(250).describe("Max lines to return."),
       }),
@@ -81,7 +91,10 @@ function prChatTools(userId: string, ref: PullRequestRef, details: PullRequestDe
           path,
           ref: which,
           totalLines: allLines.length,
-          content: numbered.length > FILE_READ_LIMIT ? `${numbered.slice(0, FILE_READ_LIMIT)}\n…[truncated]` : numbered,
+          content:
+            numbered.length > FILE_READ_LIMIT
+              ? `${numbered.slice(0, FILE_READ_LIMIT)}\n…[truncated]`
+              : numbered,
         };
       },
     }),

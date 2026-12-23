@@ -87,7 +87,9 @@ type RawSearchNode = {
   reviewDecision: PullRequestListItem["reviewDecision"];
   author: PullRequestListItem["author"];
   repository: { name: string; owner: { login: string } };
-  commits: { nodes: Array<{ commit: { statusCheckRollup: { state: PullRequestListItem["checkState"] } | null } }> };
+  commits: {
+    nodes: Array<{ commit: { statusCheckRollup: { state: PullRequestListItem["checkState"] } | null } }>;
+  };
 };
 
 /** Lists pull requests across the user's connected repositories (or one chosen repository). */
@@ -156,7 +158,10 @@ type RawRestPull = {
 };
 
 /** Fast single REST call for PR header, title, branches, description, labels and stats. */
-export async function getPullRequestSummary(userId: string, ref: PullRequestRef): Promise<PullRequestSummary> {
+export async function getPullRequestSummary(
+  userId: string,
+  ref: PullRequestRef,
+): Promise<PullRequestSummary> {
   const token = await userToken(userId);
   const { data: pr } = await github<RawRestPull>(token, pullPath(ref));
   return {
@@ -294,7 +299,10 @@ async function collectPages<T>(
   while (info.hasNextPage) {
     const after = info.endCursor;
     if (!after) throw new HttpError(502, "GitHub did not provide a page cursor.");
-    const { node } = await githubGraphql<{ node: { page: typeof first } | null }>(token, query, { id, after });
+    const { node } = await githubGraphql<{ node: { page: typeof first } | null }>(token, query, {
+      id,
+      after,
+    });
     if (!node?.page || node.page.pageInfo.endCursor === after) {
       throw new HttpError(502, "GitHub could not load the next page of review activity.");
     }
@@ -389,7 +397,10 @@ const VERDICTS: Record<string, ConversationVerdict> = {
 };
 
 /** Reads reviewers, CI checks, commits, discussion comments, reviews, inline threads, pending review & viewed files. */
-export async function getPullRequestActivity(userId: string, ref: PullRequestRef): Promise<PullRequestActivity> {
+export async function getPullRequestActivity(
+  userId: string,
+  ref: PullRequestRef,
+): Promise<PullRequestActivity> {
   const token = await userToken(userId);
   const data = await githubGraphql<RawPrActivityData>(token, PR_ACTIVITY_QUERY, {
     owner: ref.owner,
@@ -407,12 +418,17 @@ export async function getPullRequestActivity(userId: string, ref: PullRequestRef
     await collectPages(token, thread.id, "PullRequestReviewThread", "comments", thread.comments);
   }
 
-  const reviewersMap = new Map<string, GitHubActor & { state: PullRequestActivity["reviewers"][number]["state"] }>();
+  const reviewersMap = new Map<
+    string,
+    GitHubActor & { state: PullRequestActivity["reviewers"][number]["state"] }
+  >();
   for (const rev of pr.latestReviews.nodes) {
     if (!rev.author) continue;
     const state =
-      rev.state === "APPROVED" ? "APPROVED"
-        : rev.state === "CHANGES_REQUESTED" ? "CHANGES_REQUESTED"
+      rev.state === "APPROVED"
+        ? "APPROVED"
+        : rev.state === "CHANGES_REQUESTED"
+          ? "CHANGES_REQUESTED"
           : "COMMENTED";
     reviewersMap.set(rev.author.login, { ...rev.author, state });
   }
@@ -468,24 +484,26 @@ export async function getPullRequestActivity(userId: string, ref: PullRequestRef
 
   const threads: ReviewThread[] = pr.reviewThreads.nodes.flatMap((t) => {
     if (t.line == null) return [];
-    return [{
-      id: t.id,
-      path: t.path,
-      line: t.line,
-      side: t.diffSide === "LEFT" ? "deletions" : "additions",
-      startLine: t.startLine ?? null,
-      isResolved: t.isResolved,
-      isOutdated: t.isOutdated,
-      viewerCanResolve: t.viewerCanResolve,
-      comments: t.comments.nodes.map((c) => ({
-        id: c.fullDatabaseId != null ? String(c.fullDatabaseId) : "",
-        body: c.body,
-        author: c.author,
-        createdAt: c.createdAt,
-        githubUrl: c.url,
-        pending: c.state === "PENDING",
-      })),
-    }];
+    return [
+      {
+        id: t.id,
+        path: t.path,
+        line: t.line,
+        side: t.diffSide === "LEFT" ? "deletions" : "additions",
+        startLine: t.startLine ?? null,
+        isResolved: t.isResolved,
+        isOutdated: t.isOutdated,
+        viewerCanResolve: t.viewerCanResolve,
+        comments: t.comments.nodes.map((c) => ({
+          id: c.fullDatabaseId != null ? String(c.fullDatabaseId) : "",
+          body: c.body,
+          author: c.author,
+          createdAt: c.createdAt,
+          githubUrl: c.url,
+          pending: c.state === "PENDING",
+        })),
+      },
+    ];
   });
 
   return {
@@ -505,7 +523,10 @@ export async function getPullRequestActivity(userId: string, ref: PullRequestRef
 }
 
 /** Combined details for server consumers (PR chat). */
-export async function getPullRequestDetails(userId: string, ref: PullRequestRef): Promise<PullRequestDetails> {
+export async function getPullRequestDetails(
+  userId: string,
+  ref: PullRequestRef,
+): Promise<PullRequestDetails> {
   const [summary, activity] = await Promise.all([
     getPullRequestSummary(userId, ref),
     getPullRequestActivity(userId, ref),
@@ -532,7 +553,8 @@ function parseLinkPage(linkHeader: string | null, rel: "next" | "last") {
 
 function normalizeFileStatus(status: string): PullRequestFile["status"] {
   if (status === "removed") return "deleted";
-  if (status === "added" || status === "modified" || status === "renamed" || status === "copied") return status;
+  if (status === "added" || status === "modified" || status === "renamed" || status === "copied")
+    return status;
   return "unknown";
 }
 
@@ -620,7 +642,9 @@ async function getPullRequestNodeId(token: string, ref: PullRequestRef): Promise
 
 async function getPendingReviewId(token: string, ref: PullRequestRef): Promise<string | null> {
   const data = await githubGraphql<{
-    repository: { pullRequest: { reviews: { nodes: Array<{ id: string; viewerDidAuthor: boolean }> } } | null } | null;
+    repository: {
+      pullRequest: { reviews: { nodes: Array<{ id: string; viewerDidAuthor: boolean }> } } | null;
+    } | null;
   }>(
     token,
     `query($owner: String!, $name: String!, $number: Int!) {
@@ -639,7 +663,9 @@ async function ensurePendingReviewId(token: string, ref: PullRequestRef): Promis
   const existing = await getPendingReviewId(token, ref);
   if (existing) return existing;
   const prId = await getPullRequestNodeId(token, ref);
-  const started = await githubGraphql<{ addPullRequestReview: { pullRequestReview: { id: string } | null } | null }>(
+  const started = await githubGraphql<{
+    addPullRequestReview: { pullRequestReview: { id: string } | null } | null;
+  }>(
     token,
     `mutation($id: ID!) { addPullRequestReview(input: { pullRequestId: $id }) { pullRequestReview { id } } }`,
     { id: prId },
@@ -699,7 +725,12 @@ export async function createInlineComment(
   });
 }
 
-export async function replyToInlineComment(userId: string, ref: PullRequestRef, commentId: string, body: string) {
+export async function replyToInlineComment(
+  userId: string,
+  ref: PullRequestRef,
+  commentId: string,
+  body: string,
+) {
   const token = await userToken(userId);
   await github(token, pullPath(ref, `/comments/${encodeURIComponent(commentId)}/replies`), {
     method: "POST",
@@ -707,7 +738,11 @@ export async function replyToInlineComment(userId: string, ref: PullRequestRef, 
   });
 }
 
-export async function addConversationComment(userId: string, ref: PullRequestRef, body: string): Promise<ConversationComment> {
+export async function addConversationComment(
+  userId: string,
+  ref: PullRequestRef,
+  body: string,
+): Promise<ConversationComment> {
   const token = await userToken(userId);
   const { data } = await github<{
     id: number;
@@ -715,10 +750,14 @@ export async function addConversationComment(userId: string, ref: PullRequestRef
     user: { login: string; avatar_url: string } | null;
     created_at: string;
     html_url: string;
-  }>(token, `/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/issues/${ref.number}/comments`, {
-    method: "POST",
-    body: JSON.stringify({ body }),
-  });
+  }>(
+    token,
+    `/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/issues/${ref.number}/comments`,
+    {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    },
+  );
   return {
     id: String(data.id),
     author: data.user ? { login: data.user.login, avatarUrl: data.user.avatar_url } : null,
@@ -728,7 +767,12 @@ export async function addConversationComment(userId: string, ref: PullRequestRef
   };
 }
 
-export async function resolveReviewThread(userId: string, ref: PullRequestRef, threadId: string, resolved: boolean) {
+export async function resolveReviewThread(
+  userId: string,
+  ref: PullRequestRef,
+  threadId: string,
+  resolved: boolean,
+) {
   const token = await userToken(userId);
   const ownership = await githubGraphql<{
     node: { pullRequest?: { number: number; repository: { nameWithOwner: string } } } | null;
@@ -738,7 +782,11 @@ export async function resolveReviewThread(userId: string, ref: PullRequestRef, t
     { id: threadId },
   );
   const pr = ownership.node?.pullRequest;
-  if (!pr || pr.number !== ref.number || pr.repository.nameWithOwner.toLowerCase() !== `${ref.owner}/${ref.repo}`.toLowerCase()) {
+  if (
+    !pr ||
+    pr.number !== ref.number ||
+    pr.repository.nameWithOwner.toLowerCase() !== `${ref.owner}/${ref.repo}`.toLowerCase()
+  ) {
     throw new HttpError(404, "Review thread not found");
   }
   const mutation = resolved
@@ -776,12 +824,7 @@ export async function discardPendingReview(userId: string, ref: PullRequestRef) 
   );
 }
 
-export async function setFilesViewed(
-  userId: string,
-  ref: PullRequestRef,
-  paths: string[],
-  viewed: boolean,
-) {
+export async function setFilesViewed(userId: string, ref: PullRequestRef, paths: string[], viewed: boolean) {
   if (!paths.length) return;
   const token = await userToken(userId);
   const prId = await getPullRequestNodeId(token, ref);
@@ -789,7 +832,10 @@ export async function setFilesViewed(
   for (let i = 0; i < paths.length; i += 25) {
     const chunk = paths.slice(i, i + 25);
     const aliased = chunk
-      .map((path, index) => `m${index}: ${field}(input: { pullRequestId: $id, path: ${JSON.stringify(path)} }) { clientMutationId }`)
+      .map(
+        (path, index) =>
+          `m${index}: ${field}(input: { pullRequestId: $id, path: ${JSON.stringify(path)} }) { clientMutationId }`,
+      )
       .join("\n");
     await githubGraphql(token, `mutation($id: ID!) {\n${aliased}\n}`, { id: prId });
   }
@@ -819,7 +865,12 @@ export async function updatePullRequestFields(
   }
 }
 
-export async function mergePullRequest(userId: string, ref: PullRequestRef, sha: string, method: MergeMethod = "squash") {
+export async function mergePullRequest(
+  userId: string,
+  ref: PullRequestRef,
+  sha: string,
+  method: MergeMethod = "squash",
+) {
   const token = await userToken(userId);
   try {
     const { data } = await github<{ merged: boolean; message?: string }>(token, pullPath(ref, "/merge"), {

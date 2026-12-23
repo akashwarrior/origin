@@ -19,11 +19,13 @@ const INVALID = "Invalid attachments";
 
 const createSchema = z.strictObject({
   files: z
-    .array(z.strictObject({
-      filename: z.string().trim().min(1).max(255),
-      mediaType: z.enum(SUPPORTED_CHAT_ATTACHMENT_TYPES),
-      size: z.int().positive().max(MAX_CHAT_ATTACHMENT_SIZE),
-    }))
+    .array(
+      z.strictObject({
+        filename: z.string().trim().min(1).max(255),
+        mediaType: z.enum(SUPPORTED_CHAT_ATTACHMENT_TYPES),
+        size: z.int().positive().max(MAX_CHAT_ATTACHMENT_SIZE),
+      }),
+    )
     .min(1)
     .max(MAX_CHAT_ATTACHMENTS)
     .refine((files) => files.reduce((total, file) => total + file.size, 0) <= MAX_CHAT_ATTACHMENTS_SIZE),

@@ -37,7 +37,10 @@ function nearest(lines: string[], wanted: string[]) {
   if (best.start < 0) return null;
   const from = Math.max(0, best.start - 2);
   const to = Math.min(lines.length, best.start + wanted.length + 2);
-  return lines.slice(from, to).map((line, i) => `${from + i + 1}\t${line}`).join("\n");
+  return lines
+    .slice(from, to)
+    .map((line, i) => `${from + i + 1}\t${line}`)
+    .join("\n");
 }
 
 export function applyEdit(content: string, { oldString, newString, replaceAll = false }: Edit): EditResult {
@@ -57,12 +60,19 @@ export function applyEdit(content: string, { oldString, newString, replaceAll = 
   const count = text.split(old).length - 1;
   if (count > 1 && !replaceAll) {
     return {
-      ok: false, code: "AMBIGUOUS_MATCH", message: `oldString occurs ${count} times`,
+      ok: false,
+      code: "AMBIGUOUS_MATCH",
+      message: `oldString occurs ${count} times`,
       recovery: "Add surrounding lines to make it unique, or set replaceAll.",
     };
   }
   if (count > 0) {
-    return done(replaceAll ? text.split(old).join(replacement) : text.replace(old, () => replacement), count, text.indexOf(old), false);
+    return done(
+      replaceAll ? text.split(old).join(replacement) : text.replace(old, () => replacement),
+      count,
+      text.indexOf(old),
+      false,
+    );
   }
 
   // Line by line, as whole lines: a trailing newline on oldString is not a line of its own.
@@ -80,22 +90,27 @@ export function applyEdit(content: string, { oldString, newString, replaceAll = 
   }
   if (starts.length > 1 && !replaceAll) {
     return {
-      ok: false, code: "AMBIGUOUS_MATCH", message: `oldString matches ${starts.length} places (ignoring trailing whitespace and quote styles)`,
+      ok: false,
+      code: "AMBIGUOUS_MATCH",
+      message: `oldString matches ${starts.length} places (ignoring trailing whitespace and quote styles)`,
       recovery: "Add surrounding lines to make it unique, or set replaceAll.",
     };
   }
   if (!starts.length) {
     const near = nearest(lines, wanted);
     return {
-      ok: false, code: "NO_MATCH", message: "oldString was not found",
+      ok: false,
+      code: "NO_MATCH",
+      message: "oldString was not found",
       recovery: near
         ? `The closest lines in the file are below; copy the exact text from them (with line numbers removed):\n${near}`
         : "Read the file again and copy the exact text, including indentation.",
     };
   }
-  const newLines = trailing && replacement === ""
-    ? []
-    : (trailing && replacement.endsWith("\n") ? replacement.slice(0, -1) : replacement).split("\n");
+  const newLines =
+    trailing && replacement === ""
+      ? []
+      : (trailing && replacement.endsWith("\n") ? replacement.slice(0, -1) : replacement).split("\n");
   const next = [...lines];
   for (const start of [...starts].reverse()) next.splice(start, target.length, ...newLines);
   const index = lines.slice(0, starts[0]).join("\n").length + (starts[0] ? 1 : 0);

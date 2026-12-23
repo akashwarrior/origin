@@ -78,14 +78,9 @@ const userInputResponseSchema = z.strictObject({
 type UserInputRequest = z.infer<typeof userInputRequestSchema>;
 export type UserInputResponse = z.infer<typeof userInputResponseSchema>;
 
-export function validateUserInputResponse(
-  input: UserInputRequest,
-  output: unknown,
-) {
+export function validateUserInputResponse(input: UserInputRequest, output: unknown) {
   const response = userInputResponseSchema.parse(output);
-  const answers = new Map(
-    response.answers.map((answer) => [answer.questionId, answer]),
-  );
+  const answers = new Map(response.answers.map((answer) => [answer.questionId, answer]));
 
   if (answers.size !== response.answers.length) {
     throw new Error("Each question must be answered exactly once");
@@ -99,9 +94,7 @@ export function validateUserInputResponse(
     if (!answer) throw new Error(`Missing answer for ${question.id}`);
 
     if (answer.selectedOptionId) {
-      const valid = question.options?.some(
-        (option) => option.id === answer.selectedOptionId,
-      );
+      const valid = question.options?.some((option) => option.id === answer.selectedOptionId);
       if (!valid) {
         throw new Error(`Invalid option for ${question.id}`);
       }

@@ -19,7 +19,9 @@ const gitState = "## /workspace/shop\n## fix/cart...origin/fix/cart\n M src/cart
 const env = fakeEnv({ inspect: () => gitState });
 
 const textOf = (message: ModelMessage) =>
-  typeof message.content === "string" ? message.content : message.content.flatMap((p) => p.type === "text" ? [p.text] : []).join("");
+  typeof message.content === "string"
+    ? message.content
+    : message.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
 const promptOf = (fake: ReturnType<typeof model>) => sent(fake.calls.at(-1)!);
 
 function session(): ModelMessage[] {
@@ -27,12 +29,20 @@ function session(): ModelMessage[] {
     {
       role: "user",
       content: [
-        { type: "text", text: "Fix the cart total; it shows $0.30000000000000004. Match the attached design." },
+        {
+          type: "text",
+          text: "Fix the cart total; it shows $0.30000000000000004. Match the attached design.",
+        },
         { type: "file", assetId: "design", mediaType: "image/png", filename: "design.png" },
       ],
     },
     ...toolStep("r1", "readFile", { path: "/workspace/shop/src/cart.js" }, text(20_000)),
-    ...toolStep("e1", "editFile", { path: "/workspace/shop/src/cart.js", oldString: "a", newString: "b" }, "ok"),
+    ...toolStep(
+      "e1",
+      "editFile",
+      { path: "/workspace/shop/src/cart.js", oldString: "a", newString: "b" },
+      "ok",
+    ),
     { role: "user", content: "Also keep two decimals in formatPrice." },
     ...toolStep("s1", "shell", { command: "npm test" }, text(20_000)),
     ...toolStep("s2", "shell", { command: "npm test -- cart" }, "2 passing"),
@@ -43,7 +53,12 @@ describe("compactContext", () => {
   it("replaces older history with one checkpoint and keeps the newest step verbatim", async () => {
     model(streamed({ text: SUMMARY }));
     const messages = session();
-    const result = await compactContext({ messages, env, keepRecentTokens: 1_000, requiredAssetIds: ["design"] });
+    const result = await compactContext({
+      messages,
+      env,
+      keepRecentTokens: 1_000,
+      requiredAssetIds: ["design"],
+    });
 
     const [checkpoint, ...tail] = result.messages;
     expect(isCheckpoint(checkpoint)).toBe(true);
@@ -55,7 +70,9 @@ describe("compactContext", () => {
     const body = textOf(checkpoint);
     expect(body).toContain(SUMMARY);
     // Every user message, verbatim, in order.
-    expect(body.indexOf("Fix the cart total; it shows $0.30000000000000004.")).toBeLessThan(body.indexOf("Also keep two decimals in formatPrice."));
+    expect(body.indexOf("Fix the cart total; it shows $0.30000000000000004.")).toBeLessThan(
+      body.indexOf("Also keep two decimals in formatPrice."),
+    );
     expect(body).toContain('"modified": [\n    "/workspace/shop/src/cart.js"');
     expect(body).toContain(" M src/cart.js");
     // The attachment the user sent comes along.
@@ -65,7 +82,12 @@ describe("compactContext", () => {
   it("updates the previous summary instead of starting over", async () => {
     const fake = model(streamed({ text: SUMMARY }), streamed({ text: "## Goal\nUpdated." }));
     const first = await compactContext({ messages: session(), env, keepRecentTokens: 1_000 });
-    const continued = [...first.messages, { role: "user" as const, content: "Now add a changelog entry." }, ...toolStep("w1", "writeFile", { path: "/workspace/shop/CHANGELOG.md", content: "x" }, text(5_000)), ...toolStep("g1", "shell", { command: "git status" }, "clean")];
+    const continued = [
+      ...first.messages,
+      { role: "user" as const, content: "Now add a changelog entry." },
+      ...toolStep("w1", "writeFile", { path: "/workspace/shop/CHANGELOG.md", content: "x" }, text(5_000)),
+      ...toolStep("g1", "shell", { command: "git status" }, "clean"),
+    ];
     const second = await compactContext({ messages: continued, env, keepRecentTokens: 500 });
 
     expect(promptOf(fake)).toContain("<previous-summary>");
@@ -79,7 +101,12 @@ describe("compactContext", () => {
   });
 
   it("falls back to a checkpoint without a summary when the summary is cut off or fails", async () => {
-    for (const reply of [streamed({ text: "## Goal\nHalf", finish: "length" }), async (): Promise<never> => { throw new Error("provider down"); }]) {
+    for (const reply of [
+      streamed({ text: "## Goal\nHalf", finish: "length" }),
+      async (): Promise<never> => {
+        throw new Error("provider down");
+      },
+    ]) {
       model(reply as Reply);
       const result = await compactContext({ messages: session(), env, keepRecentTokens: 1_000 });
       expect(result.summarized).toBe(false);
@@ -106,13 +133,23 @@ describe("compactContext", () => {
         role: "user",
         content: [
           { type: "text", text: "Check all files" },
-          ...[...requiredIds, ...extraIds].map((assetId) => ({ type: "file" as const, assetId, mediaType: "image/png", filename: `${assetId}.png` })),
+          ...[...requiredIds, ...extraIds].map((assetId) => ({
+            type: "file" as const,
+            assetId,
+            mediaType: "image/png",
+            filename: `${assetId}.png`,
+          })),
         ],
       },
       ...toolStep("s1", "shell", { command: "echo hi" }, text(20_000)),
       ...toolStep("s2", "shell", { command: "echo ok" }, "ok"),
     ];
-    const result = await compactContext({ messages, env, keepRecentTokens: 1_000, requiredAssetIds: requiredIds });
+    const result = await compactContext({
+      messages,
+      env,
+      keepRecentTokens: 1_000,
+      requiredAssetIds: requiredIds,
+    });
     const checkpoint = result.messages[0];
     const keptFiles = Array.isArray(checkpoint.content)
       ? checkpoint.content.filter((part) => part.type === "file").map((part) => part.assetId)

@@ -10,8 +10,7 @@ import { estimateTextTokens, readableJson } from "@/ai/context/estimate";
  * answers to questions are never touched. No model call.
  */
 
-export const CLEARED_TOOL_OUTPUT =
-  "[Output cleared to save context. Run the tool again if you need it.]";
+export const CLEARED_TOOL_OUTPUT = "[Output cleared to save context. Run the tool again if you need it.]";
 
 /** Answers the user gave; clearing them would lose what only the user knows. */
 const KEPT_TOOLS = new Set(["requestUserInput"]);
@@ -59,14 +58,16 @@ export function pruneToolOutputs(
         return content.length ? [{ ...message, content }] : [];
       }
       if (message.role !== "tool") return [message];
-      return [{
-        ...message,
-        content: message.content.map((part) =>
-          part.type === "tool-result" && cleared.has(part.toolCallId)
-            ? { ...part, output: { type: "text" as const, value: CLEARED_TOOL_OUTPUT } }
-            : part),
-      }];
+      return [
+        {
+          ...message,
+          content: message.content.map((part) =>
+            part.type === "tool-result" && cleared.has(part.toolCallId)
+              ? { ...part, output: { type: "text" as const, value: CLEARED_TOOL_OUTPUT } }
+              : part,
+          ),
+        },
+      ];
     }),
   };
 }
-

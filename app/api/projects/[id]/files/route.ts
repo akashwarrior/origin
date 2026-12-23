@@ -27,8 +27,15 @@ const saveSchema = z.strictObject({
 });
 
 const IMAGE_TYPES: Record<string, string> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
-  svg: "image/svg+xml", avif: "image/avif", ico: "image/x-icon", bmp: "image/bmp",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  svg: "image/svg+xml",
+  avif: "image/avif",
+  ico: "image/x-icon",
+  bmp: "image/bmp",
 };
 
 /** A /workspace-relative path, refusing anything that climbs out of /workspace. */
@@ -77,7 +84,10 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
         });
       }
       const file = await readMachineFile(project.id, path, request.signal);
-      return Response.json({ path: query.path, content: file.content, revision: file.revision }, { headers: noStore });
+      return Response.json(
+        { path: query.path, content: file.content, revision: file.revision },
+        { headers: noStore },
+      );
     } catch (error) {
       throw new HttpError(422, errorMessage(error, "Could not read the file"));
     }

@@ -37,10 +37,12 @@ export async function discardProjectUpload(
   try {
     await deleteStoredObjects([asset.objectKey]);
   } catch (error) {
-    await prisma.asset.updateMany({
-      where: { ...where, status: AssetStatus.DELETING },
-      data: { status: AssetStatus.FAILED },
-    }).catch(() => undefined);
+    await prisma.asset
+      .updateMany({
+        where: { ...where, status: AssetStatus.DELETING },
+        data: { status: AssetStatus.FAILED },
+      })
+      .catch(() => undefined);
     throw error;
   }
   await prisma.asset.deleteMany({ where: { ...where, status: AssetStatus.DELETING } });
@@ -60,7 +62,8 @@ export async function expireProjectUploads(projectId?: string) {
   });
   for (let i = 0; i < assets.length; i += 8) {
     const results = await Promise.allSettled(assets.slice(i, i + 8).map(discardProjectUpload));
-    for (const result of results) if (result.status === "rejected") console.error("Upload cleanup failed", result.reason);
+    for (const result of results)
+      if (result.status === "rejected") console.error("Upload cleanup failed", result.reason);
   }
 }
 
@@ -103,7 +106,12 @@ export async function createProjectUploads(projectId: string, files: UploadReque
   );
   await prisma.asset.createMany({
     data: assets.map(({ id, objectKey, filename, mediaType, size }) => ({
-      id, projectId, objectKey, filename, mediaType, size,
+      id,
+      projectId,
+      objectKey,
+      filename,
+      mediaType,
+      size,
     })),
   });
   return assets.map((asset, index) => ({
@@ -122,8 +130,10 @@ export async function finalizeProjectUploads(projectId: string, assetIds: string
     where: { id: { in: assetIds }, projectId },
     select: { id: true, objectKey: true, filename: true, mediaType: true, size: true, status: true },
   });
-  if (assets.length !== assetIds.length ||
-      assets.some((asset) => asset.status !== AssetStatus.PENDING && asset.status !== AssetStatus.READY)) {
+  if (
+    assets.length !== assetIds.length ||
+    assets.some((asset) => asset.status !== AssetStatus.PENDING && asset.status !== AssetStatus.READY)
+  ) {
     return null;
   }
 
@@ -132,15 +142,21 @@ export async function finalizeProjectUploads(projectId: string, assetIds: string
       .filter((asset) => asset.status === AssetStatus.PENDING)
       .map(async (asset) => ({
         asset,
-        stored: await validateStoredAttachment(asset.objectKey, asset.mediaType as SupportedChatAttachmentType),
+        stored: await validateStoredAttachment(
+          asset.objectKey,
+          asset.mediaType as SupportedChatAttachmentType,
+        ),
       })),
   );
   const failedIds = pending
-    .filter(({ asset, stored }) => !stored || stored.size > MAX_CHAT_ATTACHMENT_SIZE || stored.size !== asset.size)
+    .filter(
+      ({ asset, stored }) => !stored || stored.size > MAX_CHAT_ATTACHMENT_SIZE || stored.size !== asset.size,
+    )
     .map(({ asset }) => asset.id);
-  const totalSize = assets
-    .filter((asset) => asset.status === AssetStatus.READY)
-    .reduce((total, asset) => total + asset.size, 0) +
+  const totalSize =
+    assets
+      .filter((asset) => asset.status === AssetStatus.READY)
+      .reduce((total, asset) => total + asset.size, 0) +
     pending.reduce((total, { stored }) => total + (stored?.size ?? 0), 0);
 
   if (failedIds.length || totalSize > MAX_CHAT_ATTACHMENTS_SIZE) {
@@ -154,12 +170,14 @@ export async function finalizeProjectUploads(projectId: string, assetIds: string
   }
 
   if (pending.length) {
-    const updated = await prisma.$transaction(pending.map(({ asset, stored }) =>
-      prisma.asset.updateMany({
-        where: { id: asset.id, projectId, status: AssetStatus.PENDING, claimedAt: null },
-        data: { size: stored!.size, status: AssetStatus.READY },
-      }),
-    ));
+    const updated = await prisma.$transaction(
+      pending.map(({ asset, stored }) =>
+        prisma.asset.updateMany({
+          where: { id: asset.id, projectId, status: AssetStatus.PENDING, claimedAt: null },
+          data: { size: stored!.size, status: AssetStatus.READY },
+        }),
+      ),
+    );
     if (updated.some((result) => result.count !== 1)) return null;
   }
 

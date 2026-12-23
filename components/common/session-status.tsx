@@ -1,6 +1,13 @@
 import { ClockIcon, CircleAlertIcon, SquareIcon } from "@/components/common/contour";
 import { pullIcons } from "@/components/common/pull-icons";
-import { DoneDots, FailedDots, NotStartedDots, SleepingDots, WaitingDots, WorkingDots } from "@/components/common/glyphs";
+import {
+  DoneDots,
+  FailedDots,
+  NotStartedDots,
+  SleepingDots,
+  WaitingDots,
+  WorkingDots,
+} from "@/components/common/glyphs";
 import type { SessionStatus } from "@/lib/sessions/session-types";
 import { cn } from "@/lib/utils";
 

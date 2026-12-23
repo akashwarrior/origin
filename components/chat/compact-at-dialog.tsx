@@ -2,11 +2,7 @@
 
 import { useState } from "react";
 
-import {
-  isValidCompactAt,
-  MAX_COMPACT_AT,
-  MIN_COMPACT_AT,
-} from "@/ai/context/budget";
+import { isValidCompactAt, MAX_COMPACT_AT, MIN_COMPACT_AT } from "@/ai/context/budget";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,12 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-} from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 
 const grouped = (value: number) => value.toLocaleString("en-US");
@@ -82,10 +73,7 @@ export function CompactAtDialog({
           }}
         >
           <DialogHeader>
-            <DialogTitle>
-              Compact at (
-              {scope.kind === "session" ? "this session" : "default"})
-            </DialogTitle>
+            <DialogTitle>Compact at ({scope.kind === "session" ? "this session" : "default"})</DialogTitle>
             <DialogDescription>
               {scope.kind === "session"
                 ? "Applies to this session only, from the agent's next run."
@@ -112,9 +100,8 @@ export function CompactAtDialog({
               <FieldError>{error}</FieldError>
             ) : (
               <FieldDescription>
-                {scope.kind === "session" ? "Default" : "Built-in default"} is{" "}
-                {grouped(defaultValue)}, up to {grouped(MAX_COMPACT_AT)}{" "}
-                tokens. Earlier is cheaper per step; later keeps more detail.
+                {scope.kind === "session" ? "Default" : "Built-in default"} is {grouped(defaultValue)}, up to{" "}
+                {grouped(MAX_COMPACT_AT)} tokens. Earlier is cheaper per step; later keeps more detail.
               </FieldDescription>
             )}
           </Field>

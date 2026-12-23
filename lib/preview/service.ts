@@ -17,8 +17,10 @@ async function machineConnection({ projectId, port }: Target) {
   const child = spawn(remote ? "ssh" : "docker", args, { stdio: ["pipe", "pipe", "ignore"] });
   const socket = Duplex.from({ readable: child.stdout, writable: child.stdin });
   socket.allowHalfOpen = false;
-  child.once("error", err => socket.destroy(err));
-  socket.once("close", () => { if (child.exitCode === null) child.kill(); });
+  child.once("error", (err) => socket.destroy(err));
+  socket.once("close", () => {
+    if (child.exitCode === null) child.kill();
+  });
   return socket;
 }
 

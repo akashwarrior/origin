@@ -8,9 +8,19 @@ import { tool } from "./tool";
 const browserInputSchema = z.strictObject({
   action: z.enum(["preview", "open", "snapshot", "screenshot", "run", "console", "ports", "close"]),
   url: z.string().max(2_000).optional().describe("Target URL (for open, preview, or 1-step screenshot)."),
-  port: z.number().int().min(1).max(65_535).optional().describe("Listening port inside the machine (for preview)."),
+  port: z
+    .number()
+    .int()
+    .min(1)
+    .max(65_535)
+    .optional()
+    .describe("Listening port inside the machine (for preview)."),
   title: z.string().max(120).optional().describe("Short chip label (for preview)."),
-  script: z.string().max(16_000).optional().describe("Async Playwright JS body with `(page, context, browser)` (for run)."),
+  script: z
+    .string()
+    .max(16_000)
+    .optional()
+    .describe("Async Playwright JS body with `(page, context, browser)` (for run)."),
   screenshot: z.boolean().optional().describe("Also capture a screenshot after run finishes."),
   fullPage: z.boolean().optional().describe("Capture the full scrollable page instead of the viewport."),
 });
@@ -30,8 +40,11 @@ function screenshotResult(shot: BrowserScreenshot, attachImage?: AttachImage) {
     attached: Boolean(attachImage),
     ...(shot.imageUrl
       ? { imageUrl: shot.imageUrl }
-      : toolFailure("IMAGE_SAVE_FAILED", "Screenshot captured, but storage failed. No shareable link is available.",
-          "Retry the capture once. If saving still fails, tell the user.")),
+      : toolFailure(
+          "IMAGE_SAVE_FAILED",
+          "Screenshot captured, but storage failed. No shareable link is available.",
+          "Retry the capture once. If saving still fails, tell the user.",
+        )),
   };
 }
 

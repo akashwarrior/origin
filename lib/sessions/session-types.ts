@@ -4,8 +4,20 @@ import type { PlanItem } from "@/ai/environment";
 
 /** Shapes shared by the session API and its client. */
 
-export type SessionStatus = "new" | "queued" | "working" | "awaiting" | "completed" | "stopped" | "sleeping" | "failed"
-  | "pr-open" | "pr-draft" | "pr-merged" | "pr-closed" | "pr-attention";
+export type SessionStatus =
+  | "new"
+  | "queued"
+  | "working"
+  | "awaiting"
+  | "completed"
+  | "stopped"
+  | "sleeping"
+  | "failed"
+  | "pr-open"
+  | "pr-draft"
+  | "pr-merged"
+  | "pr-closed"
+  | "pr-attention";
 type MachineState = "NONE" | "BOOTING" | "RUNNING" | "SLEEPING" | "FAILED";
 
 export type SessionSummary = {
@@ -61,7 +73,6 @@ export type SessionDetails = SessionSummary & {
   latestRuns: Record<string, string>;
 };
 
-
 export type RepoDiff = {
   repo: string;
   branch: string;
@@ -93,7 +104,12 @@ export type MemoryNoteView = {
 export type GitHubAccount = {
   login: string;
   avatarUrl: string;
-  installations: Array<{ id: number; accountLogin: string; accountType: string; repositorySelection: string }>;
+  installations: Array<{
+    id: number;
+    accountLogin: string;
+    accountType: string;
+    repositorySelection: string;
+  }>;
   /** Where to install the app on another account, or change its repositories. */
   installUrl: string;
 };

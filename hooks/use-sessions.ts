@@ -50,11 +50,15 @@ export function useReadReceipt(session: SessionDetails | undefined) {
       timer = setTimeout(() => {
         const body = { runId: unreadRunId, pulls: unreadPulls?.slice(0, 100) };
         void sendJson(`/api/projects/${id}/read`, "POST", body, "Could not mark session read")
-          .then(() => Promise.all([
-            client.invalidateQueries({ queryKey: sessionQuery(id).queryKey }),
-            client.invalidateQueries({ queryKey: keys.sessions() }),
-          ]))
-          .catch(() => { /* Keep the result unread until the next focus or refresh. */ });
+          .then(() =>
+            Promise.all([
+              client.invalidateQueries({ queryKey: sessionQuery(id).queryKey }),
+              client.invalidateQueries({ queryKey: keys.sessions() }),
+            ]),
+          )
+          .catch(() => {
+            /* Keep the result unread until the next focus or refresh. */
+          });
       }, 600);
     };
     markVisible();
@@ -94,9 +98,16 @@ export function useUpdateSession(id: string) {
 export function useDeleteSession() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => sendJson<{ cleanupPending: true } | undefined>(`/api/projects/${id}`, "DELETE", undefined, "Failed to delete the session"),
+    mutationFn: (id: string) =>
+      sendJson<{ cleanupPending: true } | undefined>(
+        `/api/projects/${id}`,
+        "DELETE",
+        undefined,
+        "Failed to delete the session",
+      ),
     onSuccess: (result) => {
-      if (result?.cleanupPending) toast.info("Session deleted. Machine and file cleanup will retry automatically.");
+      if (result?.cleanupPending)
+        toast.info("Session deleted. Machine and file cleanup will retry automatically.");
       return client.invalidateQueries({ queryKey: keys.sessions() });
     },
   });
@@ -106,8 +117,12 @@ export function useMachineAction(id: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (action: "resume" | "stop") =>
-      sendJson(`/api/projects/${id}/machine`, "POST", { action },
-        action === "resume" ? "Could not resume the session" : "Could not stop the session"),
+      sendJson(
+        `/api/projects/${id}/machine`,
+        "POST",
+        { action },
+        action === "resume" ? "Could not resume the session" : "Could not stop the session",
+      ),
     onSettled: () =>
       Promise.all([
         client.invalidateQueries({ queryKey: keys.session(id) }),
@@ -121,7 +136,12 @@ export function useMachineAction(id: string) {
 export const useSideChats = (id: string, enabled: boolean) =>
   useQuery({
     queryKey: keys.session(id, "side-chats"),
-    queryFn: ({ signal }) => fetchJson<{ sideChats: SideChatSummary[] }>(`/api/projects/${id}/side-chats`, "Failed to load side chats", signal),
+    queryFn: ({ signal }) =>
+      fetchJson<{ sideChats: SideChatSummary[] }>(
+        `/api/projects/${id}/side-chats`,
+        "Failed to load side chats",
+        signal,
+      ),
     select: (data) => data.sideChats,
     enabled,
     staleTime: 0,
@@ -130,7 +150,12 @@ export const useSideChats = (id: string, enabled: boolean) =>
 export const useTerminals = (id: string, enabled: boolean) =>
   useQuery({
     queryKey: keys.session(id, "terminals"),
-    queryFn: ({ signal }) => fetchJson<{ terminals: TerminalSummary[] }>(`/api/projects/${id}/terminals`, "Failed to load terminals", signal),
+    queryFn: ({ signal }) =>
+      fetchJson<{ terminals: TerminalSummary[] }>(
+        `/api/projects/${id}/terminals`,
+        "Failed to load terminals",
+        signal,
+      ),
     select: (data) => data.terminals,
     enabled,
     staleTime: 0,
@@ -139,7 +164,12 @@ export const useTerminals = (id: string, enabled: boolean) =>
 export const useBackgroundProcesses = (id: string, enabled: boolean) =>
   useQuery({
     queryKey: keys.session(id, "processes"),
-    queryFn: ({ signal }) => fetchJson<{ processes: BackgroundProcess[] }>(`/api/projects/${id}/processes`, "Failed to load processes", signal),
+    queryFn: ({ signal }) =>
+      fetchJson<{ processes: BackgroundProcess[] }>(
+        `/api/projects/${id}/processes`,
+        "Failed to load processes",
+        signal,
+      ),
     select: (data) => data.processes,
     enabled,
     staleTime: 0,
@@ -151,7 +181,11 @@ export function useSessionDiff(id: string, enabled: boolean) {
   return useQuery({
     queryKey: keys.session(id, "diff"),
     queryFn: ({ signal }) =>
-      fetchJson<{ available: boolean; repos: RepoDiff[]; truncated: boolean }>(`/api/projects/${id}/diff`, "Failed to load changes", signal),
+      fetchJson<{ available: boolean; repos: RepoDiff[]; truncated: boolean }>(
+        `/api/projects/${id}/diff`,
+        "Failed to load changes",
+        signal,
+      ),
     enabled,
   });
 }
@@ -159,9 +193,12 @@ export function useSessionDiff(id: string, enabled: boolean) {
 export function useFileDiff(id: string, repo: string, path: string, enabled: boolean) {
   return useQuery({
     queryKey: keys.session(id, "diff", repo, path),
-    queryFn: ({ signal }) => fetchJson<{ chunk: string; truncated: boolean }>(
-      `/api/projects/${id}/diff?${new URLSearchParams({ repo, path })}`, "Could not load the file diff", signal,
-    ),
+    queryFn: ({ signal }) =>
+      fetchJson<{ chunk: string; truncated: boolean }>(
+        `/api/projects/${id}/diff?${new URLSearchParams({ repo, path })}`,
+        "Could not load the file diff",
+        signal,
+      ),
     enabled,
   });
 }
@@ -170,7 +207,11 @@ export function useSessionFiles(id: string, enabled: boolean) {
   return useQuery({
     queryKey: keys.session(id, "files"),
     queryFn: ({ signal }) =>
-      fetchJson<{ available: boolean; files: string[]; status: Record<string, string> }>(`/api/projects/${id}/files`, "Failed to load files", signal),
+      fetchJson<{ available: boolean; files: string[]; status: Record<string, string> }>(
+        `/api/projects/${id}/files`,
+        "Failed to load files",
+        signal,
+      ),
     enabled,
   });
 }
@@ -181,7 +222,11 @@ export function useSessionFile(id: string, path: string | null) {
   return useQuery({
     queryKey: keys.session(id, "file", path ?? ""),
     queryFn: ({ signal }) =>
-      fetchJson<SessionFile>(`/api/projects/${id}/files?path=${encodeURIComponent(path!)}`, "Failed to open the file", signal),
+      fetchJson<SessionFile>(
+        `/api/projects/${id}/files?path=${encodeURIComponent(path!)}`,
+        "Failed to open the file",
+        signal,
+      ),
     enabled: Boolean(path),
   });
 }
@@ -190,7 +235,12 @@ export function useSaveFile(id: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (file: SessionFile) => {
-      const saved = await sendJson<{ revision: string }>(`/api/projects/${id}/files`, "PUT", file, "Could not save the file");
+      const saved = await sendJson<{ revision: string }>(
+        `/api/projects/${id}/files`,
+        "PUT",
+        file,
+        "Could not save the file",
+      );
       return { ...file, revision: saved.revision };
     },
     onError: (_, file) => client.invalidateQueries({ queryKey: keys.session(id, "file", file.path) }),
@@ -210,7 +260,10 @@ export function useFileSearch(id: string, query: string) {
     queryKey: keys.session(id, "search", query),
     queryFn: ({ signal }) =>
       fetchJson<{ matches: Array<{ path: string; line: number; text: string }>; truncated: boolean }>(
-        `/api/projects/${id}/files?q=${encodeURIComponent(query)}`, "Search failed", signal),
+        `/api/projects/${id}/files?q=${encodeURIComponent(query)}`,
+        "Search failed",
+        signal,
+      ),
     enabled: query.trim().length >= 2,
     staleTime: 10_000,
   });
@@ -227,7 +280,11 @@ export function useBranches(fullName: string, enabled: boolean) {
   return useQuery({
     queryKey: ["github", "branches", fullName],
     queryFn: ({ signal }) =>
-      fetchJson<{ branches: string[] }>(`/api/github/repos/${fullName}/branches`, "Failed to load branches", signal).then((data) => data.branches),
+      fetchJson<{ branches: string[] }>(
+        `/api/github/repos/${fullName}/branches`,
+        "Failed to load branches",
+        signal,
+      ).then((data) => data.branches),
     enabled,
     staleTime: 60_000,
   });
@@ -239,7 +296,8 @@ export function useMemoryMutations() {
   const client = useQueryClient();
   const onSuccess = () => client.invalidateQueries({ queryKey: keys.memory });
   const add = useMutation({
-    mutationFn: (note: { repository: string | null; content: string }) => sendJson("/api/memory", "POST", note, "Could not save the note"),
+    mutationFn: (note: { repository: string | null; content: string }) =>
+      sendJson("/api/memory", "POST", note, "Could not save the note"),
     onSuccess,
   });
   const update = useMutation({
@@ -248,7 +306,8 @@ export function useMemoryMutations() {
     onSuccess,
   });
   const remove = useMutation({
-    mutationFn: (id: string) => sendJson(`/api/memory/${id}`, "DELETE", undefined, "Could not delete the note"),
+    mutationFn: (id: string) =>
+      sendJson(`/api/memory/${id}`, "DELETE", undefined, "Could not delete the note"),
     onSuccess,
   });
   return { add, update, remove };

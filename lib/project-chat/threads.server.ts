@@ -31,8 +31,8 @@ export const threadSelect = {
 
 export type ThreadRef = Prisma.ThreadGetPayload<{ select: typeof threadSelect }>;
 
-
-export const isSubagent = (thread: Pick<ThreadRef, "kind">) => thread.kind === "EXPLORE" || thread.kind === "WORKER";
+export const isSubagent = (thread: Pick<ThreadRef, "kind">) =>
+  thread.kind === "EXPLORE" || thread.kind === "WORKER";
 
 /** "Subagent 1.2" for a subagent, "Side chat" for a side chat, "Main" for the session's chat. */
 export function threadName(thread: Pick<ThreadRef, "kind" | "path">) {
@@ -44,7 +44,13 @@ export const FINISHED_STATUSES = ["DONE", "STOPPED", "FAILED"] as const satisfie
 
 /** Which agent runs a thread: a subagent's kind, or the session's agent. */
 export function agentRole(thread: Pick<ThreadRef, "kind">): AgentRole {
-  return thread.kind === "EXPLORE" ? "explore" : thread.kind === "WORKER" ? "worker" : thread.kind === "SIDE" ? "side" : "main";
+  return thread.kind === "EXPLORE"
+    ? "explore"
+    : thread.kind === "WORKER"
+      ? "worker"
+      : thread.kind === "SIDE"
+        ? "side"
+        : "main";
 }
 
 /** How a finished subagent's report reads to its parent. */
@@ -53,7 +59,10 @@ export function reportStatus(status: ThreadStatus): "done" | "stopped" | "failed
 }
 
 /** The session's main thread, created with the session. */
-export async function mainThread(projectId: string, db: Prisma.TransactionClient = prisma): Promise<ThreadRef> {
+export async function mainThread(
+  projectId: string,
+  db: Prisma.TransactionClient = prisma,
+): Promise<ThreadRef> {
   return db.thread.upsert({
     where: { projectId_path: { projectId, path: "" } },
     create: { projectId, kind: "MAIN", path: "" },
@@ -76,11 +85,17 @@ export function threadParam(request: Request) {
 }
 
 /** Every thread below `threadId`, deepest last. */
-export async function descendants(threadId: string, db: Prisma.TransactionClient = prisma): Promise<ThreadRef[]> {
+export async function descendants(
+  threadId: string,
+  db: Prisma.TransactionClient = prisma,
+): Promise<ThreadRef[]> {
   const found: ThreadRef[] = [];
   let frontier = [threadId];
   while (frontier.length) {
-    const children = await db.thread.findMany({ where: { parentId: { in: frontier }, kind: { in: [...SUBAGENT_KINDS] } }, select: threadSelect });
+    const children = await db.thread.findMany({
+      where: { parentId: { in: frontier }, kind: { in: [...SUBAGENT_KINDS] } },
+      select: threadSelect,
+    });
     found.push(...children);
     frontier = children.map((child) => child.id);
   }

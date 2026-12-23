@@ -13,8 +13,15 @@ const settingsSchema = z.strictObject({
 });
 
 async function read(userId: string) {
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { compactAt: true, subagentDepth: true } });
-  return { compactAt: resolveCompactAt(null, user.compactAt), custom: user.compactAt !== null, subagentDepth: user.subagentDepth ?? DEFAULT_SUBAGENT_DEPTH };
+  const user = await prisma.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: { compactAt: true, subagentDepth: true },
+  });
+  return {
+    compactAt: resolveCompactAt(null, user.compactAt),
+    custom: user.compactAt !== null,
+    subagentDepth: user.subagentDepth ?? DEFAULT_SUBAGENT_DEPTH,
+  };
 }
 
 export const GET = route(async (request) => Response.json(await read(await requireUserId(request))));
@@ -24,7 +31,10 @@ export const PATCH = route(async (request) => {
   const { compactAt, subagentDepth } = await parseJson(request, settingsSchema, "Invalid settings");
   await prisma.user.update({
     where: { id: userId },
-    data: { ...(compactAt !== undefined && { compactAt }), ...(subagentDepth !== undefined && { subagentDepth }) },
+    data: {
+      ...(compactAt !== undefined && { compactAt }),
+      ...(subagentDepth !== undefined && { subagentDepth }),
+    },
   });
   return Response.json(await read(userId));
 });

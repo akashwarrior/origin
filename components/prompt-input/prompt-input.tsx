@@ -39,26 +39,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Command,
-  CommandGroup,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Command, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { haptic } from "./haptics";
 import { formatBytes, insertText, isImeEnter } from "./text";
-import {
-  revokeFiles,
-  usePromptFiles,
-  type PromptFile,
-  type PromptFileOptions,
-} from "./use-prompt-files";
+import { revokeFiles, usePromptFiles, type PromptFile, type PromptFileOptions } from "./use-prompt-files";
 
 type PromptStatus = "ready" | "submitted" | "streaming" | "error";
 
@@ -87,9 +73,7 @@ type PromptCommand = {
 
 /** The command a message starts with, and the text after it. */
 function matchCommand(commands: PromptCommand[] | undefined, text: string) {
-  const match = commands?.length
-    ? text.match(/^\/([\w-]+)(?:\s+([\s\S]*))?$/)
-    : null;
+  const match = commands?.length ? text.match(/^\/([\w-]+)(?:\s+([\s\S]*))?$/) : null;
   const command = match && commands!.find((entry) => entry.name === match[1]);
   return command ? { command, args: match![2]?.trim() ?? "" } : null;
 }
@@ -140,9 +124,7 @@ type PromptInputContextValue = {
   runCommand: (command: PromptCommand, args: string) => void;
 };
 
-const PromptInputContext = React.createContext<PromptInputContextValue | null>(
-  null,
-);
+const PromptInputContext = React.createContext<PromptInputContextValue | null>(null);
 
 function usePromptInput(part = "usePromptInput") {
   const context = React.useContext(PromptInputContext);
@@ -160,10 +142,7 @@ function subscribeCoarse(callback: () => void) {
 }
 
 function readCoarse() {
-  return (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(pointer: coarse)").matches
-  );
+  return typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
 }
 
 function useCoarsePointer() {
@@ -242,9 +221,7 @@ function PromptInput({
   const busy = status === "submitted" || status === "streaming";
 
   const announce = React.useCallback((message: string) => {
-    setAnnouncement((current) =>
-      current === message ? `${message} ` : message,
-    );
+    setAnnouncement((current) => (current === message ? `${message} ` : message));
   }, []);
 
   const setText = React.useCallback(
@@ -260,8 +237,7 @@ function PromptInput({
     maxFiles,
     maxFileSize,
     upload,
-    onReject: (file, reason) =>
-      announce(`${file.name || "File"} not added. ${reason}.`),
+    onReject: (file, reason) => announce(`${file.name || "File"} not added. ${reason}.`),
   });
 
   // The saved draft is read after hydration: the server has no localStorage.
@@ -333,9 +309,7 @@ function PromptInput({
   }, [busy, queue, deliver]);
 
   const uploading = files.files.some((file) => file.state === "uploading");
-  const failed = files.files.some(
-    (file) => file.state === "error" && file.retryable,
-  );
+  const failed = files.files.some((file) => file.state === "error" && file.retryable);
   const ready = files.files.filter((file) => file.state === "done");
   const over = maxLength !== undefined && text.length > maxLength;
   const empty = !text.trim() && ready.length === 0;
@@ -374,10 +348,7 @@ function PromptInput({
       return;
     }
     const message: PromptMessage = {
-      text:
-        invoked?.command.expand && invoked.args
-          ? invoked.command.expand(invoked.args)
-          : text.trim(),
+      text: invoked?.command.expand && invoked.args ? invoked.command.expand(invoked.args) : text.trim(),
       files: files.take(),
       extra: takeExtra?.(),
     };
@@ -575,12 +546,7 @@ function PromptInput({
   );
 }
 
-function PromptInputBody({
-  className,
-  children,
-  onMouseDown,
-  ...props
-}: React.ComponentProps<"div">) {
+function PromptInputBody({ className, children, onMouseDown, ...props }: React.ComponentProps<"div">) {
   const context = usePromptInput("PromptInputBody");
   const morphRef = useSizeMorph<HTMLDivElement>({
     axis: "height",
@@ -613,9 +579,7 @@ function PromptInputBody({
         const target = event.target as HTMLElement;
         if (
           event.defaultPrevented ||
-          target.closest(
-            "button, a, input, textarea, [role=button], [tabindex]",
-          )
+          target.closest("button, a, input, textarea, [role=button], [tabindex]")
         ) {
           return;
         }
@@ -652,26 +616,20 @@ function PromptInputTextarea({
   const { textareaRef, text } = context;
 
   React.useEffect(() => {
-    if (autoFocus && !readCoarse())
-      textareaRef.current?.focus({ preventScroll: true });
+    if (autoFocus && !readCoarse()) textareaRef.current?.focus({ preventScroll: true });
   }, [autoFocus, textareaRef]);
 
   // The `/` menu: open while the message is a command name being typed, until Escape closes it.
   const [highlight, setHighlight] = React.useState(0);
   const [dismissed, setDismissed] = React.useState<string | null>(null);
-  const query = context.commands?.length
-    ? text.match(/^\/([\w-]*)$/)?.[1]
-    : undefined;
+  const query = context.commands?.length ? text.match(/^\/([\w-]*)$/)?.[1] : undefined;
   const matches =
     query === undefined || dismissed === text
       ? []
-      : context.commands!.filter((command) =>
-          command.name.startsWith(query.toLowerCase()),
-        );
+      : context.commands!.filter((command) => command.name.startsWith(query.toLowerCase()));
   const active = matches[Math.min(highlight, matches.length - 1)];
   const pick = (command: PromptCommand) => {
-    if (command.run && !command.argument)
-      return context.runCommand(command, "");
+    if (command.run && !command.argument) return context.runCommand(command, "");
     context.setText(`/${command.name} `);
     textareaRef.current?.focus();
   };
@@ -699,9 +657,7 @@ function PromptInputTextarea({
                     {Icon && <Icon />}
                     <span className="shrink-0">/{command.name}</span>
                     {command.argument && (
-                      <span className="shrink-0 text-muted-foreground">
-                        {command.argument}
-                      </span>
+                      <span className="shrink-0 text-muted-foreground">{command.argument}</span>
                     )}
                     <span className="min-w-0 truncate text-xs text-muted-foreground">
                       {command.description}
@@ -728,11 +684,7 @@ function PromptInputTextarea({
         spellCheck
         aria-label={props["aria-label"] ?? "Message"}
         aria-describedby={context.hintId}
-        aria-invalid={
-          context.maxLength !== undefined && text.length > context.maxLength
-            ? true
-            : undefined
-        }
+        aria-invalid={context.maxLength !== undefined && text.length > context.maxLength ? true : undefined}
         className={cn(
           "order-1 group-data-dictating/composer:invisible field-sizing-content max-h-52 min-h-9 min-w-0 flex-1 basis-full resize-none bg-transparent px-1.5 pt-1 pb-1.5 text-base text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed placeholder:line-clamp-1 placeholder:truncate",
           className,
@@ -743,22 +695,15 @@ function PromptInputTextarea({
         }}
         onKeyDown={(event) => {
           if (matches.length > 0 && !isImeEnter(event.nativeEvent)) {
-            const step =
-              event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+            const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
             if (step) {
               event.preventDefault();
               setHighlight(
-                (Math.min(highlight, matches.length - 1) +
-                  step +
-                  matches.length) %
-                  matches.length,
+                (Math.min(highlight, matches.length - 1) + step + matches.length) % matches.length,
               );
               return;
             }
-            if (
-              (event.key === "Enter" && !event.shiftKey) ||
-              event.key === "Tab"
-            ) {
+            if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
               event.preventDefault();
               if (active) pick(active);
               return;
@@ -801,10 +746,9 @@ function PromptInputTextarea({
           }
           if (plain.length > PASTE_LIMIT) {
             event.preventDefault();
-            context.addFiles(
-              [new File([plain], "Pasted text.txt", { type: "text/plain" })],
-              { pasted: plain },
-            );
+            context.addFiles([new File([plain], "Pasted text.txt", { type: "text/plain" })], {
+              pasted: plain,
+            });
           }
         }}
         {...props}
@@ -813,10 +757,7 @@ function PromptInputTextarea({
   );
 }
 
-function PromptInputTools({
-  className,
-  ...props
-}: React.ComponentProps<"div">) {
+function PromptInputTools({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="prompt-input-tools"
@@ -829,10 +770,7 @@ function PromptInputTools({
   );
 }
 
-function PromptInputActions({
-  className,
-  ...props
-}: React.ComponentProps<"div">) {
+function PromptInputActions({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="prompt-input-actions"
@@ -920,9 +858,7 @@ function PromptInputSubmit({ className }: { className?: string }) {
 function fileDescription(file: PromptFile) {
   if (file.state === "error") return file.error ?? "Couldn’t upload";
   if (file.state === "uploading") {
-    return file.progress !== undefined
-      ? `Uploading ${file.progress}%`
-      : "Uploading";
+    return file.progress !== undefined ? `Uploading ${file.progress}%` : "Uploading";
   }
   if (file.pasted) {
     return `${file.pasted.lines.toLocaleString()} ${file.pasted.lines === 1 ? "line" : "lines"}`;
@@ -939,18 +875,12 @@ function PromptInputAttachments({ className }: { className?: string }) {
   }
 
   return (
-    <div
-      data-slot="prompt-input-attachments"
-      className={cn("order-first min-w-0 basis-full", className)}
-    >
+    <div data-slot="prompt-input-attachments" className={cn("order-first min-w-0 basis-full", className)}>
       <AttachmentGroup className="w-full">
         {context.files.map((file) => (
           <Attachment key={file.id} size="sm" state={file.state}>
             {file.pasted ? (
-              <AttachmentTrigger
-                aria-label={`Preview ${file.name}`}
-                onClick={() => setPreview(file)}
-              />
+              <AttachmentTrigger aria-label={`Preview ${file.name}`} onClick={() => setPreview(file)} />
             ) : null}
             {file.preview ? (
               <AttachmentMedia variant="image">
@@ -965,18 +895,12 @@ function PromptInputAttachments({ className }: { className?: string }) {
               </AttachmentMedia>
             ) : (
               <AttachmentMedia>
-                {file.pasted ? (
-                  <context.icons.FileTextIcon />
-                ) : (
-                  <context.icons.PaperclipIcon />
-                )}
+                {file.pasted ? <context.icons.FileTextIcon /> : <context.icons.PaperclipIcon />}
               </AttachmentMedia>
             )}
             <AttachmentContent>
               <AttachmentTitle>{file.name}</AttachmentTitle>
-              <AttachmentDescription>
-                {fileDescription(file)}
-              </AttachmentDescription>
+              <AttachmentDescription>{fileDescription(file)}</AttachmentDescription>
             </AttachmentContent>
             <AttachmentActions>
               {file.state === "error" && file.retryable ? (
@@ -1011,8 +935,8 @@ function PromptInputAttachments({ className }: { className?: string }) {
           <DialogHeader>
             <DialogTitle>Pasted text</DialogTitle>
             <DialogDescription>
-              {preview ? fileDescription(preview) : null}. Long pastes are sent
-              as a file so the message stays readable.
+              {preview ? fileDescription(preview) : null}. Long pastes are sent as a file so the message stays
+              readable.
             </DialogDescription>
           </DialogHeader>
           <ScrollArea className="min-w-0 rounded-lg bg-muted" viewportProps={{ className: "max-h-80" }}>
@@ -1021,9 +945,7 @@ function PromptInputAttachments({ className }: { className?: string }) {
             </pre>
           </ScrollArea>
           <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>
-              Close
-            </DialogClose>
+            <DialogClose render={<Button variant="outline" />}>Close</DialogClose>
             <Button
               onClick={() => {
                 const field = context.textareaRef.current;
@@ -1058,18 +980,11 @@ function PromptInputQueue({ className }: { className?: string }) {
           key={item.id}
           className="flex min-w-0 items-center gap-2 rounded-lg bg-muted/60 py-1 ps-3 pe-1 text-sm motion-safe:animate-in motion-safe:animation-duration-200 motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1"
         >
-          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-            {index + 1}
-          </span>
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{index + 1}</span>
           <span className="min-w-0 flex-1 truncate">
-            {item.text ||
-              `${item.files.length} ${item.files.length === 1 ? "file" : "files"}`}
+            {item.text || `${item.files.length} ${item.files.length === 1 ? "file" : "files"}`}
           </span>
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => context.sendQueuedNow(item.id)}
-          >
+          <Button size="xs" variant="ghost" onClick={() => context.sendQueuedNow(item.id)}>
             Send now
           </Button>
           <Button

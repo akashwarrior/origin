@@ -14,14 +14,8 @@ import {
   SquareIcon,
   XIcon,
 } from "@/components/common/contour";
-import {
-  CloudMachinePicker,
-  useMachineChoice,
-} from "@/components/home/machine-picker";
-import {
-  RepositoryPicker,
-  type RepositoryChoice,
-} from "@/components/home/repository-picker";
+import { CloudMachinePicker, useMachineChoice } from "@/components/home/machine-picker";
+import { RepositoryPicker, type RepositoryChoice } from "@/components/home/repository-picker";
 import { PromptInputDictation } from "@/components/prompt-input/prompt-controls";
 import {
   PromptInput,
@@ -97,11 +91,7 @@ function Signature({ className }: { className?: string }) {
       {Array.from({ length: LINES }, (_, i) => (
         <g key={i} transform={`rotate(${(1 - i / (LINES - 1)) * 22.75})`}>
           {[0, 90, 180, 270].map((turn) => (
-            <path
-              key={turn}
-              transform={`rotate(${turn})`}
-              d={strand(i / (LINES - 1))}
-            />
+            <path key={turn} transform={`rotate(${turn})`} d={strand(i / (LINES - 1))} />
           ))}
         </g>
       ))}
@@ -128,13 +118,8 @@ export function HomeComposer() {
   const submit = async ({ text: raw, files }: PromptMessage) => {
     const text = raw.trim();
     if ((!text && !files.length) || sending) return;
-    if (
-      files.reduce((sum, entry) => sum + entry.size, 0) >
-      MAX_CHAT_ATTACHMENTS_SIZE
-    ) {
-      toast.error(
-        `Attachments can add up to ${MAX_CHAT_ATTACHMENTS_SIZE / (1024 * 1024)} MB`,
-      );
+    if (files.reduce((sum, entry) => sum + entry.size, 0) > MAX_CHAT_ATTACHMENTS_SIZE) {
+      toast.error(`Attachments can add up to ${MAX_CHAT_ATTACHMENTS_SIZE / (1024 * 1024)} MB`);
       throw new Error("Attachments too large");
     }
     setSending(true);
@@ -144,9 +129,7 @@ export function HomeComposer() {
         repository: repository ?? undefined,
       });
       try {
-        const uploaded = await Promise.all(
-          files.map((entry) => uploadProjectAsset(session.id, entry.file)),
-        );
+        const uploaded = await Promise.all(files.map((entry) => uploadProjectAsset(session.id, entry.file)));
         leaveFirstPrompt(session.id, { text, files: uploaded });
       } catch (error) {
         remove.mutate(session.id);
@@ -160,18 +143,13 @@ export function HomeComposer() {
   };
 
   return (
-    <ScrollArea
-      className="min-h-0 flex-1"
-      viewportProps={{ className: "flex flex-col" }}
-    >
+    <ScrollArea className="min-h-0 flex-1" viewportProps={{ className: "flex flex-col" }}>
       <SidebarOpenToggle className="absolute top-3 left-3 z-10" />
 
       <div className="m-auto flex w-full max-w-180 flex-col gap-8 px-6 py-20">
         <div className="flex flex-col items-center gap-4 text-center">
           <Signature className="size-17 transition-transform duration-300 ease-out" />
-          <h1 className="text-4xl font-normal tracking-tight text-balance">
-            What’s next, {firstName}?
-          </h1>
+          <h1 className="text-4xl font-normal tracking-tight text-balance">What’s next, {firstName}?</h1>
         </div>
 
         <div className="flex flex-col gap-3">
@@ -189,10 +167,7 @@ export function HomeComposer() {
             <PromptInputBody className="gap-2 rounded-3xl p-3 shadow-md transition-[border-color,box-shadow] focus-within:border-ring/50 focus-within:ring-3 focus-within:ring-ring/10">
               <PromptInputAttachments />
 
-              <PromptInputTextarea
-                className="min-h-22"
-                placeholder={`Give ${BRAND.name} a task…`}
-              />
+              <PromptInputTextarea className="min-h-22" placeholder={`Give ${BRAND.name} a task…`} />
 
               <PromptInputTools className="gap-1">
                 <AttachButton />
@@ -207,11 +182,7 @@ export function HomeComposer() {
 
           <div className="flex min-w-0 items-center gap-1 px-3 text-muted-foreground">
             <RepositoryPicker value={repository} onChange={setRepository} />
-            <CloudMachinePicker
-              machine={machine}
-              onMachineChange={setMachine}
-              align="start"
-            />
+            <CloudMachinePicker machine={machine} onMachineChange={setMachine} align="start" />
           </div>
         </div>
       </div>

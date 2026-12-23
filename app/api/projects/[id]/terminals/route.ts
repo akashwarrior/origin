@@ -5,7 +5,6 @@ import { errorMessage } from "@/lib/utils";
 
 export const maxDuration = 300;
 
-
 /** Open shells on the session's machine. */
 export const GET = route(async (request, { params }: RouteContext<"/api/projects/[id]/terminals">) => {
   const project = await requireProject(request, (await params).id);

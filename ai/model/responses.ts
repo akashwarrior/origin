@@ -1,4 +1,8 @@
-import type { FunctionTool, ResponseInputContent, ResponseInputItem } from "openai/resources/responses/responses";
+import type {
+  FunctionTool,
+  ResponseInputContent,
+  ResponseInputItem,
+} from "openai/resources/responses/responses";
 
 import type { FilePart, ModelMessage, ToolOutput } from "@/ai/model/messages";
 import { toolParameters, type ToolSet } from "@/ai/tools/tool";
@@ -15,7 +19,11 @@ function textAttachment(filename: string | undefined, text: string) {
   return `Attached file "${name}":\n\n${text}\n\n[End of attached file "${name}"]`;
 }
 
-async function fileContent(part: FilePart, readAsset: ReadAsset | undefined, cache: Map<string, string>): Promise<ResponseInputContent> {
+async function fileContent(
+  part: FilePart,
+  readAsset: ReadAsset | undefined,
+  cache: Map<string, string>,
+): Promise<ResponseInputContent> {
   let data = part.data;
   if (!data && part.assetId) {
     data = cache.get(part.assetId);
@@ -28,7 +36,10 @@ async function fileContent(part: FilePart, readAsset: ReadAsset | undefined, cac
   if (!data) throw new Error("An attachment has no content");
   // The model takes images and PDFs as files, but not text: text attachments are inlined.
   if (part.mediaType.startsWith("text/")) {
-    return { type: "input_text", text: textAttachment(part.filename, Buffer.from(data, "base64").toString("utf8")) };
+    return {
+      type: "input_text",
+      text: textAttachment(part.filename, Buffer.from(data, "base64").toString("utf8")),
+    };
   }
   const url = `data:${part.mediaType};base64,${data}`;
   if (part.mediaType.startsWith("image/")) return { type: "input_image", image_url: url, detail: "auto" };
@@ -51,10 +62,17 @@ export async function responsesInput(
   const items: ResponseInputItem[] = instructions ? [{ role: "developer", content: instructions }] : [];
   for (const message of messages) {
     if (message.role === "user") {
-      const parts = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
+      const parts =
+        typeof message.content === "string"
+          ? [{ type: "text" as const, text: message.content }]
+          : message.content;
       const content: ResponseInputContent[] = [];
       for (const part of parts) {
-        content.push(part.type === "text" ? { type: "input_text", text: part.text } : await fileContent(part, readAsset, cache));
+        content.push(
+          part.type === "text"
+            ? { type: "input_text", text: part.text }
+            : await fileContent(part, readAsset, cache),
+        );
       }
       if (content.length) items.push({ role: "user", content });
       continue;
@@ -73,7 +91,12 @@ export async function responsesInput(
         } else if (part.type === "text") {
           if (part.text) items.push({ role: "assistant", content: part.text });
         } else {
-          items.push({ type: "function_call", call_id: part.toolCallId, name: part.toolName, arguments: JSON.stringify(part.input ?? {}) });
+          items.push({
+            type: "function_call",
+            call_id: part.toolCallId,
+            name: part.toolName,
+            arguments: JSON.stringify(part.input ?? {}),
+          });
         }
       }
       continue;

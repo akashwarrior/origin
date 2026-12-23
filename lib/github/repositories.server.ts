@@ -52,7 +52,8 @@ export async function listBranches(userId: string, fullName: string) {
 export async function requirePushAccess(userId: string, fullName: string) {
   const token = await userToken(userId);
   const { data } = await github<RawRepo>(token, `/repos/${fullName}`);
-  if (data.full_name.toLowerCase() !== fullName.toLowerCase() || !data.permissions?.push) throw new Error(`The user can't push to ${fullName}, so ${BRAND.name} won't open a pull request there.`);
+  if (data.full_name.toLowerCase() !== fullName.toLowerCase() || !data.permissions?.push)
+    throw new Error(`The user can't push to ${fullName}, so ${BRAND.name} won't open a pull request there.`);
   return { token, defaultBranch: data.default_branch };
 }
 
@@ -71,18 +72,33 @@ function publishedPull(data: PublishedPull) {
   return { number: data.number, url: data.html_url, state: restPullState(data), headSha: data.head.sha };
 }
 
-export async function createPullRequest(fullName: string, input: { title: string; body: string; head: string; base: string; draft?: boolean }) {
-  const { data } = await github<PublishedPull>(await repoInstallationToken(fullName), `/repos/${fullName}/pulls`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
+export async function createPullRequest(
+  fullName: string,
+  input: { title: string; body: string; head: string; base: string; draft?: boolean },
+) {
+  const { data } = await github<PublishedPull>(
+    await repoInstallationToken(fullName),
+    `/repos/${fullName}/pulls`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
   return publishedPull(data);
 }
 
-export async function updatePullRequest(fullName: string, number: number, input: { title?: string; body?: string }) {
-  const { data } = await github<PublishedPull>(await repoInstallationToken(fullName), `/repos/${fullName}/pulls/${number}`, {
-    method: "PATCH",
-    body: JSON.stringify(input),
-  });
+export async function updatePullRequest(
+  fullName: string,
+  number: number,
+  input: { title?: string; body?: string },
+) {
+  const { data } = await github<PublishedPull>(
+    await repoInstallationToken(fullName),
+    `/repos/${fullName}/pulls/${number}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  );
   return publishedPull(data);
 }

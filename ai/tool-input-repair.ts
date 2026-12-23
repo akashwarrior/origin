@@ -18,7 +18,14 @@ function escapeControlCharacters(value: string) {
       continue;
     }
     if (char === '"') inString = !inString;
-    out += inString && char === "\n" ? "\\n" : inString && char === "\r" ? "\\r" : inString && char === "\t" ? "\\t" : char;
+    out +=
+      inString && char === "\n"
+        ? "\\n"
+        : inString && char === "\r"
+          ? "\\r"
+          : inString && char === "\t"
+            ? "\\t"
+            : char;
   }
   return out;
 }
@@ -88,7 +95,13 @@ export function repairToolInput(input: string, properties: Record<string, Proper
   if (properties) {
     // One edit sent the common way (oldString/newString at the top level) to a tool that takes a list.
     if (Object.hasOwn(properties, "edits") && !("edits" in parsed) && typeof parsed.oldString === "string") {
-      parsed.edits = [{ oldString: parsed.oldString, newString: parsed.newString ?? "", replaceAll: parsed.replaceAll ?? false }];
+      parsed.edits = [
+        {
+          oldString: parsed.oldString,
+          newString: parsed.newString ?? "",
+          replaceAll: parsed.replaceAll ?? false,
+        },
+      ];
       delete parsed.oldString;
       delete parsed.newString;
       delete parsed.replaceAll;

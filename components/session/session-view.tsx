@@ -17,18 +17,15 @@ import { ChatWorkspaceProvider } from "@/components/chat/chat-messages";
 import ChatSessionErrorBoundary from "@/components/chat/error-boundary";
 import { PageHeader } from "@/components/shell/app-shell";
 import { RightPane } from "@/components/session/right-pane";
-import {
-  SubagentsProvider,
-  useSubagentsValue,
-} from "@/components/chat/subagents";
+import { SubagentsProvider, useSubagentsValue } from "@/components/chat/subagents";
 import { TooltipButton } from "@/components/common/tooltip-button";
 import { WorkspacePane } from "@/components/session/workspace-tabs";
+import { SessionChat, SessionChatFallback, type ThreadChatHandle } from "@/components/chat/thread-chat";
 import {
-  SessionChat,
-  SessionChatFallback,
-  type ThreadChatHandle,
-} from "@/components/chat/thread-chat";
-import { DeleteSessionDialog, SessionTitleInput, useSessionPower } from "@/components/session/session-actions";
+  DeleteSessionDialog,
+  SessionTitleInput,
+  useSessionPower,
+} from "@/components/session/session-actions";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -40,24 +37,20 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useReadReceipt, useSession } from "@/hooks/use-sessions";
-import {
-  tabParam,
-  useWorkspaceTabs,
-  type TabKind,
-} from "@/hooks/use-workspace-tabs";
-import {
-  SIDE_CHAT_TITLE,
-  type ProjectChatMessage,
-} from "@/lib/project-chat/protocol";
-import type {
-  SessionDetails,
-  SubagentSummary,
-} from "@/lib/sessions/session-types";
+import { tabParam, useWorkspaceTabs, type TabKind } from "@/hooks/use-workspace-tabs";
+import { SIDE_CHAT_TITLE, type ProjectChatMessage } from "@/lib/project-chat/protocol";
+import type { SessionDetails, SubagentSummary } from "@/lib/sessions/session-types";
 import { errorMessage } from "@/lib/utils";
 import { savePaneState, type PaneState } from "@/lib/workspace-pane";
 
 /** The session's title and where it works, opening its menu: rename, browse files, stop or resume, delete. */
-function SessionTitle({ session, onOpenTool }: { session: SessionDetails; onOpenTool: (kind: TabKind) => void }) {
+function SessionTitle({
+  session,
+  onOpenTool,
+}: {
+  session: SessionDetails;
+  onOpenTool: (kind: TabKind) => void;
+}) {
   const router = useRouter();
   const [renaming, setRenaming] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -69,10 +62,14 @@ function SessionTitle({ session, onOpenTool }: { session: SessionDetails; onOpen
     <>
       <DropdownMenu>
         <h1 className="flex min-w-0">
-        <DropdownMenuTrigger render={<Button variant="ghost" className="h-auto min-w-0 justify-start gap-3 py-1.5 text-left" />}>
-          <span className="truncate font-semibold">{session.title}</span>
-          <ChevronDownIcon className="text-muted-foreground" />
-        </DropdownMenuTrigger>
+          <DropdownMenuTrigger
+            render={
+              <Button variant="ghost" className="h-auto min-w-0 justify-start gap-3 py-1.5 text-left" />
+            }
+          >
+            <span className="truncate font-semibold">{session.title}</span>
+            <ChevronDownIcon className="text-muted-foreground" />
+          </DropdownMenuTrigger>
         </h1>
         <DropdownMenuContent align="start" className="w-52">
           <DropdownMenuItem onClick={() => setRenaming(true)}>
@@ -124,7 +121,11 @@ function SessionHeader({
     <PageHeader>
       <SessionTitle session={session} onOpenTool={onOpenTool} />
       <div className="ml-auto flex shrink-0 items-center gap-1">
-        <TooltipButton label="Progress" className="text-muted-foreground" onClick={() => onOpenTool("progress")}>
+        <TooltipButton
+          label="Progress"
+          className="text-muted-foreground"
+          onClick={() => onOpenTool("progress")}
+        >
           <ListChecksIcon />
         </TooltipButton>
         {/* While the pane is open, its own header has the close button. */}
@@ -180,10 +181,7 @@ export function SessionView({
 
   /** Opens a tool in the pane, creating the side chat first when that is what was asked for. */
   const openTool = useCallback(
-    async (
-      kind: TabKind,
-      options: { question?: string; branchLabel?: string } = {},
-    ) => {
+    async (kind: TabKind, options: { question?: string; branchLabel?: string } = {}) => {
       showPanel();
       if (kind !== "side-chat") {
         openTab(kind);
@@ -224,11 +222,7 @@ export function SessionView({
     },
     [openTab, showPanel],
   );
-  const subagents = useSubagentsValue(
-    sessionId,
-    session.data?.subagents ?? NO_SUBAGENTS,
-    openSubagent,
-  );
+  const subagents = useSubagentsValue(sessionId, session.data?.subagents ?? NO_SUBAGENTS, openSubagent);
 
   // The pane is never empty while open: closing its last tab closes it, and opening it with no tabs
   // shows a new tab page.
@@ -312,11 +306,7 @@ export function SessionView({
           </div>
 
           {/* Rendered on the server at its saved width, so it is there from the first paint. */}
-          <RightPane
-            open={panelOpen}
-            expanded={expanded}
-            initialWidth={paneWidth}
-          >
+          <RightPane open={panelOpen} expanded={expanded} initialWidth={paneWidth}>
             {session.data ? (
               <WorkspacePane
                 session={session.data}

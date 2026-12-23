@@ -2,7 +2,13 @@
 
 import { useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { useQueries, useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import {
+  useQueries,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { useCreateSession } from "@/hooks/use-sessions";
@@ -37,7 +43,11 @@ export function usePullRequestActivity(ref: PullRequestRef) {
   return useQuery({
     queryKey: keys.pull(ref.owner, ref.repo, ref.number, "activity"),
     queryFn: ({ signal }) =>
-      fetchJson<PullRequestActivity>(`${pullApiBase(ref)}/activity`, "Failed to load pull request activity", signal),
+      fetchJson<PullRequestActivity>(
+        `${pullApiBase(ref)}/activity`,
+        "Failed to load pull request activity",
+        signal,
+      ),
     staleTime: 15_000,
   });
 }
@@ -71,7 +81,11 @@ function createFileLoader(url: string) {
         waiting.delete(page);
         signal.removeEventListener("abort", cancel);
         active++;
-        fetchJson<PullRequestFilesPayload>(`${url}/files?page=${page}`, "Failed to load changed files", signal)
+        fetchJson<PullRequestFilesPayload>(
+          `${url}/files?page=${page}`,
+          "Failed to load changed files",
+          signal,
+        )
           .then(resolve, reject)
           .finally(() => {
             active--;
@@ -139,7 +153,9 @@ export function usePullRequestFiles(ref: PullRequestRef, summary?: PullRequestSu
       else if (!data) loading = true;
       else {
         const start = (page - 1) * PR_FILES_PER_PAGE;
-        data.files.forEach((file, offset) => { slots[start + offset] = file; });
+        data.files.forEach((file, offset) => {
+          slots[start + offset] = file;
+        });
         Object.assign(patches, data.patches);
       }
     }
@@ -265,8 +281,10 @@ export function usePullRequestMutations(ref: PullRequestRef) {
       sendJson(`${base}/review`, "POST", payload, "Failed to submit review"),
     onSuccess: (_data, vars) => {
       const label =
-        vars.event === "APPROVE" ? "Approved pull request"
-          : vars.event === "REQUEST_CHANGES" ? "Requested changes"
+        vars.event === "APPROVE"
+          ? "Approved pull request"
+          : vars.event === "REQUEST_CHANGES"
+            ? "Requested changes"
             : "Review comment submitted";
       toast.success(label);
       void invalidateActivity();
@@ -339,7 +357,11 @@ export function useOpenPullRequestInSession() {
       const defaultPrompt =
         `Review and work on pull request #${pr.number} ("${pr.title}") in ${pr.repository.fullName} (branch \`${pr.head.ref}\` targeting \`${pr.base.ref}\`, ${pr.githubUrl}). ` +
         `Check the changes against \`origin/${pr.base.ref}\`, inspect any open review feedback or failing checks, and wait for or carry out my instructions.`;
-      leaveFirstPrompt(session.id, { text: prompt?.trim() ? `${prompt.trim()}\n\nContext: PR #${pr.number} (${pr.githubUrl}), branch \`${pr.head.ref}\` -> \`${pr.base.ref}\`.` : defaultPrompt });
+      leaveFirstPrompt(session.id, {
+        text: prompt?.trim()
+          ? `${prompt.trim()}\n\nContext: PR #${pr.number} (${pr.githubUrl}), branch \`${pr.head.ref}\` -> \`${pr.base.ref}\`.`
+          : defaultPrompt,
+      });
       router.push(`/sessions/${session.id}`);
       return session;
     },

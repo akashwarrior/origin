@@ -2,9 +2,7 @@ import { AuthForm } from "@/components/auth/auth-form";
 import { socialProviders } from "@/lib/auth";
 import { signInErrorMessage } from "@/lib/auth-errors";
 
-export default async function SignupPage({
-  searchParams,
-}: PageProps<"/signup">) {
+export default async function SignupPage({ searchParams }: PageProps<"/signup">) {
   const { error } = await searchParams;
   return (
     <AuthForm

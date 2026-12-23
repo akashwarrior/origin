@@ -12,16 +12,23 @@ const redirect = (location: string) => new Response(null, { status: 303, headers
 // This browser navigation must reach sign-in even without an app cookie.
 export const GET = route(async (request, { params }: RouteContext<"/preview/[id]">) => {
   const { id } = await params;
-  const unavailable = () => new Response("Preview unavailable. Open it again from your Origin session.", { status: 404, headers });
+  const unavailable = () =>
+    new Response("Preview unavailable. Open it again from your Origin session.", { status: 404, headers });
   if (!isPreviewId(id)) return unavailable();
   const config = previewConfig();
   const session = await auth.api.getSession({ headers: request.headers });
   if (!session) return redirect(new URL("/login?preview=" + id, config.app).href);
-  const location = await authorizePreview(await previewStore(), config, id, session.session.id, async ({ projectId, port }) => {
-    const project = await getOwnedProject(projectId, session.user.id);
-    if (project?.machineState !== "RUNNING") return false;
-    const ports = await listActivePorts(projectId, request.signal);
-    return ports.some((entry) => entry.port === port);
-  });
+  const location = await authorizePreview(
+    await previewStore(),
+    config,
+    id,
+    session.session.id,
+    async ({ projectId, port }) => {
+      const project = await getOwnedProject(projectId, session.user.id);
+      if (project?.machineState !== "RUNNING") return false;
+      const ports = await listActivePorts(projectId, request.signal);
+      return ports.some((entry) => entry.port === port);
+    },
+  );
   return location ? redirect(location) : unavailable();
 });

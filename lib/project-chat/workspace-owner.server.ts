@@ -11,7 +11,9 @@ import { errorResponse, HttpError } from "@/lib/http.server";
 
 /** Serialize short changes to the session's run tree, including deletion, across app processes. */
 export async function lockWorkspace(tx: Prisma.TransactionClient, projectId: string) {
-  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
+  const rows = await tx.$queryRaw<
+    { id: string }[]
+  >`SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
   if (!rows.length) throw new HttpError(404, "Session not found");
 }
 
@@ -24,15 +26,24 @@ type Cleanup = { projectId: string; objectKeys: string[] };
 
 /** Delete the session and clean up its machine and objects (queuing a Redis retry when Redis is up). */
 export async function deleteWorkspace(projectId: string) {
-  const redis = await chatStreams().then((streams) => streams.redis).catch(() => null);
+  const redis = await chatStreams()
+    .then((streams) => streams.redis)
+    .catch(() => null);
   const job = await prisma.$transaction(async (tx) => {
     await lockWorkspace(tx, projectId);
     const busy = await tx.chatRun.findFirst({
-      where: { thread: { projectId }, ...liveRun() }, select: { id: true },
+      where: { thread: { projectId }, ...liveRun() },
+      select: { id: true },
     });
     if (busy) return null;
-    const assets = await tx.asset.findMany({ where: { projectId }, select: { objectKey: true, createdAt: true } });
-    const value = JSON.stringify({ projectId, objectKeys: assets.map(({ objectKey }) => objectKey) } satisfies Cleanup);
+    const assets = await tx.asset.findMany({
+      where: { projectId },
+      select: { objectKey: true, createdAt: true },
+    });
+    const value = JSON.stringify({
+      projectId,
+      objectKeys: assets.map(({ objectKey }) => objectKey),
+    } satisfies Cleanup);
     // A recently issued signed upload URL could recreate an object for another five minutes.
     const recheck = assets.some(({ createdAt }) => Date.now() - createdAt.getTime() < 5 * 60_000);
     let queued = false;
@@ -74,7 +85,7 @@ export async function retryWorkspaceCleanup() {
     await redis.zAdd(cleanupQueue, { score: Date.now() + 300_000, value }, { XX: true });
     try {
       const { projectId } = JSON.parse(value) as Cleanup;
-      if (!await prisma.project.count({ where: { id: projectId } })) await cleanWorkspace(value);
+      if (!(await prisma.project.count({ where: { id: projectId } }))) await cleanWorkspace(value);
       await redis.zRem(cleanupQueue, value);
     } catch (error) {
       console.error("Session cleanup failed", error);

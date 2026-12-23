@@ -4,12 +4,14 @@ import { repositoryReader } from "./app.server";
 const request = vi.hoisted(() => vi.fn());
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ auth: {} }));
-vi.mock("@/lib/prisma", () => ({ default: {
-  account: { findFirst: async () => ({ accessToken: "server-user-token" }) },
-} }));
+vi.mock("@/lib/prisma", () => ({
+  default: {
+    account: { findFirst: async () => ({ accessToken: "server-user-token" }) },
+  },
+}));
 vi.mock("./client.server", () => ({ github: request }));
-vi.mock("node:crypto", async importOriginal => ({
-  ...await importOriginal<typeof import("node:crypto")>(),
+vi.mock("node:crypto", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:crypto")>()),
   createSign: () => ({ update: () => ({ sign: () => "test-signature" }) }),
 }));
 
@@ -24,7 +26,8 @@ afterEach(() => {
 });
 
 it("requests only read permissions for the exact repository the user can access", async () => {
-  request.mockResolvedValueOnce({ data: { id: 42, full_name: "Acme/app", permissions: { pull: true } } })
+  request
+    .mockResolvedValueOnce({ data: { id: 42, full_name: "Acme/app", permissions: { pull: true } } })
     .mockResolvedValueOnce({ data: { id: 7 } })
     .mockResolvedValueOnce({ data: { token: "scoped-reader" } });
   await expect(repositoryReader("owner", "acme/app")).resolves.toBe("scoped-reader");
@@ -35,7 +38,13 @@ it("requests only read permissions for the exact repository the user can access"
   expect(options.method).toBe("POST");
   expect(JSON.parse(options.body)).toEqual({
     repository_ids: [42],
-    permissions: { contents: "read", issues: "read", pull_requests: "read", checks: "read", statuses: "read" },
+    permissions: {
+      contents: "read",
+      issues: "read",
+      pull_requests: "read",
+      checks: "read",
+      statuses: "read",
+    },
   });
 });
 
@@ -43,7 +52,7 @@ it.each([
   { full_name: "other/app", permissions: { pull: true } },
   { full_name: "acme/app", permissions: { pull: false } },
   { full_name: "acme/app" },
-])("stops before minting a token when access is not confirmed for %j", async data => {
+])("stops before minting a token when access is not confirmed for %j", async (data) => {
   request.mockResolvedValueOnce({ data });
   await expect(repositoryReader("owner", "acme/app")).rejects.toMatchObject({ status: 403 });
   expect(request).toHaveBeenCalledTimes(1);

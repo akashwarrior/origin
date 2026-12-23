@@ -20,13 +20,7 @@ export const PRICE_PER_MILLION = {
 } as const;
 
 /** How long the model thinks. Muse Ember 1.1 supports "minimal" through "max". */
-export type ReasoningEffort =
-  | "minimal"
-  | "low"
-  | "medium"
-  | "high"
-  | "xhigh"
-  | "max";
+export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 type ModelSettings = {
   reasoningEffort: ReasoningEffort;
@@ -78,10 +72,7 @@ export type ModelPurpose = keyof typeof SETTINGS;
 /** The request fields for one kind of call. */
 export function requestSettings(
   purpose: ModelPurpose,
-  {
-    promptCacheKey,
-    reasoningEffort,
-  }: { promptCacheKey?: string; reasoningEffort?: ReasoningEffort } = {},
+  { promptCacheKey, reasoningEffort }: { promptCacheKey?: string; reasoningEffort?: ReasoningEffort } = {},
 ) {
   const settings: ModelSettings = SETTINGS[purpose];
   return {
@@ -109,10 +100,7 @@ export type ModelRequest = Omit<ResponseCreateParamsStreaming, "stream">;
 
 /** Streams one model response. Tests swap in a fake (ai/test/fakes.ts). */
 export type ModelClient = {
-  stream(
-    request: ModelRequest,
-    signal?: AbortSignal,
-  ): Promise<AsyncIterable<ResponseStreamEvent>>;
+  stream(request: ModelRequest, signal?: AbortSignal): Promise<AsyncIterable<ResponseStreamEvent>>;
 };
 
 let client: ModelClient | undefined;
@@ -127,8 +115,7 @@ export function modelClient(): ModelClient {
     timeout: 10 * 60_000,
   });
   client = {
-    stream: (request, signal) =>
-      openai.responses.create({ ...request, stream: true }, { signal }),
+    stream: (request, signal) => openai.responses.create({ ...request, stream: true }, { signal }),
   };
   return client;
 }

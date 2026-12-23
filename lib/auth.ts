@@ -26,9 +26,9 @@ const providers = {
 };
 
 export type SocialProvider = keyof typeof providers;
-export const socialProviders = (
-  Object.keys(providers) as SocialProvider[]
-).filter((name) => providers[name].clientId && providers[name].clientSecret);
+export const socialProviders = (Object.keys(providers) as SocialProvider[]).filter(
+  (name) => providers[name].clientId && providers[name].clientSecret,
+);
 
 const fallbackAuthUrl = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
 const fallbackOrigin = new URL(fallbackAuthUrl);
@@ -55,10 +55,7 @@ export const auth = betterAuth({
   emailAndPassword: emailPasswordOptions(),
 
   socialProviders: Object.fromEntries(
-    socialProviders.map((name) => [
-      name,
-      providers[name] as { clientId: string; clientSecret: string },
-    ]),
+    socialProviders.map((name) => [name, providers[name] as { clientId: string; clientSecret: string }]),
   ),
 
   account: {
@@ -76,9 +73,7 @@ export const auth = betterAuth({
   plugins: [nextCookies()],
 });
 
-export const getServerSession = cache(async () =>
-  auth.api.getSession({ headers: await headers() }),
-);
+export const getServerSession = cache(async () => auth.api.getSession({ headers: await headers() }));
 
 /** The signed-in user, for pages that need one; anyone else is sent to sign in. */
 export async function requireServerUser() {

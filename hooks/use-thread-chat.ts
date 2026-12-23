@@ -10,7 +10,13 @@ import { acceptFirstPrompt } from "@/lib/sessions/first-prompt";
 import type { ReplyTo } from "@/ai/message/metadata";
 import type { UserInputResponse } from "@/ai/tools/request-user-input";
 import type { ChatFilePart } from "@/lib/assets";
-import type { ChatRun, ChatThread, FailedChatRun, ProjectChatMessage, ProjectChatSnapshot } from "@/lib/project-chat/protocol";
+import type {
+  ChatRun,
+  ChatThread,
+  FailedChatRun,
+  ProjectChatMessage,
+  ProjectChatSnapshot,
+} from "@/lib/project-chat/protocol";
 import { fetchJson, keys, refreshAfterTools, refreshSession, sendJson } from "@/lib/queries";
 import { randomUuid } from "@/lib/utils";
 
@@ -26,7 +32,10 @@ type Receipt = { id: string; accepted: boolean; error?: Error };
 function answeredUserInput(messages: UIMessage[]) {
   const parts = messages.at(-1)?.parts ?? [];
   const lastStep = parts.slice(parts.findLastIndex((part) => part.type === "step-start") + 1);
-  return lastStep.some((part) => part.type === "tool-requestUserInput") && lastAssistantMessageIsCompleteWithToolCalls({ messages });
+  return (
+    lastStep.some((part) => part.type === "tool-requestUserInput") &&
+    lastAssistantMessageIsCompleteWithToolCalls({ messages })
+  );
 }
 
 /** The transport reports a rejected request with its raw response body as the message. */
@@ -52,7 +61,9 @@ function connect(url: string, streamUrl: string) {
       receipt = { id: requestId, accepted: false };
       stopped = false;
       return {
-        body: body?.retryRunId ? { requestId, retryRunId: body.retryRunId } : { requestId, submission: { message: messages.at(-1) } },
+        body: body?.retryRunId
+          ? { requestId, retryRunId: body.retryRunId }
+          : { requestId, submission: { message: messages.at(-1) } },
       };
     },
   });
@@ -70,7 +81,13 @@ function connect(url: string, streamUrl: string) {
 
 export type ThreadChat = ReturnType<typeof useThreadChat>;
 
-export function useThreadChat({ projectId, threadId, initialMessages, latestRunId, onFinished }: {
+export function useThreadChat({
+  projectId,
+  threadId,
+  initialMessages,
+  latestRunId,
+  onFinished,
+}: {
   projectId: string;
   /** The session's chat when left out. */
   threadId?: string;
@@ -85,8 +102,14 @@ export function useThreadChat({ projectId, threadId, initialMessages, latestRunI
   const base = `/api/projects/${projectId}/chat`;
   const query = threadId ? `?thread=${threadId}` : "";
   const connection = useMemo(() => connect(`${base}${query}`, `${base}/stream${query}`), [base, query]);
-  const [snapshot, setSnapshot] = useState<{ run: ChatRun | null; failedRuns: FailedChatRun[]; thread: ChatThread | null }>({
-    run: null, failedRuns: [], thread: null,
+  const [snapshot, setSnapshot] = useState<{
+    run: ChatRun | null;
+    failedRuns: FailedChatRun[];
+    thread: ChatThread | null;
+  }>({
+    run: null,
+    failedRuns: [],
+    thread: null,
   });
   const [loaded, setLoaded] = useState(initialMessages !== undefined);
   const loadedRef = useRef(loaded);
@@ -98,10 +121,12 @@ export function useThreadChat({ projectId, threadId, initialMessages, latestRunI
 
   const requestStop = useCallback(
     (runId: string) =>
-      sendJson(`${base}/stop${query}`, "POST", { runId }, "Failed to stop run").catch((error: Error & { status?: number }) => {
-        // 409: it had already ended.
-        if (error.status !== 409) toast.error(error.message);
-      }),
+      sendJson(`${base}/stop${query}`, "POST", { runId }, "Failed to stop run").catch(
+        (error: Error & { status?: number }) => {
+          // 409: it had already ended.
+          if (error.status !== 409) toast.error(error.message);
+        },
+      ),
     [base, query],
   );
 
@@ -150,37 +175,45 @@ export function useThreadChat({ projectId, threadId, initialMessages, latestRunI
   }, [chat.messages, client, projectId, streaming]);
 
   /** The thread as the server has it; later answers win over earlier ones that arrive late. */
-  const reconcile = useCallback(async (signal?: AbortSignal) => {
-    const sequence = ++order.current.requested;
-    const receipt = connection.receipt();
-    const previous = confirmed.current;
-    const last = previous.at(-1);
-    const params = new URLSearchParams(query);
-    if (last?.metadata?.updatedAt) {
-      params.set("after", last.id);
-      params.set("updatedAt", String(last.metadata.updatedAt));
-    }
-    const result = await fetchJson<ProjectChatSnapshot>(`${base}?${params}`, "Failed to check the chat", signal).catch(() => null);
-    if (!result || signal?.aborted || sequence < order.current.applied || receipt !== connection.receipt()) return null;
-    order.current.applied = sequence;
-    connection.accept(result.run?.requestId);
-    if (!threadId && result.run) acceptFirstPrompt(projectId, result.run.requestId);
-    activeRunId.current = result.run?.status === "RUNNING" ? result.run.id : null;
-    if (result.run && pendingStop.current === result.run.requestId) {
-      pendingStop.current = null;
-      if (result.run.status === "RUNNING") void requestStop(result.run.id);
-    }
-    setSnapshot({ run: result.run, failedRuns: result.failedRuns, thread: result.thread });
-    // A running turn's messages come from its stream; take the stored ones otherwise (and on the first load).
-    if (result.run?.status !== "RUNNING" || !loadedRef.current) {
-      confirmed.current = result.after ? previous.concat(result.messages) : result.messages;
-      setMessages(confirmed.current);
-      loadedRef.current = true;
-      setLoaded(true);
-      if (result.run?.status !== "RUNNING") void refreshSession(client, projectId);
-    }
-    return result.run;
-  }, [base, client, connection, projectId, query, requestStop, setMessages, threadId]);
+  const reconcile = useCallback(
+    async (signal?: AbortSignal) => {
+      const sequence = ++order.current.requested;
+      const receipt = connection.receipt();
+      const previous = confirmed.current;
+      const last = previous.at(-1);
+      const params = new URLSearchParams(query);
+      if (last?.metadata?.updatedAt) {
+        params.set("after", last.id);
+        params.set("updatedAt", String(last.metadata.updatedAt));
+      }
+      const result = await fetchJson<ProjectChatSnapshot>(
+        `${base}?${params}`,
+        "Failed to check the chat",
+        signal,
+      ).catch(() => null);
+      if (!result || signal?.aborted || sequence < order.current.applied || receipt !== connection.receipt())
+        return null;
+      order.current.applied = sequence;
+      connection.accept(result.run?.requestId);
+      if (!threadId && result.run) acceptFirstPrompt(projectId, result.run.requestId);
+      activeRunId.current = result.run?.status === "RUNNING" ? result.run.id : null;
+      if (result.run && pendingStop.current === result.run.requestId) {
+        pendingStop.current = null;
+        if (result.run.status === "RUNNING") void requestStop(result.run.id);
+      }
+      setSnapshot({ run: result.run, failedRuns: result.failedRuns, thread: result.thread });
+      // A running turn's messages come from its stream; take the stored ones otherwise (and on the first load).
+      if (result.run?.status !== "RUNNING" || !loadedRef.current) {
+        confirmed.current = result.after ? previous.concat(result.messages) : result.messages;
+        setMessages(confirmed.current);
+        loadedRef.current = true;
+        setLoaded(true);
+        if (result.run?.status !== "RUNNING") void refreshSession(client, projectId);
+      }
+      return result.run;
+    },
+    [base, client, connection, projectId, query, requestStop, setMessages, threadId],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -244,12 +277,22 @@ export function useThreadChat({ projectId, threadId, initialMessages, latestRunI
     if (current?.status === "RUNNING") await requestStop(current.id);
   }, [connection, reconcile, requestStop]);
 
-  const send = useCallback(async (text: string, files: ChatFilePart[] = [], replyTo?: ReplyTo, requestId?: string) => {
-    // Stamped now so the message shows its time before the server's copy replaces it.
-    await chat.sendMessage({ text, ...(files.length && { files }), metadata: { createdAt: Date.now(), ...(replyTo && { replyTo }) } }, requestId ? { body: { requestId } } : undefined);
-    const receipt = connection.receipt();
-    if (receipt && !receipt.accepted && receipt.error) throw receipt.error;
-  }, [chat, connection]);
+  const send = useCallback(
+    async (text: string, files: ChatFilePart[] = [], replyTo?: ReplyTo, requestId?: string) => {
+      // Stamped now so the message shows its time before the server's copy replaces it.
+      await chat.sendMessage(
+        {
+          text,
+          ...(files.length && { files }),
+          metadata: { createdAt: Date.now(), ...(replyTo && { replyTo }) },
+        },
+        requestId ? { body: { requestId } } : undefined,
+      );
+      const receipt = connection.receipt();
+      if (receipt && !receipt.accepted && receipt.error) throw receipt.error;
+    },
+    [chat, connection],
+  );
 
   const retry = useCallback(async () => {
     if (snapshot.run?.canRetry) await chat.sendMessage(undefined, { body: { retryRunId: snapshot.run.id } });
@@ -257,10 +300,13 @@ export function useThreadChat({ projectId, threadId, initialMessages, latestRunI
 
   // Stable, so streaming a reply doesn't re-render every earlier message.
   const { addToolOutput } = chat;
-  const answer = useCallback((toolCallId: string, output: UserInputResponse) => {
-    connection.setStopped(false);
-    return addToolOutput({ tool: "requestUserInput", toolCallId, output });
-  }, [addToolOutput, connection]);
+  const answer = useCallback(
+    (toolCallId: string, output: UserInputResponse) => {
+      connection.setStopped(false);
+      return addToolOutput({ tool: "requestUserInput", toolCallId, output });
+    },
+    [addToolOutput, connection],
+  );
 
   return {
     messages: chat.messages,

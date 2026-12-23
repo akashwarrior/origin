@@ -21,7 +21,13 @@ const OUTPUT_TAIL = 12_000;
 const MAX_LINE = 2_000;
 /** readFile returns at most this much text at once (pi's limit); the rest is read with offset. */
 const MAX_READ_CHARACTERS = 50_000;
-const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+const IMAGE_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+};
 const MAX_IMAGE_BYTES = 5_000_000;
 const MAX_IMAGE_BASE64_BYTES = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 1024;
 
@@ -30,7 +36,12 @@ export const FILE_READ_TOOLS = new Set(["readFile"]);
 export const FILE_CHANGE_TOOLS = new Set(["editFile", "writeFile"]);
 
 /** Hands an image to the model, which only sees images in user messages (ai/agent.ts). */
-export type AttachImage = (image: { path: string; mediaType: string; base64: string; assetId?: string }) => void;
+export type AttachImage = (image: {
+  path: string;
+  mediaType: string;
+  base64: string;
+  assetId?: string;
+}) => void;
 
 /** searchCode returns at most this many lines (matches plus context). */
 const SEARCH_LINES = 200;
@@ -51,12 +62,32 @@ export const shell = (env: AgentEnvironment, signal: AbortSignal) =>
       "Run servers, watchers and anything that doesn't exit with `background`, then read its log. " +
       "Read and change files with readFile, editFile and writeFile, not cat, sed or heredocs.",
     inputSchema: z.strictObject({
-      command: z.string().min(1).max(20_000).describe("The bash script to run. Pipes, &&, redirects and heredocs work."),
-      cwd: z.string().max(1_000).optional().describe("Working directory (absolute). Defaults to the workspace."),
-      timeoutSeconds: z.number().int().min(1).max(1_800).default(180).describe("Kill the command after this many seconds."),
-      background: z.strictObject({
-        name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).describe("Short name, e.g. 'dev-server'. Reusing a name restarts that process."),
-      }).optional().describe("Run detached and return after a few seconds with the first output."),
+      command: z
+        .string()
+        .min(1)
+        .max(20_000)
+        .describe("The bash script to run. Pipes, &&, redirects and heredocs work."),
+      cwd: z
+        .string()
+        .max(1_000)
+        .optional()
+        .describe("Working directory (absolute). Defaults to the workspace."),
+      timeoutSeconds: z
+        .number()
+        .int()
+        .min(1)
+        .max(1_800)
+        .default(180)
+        .describe("Kill the command after this many seconds."),
+      background: z
+        .strictObject({
+          name: z
+            .string()
+            .regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
+            .describe("Short name, e.g. 'dev-server'. Reusing a name restarts that process."),
+        })
+        .optional()
+        .describe("Run detached and return after a few seconds with the first output."),
     }),
     execute: async ({ command, cwd, timeoutSeconds, background }, { toolCallId }) => {
       try {
@@ -70,16 +101,29 @@ export const shell = (env: AgentEnvironment, signal: AbortSignal) =>
           };
         }
         const logFile = `${OUTPUT_DIR}/${toolCallId.replace(/[^\w-]/g, "_")}.log`;
-        const result = await env.run(logged(command, logFile), { cwd, timeoutMs: timeoutSeconds * 1_000, signal });
+        const result = await env.run(logged(command, logFile), {
+          cwd,
+          timeoutMs: timeoutSeconds * 1_000,
+          signal,
+        });
         const output = cleanOutput(result.output);
         return {
-          status: result.exitCode === 0 ? "success" as const : "error" as const,
+          status: result.exitCode === 0 ? ("success" as const) : ("error" as const),
           exitCode: result.exitCode,
           timedOut: result.timedOut,
-          output: headTail(output, OUTPUT_HEAD, OUTPUT_TAIL, `The whole output is in ${logFile}; read parts of it with readFile, or search it with searchCode`),
+          output: headTail(
+            output,
+            OUTPUT_HEAD,
+            OUTPUT_TAIL,
+            `The whole output is in ${logFile}; read parts of it with readFile, or search it with searchCode`,
+          ),
         };
       } catch (error) {
-        return toolFailure("SHELL_FAILED", error, "Check the machine state; if it keeps failing, tell the user what is blocked.");
+        return toolFailure(
+          "SHELL_FAILED",
+          error,
+          "Check the machine state; if it keeps failing, tell the user what is blocked.",
+        );
       }
     },
   });
@@ -104,7 +148,11 @@ export const readFile = (env: AgentEnvironment, signal: AbortSignal, attachImage
           );
           const encoded = stdout.trim();
           if (exitCode !== 0 || !encoded || encoded.length % 4 !== 0) {
-            return toolFailure("READ_FAILED", `${path} is missing or larger than ${MAX_IMAGE_BYTES / 1e6} MB`, "Check the path, or resize the image.");
+            return toolFailure(
+              "READ_FAILED",
+              `${path} is missing or larger than ${MAX_IMAGE_BYTES / 1e6} MB`,
+              "Check the path, or resize the image.",
+            );
           }
           const filename = path.split("/").pop() || "image";
           const saved = env.assets?.save
@@ -117,8 +165,11 @@ export const readFile = (env: AgentEnvironment, signal: AbortSignal, attachImage
             return {
               path,
               attached: true,
-              ...toolFailure("IMAGE_SAVE_FAILED", "Image read, but storage failed. No shareable link is available.",
-                "Retry reading the image once. If saving still fails, tell the user."),
+              ...toolFailure(
+                "IMAGE_SAVE_FAILED",
+                "Image read, but storage failed. No shareable link is available.",
+                "Retry reading the image once. If saving still fails, tell the user.",
+              ),
             };
           }
           return {
@@ -132,14 +183,21 @@ export const readFile = (env: AgentEnvironment, signal: AbortSignal, attachImage
         }
         const file = await env.readFile(path, signal);
         if (file.content.includes("\u0000")) {
-          return toolFailure("BINARY_FILE", `${file.path} is a binary file`, "Inspect it with the shell (file, xxd, or a tool for its format).");
+          return toolFailure(
+            "BINARY_FILE",
+            `${file.path} is a binary file`,
+            "Inspect it with the shell (file, xxd, or a tool for its format).",
+          );
         }
         const lines = file.content.split("\n");
         const width = String(Math.min(lines.length, offset + limit)).length;
         const shown: string[] = [];
         let characters = 0;
         for (let index = offset - 1; index < lines.length && shown.length < limit; index++) {
-          const line = lines[index].length <= MAX_LINE ? lines[index] : `${lines[index].slice(0, MAX_LINE)}…[line cut: ${lines[index].length} characters]`;
+          const line =
+            lines[index].length <= MAX_LINE
+              ? lines[index]
+              : `${lines[index].slice(0, MAX_LINE)}…[line cut: ${lines[index].length} characters]`;
           characters += line.length + width + 2;
           if (characters > MAX_READ_CHARACTERS && shown.length) break;
           shown.push(`${String(index + 1).padStart(width)}\t${line}`);
@@ -149,14 +207,27 @@ export const readFile = (env: AgentEnvironment, signal: AbortSignal, attachImage
           path: file.path,
           totalLines: lines.length,
           content: shown.join("\n"),
-          ...(next <= lines.length ? { more: `Lines ${next}-${lines.length} not shown; read again with offset ${next}.` } : {}),
+          ...(next <= lines.length
+            ? { more: `Lines ${next}-${lines.length} not shown; read again with offset ${next}.` }
+            : {}),
         };
       } catch (error) {
         // A directory is a common mistake; listing it saves the step that would follow.
-        const listing = await env.inspect(`[ -d "$READ_PATH" ] && { echo "<directory>"; ls -1Ap -- "$READ_PATH" | head -n 500; }`, { signal, cwd: env.workspace, env: { READ_PATH: path } }).catch(() => null);
+        const listing = await env
+          .inspect(`[ -d "$READ_PATH" ] && { echo "<directory>"; ls -1Ap -- "$READ_PATH" | head -n 500; }`, {
+            signal,
+            cwd: env.workspace,
+            env: { READ_PATH: path },
+          })
+          .catch(() => null);
         if (listing?.exitCode === 0 && listing.stdout.startsWith("<directory>")) {
           const entries = listing.stdout.slice("<directory>".length).trim();
-          return { path, directory: true, entries: entries || "(empty)", note: "This is a directory; read one of its files." };
+          return {
+            path,
+            directory: true,
+            entries: entries || "(empty)",
+            note: "This is a directory; read one of its files.",
+          };
         }
         return toolFailure("READ_FAILED", error, "Check the path with findFiles or the shell.");
       }
@@ -165,7 +236,8 @@ export const readFile = (env: AgentEnvironment, signal: AbortSignal, attachImage
 
 export const writeFile = (env: AgentEnvironment, signal: AbortSignal) =>
   tool({
-    description: "Create a file or replace a file's whole content. Prefer editFile for changes to an existing file.",
+    description:
+      "Create a file or replace a file's whole content. Prefer editFile for changes to an existing file.",
     inputSchema: z.strictObject({
       path: pathSchema,
       content: z.string().max(1_000_000),
@@ -181,9 +253,16 @@ export const writeFile = (env: AgentEnvironment, signal: AbortSignal) =>
   });
 
 const editSchema = z.strictObject({
-  oldString: z.string().min(1).max(200_000).describe("Text to replace, copied from the file (without line numbers)."),
+  oldString: z
+    .string()
+    .min(1)
+    .max(200_000)
+    .describe("Text to replace, copied from the file (without line numbers)."),
   newString: z.string().max(200_000),
-  replaceAll: z.boolean().default(false).describe("Replace every occurrence instead of requiring a unique one."),
+  replaceAll: z
+    .boolean()
+    .default(false)
+    .describe("Replace every occurrence instead of requiring a unique one."),
 });
 
 export const editFile = (env: AgentEnvironment, signal: AbortSignal) =>
@@ -202,7 +281,11 @@ export const editFile = (env: AgentEnvironment, signal: AbortSignal) =>
         const result = applyEdits(file.content, edits);
         if (!result.ok) {
           const which = edits.length > 1 ? `Edit ${result.index + 1} of ${edits.length}: ` : "";
-          return toolFailure(result.code, `${which}${result.message} in ${file.path}. Nothing was written.`, result.recovery);
+          return toolFailure(
+            result.code,
+            `${which}${result.message} in ${file.path}. Nothing was written.`,
+            result.recovery,
+          );
         }
         await env.writeFile(file.path, result.content, signal, file.revision);
         const fuzzy = result.applied.some((edit) => edit.fuzzy);
@@ -219,41 +302,72 @@ export const editFile = (env: AgentEnvironment, signal: AbortSignal) =>
 
 export const searchCode = (env: AgentEnvironment, signal: AbortSignal) =>
   tool({
-    description: "Search file contents with ripgrep (regex). Respects .gitignore. Faster and quieter than running rg through the shell.",
+    description:
+      "Search file contents with ripgrep (regex). Respects .gitignore. Faster and quieter than running rg through the shell.",
     inputSchema: z.strictObject({
       pattern: z.string().min(1).max(500).describe("Rust regex, or plain text with `literal`."),
       literal: z.boolean().default(false).describe("Match the pattern as plain text, not a regex."),
-      path: z.string().max(1_000).optional().describe("Directory or file to search (absolute). Defaults to the workspace."),
-      glob: z.string().max(200).optional().describe("Only files matching this glob, e.g. '*.ts' or 'src/**'."),
+      path: z
+        .string()
+        .max(1_000)
+        .optional()
+        .describe("Directory or file to search (absolute). Defaults to the workspace."),
+      glob: z
+        .string()
+        .max(200)
+        .optional()
+        .describe("Only files matching this glob, e.g. '*.ts' or 'src/**'."),
       caseInsensitive: z.boolean().default(false),
       filesOnly: z.boolean().default(false).describe("List matching file paths only."),
-      context: z.number().int().min(0).max(10).default(0).describe("Lines of context to show around each match."),
+      context: z
+        .number()
+        .int()
+        .min(0)
+        .max(10)
+        .default(0)
+        .describe("Lines of context to show around each match."),
     }),
     execute: async ({ pattern, literal, path, glob, caseInsensitive, filesOnly, context }) => {
       try {
         const args = [
-          "rg", "--no-heading", "--color=never", "--max-columns=500", "--max-columns-preview",
+          "rg",
+          "--no-heading",
+          "--color=never",
+          "--max-columns=500",
+          "--max-columns-preview",
           ...(literal ? ["-F"] : []),
           filesOnly ? "-l" : "-n",
           ...(caseInsensitive ? ["-i"] : []),
           ...(context && !filesOnly ? [`-C${context}`] : []),
-          ...(glob ? ["-g", "\"$SEARCH_GLOB\""] : []),
-          "-e", "\"$SEARCH_PATTERN\"", "--",
-          path ? "\"$SEARCH_TARGET\"" : ".",
+          ...(glob ? ["-g", '"$SEARCH_GLOB"'] : []),
+          "-e",
+          '"$SEARCH_PATTERN"',
+          "--",
+          path ? '"$SEARCH_TARGET"' : ".",
           `| head -n ${SEARCH_LINES}`,
         ].join(" ");
         const result = await env.inspect(args, {
           signal,
-          env: { SEARCH_PATTERN: pattern, ...(glob && { SEARCH_GLOB: glob }), ...(path && { SEARCH_TARGET: path }) },
+          env: {
+            SEARCH_PATTERN: pattern,
+            ...(glob && { SEARCH_GLOB: glob }),
+            ...(path && { SEARCH_TARGET: path }),
+          },
         });
         const lines = result.stdout.split("\n").filter(Boolean);
         // The pipe through head hides rg's exit code: a bad regex or path shows only on stderr.
         if (!lines.length && result.stderr.trim()) {
-          return toolFailure("SEARCH_FAILED", result.stderr.trim().slice(0, 1_000), literal ? undefined : "Check the regex, or set literal for plain text.");
+          return toolFailure(
+            "SEARCH_FAILED",
+            result.stderr.trim().slice(0, 1_000),
+            literal ? undefined : "Check the regex, or set literal for plain text.",
+          );
         }
         return {
           results: lines.join("\n") || "No matches.",
-          ...(lines.length >= SEARCH_LINES && { more: `Showing the first ${SEARCH_LINES} lines; narrow the pattern, path or glob.` }),
+          ...(lines.length >= SEARCH_LINES && {
+            more: `Showing the first ${SEARCH_LINES} lines; narrow the pattern, path or glob.`,
+          }),
         };
       } catch (error) {
         return toolFailure("SEARCH_FAILED", error);
@@ -263,10 +377,15 @@ export const searchCode = (env: AgentEnvironment, signal: AbortSignal) =>
 
 export const findFiles = (env: AgentEnvironment, signal: AbortSignal) =>
   tool({
-    description: "Find files by name with a glob, e.g. '**/*.test.ts' or '**/docker-compose*'. Respects .gitignore. Returns paths, newest first.",
+    description:
+      "Find files by name with a glob, e.g. '**/*.test.ts' or '**/docker-compose*'. Respects .gitignore. Returns paths, newest first.",
     inputSchema: z.strictObject({
       pattern: z.string().min(1).max(300).describe("Glob matched against paths relative to `path`."),
-      path: z.string().max(1_000).optional().describe("Directory to search (absolute). Defaults to the workspace."),
+      path: z
+        .string()
+        .max(1_000)
+        .optional()
+        .describe("Directory to search (absolute). Defaults to the workspace."),
     }),
     execute: async ({ pattern, path }) => {
       try {
@@ -275,7 +394,11 @@ export const findFiles = (env: AgentEnvironment, signal: AbortSignal) =>
           { signal, env: { FIND_GLOB: pattern, ...(path && { FIND_TARGET: path }) } },
         );
         const files = result.stdout.split("\n").filter(Boolean);
-        return { count: files.length, truncated: files.length >= 500, files: files.join("\n") || "No files match." };
+        return {
+          count: files.length,
+          truncated: files.length >= 500,
+          files: files.join("\n") || "No files match.",
+        };
       } catch (error) {
         return toolFailure("FIND_FAILED", error);
       }
@@ -308,7 +431,11 @@ export const fetchUrl = (env: AgentEnvironment, signal: AbortSignal) =>
   tool({
     description: "Fetch a URL over HTTP(S) and return it as text; HTML is converted to readable text.",
     inputSchema: z.strictObject({
-      url: z.string().url().max(2_000).refine((url) => /^https?:\/\//i.test(url), "Only http and https URLs."),
+      url: z
+        .string()
+        .url()
+        .max(2_000)
+        .refine((url) => /^https?:\/\//i.test(url), "Only http and https URLs."),
     }),
     execute: async ({ url }, { toolCallId }) => {
       const file = `${OUTPUT_DIR}/fetch-${toolCallId.replace(/[^\w-]/g, "_")}`;
@@ -319,14 +446,27 @@ echo "$meta"; case "$meta" in *html*) python3 -c "$HTML_TO_TEXT" < ${file}.raw >
           { signal, env: { FETCH_URL: url, HTML_TO_TEXT } },
         );
         const newline = result.stdout.indexOf("\n");
-        const [status = "", contentType = ""] = result.stdout.slice(0, newline < 0 ? undefined : newline).split(" ");
-        if (result.exitCode !== 0) return toolFailure("FETCH_FAILED", result.stderr.trim() || `Could not fetch ${url}`, "Check the URL, or try webSearch.");
+        const [status = "", contentType = ""] = result.stdout
+          .slice(0, newline < 0 ? undefined : newline)
+          .split(" ");
+        if (result.exitCode !== 0)
+          return toolFailure(
+            "FETCH_FAILED",
+            result.stderr.trim() || `Could not fetch ${url}`,
+            "Check the URL, or try webSearch.",
+          );
         const text = newline < 0 ? "" : result.stdout.slice(newline + 1);
         return {
-          status: Number(status) >= 400 ? "error" as const : "success" as const,
+          status: Number(status) >= 400 ? ("error" as const) : ("success" as const),
           httpStatus: Number(status),
           contentType,
-          text: headTail(text, OUTPUT_HEAD, OUTPUT_TAIL, `The whole page is in ${file}.txt; read parts of it with readFile`) || "(empty)",
+          text:
+            headTail(
+              text,
+              OUTPUT_HEAD,
+              OUTPUT_TAIL,
+              `The whole page is in ${file}.txt; read parts of it with readFile`,
+            ) || "(empty)",
         };
       } catch (error) {
         return toolFailure("FETCH_FAILED", error);

@@ -32,7 +32,12 @@ export function useSessionPower(session: Pick<SessionSummary, "id" | "status" | 
       success: action === "stop" ? "Session stopped" : "Session resumed",
       error: (error: Error) => error.message,
     });
-  if (session.status === "working" || session.status === "queued" || session.machineState === "RUNNING" || session.machineState === "BOOTING") {
+  if (
+    session.status === "working" ||
+    session.status === "queued" ||
+    session.machineState === "RUNNING" ||
+    session.machineState === "BOOTING"
+  ) {
     return { label: "Stop session", Icon: PowerIcon, run: () => run("stop") };
   }
   if (session.machineState === "SLEEPING" || session.machineState === "FAILED") {
@@ -81,10 +86,20 @@ export function SessionTitleInput({
         }}
       />
       <InputGroupAddon align="inline-end" className="gap-0.5">
-        <InputGroupButton size="icon-xs" aria-label="Save name" onMouseDown={keepFocus} onClick={() => finish(true)}>
+        <InputGroupButton
+          size="icon-xs"
+          aria-label="Save name"
+          onMouseDown={keepFocus}
+          onClick={() => finish(true)}
+        >
           <CheckIcon />
         </InputGroupButton>
-        <InputGroupButton size="icon-xs" aria-label="Keep the current name" onMouseDown={keepFocus} onClick={() => finish(false)}>
+        <InputGroupButton
+          size="icon-xs"
+          aria-label="Keep the current name"
+          onMouseDown={keepFocus}
+          onClick={() => finish(false)}
+        >
           <XIcon />
         </InputGroupButton>
       </InputGroupAddon>
@@ -111,8 +126,8 @@ export function DeleteSessionDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Delete this session?</AlertDialogTitle>
           <AlertDialogDescription>
-            The conversation and the machine, including anything in /workspace that was not pushed, are deleted. Pull requests on GitHub
-            stay open.
+            The conversation and the machine, including anything in /workspace that was not pushed, are
+            deleted. Pull requests on GitHub stay open.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

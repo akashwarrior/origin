@@ -99,7 +99,10 @@ export function PrCommentComposer({
 
   return (
     <form
-      className={cn("flex flex-col gap-2.5 rounded-lg border bg-background p-3 font-sans shadow-xs", className)}
+      className={cn(
+        "flex flex-col gap-2.5 rounded-lg border bg-background p-3 font-sans shadow-xs",
+        className,
+      )}
       onSubmit={(event) => {
         event.preventDefault();
         submit(primaryPending);
@@ -125,7 +128,13 @@ export function PrCommentComposer({
       />
       <div className="flex flex-wrap items-center gap-1.5">
         {suggestionSeed && (
-          <Button type="button" size="xs" variant="ghost" className="text-muted-foreground" onClick={insertSuggestion}>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className="text-muted-foreground"
+            onClick={insertSuggestion}
+          >
             <DiffIcon />
             Suggest change
           </Button>
@@ -180,7 +189,9 @@ export function PrCommentThread({
 
   if (collapsed) {
     return (
-      <div className={cn("flex min-w-0 items-center gap-2 rounded-lg border bg-muted/30 px-2 py-1", className)}>
+      <div
+        className={cn("flex min-w-0 items-center gap-2 rounded-lg border bg-muted/30 px-2 py-1", className)}
+      >
         <Button
           variant="ghost"
           size="xs"
@@ -189,7 +200,9 @@ export function PrCommentThread({
           className="min-w-0 flex-1 justify-start gap-2 font-normal text-muted-foreground"
         >
           <ChevronRightIcon className="size-3.5" />
-          <Badge variant="outline" className="text-[11px]">Resolved</Badge>
+          <Badge variant="outline" className="text-[11px]">
+            Resolved
+          </Badge>
           <span className="truncate">
             {thread.comments[0]?.author?.login ?? "unknown"} · {thread.comments.length}{" "}
             {thread.comments.length === 1 ? "comment" : "comments"}
@@ -201,7 +214,9 @@ export function PrCommentThread({
   }
 
   return (
-    <div className={cn("flex min-w-0 flex-col gap-3 rounded-lg border bg-background p-3.5 font-sans", className)}>
+    <div
+      className={cn("flex min-w-0 flex-col gap-3 rounded-lg border bg-background p-3.5 font-sans", className)}
+    >
       {(anchor || thread.isResolved || thread.isOutdated) && (
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           {anchor}

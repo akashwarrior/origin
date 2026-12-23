@@ -6,7 +6,12 @@ import { ArrowUpRightIcon, FolderGit2Icon, PlusIcon } from "@/components/common/
 import { toast } from "sonner";
 
 import { GitHubMark } from "@/components/common/github-mark";
-import { SettingsGroup, SettingsPage, SettingsProfile, SettingsRow } from "@/components/settings/settings-section";
+import {
+  SettingsGroup,
+  SettingsPage,
+  SettingsProfile,
+  SettingsRow,
+} from "@/components/settings/settings-section";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -106,14 +111,21 @@ export function GitHubSettings() {
                 installation.repositorySelection === "all" ? "all repositories" : "selected repositories"
               }`}
             >
-              <Button variant="outline" size="sm" nativeButton={false} render={external(installationUrl(installation))}>
+              <Button
+                variant="outline"
+                size="sm"
+                nativeButton={false}
+                render={external(installationUrl(installation))}
+              >
                 Choose repositories
                 <ArrowUpRightIcon data-icon="inline-end" />
               </Button>
             </SettingsRow>
           ))}
           <SettingsRow
-            title={account.data.installations.length ? "Another account or organization" : "Install the GitHub app"}
+            title={
+              account.data.installations.length ? "Another account or organization" : "Install the GitHub app"
+            }
             description={`Install the ${BRAND.name} app where your repositories are.`}
           >
             <Button
@@ -130,8 +142,8 @@ export function GitHubSettings() {
       ) : (
         !account.isPending && (
           <p className="text-sm text-muted-foreground">
-            Without GitHub, the agent can only clone public repositories. Connect it to work on private repositories, push branches and open
-            pull requests.
+            Without GitHub, the agent can only clone public repositories. Connect it to work on private
+            repositories, push branches and open pull requests.
           </p>
         )
       )}

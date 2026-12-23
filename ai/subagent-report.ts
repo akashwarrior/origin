@@ -14,18 +14,20 @@ export function subagentReportMessage(report: {
   text: string;
   stillRunning: Array<{ id: string; name: string; title: string }>;
 }) {
-  const body = report.status === "done"
-    ? report.text
-    : report.status === "stopped"
-      ? "This subagent was stopped before it finished. Carry on without its result, or do the work yourself."
-      : `The subagent failed: ${report.text}. Do the work yourself, or start a new one with a narrower task.`;
+  const body =
+    report.status === "done"
+      ? report.text
+      : report.status === "stopped"
+        ? "This subagent was stopped before it finished. Carry on without its result, or do the work yourself."
+        : `The subagent failed: ${report.text}. Do the work yourself, or start a new one with a narrower task.`;
   const running = report.stillRunning.length
     ? `\n\nStill running: ${report.stillRunning.map((child) => `${child.name} (${child.id}, ${child.title})`).join(", ")}.`
     : "";
   return `<subagent-report id="${report.id}" name="${report.name}" title="${report.title.replace(/"/g, "'")}" status="${report.status}">\n${body}${running}\n</subagent-report>`;
 }
 
-const REPORT = /^<subagent-report id="([^"]*)" name="([^"]*)" title="([^"]*)" status="(done|stopped|failed)">\n([\s\S]*)\n<\/subagent-report>$/;
+const REPORT =
+  /^<subagent-report id="([^"]*)" name="([^"]*)" title="([^"]*)" status="(done|stopped|failed)">\n([\s\S]*)\n<\/subagent-report>$/;
 
 /**
  * A report message read back for the person: who reported, how it ended, and what it returned (its

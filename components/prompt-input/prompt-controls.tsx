@@ -11,11 +11,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { Keys } from "@/components/common/tooltip-button";
 import { useHotkeys } from "@/hooks/use-hotkeys";
@@ -58,12 +54,7 @@ function PromptInputAddMenu({
         </TooltipTrigger>
         <TooltipContent>{label}</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent
-        side="top"
-        align="start"
-        sideOffset={8}
-        finalFocus={context.textareaRef}
-      >
+      <DropdownMenuContent side="top" align="start" sideOffset={8} finalFocus={context.textareaRef}>
         <DropdownMenuItem onClick={context.openFileDialog}>
           <context.icons.PaperclipIcon />
           {fileLabel}
@@ -112,10 +103,7 @@ function subscribeNothing() {
 }
 
 function canRecord() {
-  return (
-    typeof navigator !== "undefined" &&
-    typeof navigator.mediaDevices?.getUserMedia === "function"
-  );
+  return typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function";
 }
 
 const sampleEvery = 50;
@@ -155,13 +143,10 @@ function Waveform({
       const start = Math.max(0, levels.length - slots);
       const filled = levels.length - start;
       const middle = height / 2;
-      const progress = still
-        ? 0
-        : Math.min(1, (performance.now() - sampledRef.current) / sampleEvery);
+      const progress = still ? 0 : Math.min(1, (performance.now() - sampledRef.current) / sampleEvery);
       const shift = levels.length > 0 ? progress * step : 0;
       for (let slot = 0; slot < slots; slot++) {
-        const x =
-          width - (slots - slot) * step + (step - thickness) / 2 - shift + step;
+        const x = width - (slots - slot) * step + (step - thickness) / 2 - shift + step;
         const index = slot - (slots - filled);
         if (index < 0) {
           context.fillStyle = dot;
@@ -312,11 +297,7 @@ function PromptInputDictation() {
       recognition.lang = document.documentElement.lang || navigator.language;
       recognition.onresult = (event) => {
         let pending = "";
-        for (
-          let index = event.resultIndex;
-          index < event.results.length;
-          index++
-        ) {
+        for (let index = event.resultIndex; index < event.results.length; index++) {
           const result = event.results[index];
           if (result.isFinal) session.heard += ` ${result[0].transcript}`;
           else pending += result[0].transcript;
@@ -327,8 +308,7 @@ function PromptInputDictation() {
         if (event.error === "no-speech" || event.error === "aborted") return;
         session.failed = true;
         announce(
-          event.error === "not-allowed" ||
-            event.error === "service-not-allowed"
+          event.error === "not-allowed" || event.error === "service-not-allowed"
             ? "Speech recognition is blocked"
             : "Speech recognition stopped",
         );
@@ -369,10 +349,7 @@ function PromptInputDictation() {
       if (session.recognition) {
         setStatus("transcribing");
         session.recognition.stop();
-        await Promise.race([
-          session.ended,
-          new Promise((resolve) => setTimeout(resolve, 1500)),
-        ]);
+        await Promise.race([session.ended, new Promise((resolve) => setTimeout(resolve, 1500))]);
         text = `${session.heard} ${session.pending}`;
       }
       setStatus("idle");
@@ -590,9 +567,4 @@ function PromptInputMeta({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-export {
-  PromptInputAddMenu,
-  PromptInputDictation,
-  PromptInputMeta,
-  PromptInputMeter,
-};
+export { PromptInputAddMenu, PromptInputDictation, PromptInputMeta, PromptInputMeter };

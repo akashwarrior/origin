@@ -51,10 +51,13 @@ it("defers delivery, returns the same response for unknown emails, and revokes o
   expect(send).not.toHaveBeenCalled();
   expect(deferred).toHaveLength(1);
   await deferred[0]();
-  expect(send).toHaveBeenCalledWith("https://api.resend.com/emails", expect.objectContaining({
-    method: "POST",
-    headers: expect.objectContaining({ Authorization: "Bearer test-key" }),
-  }));
+  expect(send).toHaveBeenCalledWith(
+    "https://api.resend.com/emails",
+    expect.objectContaining({
+      method: "POST",
+      headers: expect.objectContaining({ Authorization: "Bearer test-key" }),
+    }),
+  );
   const message = JSON.parse(String(send.mock.calls[0][1]?.body));
   expect(message.to).toEqual([email]);
   expect(message.from).toBe("Origin <support@origin.example>");
@@ -87,9 +90,11 @@ it("rejects expired links before showing the reset form and on submission", asyn
   vi.setSystemTime(Date.now() + 31 * 60_000);
   const response = await auth.handler(new Request(link));
   expect(response.headers.get("location")).toBe(`${origin}/reset-password?error=INVALID_TOKEN`);
-  await expect(auth.api.resetPassword({
-    body: { token: link.pathname.split("/").pop(), newPassword: "updated-password" },
-  })).rejects.toMatchObject({ body: { code: "INVALID_TOKEN" } });
+  await expect(
+    auth.api.resetPassword({
+      body: { token: link.pathname.split("/").pop(), newPassword: "updated-password" },
+    }),
+  ).rejects.toMatchObject({ body: { code: "INVALID_TOKEN" } });
 });
 
 it.each(["RESEND_API_KEY", "EMAIL_FROM", "BETTER_AUTH_URL"])("disables recovery without %s", (setting) => {

@@ -56,7 +56,13 @@ type Event = { event: string; data: Record<string, unknown> };
 const MAX_WAKES = 8;
 
 /** One task, one harness configuration, on a fresh machine; graded by the task's hidden checks. */
-export async function runTrial(task: Task, variant: string, features: Partial<HarnessFeatures> & { subagents?: boolean }, run: number, mode: Mode): Promise<TrialResult> {
+export async function runTrial(
+  task: Task,
+  variant: string,
+  features: Partial<HarnessFeatures> & { subagents?: boolean },
+  run: number,
+  mode: Mode,
+): Promise<TrialResult> {
   const started = Date.now();
   const events: Event[] = [];
   const logger = {
@@ -66,8 +72,22 @@ export async function runTrial(task: Task, variant: string, features: Partial<Ha
   } as unknown as TraceLogger;
   const machine = await startMachine();
   const result: TrialResult = {
-    task: task.id, variant, run, mode, passed: false, checks: {}, checksPassed: 0, checksTotal: 0,
-    compactions: 0, prunes: 0, steered: [], changesAfterCheck: 0, toolMs: 0, wallMs: 0, stepUsage: [], toolFailures: [],
+    task: task.id,
+    variant,
+    run,
+    mode,
+    passed: false,
+    checks: {},
+    checksPassed: 0,
+    checksTotal: 0,
+    compactions: 0,
+    prunes: 0,
+    steered: [],
+    changesAfterCheck: 0,
+    toolMs: 0,
+    wallMs: 0,
+    stepUsage: [],
+    toolFailures: [],
   };
   try {
     await machine.copyIn(path.join(task.dir, "setup.sh"), "/tmp/setup.sh");
@@ -86,7 +106,13 @@ export async function runTrial(task: Task, variant: string, features: Partial<Ha
       const promptCacheKey = `eval:${task.id}:${variant}:${run}:${started}`;
       // As in the app: subagents run in the background, and a report wakes the agent once its turn has ended.
       const subagents = withSubagents
-        ? new LocalSubagents({ env: machine.env, logger, signal, promptCacheKey, onUsage: (card) => (result.scorecard = addScorecards(result.scorecard, card)) })
+        ? new LocalSubagents({
+            env: machine.env,
+            logger,
+            signal,
+            promptCacheKey,
+            onUsage: (card) => (result.scorecard = addScorecards(result.scorecard, card)),
+          })
         : null;
       const instructions = await agentInstructions(machine.env);
       for (const turn of task.turns) {
@@ -121,7 +147,8 @@ export async function runTrial(task: Task, variant: string, features: Partial<Ha
     // The graders arrive only now, so the agent never saw them.
     await machine.copyIn(path.join(task.dir, "grade"), "/grader");
     const graded = await machine.sh("bash /grader/grade.sh");
-    if (graded.exitCode !== 0) throw new Error(`Grader exited ${graded.exitCode}: ${graded.output.slice(-500)}`);
+    if (graded.exitCode !== 0)
+      throw new Error(`Grader exited ${graded.exitCode}: ${graded.output.slice(-500)}`);
     result.checks = parseChecks(graded.output, task.checks);
     result.checksTotal = task.checks;
     result.checksPassed = Object.values(result.checks).filter(Boolean).length;
@@ -132,14 +159,28 @@ export async function runTrial(task: Task, variant: string, features: Partial<Ha
     await machine.remove();
   }
 
-  result.stepUsage = events.filter((e) => e.event === "generation.step").map((e) => ({
-    input: Number(e.data.reportedInputTokens ?? 0), cached: Number(e.data.cachedInputTokens ?? 0), output: Number(e.data.outputTokens ?? 0),
-    text: Number(e.data.textCharacters ?? 0), toolCalls: Number(e.data.toolCalls ?? 0),
-  }));
+  result.stepUsage = events
+    .filter((e) => e.event === "generation.step")
+    .map((e) => ({
+      input: Number(e.data.reportedInputTokens ?? 0),
+      cached: Number(e.data.cachedInputTokens ?? 0),
+      output: Number(e.data.outputTokens ?? 0),
+      text: Number(e.data.textCharacters ?? 0),
+      toolCalls: Number(e.data.toolCalls ?? 0),
+    }));
   result.toolFailures = events.flatMap((e) => {
-    if (e.event === "tool.call_rejected") return [{ tool: String(e.data.toolName), code: "INVALID_INPUT", detail: e.data.detail as string | undefined }];
+    if (e.event === "tool.call_rejected")
+      return [
+        { tool: String(e.data.toolName), code: "INVALID_INPUT", detail: e.data.detail as string | undefined },
+      ];
     if (e.event === "tool.execution_finished" && e.data.status === "error") {
-      return [{ tool: String(e.data.toolName), code: String(e.data.errorCode ?? "FAILED"), detail: e.data.detail as string | undefined }];
+      return [
+        {
+          tool: String(e.data.toolName),
+          code: String(e.data.errorCode ?? "FAILED"),
+          detail: e.data.detail as string | undefined,
+        },
+      ];
     }
     return [];
   });
@@ -156,7 +197,13 @@ export async function runTrial(task: Task, variant: string, features: Partial<Ha
     }
     if (e.event === "tool.execution_finished") {
       result.toolMs += Number(e.data.durationMs ?? 0);
-      if (checkAt >= 0 && index > checkAt && e.data.status === "success" && FILE_CHANGE_TOOLS.has(String(e.data.toolName))) result.changesAfterCheck += 1;
+      if (
+        checkAt >= 0 &&
+        index > checkAt &&
+        e.data.status === "success" &&
+        FILE_CHANGE_TOOLS.has(String(e.data.toolName))
+      )
+        result.changesAfterCheck += 1;
     }
   });
   result.wallMs = Date.now() - started;
@@ -165,5 +212,7 @@ export async function runTrial(task: Task, variant: string, features: Partial<Ha
 
 function addScorecards(a: Scorecard | undefined, b: Scorecard): Scorecard {
   if (!a) return { ...b };
-  return Object.fromEntries(Object.entries(b).map(([key, value]) => [key, a[key as keyof Scorecard] + value])) as Scorecard;
+  return Object.fromEntries(
+    Object.entries(b).map(([key, value]) => [key, a[key as keyof Scorecard] + value]),
+  ) as Scorecard;
 }

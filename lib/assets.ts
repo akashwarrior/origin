@@ -26,14 +26,10 @@ export const SUPPORTED_CHAT_ATTACHMENT_TYPES = [
   "text/plain",
 ] as const;
 
-export type SupportedChatAttachmentType =
-  (typeof SUPPORTED_CHAT_ATTACHMENT_TYPES)[number];
+export type SupportedChatAttachmentType = (typeof SUPPORTED_CHAT_ATTACHMENT_TYPES)[number];
 
-export const CHAT_ATTACHMENT_ACCEPT =
-  SUPPORTED_CHAT_ATTACHMENT_TYPES.join(",");
+export const CHAT_ATTACHMENT_ACCEPT = SUPPORTED_CHAT_ATTACHMENT_TYPES.join(",");
 
 export function isSupportedChatAttachmentType(mediaType: string) {
-  return (SUPPORTED_CHAT_ATTACHMENT_TYPES as readonly string[]).includes(
-    mediaType,
-  );
+  return (SUPPORTED_CHAT_ATTACHMENT_TYPES as readonly string[]).includes(mediaType);
 }

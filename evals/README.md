@@ -24,14 +24,14 @@ Read `report.md` and `trials.jsonl` under `evals/results/<timestamp>/`. Compare 
 
 ## Task coverage
 
-| Task | What the grader checks |
-| --- | --- |
-| cart-rounding | Exact totals, quantities and empty carts |
-| csv-parser | Quoted fields, escaping, malformed input and the restriction on using Python's CSV library |
-| pagination-bug | Page boundaries and API results across modules |
-| wordcount-cli | Command-line options, output format and tie ordering |
-| sql-injection-audit | Parameterized database calls and unchanged behavior of unaffected queries |
-| discount-codes | File-backed pricing, validation and daily reports across a generated store package |
-| units-followups | Three successive requests that change conversion rules and rounding |
+| Task                | What the grader checks                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| cart-rounding       | Exact totals, quantities and empty carts                                                   |
+| csv-parser          | Quoted fields, escaping, malformed input and the restriction on using Python's CSV library |
+| pagination-bug      | Page boundaries and API results across modules                                             |
+| wordcount-cli       | Command-line options, output format and tie ordering                                       |
+| sql-injection-audit | Parameterized database calls and unchanged behavior of unaffected queries                  |
+| discount-codes      | File-backed pricing, validation and daily reports across a generated store package         |
+| units-followups     | Three successive requests that change conversion rules and rounding                        |
 
 To add a task, create a directory in `tasks/` with `task.json` (title, expected check count and ordered turns), `setup.sh`, `reference.sh` and `grade/grade.sh`. Each check must print one unique `ok name` or `not ok name` line. Use a nonzero grader exit code for execution errors. Run both controls before comparing models.

@@ -16,19 +16,23 @@ function isBrowserPreview(part: ChatPart) {
  * show in the conversation itself, not buried among the steps.
  */
 export function isWorkPart(part: ChatPart) {
-  return (part.type.startsWith("tool-") && part.type !== "tool-requestUserInput" && !isBrowserPreview(part)) ||
+  return (
+    (part.type.startsWith("tool-") && part.type !== "tool-requestUserInput" && !isBrowserPreview(part)) ||
     part.type === "dynamic-tool" ||
     part.type === "data-context-compaction" ||
     part.type === "steering-message" ||
-    (part.type === "reasoning" && part.text.trim().length > 0);
+    (part.type === "reasoning" && part.text.trim().length > 0)
+  );
 }
 
 /** What the conversation shows between a run's steps: its text, questions, preview chips and files. */
 function isShownPart(part: ChatPart) {
-  return (part.type === "text" && part.text.trim().length > 0) ||
+  return (
+    (part.type === "text" && part.text.trim().length > 0) ||
     part.type === "tool-requestUserInput" ||
     part.type === "file" ||
-    isBrowserPreview(part);
+    isBrowserPreview(part)
+  );
 }
 
 /**
@@ -39,7 +43,15 @@ function isShownPart(part: ChatPart) {
  */
 export type Segment =
   | { type: "run"; activity: ActivityMarker["data"] }
-  | { type: "work"; runId: string; group: number; parts: ChatPart[]; count: number; lazy: boolean; pullRequests?: PublishedPullRequest[] }
+  | {
+      type: "work";
+      runId: string;
+      group: number;
+      parts: ChatPart[];
+      count: number;
+      lazy: boolean;
+      pullRequests?: PublishedPullRequest[];
+    }
   | { type: "part"; part: ChatPart }
   /** Kept with the reply but not shown (the context reading, step markers): it doesn't break a group. */
   | { type: "data"; part: ChatPart };
@@ -53,7 +65,12 @@ function narration(parts: ChatPart[]) {
   let start = 0;
   const close = (end: number) => {
     const step = parts.slice(start, end);
-    if (!step.some((part) => (part.type.startsWith("tool-") || part.type === "dynamic-tool") && isWorkPart(part))) return;
+    if (
+      !step.some(
+        (part) => (part.type.startsWith("tool-") || part.type === "dynamic-tool") && isWorkPart(part),
+      )
+    )
+      return;
     step.forEach((part, offset) => part.type === "text" && narrated.add(start + offset));
   };
   let texts: number[] = [];
@@ -87,8 +104,12 @@ export function segmentParts(parts: ChatPart[]): Segment[] {
       open = null;
       segments.push({ type: "work", ...part.data, parts: [], lazy: true });
       groups = part.data.group + 1;
-    } else if (isWorkPart(part) || (narrated.has(index) && part.type === "text" && part.text.trim().length > 0)) {
-      if (!open) segments.push((open = { type: "work", runId, group: groups++, parts: [], count: 0, lazy: false }));
+    } else if (
+      isWorkPart(part) ||
+      (narrated.has(index) && part.type === "text" && part.text.trim().length > 0)
+    ) {
+      if (!open)
+        segments.push((open = { type: "work", runId, group: groups++, parts: [], count: 0, lazy: false }));
       open.parts.push(part);
       open.count += 1;
       if (part.type === "tool-openPullRequest" && part.state === "output-available") {
@@ -96,7 +117,8 @@ export function segmentParts(parts: ChatPart[]): Segment[] {
         if (output?.status !== "opened" && output?.status !== "updated") continue;
         const ref = typeof output.url === "string" && parsePullRequestInput(output.url);
         if (!ref || ref.number !== output.number) continue;
-        const title = (typeof part.input?.title === "string" && part.input.title.trim()) || `${ref.owner}/${ref.repo}`;
+        const title =
+          (typeof part.input?.title === "string" && part.input.title.trim()) || `${ref.owner}/${ref.repo}`;
         (open.pullRequests ??= []).push({ ...ref, title, status: output.status });
       }
     } else if (isShownPart(part)) {
@@ -110,7 +132,7 @@ export function segmentParts(parts: ChatPart[]): Segment[] {
 
 /** A run's own parts: from its marker to the next one. */
 export function getRunParts(parts: ChatPart[], runId: string) {
-  const start = parts.findIndex(part => part.type === "data-activity" && part.data.runId === runId);
+  const start = parts.findIndex((part) => part.type === "data-activity" && part.data.runId === runId);
   if (start < 0) return [];
   const next = parts.findIndex((part, index) => index > start && part.type === "data-activity");
   return parts.slice(start, next < 0 ? undefined : next);
@@ -118,7 +140,9 @@ export function getRunParts(parts: ChatPart[], runId: string) {
 
 /** A run's step groups, in order, as the chat numbers them. */
 export function workGroups(parts: ChatPart[], runId: string) {
-  return segmentParts(getRunParts(parts, runId)).flatMap((segment) => (segment.type === "work" ? [segment.parts] : []));
+  return segmentParts(getRunParts(parts, runId)).flatMap((segment) =>
+    segment.type === "work" ? [segment.parts] : [],
+  );
 }
 
 /** How many steps a run took. */
@@ -129,7 +153,8 @@ export function stepCount(parts: ChatPart[], runId: string) {
 /** Everything a failed run did and said, in order, to show behind its "Failed after" line. */
 export function failedRunActivity(parts: ChatPart[], runId: string) {
   return segmentParts(getRunParts(parts, runId)).flatMap((segment) =>
-    segment.type === "work" ? segment.parts : segment.type === "part" ? [segment.part] : []);
+    segment.type === "work" ? segment.parts : segment.type === "part" ? [segment.part] : [],
+  );
 }
 
 /**
@@ -139,14 +164,19 @@ export function failedRunActivity(parts: ChatPart[], runId: string) {
 export function replyParts(parts: ChatPart[]): ChatPart[] {
   return segmentParts(parts).map((segment): ChatPart => {
     if (segment.type === "part" || segment.type === "data") return segment.part;
-    if (segment.type === "run") return { type: "data-activity", id: segment.activity.runId, data: segment.activity } as ActivityMarker;
+    if (segment.type === "run")
+      return { type: "data-activity", id: segment.activity.runId, data: segment.activity } as ActivityMarker;
     if (segment.parts.length === 1) return segment.parts[0];
     const { runId, group, count, pullRequests } = segment;
-    return { type: "data-steps", data: { runId, group, count, ...(pullRequests && { pullRequests }) } } as StepsPlaceholder;
+    return {
+      type: "data-steps",
+      data: { runId, group, count, ...(pullRequests && { pullRequests }) },
+    } as StepsPlaceholder;
   });
 }
 
-export type ConversationSegment = Segment | { type: "pull-request"; runId: string; pull: PublishedPullRequest };
+export type ConversationSegment =
+  Segment | { type: "pull-request"; runId: string; pull: PublishedPullRequest };
 
 /** Keep the tool history intact. Show the latest version of each published PR below its run's reply. */
 export function conversationSegments(parts: ChatPart[]): ConversationSegment[] {

@@ -49,7 +49,12 @@ export function AgentSettings() {
               }}
             >
               {Array.from({ length: MAX_SUBAGENT_DEPTH + 1 }, (_, level) => (
-                <ToggleGroupItem key={level} value={String(level)} aria-label={level === 0 ? "Off" : `${level} levels`} className="tabular-nums">
+                <ToggleGroupItem
+                  key={level}
+                  value={String(level)}
+                  aria-label={level === 0 ? "Off" : `${level} levels`}
+                  className="tabular-nums"
+                >
                   {level === 0 ? "Off" : level}
                 </ToggleGroupItem>
               ))}
@@ -66,7 +71,13 @@ export function AgentSettings() {
           {settings.isPending ? (
             <Skeleton className="h-8 w-32" />
           ) : (
-            <Button variant="outline" size="sm" className="tabular-nums" disabled={update.isPending} onClick={() => setEditing(true)}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="tabular-nums"
+              disabled={update.isPending}
+              onClick={() => setEditing(true)}
+            >
               {compactAt.toLocaleString("en-US")} tokens
               <PencilIcon data-icon="inline-end" />
             </Button>

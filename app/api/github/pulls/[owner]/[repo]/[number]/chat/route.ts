@@ -11,14 +11,14 @@ type Params = { params: Promise<{ owner: string; repo: string; number: string }>
 const chatSchema = z.object({
   messages: z
     .array(
-      z.object({
-        role: z.enum(["user", "assistant"]),
-        parts: z
-          .array(
-            z.object({ type: z.string(), text: z.string().optional() }).passthrough(),
-          )
-          .default([]),
-      }).passthrough(),
+      z
+        .object({
+          role: z.enum(["user", "assistant"]),
+          parts: z
+            .array(z.object({ type: z.string(), text: z.string().optional() }).passthrough())
+            .default([]),
+        })
+        .passthrough(),
     )
     .min(1)
     .max(60),

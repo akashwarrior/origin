@@ -11,7 +11,10 @@ import { requireServerUser } from "@/lib/auth";
 import { dehydratedState, prefetch } from "@/lib/queries.server";
 import { SETTINGS_SECTIONS, type SettingsSectionId } from "@/lib/settings-sections";
 
-const PAGES: Record<SettingsSectionId, { render: () => React.ReactNode; prefetch?: (userId: string) => Promise<unknown> }> = {
+const PAGES: Record<
+  SettingsSectionId,
+  { render: () => React.ReactNode; prefetch?: (userId: string) => Promise<unknown> }
+> = {
   general: { render: () => <GeneralSettings /> },
   github: { render: () => <GitHubSettings />, prefetch: prefetch.github },
   agent: { render: () => <AgentSettings /> },

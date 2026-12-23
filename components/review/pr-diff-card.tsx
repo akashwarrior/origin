@@ -100,15 +100,13 @@ type AnnotationMeta = {
 
 export function DiffCardSkeleton({ height, retry }: { height: number; retry?: () => void }) {
   return (
-    <div
-      data-loading-file=""
-      className="overflow-hidden rounded-xl border bg-card"
-      style={{ height }}
-    >
+    <div data-loading-file="" className="overflow-hidden rounded-xl border bg-card" style={{ height }}>
       {retry ? (
         <div className="flex h-full items-center justify-center gap-3 text-sm text-muted-foreground">
           Couldn’t load this part of the review.
-          <Button onClick={retry} size="sm" variant="outline">Retry</Button>
+          <Button onClick={retry} size="sm" variant="outline">
+            Retry
+          </Button>
         </div>
       ) : (
         <>
@@ -142,7 +140,7 @@ export function estimateExpandedHeight(file: PullRequestFile, patch: string | nu
   let height = COLLAPSED_CARD_HEIGHT + 1 + 16;
   let deletions = 0;
   let paired = 0;
-  for (let i = 0; i < patch.length; ) {
+  for (let i = 0; i < patch.length;) {
     const prefix = patch[i];
     if (prefix === "@") {
       if (i > 0) height += 48;
@@ -240,7 +238,10 @@ const DiffBody = memo(function DiffBody({
 
   const lineAnnotations = useMemo(() => {
     if (!threads.length && !draft) return undefined;
-    const byKey = new Map<string, { side: "additions" | "deletions"; lineNumber: number; threads: ReviewThread[] }>();
+    const byKey = new Map<
+      string,
+      { side: "additions" | "deletions"; lineNumber: number; threads: ReviewThread[] }
+    >();
     for (const thread of threads) {
       const key = `${thread.side}:${thread.line}`;
       const existing = byKey.get(key);
@@ -324,7 +325,9 @@ const DiffBody = memo(function DiffBody({
               busy={creating}
               hasPendingReview={hasPendingReview}
               mode="thread"
-              suggestionSeed={patch ? patchLineText(patch, draft.startLine ?? draft.line, draft.line).join("\n") : ""}
+              suggestionSeed={
+                patch ? patchLineText(patch, draft.startLine ?? draft.line, draft.line).join("\n") : ""
+              }
               onCancel={onCancelDraft}
               onSubmit={(body, pending) => onSubmitDraft(draft, body, pending)}
               className="max-w-3xl"
@@ -333,7 +336,18 @@ const DiffBody = memo(function DiffBody({
         </div>
       );
     },
-    [patch, replying, resolving, onReply, onResolve, draft, creating, hasPendingReview, onCancelDraft, onSubmitDraft],
+    [
+      patch,
+      replying,
+      resolving,
+      onReply,
+      onResolve,
+      draft,
+      creating,
+      hasPendingReview,
+      onCancelDraft,
+      onSubmitDraft,
+    ],
   );
 
   if (!fileDiff) {
@@ -489,9 +503,7 @@ export const FileDiffCard = memo(function FileDiffCard({
           label="Copy file path"
           className="text-muted-foreground"
           onClick={() =>
-            void navigator.clipboard
-              .writeText(file.path)
-              .then(() => toast.success("Path copied"))
+            void navigator.clipboard.writeText(file.path).then(() => toast.success("Path copied"))
           }
         >
           <CopyIcon className="size-3.5" />

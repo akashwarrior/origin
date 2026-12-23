@@ -35,7 +35,9 @@ function readableValue(value: unknown, seen: WeakSet<object>): unknown {
   const byteLength = binaryByteLength(value);
   if (byteLength !== null) return `[binary data omitted: ${byteLength} bytes]`;
   if (typeof value === "string") {
-    return /^data:[^,]*;base64,/i.test(value) ? `[base64 data URL omitted: ${value.length} characters]` : value;
+    return /^data:[^,]*;base64,/i.test(value)
+      ? `[base64 data URL omitted: ${value.length} characters]`
+      : value;
   }
   if (value === null || typeof value !== "object") return value;
   if (seen.has(value)) return "[circular reference omitted]";

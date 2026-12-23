@@ -47,7 +47,13 @@ function decode(base64: string) {
  * An interactive shell on the session's machine. The shell lives on the server, so closing this view
  * (or reloading) keeps it running; reopening replays its scrollback.
  */
-export function TerminalView({ projectId, terminalId, follow, onTerminalId, active }: {
+export function TerminalView({
+  projectId,
+  terminalId,
+  follow,
+  onTerminalId,
+  active,
+}: {
   projectId: string;
   terminalId?: string;
   /** Follow this background process's log instead of opening a shell. */
@@ -73,7 +79,10 @@ export function TerminalView({ projectId, terminalId, follow, onTerminalId, acti
     let input: Promise<unknown> = Promise.resolve();
 
     (async () => {
-      const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
+      const [{ Terminal }, { FitAddon }] = await Promise.all([
+        import("@xterm/xterm"),
+        import("@xterm/addon-fit"),
+      ]);
       if (disposed || !container.current) return;
       const term = new Terminal({
         fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
@@ -93,7 +102,9 @@ export function TerminalView({ projectId, terminalId, follow, onTerminalId, acti
       const base = `/api/projects/${projectId}/terminals`;
       let id = idRef.current;
       if (id) {
-        const listed = await fetch(base).then((response) => response.json() as Promise<{ terminals: Array<{ id: string }> }>).catch(() => null);
+        const listed = await fetch(base)
+          .then((response) => response.json() as Promise<{ terminals: Array<{ id: string }> }>)
+          .catch(() => null);
         if (!listed?.terminals.some((entry) => entry.id === id)) id = undefined;
       }
       if (!id) {
@@ -103,7 +114,7 @@ export function TerminalView({ projectId, terminalId, follow, onTerminalId, acti
           body: JSON.stringify({ cols: term.cols, rows: term.rows, ...(follow && { follow }) }),
         });
         if (!response.ok) {
-          const body = await response.json().catch(() => null) as { error?: string } | null;
+          const body = (await response.json().catch(() => null)) as { error?: string } | null;
           throw new Error(body?.error ?? "Could not open a terminal");
         }
         id = ((await response.json()) as { id: string }).id;
@@ -113,11 +124,15 @@ export function TerminalView({ projectId, terminalId, follow, onTerminalId, acti
       if (disposed) return;
 
       const post = (body: unknown) => {
-        input = input.then(() => fetch(`${base}/${id}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        })).catch(() => undefined);
+        input = input
+          .then(() =>
+            fetch(`${base}/${id}`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            }),
+          )
+          .catch(() => undefined);
       };
       const syncSize = () => {
         if (!container.current?.offsetWidth) return;
@@ -183,12 +198,20 @@ export function TerminalView({ projectId, terminalId, follow, onTerminalId, acti
 
   if (state === "error") {
     return (
-      <Placeholder icon={SquareTerminalIcon} title="Terminal unavailable" description={error ?? "Could not open a terminal"}>
-        <Button size="sm" variant="outline" onClick={() => {
-          idRef.current = undefined;
-          setState("connecting");
-          setAttempt((value) => value + 1);
-        }}>
+      <Placeholder
+        icon={SquareTerminalIcon}
+        title="Terminal unavailable"
+        description={error ?? "Could not open a terminal"}
+      >
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            idRef.current = undefined;
+            setState("connecting");
+            setAttempt((value) => value + 1);
+          }}
+        >
           Try again
         </Button>
       </Placeholder>
@@ -198,7 +221,10 @@ export function TerminalView({ projectId, terminalId, follow, onTerminalId, acti
   return (
     <div className="relative h-full bg-background p-3">
       {state === "connecting" && (
-        <Loading description="Starting the machine and opening a shell…" className="absolute inset-0 z-10 bg-background/80" />
+        <Loading
+          description="Starting the machine and opening a shell…"
+          className="absolute inset-0 z-10 bg-background/80"
+        />
       )}
       <div ref={container} className="size-full" />
     </div>

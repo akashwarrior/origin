@@ -7,7 +7,9 @@ export async function observeResumedStream<T>(
   let reader: ReadableStreamDefaultReader<T> | undefined;
   let output: ReadableStreamDefaultController<T> | undefined;
   let rejectOpening: (error: Error) => void;
-  const disconnected = new Promise<never>((_, reject) => { rejectOpening = reject; });
+  const disconnected = new Promise<never>((_, reject) => {
+    rejectOpening = reject;
+  });
   let detached = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const detach = () => {
@@ -37,22 +39,24 @@ export async function observeResumedStream<T>(
     reader = stream.getReader();
     const source = reader;
     let inactiveChecks = 0;
-    const checkLiveness = liveness && (async function checkLiveness() {
-      try {
-        inactiveChecks = await liveness.isActive() ? 0 : inactiveChecks + 1;
-      } catch {
-        inactiveChecks = 0;
-      }
-      if (detached) return;
-      if (inactiveChecks >= 2) {
-        // Give terminal chunks time to arrive after the producer updates its run.
-        detach();
-        output?.close();
-        void source.cancel().catch(() => undefined);
-        return;
-      }
-      timer = setTimeout(checkLiveness, liveness.intervalMs);
-    });
+    const checkLiveness =
+      liveness &&
+      async function checkLiveness() {
+        try {
+          inactiveChecks = (await liveness.isActive()) ? 0 : inactiveChecks + 1;
+        } catch {
+          inactiveChecks = 0;
+        }
+        if (detached) return;
+        if (inactiveChecks >= 2) {
+          // Give terminal chunks time to arrive after the producer updates its run.
+          detach();
+          output?.close();
+          void source.cancel().catch(() => undefined);
+          return;
+        }
+        timer = setTimeout(checkLiveness, liveness.intervalMs);
+      };
     return new ReadableStream<T>({
       start(controller) {
         output = controller;

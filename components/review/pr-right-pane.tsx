@@ -3,15 +3,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
-import {
-  ArrowUpIcon,
-  BugIcon,
-  FileTextIcon,
-  LayersIcon,
-  PlayIcon,
-  PlusIcon,
-  SquareIcon,
-} from "lucide-react";
+import { ArrowUpIcon, BugIcon, FileTextIcon, LayersIcon, PlayIcon, PlusIcon, SquareIcon } from "lucide-react";
 import { ArrowUpRightIcon, PlayIcon as RunIcon } from "@/components/common/contour";
 
 import { Markdown } from "@/components/chat/markdown";
@@ -28,15 +20,33 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { BRAND } from "@/lib/brand";
-import type { PullRequestActivity, PullRequestRef, PullRequestSummary } from "@/lib/github/pull-request-review";
+import type {
+  PullRequestActivity,
+  PullRequestRef,
+  PullRequestSummary,
+} from "@/lib/github/pull-request-review";
 import { cn } from "@/lib/utils";
 
 type PaneTab = "info" | "chat";
 
 const SUGGESTED_PROMPTS = [
-  { label: "Fix bugs", icon: BugIcon, prompt: "Scan this pull request for bugs, edge cases, race conditions, or security issues. Cite exact files and line numbers." },
-  { label: "Summarize changes", icon: FileTextIcon, prompt: "Summarize what this pull request changes, why it matters, and any risky areas to focus review on." },
-  { label: "Explain architecture", icon: LayersIcon, prompt: "Explain the architecture and data flow introduced or modified by this pull request." },
+  {
+    label: "Fix bugs",
+    icon: BugIcon,
+    prompt:
+      "Scan this pull request for bugs, edge cases, race conditions, or security issues. Cite exact files and line numbers.",
+  },
+  {
+    label: "Summarize changes",
+    icon: FileTextIcon,
+    prompt:
+      "Summarize what this pull request changes, why it matters, and any risky areas to focus review on.",
+  },
+  {
+    label: "Explain architecture",
+    icon: LayersIcon,
+    prompt: "Explain the architecture and data flow introduced or modified by this pull request.",
+  },
 ] as const;
 
 function PrInfoTab({
@@ -76,7 +86,9 @@ function PrInfoTab({
                 <div key={reviewer.login} className="flex items-center gap-2">
                   <Avatar className="size-5">
                     <AvatarImage src={reviewer.avatarUrl} alt={reviewer.login} />
-                    <AvatarFallback className="text-[10px]">{reviewer.login[0]?.toUpperCase()}</AvatarFallback>
+                    <AvatarFallback className="text-[10px]">
+                      {reviewer.login[0]?.toUpperCase()}
+                    </AvatarFallback>
                   </Avatar>
                   <span className="min-w-0 flex-1 truncate text-xs font-medium">{reviewer.login}</span>
                   <Badge variant="outline" className="text-[10px] capitalize">
@@ -137,7 +149,9 @@ function PrInfoTab({
                 <div key={assignee.login} className="flex items-center gap-2 text-xs">
                   <Avatar className="size-5">
                     <AvatarImage src={assignee.avatarUrl} alt={assignee.login} />
-                    <AvatarFallback className="text-[10px]">{assignee.login[0]?.toUpperCase()}</AvatarFallback>
+                    <AvatarFallback className="text-[10px]">
+                      {assignee.login[0]?.toUpperCase()}
+                    </AvatarFallback>
                   </Avatar>
                   <span className="truncate font-medium">{assignee.login}</span>
                 </div>
@@ -156,10 +170,7 @@ function PrInfoTab({
             <div className="flex flex-wrap gap-1.5">
               {summary.labels.map((label) => (
                 <Badge key={label.name} variant="secondary" className="gap-1.5 text-xs">
-                  <span
-                    className="size-2 rounded-full"
-                    style={{ backgroundColor: `#${label.color}` }}
-                  />
+                  <span className="size-2 rounded-full" style={{ backgroundColor: `#${label.color}` }} />
                   {label.name}
                 </Badge>
               ))}
@@ -175,14 +186,10 @@ function PrInfoTab({
             Work on this PR in {BRAND.name}
           </div>
           <p className="text-xs text-muted-foreground">
-            Boots a machine with <code className="font-mono">{summary.head.ref}</code> checked out so {BRAND.name} can run tests, fix issues, and push commits.
+            Boots a machine with <code className="font-mono">{summary.head.ref}</code> checked out so{" "}
+            {BRAND.name} can run tests, fix issues, and push commits.
           </p>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={openingSession}
-            onClick={() => onOpenInSession()}
-          >
+          <Button size="sm" variant="outline" disabled={openingSession} onClick={() => onOpenInSession()}>
             {openingSession ? <Spinner /> : <RunIcon />}
             Open in {BRAND.name} session
           </Button>
@@ -239,7 +246,8 @@ function PrChatTab({
           {chat.messages.length === 0 ? (
             <div className="flex flex-col gap-4 pt-2">
               <p className="leading-relaxed text-foreground/90">
-                Hey! I&apos;m {BRAND.name}. I&apos;ve read this pull request and I&apos;m ready to help. Ask me about the changes, or open it in a session to make edits directly.
+                Hey! I&apos;m {BRAND.name}. I&apos;ve read this pull request and I&apos;m ready to help. Ask
+                me about the changes, or open it in a session to make edits directly.
               </p>
               <div className="flex flex-col gap-1.5 pt-2">
                 <span className="text-xs font-medium text-muted-foreground">Suggested prompts</span>
@@ -267,10 +275,7 @@ function PrChatTab({
               return (
                 <div
                   key={message.id}
-                  className={cn(
-                    "flex flex-col gap-1.5",
-                    message.role === "user" && "items-end",
-                  )}
+                  className={cn("flex flex-col gap-1.5", message.role === "user" && "items-end")}
                 >
                   {message.role === "user" ? (
                     <div className="max-w-[90%] rounded-xl bg-secondary px-3 py-2 text-sm text-secondary-foreground">
@@ -313,7 +318,9 @@ function PrChatTab({
             className="w-full justify-center"
             disabled={openingSession}
             onClick={() =>
-              onOpenInSession(`Follow up on this PR review finding and implement the fix:\n\n${lastAssistantText.slice(0, 3_000)}`)
+              onOpenInSession(
+                `Follow up on this PR review finding and implement the fix:\n\n${lastAssistantText.slice(0, 3_000)}`,
+              )
             }
           >
             {openingSession ? <Spinner /> : <PlayIcon />}
@@ -351,12 +358,7 @@ function PrChatTab({
               <SquareIcon className="fill-current" />
             </Button>
           ) : (
-            <Button
-              type="submit"
-              size="icon-sm"
-              aria-label="Send"
-              disabled={!input.trim()}
-            >
+            <Button type="submit" size="icon-sm" aria-label="Send" disabled={!input.trim()}>
               <ArrowUpIcon />
             </Button>
           )}
@@ -408,11 +410,7 @@ export const PrRightPane = memo(function PrRightPane({
           Chat
         </Button>
         {tab === "chat" && (
-          <TooltipButton
-            label="New PR chat"
-            className="ml-auto"
-            onClick={() => setChatKey((k) => k + 1)}
-          >
+          <TooltipButton label="New PR chat" className="ml-auto" onClick={() => setChatKey((k) => k + 1)}>
             <PlusIcon />
           </TooltipButton>
         )}

@@ -22,24 +22,39 @@ afterEach(() => {
 });
 
 it("mounts a GitHub secret by name, rotates its value, and removes both resources", async () => {
-  api.mockResolvedValueOnce(json({ items: [] })).mockResolvedValueOnce(json({ id: "vault-id" }))
-    .mockResolvedValueOnce(json(sandbox)).mockResolvedValueOnce(json(sandbox))
-    .mockResolvedValueOnce(empty()).mockResolvedValueOnce(json(sandbox))
-    .mockResolvedValueOnce(empty()).mockResolvedValueOnce(empty());
+  api
+    .mockResolvedValueOnce(json({ items: [] }))
+    .mockResolvedValueOnce(json({ id: "vault-id" }))
+    .mockResolvedValueOnce(json(sandbox))
+    .mockResolvedValueOnce(json(sandbox))
+    .mockResolvedValueOnce(empty())
+    .mockResolvedValueOnce(json(sandbox))
+    .mockResolvedValueOnce(empty())
+    .mockResolvedValueOnce(empty());
   await setRepositorySecret(name, "reader-one");
   await startDaytona(name, { cpus: 2, memoryGb: 4 }, "FROM ubuntu:24.04", true, null);
   await setRepositorySecret(name, "reader-two");
   await stopDaytona(name, true);
   const calls = api.mock.calls;
-  expect(JSON.parse(String(calls[1][1]?.body))).toEqual({ name, value: "reader-one", hosts: ["github.com", "api.github.com"] });
+  expect(JSON.parse(String(calls[1][1]?.body))).toEqual({
+    name,
+    value: "reader-one",
+    hosts: ["github.com", "api.github.com"],
+  });
   expect(JSON.parse(String(calls[2][1]?.body))).toMatchObject({
-    name, cpu: 2, memory: 4, public: false, secrets: [{ GH_TOKEN: name }], labels: { origin: name },
+    name,
+    cpu: 2,
+    memory: 4,
+    public: false,
+    secrets: [{ GH_TOKEN: name }],
+    labels: { origin: name },
   });
   expect(String(calls[2][1]?.body)).not.toMatch(/reader-one|test-key/);
   expect(calls[4][1]?.method).toBe("PATCH");
   expect(String(calls[4][1]?.body)).toContain("reader-two");
   expect(calls.slice(-2).map(([url, options]) => [url, options?.method])).toEqual([
-    ["https://app.daytona.io/api/sandbox/" + name, "DELETE"], ["https://app.daytona.io/api/secret/vault-id", "DELETE"],
+    ["https://app.daytona.io/api/sandbox/" + name, "DELETE"],
+    ["https://app.daytona.io/api/secret/vault-id", "DELETE"],
   ]);
 });
 
@@ -50,7 +65,9 @@ it("caps a saved machine size before provisioning a Daytona sandbox", async () =
 });
 
 it("refuses unrelated or public machines, missing credentials and unknown providers", async () => {
-  api.mockResolvedValueOnce(json({ ...sandbox, public: true })).mockResolvedValueOnce(json({ ...sandbox, labels: {} }));
+  api
+    .mockResolvedValueOnce(json({ ...sandbox, public: true }))
+    .mockResolvedValueOnce(json({ ...sandbox, labels: {} }));
   await expect(findSandbox(name)).rejects.toThrow("unrelated");
   await expect(findSandbox(name)).rejects.toThrow("unrelated");
   vi.stubEnv("DAYTONA_API_KEY", "");
@@ -61,8 +78,11 @@ it("refuses unrelated or public machines, missing credentials and unknown provid
 });
 
 it("reuses a private SSH configuration and removes it on sleep", async () => {
-  api.mockResolvedValueOnce(json(sandbox)).mockResolvedValueOnce(json({ token: "temporary-login" }))
-    .mockResolvedValueOnce(json(sandbox)).mockResolvedValueOnce(empty());
+  api
+    .mockResolvedValueOnce(json(sandbox))
+    .mockResolvedValueOnce(json({ token: "temporary-login" }))
+    .mockResolvedValueOnce(json(sandbox))
+    .mockResolvedValueOnce(empty());
   const [args, other] = await Promise.all([sshArgs(name, "true"), sshArgs(name, "pwd")]);
   const path = args[args.indexOf("-F") + 1];
   expect(args.join(" ")).not.toMatch(/temporary-login|test-key/);

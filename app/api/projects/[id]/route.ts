@@ -17,7 +17,9 @@ const updateSchema = z.strictObject({
 
 export const GET = route(async (request, { params }: RouteContext<"/api/projects/[id]">) => {
   const project = await requireProject(request, (await params).id);
-  return Response.json(await getSessionDetails(project.id), { headers: { "Cache-Control": "private, no-store" } });
+  return Response.json(await getSessionDetails(project.id), {
+    headers: { "Cache-Control": "private, no-store" },
+  });
 });
 
 export const PATCH = route(async (request, { params }: RouteContext<"/api/projects/[id]">) => {

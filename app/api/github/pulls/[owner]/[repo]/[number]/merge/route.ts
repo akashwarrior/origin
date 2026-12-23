@@ -16,7 +16,8 @@ export const POST = route(async (request, { params }: Params) => {
   const ref = parsePullRefParams(await params);
   const { method, sha } = await parseJson(request, mergeSchema, "Invalid merge options");
   await mergePullRequest(userId, ref, sha, method);
-  await schedulePulls(`${ref.owner}/${ref.repo}`, { number: ref.number })
-    .catch(() => console.error("Could not schedule merged PR refresh"));
+  await schedulePulls(`${ref.owner}/${ref.repo}`, { number: ref.number }).catch(() =>
+    console.error("Could not schedule merged PR refresh"),
+  );
   return new Response(null, { status: 204 });
 });

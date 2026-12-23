@@ -50,9 +50,16 @@ export function CommandMenu({
       description="Find a session or run an action"
     >
       <Command>
-        <CommandInput value={search} onValueChange={setSearch} maxLength={120} placeholder="Search sessions and actions…" />
+        <CommandInput
+          value={search}
+          onValueChange={setSearch}
+          maxLength={120}
+          placeholder="Search sessions and actions…"
+        />
         <CommandList>
-          <CommandEmpty>{sessions.isLoading || query !== search.trim() ? "Searching…" : "Nothing found."}</CommandEmpty>
+          <CommandEmpty>
+            {sessions.isLoading || query !== search.trim() ? "Searching…" : "Nothing found."}
+          </CommandEmpty>
           <CommandGroup heading="Actions">
             <CommandItem onSelect={() => run(() => router.push("/"))}>
               <SquarePenIcon />
@@ -66,11 +73,7 @@ export function CommandMenu({
               <SettingsIcon />
               Settings
             </CommandItem>
-            <CommandItem
-              onSelect={() =>
-                run(() => setTheme(resolvedTheme === "dark" ? "light" : "dark"))
-              }
-            >
+            <CommandItem onSelect={() => run(() => setTheme(resolvedTheme === "dark" ? "light" : "dark"))}>
               <SunIcon className="hidden dark:block" />
               <MoonIcon className="dark:hidden" />
               Toggle theme
@@ -86,20 +89,21 @@ export function CommandMenu({
                   <CommandItem
                     key={session.id}
                     value={`${session.title} ${session.id}`}
-                    onSelect={() =>
-                      run(() => router.push(`/sessions/${session.id}`))
-                    }
+                    onSelect={() => run(() => router.push(`/sessions/${session.id}`))}
                   >
                     <SessionStatusIcon status={session.status} />
                     <span className="truncate">{session.title}</span>
                     <CommandShortcut className="tracking-normal">
-                      {sessionStatusLabel(session.status)} ·{" "}
-                      {timeAgo(session.updatedAt)}
+                      {sessionStatusLabel(session.status)} · {timeAgo(session.updatedAt)}
                     </CommandShortcut>
                   </CommandItem>
                 ))}
                 {sessions.hasNextPage && (
-                  <CommandItem value={`${search} load more`} disabled={sessions.isFetchingNextPage} onSelect={() => void sessions.fetchNextPage()}>
+                  <CommandItem
+                    value={`${search} load more`}
+                    disabled={sessions.isFetchingNextPage}
+                    onSelect={() => void sessions.fetchNextPage()}
+                  >
                     {sessions.isFetchingNextPage ? "Loading…" : "Load more sessions"}
                   </CommandItem>
                 )}

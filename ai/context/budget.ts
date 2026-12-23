@@ -7,9 +7,17 @@ import { z } from "zod";
  * worse deep into long contexts. Tune these with the scorecard (`generation.scorecard` in the trace).
  */
 export const CONTEXT_BUDGET: Readonly<{
-  pruneAt: number; keepToolOutputTokens: number; minPruneGain: number; compactAt: number; keepRecentTokens: number;
-  userMessageTokens: number; attachments: number; summaryOutputTokens: number;
-  memoryCharacters: number; guidanceFileCharacters: number; guidanceCharacters: number;
+  pruneAt: number;
+  keepToolOutputTokens: number;
+  minPruneGain: number;
+  compactAt: number;
+  keepRecentTokens: number;
+  userMessageTokens: number;
+  attachments: number;
+  summaryOutputTokens: number;
+  memoryCharacters: number;
+  guidanceFileCharacters: number;
+  guidanceCharacters: number;
 }> = {
   /** Stage 1: clear old tool output from here on. */
   pruneAt: 160_000,
@@ -49,7 +57,9 @@ export const MIN_COMPACT_AT = 50_000;
 
 /** A "Compact at" a user can set: whole tokens, from MIN_COMPACT_AT to MAX_COMPACT_AT. */
 export function isValidCompactAt(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= MIN_COMPACT_AT && value <= MAX_COMPACT_AT;
+  return (
+    typeof value === "number" && Number.isInteger(value) && value >= MIN_COMPACT_AT && value <= MAX_COMPACT_AT
+  );
 }
 
 /**
@@ -68,10 +78,12 @@ export function budgetFor(compactAt: number): ContextBudget {
 }
 
 /** A "Compact at" as the settings routes take it. */
-export const compactAtSchema = z.number().refine(
-  isValidCompactAt,
-  `Use a whole number of tokens from ${MIN_COMPACT_AT.toLocaleString("en-US")} to ${MAX_COMPACT_AT.toLocaleString("en-US")}`,
-);
+export const compactAtSchema = z
+  .number()
+  .refine(
+    isValidCompactAt,
+    `Use a whole number of tokens from ${MIN_COMPACT_AT.toLocaleString("en-US")} to ${MAX_COMPACT_AT.toLocaleString("en-US")}`,
+  );
 
 /** Where a session compacts: its own setting, else its owner's default, else the built-in one. */
 export function resolveCompactAt(session: number | null | undefined, user: number | null | undefined) {

@@ -1,13 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { NumberFlow } from "@/components/ui/number-flow";
 import { Button } from "@/components/ui/button";
@@ -31,9 +25,7 @@ function Elapsed({ milliseconds }: { milliseconds: number }) {
 
   return (
     <span className="inline-flex tabular-nums">
-      {minutes > 0 && (
-        <NumberFlow value={minutes} suffix="m" className="mr-1" />
-      )}
+      {minutes > 0 && <NumberFlow value={minutes} suffix="m" className="mr-1" />}
       <NumberFlow value={total % 60} suffix="s" />
     </span>
   );
@@ -129,7 +121,8 @@ function StepsDisclosure({
             ref: viewportRef,
             className: "max-h-[40svh]",
             onScroll: ({ currentTarget }) => {
-              pinned.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 48;
+              pinned.current =
+                currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 48;
             },
           }}
         >
@@ -145,7 +138,9 @@ function StepsDisclosure({
               </Button>
             ) : leading && !live && !loading ? null : (
               <TraceLine status={live || loading ? "running" : "pending"}>
-                <TraceTitle>{live ? "Getting started" : loading ? "Loading the steps" : "No saved steps"}</TraceTitle>
+                <TraceTitle>
+                  {live ? "Getting started" : loading ? "Loading the steps" : "No saved steps"}
+                </TraceTitle>
               </TraceLine>
             )}
           </Trace>
@@ -190,7 +185,13 @@ export function WorkGroup({
       live={live}
       title={live ? "Working for" : timed ? "Worked for" : "Worked"}
       description={
-        live && run ? <LiveElapsed since={run.startedAt} /> : timed ? <Elapsed milliseconds={finished - run.startedAt} /> : stepsLabel(segment.count)
+        live && run ? (
+          <LiveElapsed since={run.startedAt} />
+        ) : timed ? (
+          <Elapsed milliseconds={finished - run.startedAt} />
+        ) : (
+          stepsLabel(segment.count)
+        )
       }
       status={live ? "running" : undefined}
       parts={parts}
@@ -223,7 +224,11 @@ export function FailedRunActivity({
     <StepsDisclosure
       live={false}
       title={`${outcome} after`}
-      description={activity.finishedAt !== null ? <Elapsed milliseconds={activity.finishedAt - activity.startedAt} /> : undefined}
+      description={
+        activity.finishedAt !== null ? (
+          <Elapsed milliseconds={activity.finishedAt - activity.startedAt} />
+        ) : undefined
+      }
       status={outcome === "Failed" ? "error" : undefined}
       parts={history.data?.groups.flat()}
       loading={history.isPending && opened}

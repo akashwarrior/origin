@@ -17,7 +17,13 @@ export function SettingsPage({ title, children }: { title: string; children: Rea
 }
 
 /** Related settings under a heading, divided by hairlines. */
-export function SettingsGroup({ title, description, action, className, children }: {
+export function SettingsGroup({
+  title,
+  description,
+  action,
+  className,
+  children,
+}: {
   title?: string;
   description?: ReactNode;
   action?: ReactNode;
@@ -44,7 +50,12 @@ export function SettingsGroup({ title, description, action, className, children 
  * One setting: what it is on the left, its control on the right (below, on narrow screens).
  * `htmlFor` names the control the title labels, when there is one.
  */
-export function SettingsRow({ title, description, htmlFor, children }: {
+export function SettingsRow({
+  title,
+  description,
+  htmlFor,
+  children,
+}: {
   title: ReactNode;
   description?: ReactNode;
   htmlFor?: string;
@@ -53,7 +64,11 @@ export function SettingsRow({ title, description, htmlFor, children }: {
   return (
     <Field orientation="horizontal" className="min-h-16 py-4 max-sm:flex-col max-sm:items-stretch">
       <FieldContent className="min-w-0">
-        {htmlFor ? <FieldLabel htmlFor={htmlFor}>{title}</FieldLabel> : <FieldTitle className="w-full min-w-0">{title}</FieldTitle>}
+        {htmlFor ? (
+          <FieldLabel htmlFor={htmlFor}>{title}</FieldLabel>
+        ) : (
+          <FieldTitle className="w-full min-w-0">{title}</FieldTitle>
+        )}
         {description && <FieldDescription>{description}</FieldDescription>}
       </FieldContent>
       {children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
@@ -62,7 +77,14 @@ export function SettingsRow({ title, description, htmlFor, children }: {
 }
 
 /** An on/off setting; its title labels the switch. */
-export function SettingsSwitch({ id, title, description, checked, onCheckedChange, disabled }: {
+export function SettingsSwitch({
+  id,
+  title,
+  description,
+  checked,
+  onCheckedChange,
+  disabled,
+}: {
   id: string;
   title: string;
   description?: string;
@@ -78,7 +100,12 @@ export function SettingsSwitch({ id, title, description, checked, onCheckedChang
 }
 
 /** The person or account a page is about: avatar, name and detail, and an action. */
-export function SettingsProfile({ media, title, description, children }: {
+export function SettingsProfile({
+  media,
+  title,
+  description,
+  children,
+}: {
   media: ReactNode;
   title: ReactNode;
   description: ReactNode;

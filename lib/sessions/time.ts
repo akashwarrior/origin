@@ -20,9 +20,7 @@ const DAY = 86_400_000;
 /** The heading a moment is listed under, newest first: "Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older". */
 export function recencyGroup(iso: string) {
   const now = new Date();
-  const age =
-    new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() -
-    new Date(iso).getTime();
+  const age = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(iso).getTime();
   if (age <= 0) return "Today";
   if (age <= DAY) return "Yesterday";
   if (age <= 7 * DAY) return "Previous 7 days";
@@ -31,10 +29,7 @@ export function recencyGroup(iso: string) {
 
 /** "now", "5m", "3h", "2d", "4w": the compact age shown beside a session in the sidebar. */
 export function shortTimeAgo(iso: string) {
-  const minutes = Math.max(
-    0,
-    Math.floor((Date.now() - new Date(iso).getTime()) / 60_000),
-  );
+  const minutes = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60_000));
   if (minutes < 1) return "now";
   if (minutes < 60) return `${minutes}m`;
   if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;

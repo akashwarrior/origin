@@ -8,7 +8,12 @@ import { ArrowUpIcon, PencilIcon, PlusIcon } from "@/components/common/contour";
 import { toast } from "sonner";
 
 import { BrandMark } from "@/components/common/logo";
-import { SettingsGroup, SettingsPage, SettingsProfile, SettingsSwitch } from "@/components/settings/settings-section";
+import {
+  SettingsGroup,
+  SettingsPage,
+  SettingsProfile,
+  SettingsSwitch,
+} from "@/components/settings/settings-section";
 import { useUser } from "@/components/shell/app-shell";
 import { UserAvatar } from "@/components/shell/nav-user";
 import { Button } from "@/components/ui/button";
@@ -27,8 +32,16 @@ const THEMES = [
 ] as const;
 
 const PREFERENCES: { key: keyof Preferences; title: string; description: string }[] = [
-  { key: "completionSound", title: "Completion sound", description: "Play a chime when the agent finishes a task." },
-  { key: "completionNotification", title: "Browser notifications", description: "Notify me when a task finishes while I’m in another tab." },
+  {
+    key: "completionSound",
+    title: "Completion sound",
+    description: "Play a chime when the agent finishes a task.",
+  },
+  {
+    key: "completionNotification",
+    title: "Browser notifications",
+    description: "Notify me when a task finishes while I’m in another tab.",
+  },
   { key: "reduceMotion", title: "Reduce motion", description: "Limit animations and transitions." },
 ];
 
@@ -87,7 +100,11 @@ function Profile() {
     );
 
   return (
-    <SettingsProfile media={<UserAvatar user={user} className="size-12" />} title={user.name} description={user.email}>
+    <SettingsProfile
+      media={<UserAvatar user={user} className="size-12" />}
+      title={user.name}
+      description={user.email}
+    >
       <Button variant="outline" size="sm" onClick={() => setName(user.name)}>
         <PencilIcon />
         Edit name
@@ -122,7 +139,11 @@ function Miniature({ theme, className }: { theme: "light" | "dark"; className?: 
 
 function Appearance() {
   const { theme, setTheme } = useTheme();
-  const mounted = useSyncExternalStore(subscribe, () => true, () => false);
+  const mounted = useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false,
+  );
   return (
     <SettingsGroup title="Appearance">
       <RadioGroup

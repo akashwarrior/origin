@@ -6,7 +6,11 @@ import { HttpError } from "@/lib/http.server";
 const API = "https://api.github.com";
 
 /** A GitHub REST call with `token` (a user or installation token); errors become an HttpError the user can read. */
-export async function github<T>(token: string, path: string, init: RequestInit = {}): Promise<{ data: T; headers: Headers }> {
+export async function github<T>(
+  token: string,
+  path: string,
+  init: RequestInit = {},
+): Promise<{ data: T; headers: Headers }> {
   const response = await fetch(`${API}${path}`, {
     ...init,
     headers: {
@@ -20,8 +24,13 @@ export async function github<T>(token: string, path: string, init: RequestInit =
     signal: init.signal ?? AbortSignal.timeout(20_000),
   });
   if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { message?: string; errors?: Array<{ message?: string }> } | null;
-    const detail = [body?.message, ...(body?.errors ?? []).map((error) => error.message)].filter(Boolean).join(": ");
+    const body = (await response.json().catch(() => null)) as {
+      message?: string;
+      errors?: Array<{ message?: string }>;
+    } | null;
+    const detail = [body?.message, ...(body?.errors ?? []).map((error) => error.message)]
+      .filter(Boolean)
+      .join(": ");
     throw new HttpError(
       [401, 403, 404, 409].includes(response.status) ? response.status : 502,
       response.status === 401
@@ -35,12 +44,21 @@ export async function github<T>(token: string, path: string, init: RequestInit =
 }
 
 /** A GitHub GraphQL call with `token`; GraphQL-level errors become HttpErrors. */
-export async function githubGraphql<T>(token: string, query: string, variables: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
-  const { data } = await github<{ data?: T | null; errors?: Array<{ message?: string; type?: string }> }>(token, "/graphql", {
-    method: "POST",
-    body: JSON.stringify({ query, variables }),
-    signal,
-  });
+export async function githubGraphql<T>(
+  token: string,
+  query: string,
+  variables: Record<string, unknown> = {},
+  signal?: AbortSignal,
+): Promise<T> {
+  const { data } = await github<{ data?: T | null; errors?: Array<{ message?: string; type?: string }> }>(
+    token,
+    "/graphql",
+    {
+      method: "POST",
+      body: JSON.stringify({ query, variables }),
+      signal,
+    },
+  );
   const firstError = data.errors?.[0];
   if (firstError) {
     const status = firstError.type === "NOT_FOUND" ? 404 : firstError.type === "FORBIDDEN" ? 403 : 502;

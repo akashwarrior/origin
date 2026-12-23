@@ -6,17 +6,10 @@ type IconProps = SVGProps<SVGSVGElement> & { size?: number | string };
 
 function contour(name: string, drawing: ReactNode) {
   const Icon = forwardRef<SVGSVGElement, IconProps>(function Contour(
-    {
-      size = 24,
-      color = "currentColor",
-      strokeWidth = 1.6,
-      children,
-      ...props
-    },
+    { size = 24, color = "currentColor", strokeWidth = 1.6, children, ...props },
     ref,
   ) {
-    const labeled =
-      props["aria-label"] || props["aria-labelledby"] || props.role || children;
+    const labeled = props["aria-label"] || props["aria-labelledby"] || props.role || children;
     return (
       <svg
         ref={ref}
@@ -119,10 +112,7 @@ export const Minimize2Icon = contour(
   "Minimize2",
   <path d="M3 7h3a1 1 0 0 0 1-1V3m6 0v3a1 1 0 0 0 1 1h3M3 13h3a1 1 0 0 1 1 1v3m6 0v-3a1 1 0 0 1 1-1h3" />,
 );
-export const ArrowUpIcon = contour(
-  "ArrowUp",
-  <path strokeWidth="1.95" d="M10 17V3m-6 6 6-6 6 6" />,
-);
+export const ArrowUpIcon = contour("ArrowUp", <path strokeWidth="1.95" d="M10 17V3m-6 6 6-6 6 6" />);
 export const ContrastIcon = contour(
   "Contrast",
   <>
@@ -141,19 +131,10 @@ export const SunIcon = contour(
     <path d="M10 1.5V3m0 14v1.5M1.5 10H3m14 0h1.5M4 4l1.1 1.1m9.8 9.8L16 16M4 16l1.1-1.1m9.8-9.8L16 4" />
   </>,
 );
-export const ChevronDownIcon = contour(
-  "ChevronDown",
-  <path d="m5 7.5 5 5 5-5" strokeWidth="2" />,
-);
-export const CheckIcon = contour(
-  "Check",
-  <path d="m3 10 4.6 4.6L17 5.2" strokeWidth="2" />,
-);
+export const ChevronDownIcon = contour("ChevronDown", <path d="m5 7.5 5 5 5-5" strokeWidth="2" />);
+export const CheckIcon = contour("Check", <path d="m3 10 4.6 4.6L17 5.2" strokeWidth="2" />);
 export const XIcon = contour("X", <path d="M5 5l10 10M5 15 15 5" />);
-export const CornerDownLeftIcon = contour(
-  "CornerDownLeft",
-  <path d="M17 4v6a2 2 0 0 1-2 2H3m4-4-4 4 4 4" />,
-);
+export const CornerDownLeftIcon = contour("CornerDownLeft", <path d="M17 4v6a2 2 0 0 1-2 2H3m4-4-4 4 4 4" />);
 export const FolderIcon = contour(
   "Folder",
   <path d="M2 6c0-2 .5-3 3-3h2l2.5 2.5H15c2 0 3 1 3 3V14q0 3-3 3H5q-3 0-3-3Z" />,
@@ -182,34 +163,16 @@ export const FlaskConicalIcon = contour(
 );
 
 // Navigation and actions
-export const ArrowRightIcon = contour(
-  "ArrowRight",
-  <path d="M3 10h14m-6-6 6 6-6 6" />,
-);
-export const ArrowLeftIcon = contour(
-  "ArrowLeft",
-  <path d="M17 10H3m6-6-6 6 6 6" />,
-);
-export const ArrowDownIcon = contour(
-  "ArrowDown",
-  <path d="M10 3v14m-6-6 6 6 6-6" />,
-);
+export const ArrowRightIcon = contour("ArrowRight", <path d="M3 10h14m-6-6 6 6-6 6" />);
+export const ArrowLeftIcon = contour("ArrowLeft", <path d="M17 10H3m6-6-6 6 6 6" />);
+export const ArrowDownIcon = contour("ArrowDown", <path d="M10 3v14m-6-6 6 6 6-6" />);
 export const ArrowUpRightIcon = contour(
   "ArrowUpRight",
   <path d="M4.5 15.5 15.4 4.6M6.5 4.5H15q.5 0 .5.5v8.5" />,
 );
-export const ChevronUpIcon = contour(
-  "ChevronUp",
-  <path d="m5 12.5 5-5 5 5" strokeWidth="2" />,
-);
-export const ChevronRightIcon = contour(
-  "ChevronRight",
-  <path d="m7.5 5 5 5-5 5" strokeWidth="2" />,
-);
-export const ChevronLeftIcon = contour(
-  "ChevronLeft",
-  <path d="m12.5 5-5 5 5 5" strokeWidth="2" />,
-);
+export const ChevronUpIcon = contour("ChevronUp", <path d="m5 12.5 5-5 5 5" strokeWidth="2" />);
+export const ChevronRightIcon = contour("ChevronRight", <path d="m7.5 5 5 5-5 5" strokeWidth="2" />);
+export const ChevronLeftIcon = contour("ChevronLeft", <path d="m12.5 5-5 5 5 5" strokeWidth="2" />);
 export const ChevronsUpDownIcon = contour(
   "ChevronsUpDown",
   <path d="m6.3 6.8 3.7-3.7 3.7 3.7m-7.4 6.4 3.7 3.7 3.7-3.7" />,
@@ -222,24 +185,15 @@ export const UnfoldVerticalIcon = contour(
   "UnfoldVertical",
   <path d="M10 7V2m-3 3 3-3 3 3m-3 8v5m-3-3 3 3 3-3M3 10h14" />,
 );
-export const PlusIcon = contour(
-  "Plus",
-  <path d="M3.5 10h13M10 3.5v13" strokeWidth="1.85" />,
-);
-export const MenuIcon = contour(
-  "Menu",
-  <path d="M2.5 6.5h15M2.5 13.5h15" strokeWidth="1.85" />,
-);
+export const PlusIcon = contour("Plus", <path d="M3.5 10h13M10 3.5v13" strokeWidth="1.85" />);
+export const MenuIcon = contour("Menu", <path d="M2.5 6.5h15M2.5 13.5h15" strokeWidth="1.85" />);
 export const MoreHorizontalIcon = contour(
   "MoreHorizontal",
   <path d="M4 10h.01M10 10h.01M16 10h.01" strokeWidth="3" />,
 );
 export const GripVerticalIcon = contour(
   "GripVertical",
-  <path
-    d="M7.5 4h.01M7.5 10h.01M7.5 16h.01M12.5 4h.01M12.5 10h.01M12.5 16h.01"
-    strokeWidth="2.5"
-  />,
+  <path d="M7.5 4h.01M7.5 10h.01M7.5 16h.01M12.5 4h.01M12.5 10h.01M12.5 16h.01" strokeWidth="2.5" />,
 );
 export const LinkIcon = contour(
   "Link",
@@ -268,14 +222,8 @@ export const Undo2Icon = contour(
   "Undo2",
   <path d="M6.2 3.4 2.4 7.2 6.2 11M2.5 7.2h10.4a4.5 4.5 0 0 1 0 9H9" />,
 );
-export const RotateCcwIcon = contour(
-  "RotateCcw",
-  <path d="M2.5 3.5v5h5M2.8 8.2A7.3 7.3 0 1 1 4 14.3" />,
-);
-export const RotateCwIcon = contour(
-  "RotateCw",
-  <path d="M17.5 3.5v5h-5m4.7-.3A7.3 7.3 0 1 0 16 14.3" />,
-);
+export const RotateCcwIcon = contour("RotateCcw", <path d="M2.5 3.5v5h5M2.8 8.2A7.3 7.3 0 1 1 4 14.3" />);
+export const RotateCwIcon = contour("RotateCw", <path d="M17.5 3.5v5h-5m4.7-.3A7.3 7.3 0 1 0 16 14.3" />);
 export const RefreshCwIcon = contour(
   "RefreshCw",
   <path d="M17.5 3.5v4.4h-4.4M2.5 16.5v-4.4h4.4M17 7.7a7.4 7.4 0 0 0-13.6-1M3 12.3a7.4 7.4 0 0 0 13.6 1" />,
@@ -288,10 +236,7 @@ export const PlayIcon = contour(
   "Play",
   <path d="M5 4.6q0-2.8 2.5-1.4l9.2 5.4q2.4 1.4 0 2.8l-9.2 5.4Q5 18.2 5 15.4Z" />,
 );
-export const PowerIcon = contour(
-  "Power",
-  <path d="M10 2v7M5.4 4.9a7.1 7.1 0 1 0 9.2 0" />,
-);
+export const PowerIcon = contour("Power", <path d="M10 2v7M5.4 4.9a7.1 7.1 0 1 0 9.2 0" />);
 
 // Panels and tools
 const panel = <rect x="1.8" y="3" width="16.4" height="14" rx="3.5" />;
@@ -344,10 +289,7 @@ export const SquareTerminalIcon = contour(
     <path d="M5.5 7.3 8.2 10l-2.7 2.7m5.5 0h3.5" />
   </>,
 );
-export const TerminalIcon = contour(
-  "Terminal",
-  <path d="m3 5 5 5-5 5m7.5 0H17" />,
-);
+export const TerminalIcon = contour("Terminal", <path d="m3 5 5 5-5 5m7.5 0H17" />);
 export const SlidersHorizontalIcon = contour(
   "SlidersHorizontal",
   <path d="M2 4h16M2 10h16M2 16h16M6 2.5v3M14 8.5v3M7 14.5v3" />,
@@ -381,9 +323,7 @@ export const MousePointerClickIcon = contour(
 );
 
 // Files and version control
-const documentOutline = (
-  <path d="M4 4q0-2 2-2h5l5 5v9q0 2-2 2H6q-2 0-2-2ZM11 2v5h5" />
-);
+const documentOutline = <path d="M4 4q0-2 2-2h5l5 5v9q0 2-2 2H6q-2 0-2-2ZM11 2v5h5" />;
 export const FileIcon = contour("File", documentOutline);
 export const FileCodeIcon = contour(
   "FileCode",
@@ -445,10 +385,7 @@ export const ListChecksIcon = contour(
   "ListChecks",
   <path d="M2 5.4 3.6 7 7 3.6M2 14l1.6 1.6L7 12.2M10.5 5.5H18M10.5 14H18" />,
 );
-export const DiffIcon = contour(
-  "Diff",
-  <path d="M5.5 6h9M10 1.5v9M5.5 15.5h9" />,
-);
+export const DiffIcon = contour("Diff", <path d="M5.5 6h9M10 1.5v9M5.5 15.5h9" />);
 export const GitCommitHorizontalIcon = contour(
   "GitCommitHorizontal",
   <>
@@ -537,10 +474,7 @@ export const MicIcon = contour(
     <path d="M4 9a6 6 0 0 0 12 0m-6 6v3" />
   </>,
 );
-export const SquareIcon = contour(
-  "Square",
-  <rect x="3.5" y="3.5" width="13" height="13" rx="2.7" />,
-);
+export const SquareIcon = contour("Square", <rect x="3.5" y="3.5" width="13" height="13" rx="2.7" />);
 export const ClockIcon = contour(
   "Clock",
   <>
@@ -621,10 +555,7 @@ export const GitForkIcon = contour(
     <path d="M4 6q0 4 4 4h4q4 0 4-4m-6 4v4" />
   </>,
 );
-export const CodeXmlIcon = contour(
-  "CodeXml",
-  <path d="M5.3 6 1.6 10l3.7 4m9.4-8 3.7 4-3.7 4M12 3 8 17" />,
-);
+export const CodeXmlIcon = contour("CodeXml", <path d="M5.3 6 1.6 10l3.7 4m9.4-8 3.7 4-3.7 4M12 3 8 17" />);
 export const FileSearchIcon = contour(
   "FileSearch",
   <>

@@ -55,14 +55,21 @@ function useSignOut() {
 }
 
 function initials(name: string) {
-  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("");
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]!.toUpperCase())
+    .join("");
 }
 
 export function UserAvatar({ user, className }: { user: SignedInUser; className?: string }) {
   return (
     <Avatar className={className}>
       <AvatarImage src={user.image || undefined} alt="" />
-      <AvatarFallback className="bg-primary/10 text-xs font-semibold text-primary">{initials(user.name)}</AvatarFallback>
+      <AvatarFallback className="bg-primary/10 text-xs font-semibold text-primary">
+        {initials(user.name)}
+      </AvatarFallback>
     </Avatar>
   );
 }
@@ -72,7 +79,8 @@ export function NavUser({ user }: { user: SignedInUser }) {
   const { signOut, pending } = useSignOut();
   const { theme, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
-  const row = "w-full justify-start gap-2.5 px-2.5 font-normal hover:bg-accent dark:hover:bg-accent [&_svg]:text-muted-foreground";
+  const row =
+    "w-full justify-start gap-2.5 px-2.5 font-normal hover:bg-accent dark:hover:bg-accent [&_svg]:text-muted-foreground";
 
   return (
     <SidebarMenu>
@@ -108,7 +116,9 @@ export function NavUser({ user }: { user: SignedInUser }) {
               <ToggleGroup
                 aria-label="Theme"
                 value={[theme ?? "system"]}
-                onValueChange={([value]) => { if (value) setTheme(value); }}
+                onValueChange={([value]) => {
+                  if (value) setTheme(value);
+                }}
                 spacing={0.5}
                 className="ml-auto rounded-lg bg-muted p-0.5 dark:bg-background/70"
               >

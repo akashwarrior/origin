@@ -42,14 +42,21 @@ export const subagent = (host: SubagentHost) => {
       "effort: low to find things, medium to explain or do routine work, high or xhigh for hard diagnosis.",
     inputSchema: z.strictObject({
       type: z.enum(kinds),
-      title: z.string().min(2).max(60).describe("A 3-5 word label for the user, e.g. \"UI walkthrough\"."),
-      task: z.string().min(10).max(8_000).describe("The question or the work, with the paths, names and constraints it needs."),
+      title: z.string().min(2).max(60).describe('A 3-5 word label for the user, e.g. "UI walkthrough".'),
+      task: z
+        .string()
+        .min(10)
+        .max(8_000)
+        .describe("The question or the work, with the paths, names and constraints it needs."),
       effort: z.enum(["low", "medium", "high", "xhigh"]).default("medium"),
     }),
     execute: async ({ type, title, task, effort }, { toolCallId }) => {
       try {
         const handle = await host.start({ kind: type, effort, title, task, toolCallId });
-        return { ...handle, note: handle.status === "queued" ? `Queued until the running worker finishes. ${NOTE}` : NOTE } satisfies SubagentStarted;
+        return {
+          ...handle,
+          note: handle.status === "queued" ? `Queued until the running worker finishes. ${NOTE}` : NOTE,
+        } satisfies SubagentStarted;
       } catch (error) {
         return toolFailure("START_FAILED", error);
       }
@@ -57,7 +64,10 @@ export const subagent = (host: SubagentHost) => {
     // The thread id is for the user's view; the model refers to subagents by `id`.
     toModelOutput: ({ output }) => {
       if (!("note" in output)) return { type: "json", value: output };
-      return { type: "json", value: { id: output.id, name: output.name, status: output.status, note: output.note } };
+      return {
+        type: "json",
+        value: { id: output.id, name: output.name, status: output.status, note: output.note },
+      };
     },
   });
 };
@@ -90,13 +100,26 @@ export const messageSubagent = (host: SubagentHost) =>
         const handle = await host.message({ id, message, interrupt, toolCallId });
         return { ...handle, note: `${DELIVERY_NOTE[handle.delivery]} ${NOTE}` } satisfies SubagentMessaged;
       } catch (error) {
-        return toolFailure("MESSAGE_FAILED", error, "Check the id: you can only message subagents you started.");
+        return toolFailure(
+          "MESSAGE_FAILED",
+          error,
+          "Check the id: you can only message subagents you started.",
+        );
       }
     },
     // The thread id is for the user's view; the model refers to subagents by `id`.
     toModelOutput: ({ output }) => {
       if (!("note" in output)) return { type: "json", value: output };
-      return { type: "json", value: { id: output.id, name: output.name, status: output.status, delivery: output.delivery, note: output.note } };
+      return {
+        type: "json",
+        value: {
+          id: output.id,
+          name: output.name,
+          status: output.status,
+          delivery: output.delivery,
+          note: output.note,
+        },
+      };
     },
   });
 

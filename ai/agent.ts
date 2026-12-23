@@ -1,9 +1,5 @@
 import { PRICE_PER_MILLION, type ReasoningEffort } from "@/ai/config";
-import {
-  CONTEXT_BUDGET,
-  MODEL_CONTEXT_WINDOW,
-  type ContextBudget,
-} from "@/ai/context/budget";
+import { CONTEXT_BUDGET, MODEL_CONTEXT_WINDOW, type ContextBudget } from "@/ai/context/budget";
 import { compactContext } from "@/ai/context/compact";
 import { estimateTokens } from "@/ai/context/estimate";
 import { instructionSections } from "@/ai/context/instructions";
@@ -100,9 +96,7 @@ export const emptyScorecard = (): Scorecard => ({
   durationMs: 0,
 });
 
-function costOf(
-  card: Pick<Scorecard, "inputTokens" | "cachedInputTokens" | "outputTokens">,
-) {
+function costOf(card: Pick<Scorecard, "inputTokens" | "cachedInputTokens" | "outputTokens">) {
   return (
     (card.inputTokens * PRICE_PER_MILLION.input +
       card.cachedInputTokens * PRICE_PER_MILLION.cachedInput +
@@ -172,10 +166,7 @@ export type AgentRunOptions = {
 /** Returns true for local `.env*` config writes so setup-only tasks don't trigger code-change audits. */
 function isSetupOnlyWrite(toolName: string, input: unknown): boolean {
   if (toolName !== "writeFile" && toolName !== "editFile") return false;
-  const raw =
-    typeof input === "object" && input !== null
-      ? (input as { path?: unknown }).path
-      : undefined;
+  const raw = typeof input === "object" && input !== null ? (input as { path?: unknown }).path : undefined;
   if (typeof raw !== "string") return false;
   const base = raw.split("/").pop() ?? "";
   return base === ".env" || base.startsWith(".env.");
@@ -240,11 +231,7 @@ export async function runAgent({
     earlierTurns: features.replayEarlierReasoning,
   });
   const messages: ModelMessage[] = turnContext
-    ? [
-        ...replayable.slice(0, -1),
-        { role: "user", content: turnContext },
-        ...replayable.slice(-1),
-      ]
+    ? [...replayable.slice(0, -1), { role: "user", content: turnContext }, ...replayable.slice(-1)]
     : replayable;
   const outcome: AgentOutcome = {
     generationFailed: false,
@@ -263,14 +250,9 @@ export async function runAgent({
   // Once the run has changed files, its first final answer is followed by one review pass:
   // agents tend to stop at their own happy-path tests.
   const queueCompletionCheck = () => {
-    if (outcome.checkedWork || role !== "main" || !features.completionCheck)
-      return;
+    if (outcome.checkedWork || role !== "main" || !features.completionCheck) return;
     outcome.checkedWork = true;
-    steer(
-      "completion-check",
-      { role: "user", content: COMPLETION_CHECK },
-      true,
-    );
+    steer("completion-check", { role: "user", content: COMPLETION_CHECK }, true);
   };
   // The same failing call again and again: say so once, instead of letting it burn the run.
   let lastFailure = { signature: "", count: 0 };
@@ -285,7 +267,8 @@ export async function runAgent({
   let planReminders = 0;
   let lastRemindedPlan = "";
   // One part per reply, replaced after each step: the provider's count for the latest step.
-  const usage = (data: DataPart["context-usage"]) => write({ type: "data-context-usage", id: "context-usage", data });
+  const usage = (data: DataPart["context-usage"]) =>
+    write({ type: "data-context-usage", id: "context-usage", data });
 
   void logger.write("generation.started", {
     messageCount: messages.length,
@@ -293,8 +276,7 @@ export async function runAgent({
   });
   try {
     const result = await runLoop({
-      purpose:
-        role === "main" ? "agent" : role === "side" ? "sideChat" : "subagent",
+      purpose: role === "main" ? "agent" : role === "side" ? "sideChat" : "subagent",
       reasoningEffort,
       promptCacheKey,
       instructions,
@@ -398,20 +380,14 @@ export async function runAgent({
         return {
           ...(prepared !== stepMessages && { messages: prepared }),
           // A subagent's last step writes its report.
-          ...(role !== "main" &&
-            stepsLeft <= 1 && { toolChoice: "none" as const }),
+          ...(role !== "main" && stepsLeft <= 1 && { toolChoice: "none" as const }),
         };
       },
 
       onUsage: (usage) => addStepUsage(scorecard, usage),
       onStepEnd: async (step) => {
         outcome.completedStep = true;
-        const {
-          inputTokens,
-          cachedInputTokens,
-          outputTokens,
-          reasoningTokens,
-        } = step.usage;
+        const { inputTokens, cachedInputTokens, outputTokens, reasoningTokens } = step.usage;
         const used = inputTokens + cachedInputTokens + outputTokens;
         latestUsage = {
           model: step.modelId,
@@ -435,9 +411,7 @@ export async function runAgent({
             role: "user",
             content: CONTINUE_CUT_OFF,
           });
-        const toolCalls = step.content.filter(
-          (part) => part.type === "tool-call",
-        ).length;
+        const toolCalls = step.content.filter((part) => part.type === "tool-call").length;
         if (toolCalls) calledTools = true;
         const finalAnswer = step.finishReason === "stop" && toolCalls === 0;
         if (finalAnswer && startState && usedShell && !outcome.checkedWork) {
@@ -446,15 +420,9 @@ export async function runAgent({
         }
         // If the agent stops without tool calls (and isn't asking a question) while its own plan
         // still has unfinished steps, steer it to complete or close them out.
-        if (
-          finalAnswer &&
-          !step.text.trim().endsWith("?") &&
-          planReminders < 2
-        ) {
+        if (finalAnswer && !step.text.trim().endsWith("?") && planReminders < 2) {
           const plan = latestPlan ?? (calledTools ? await earlierPlan : []);
-          const remaining = plan
-            .filter((item) => item.status !== "done")
-            .map((item) => item.title);
+          const remaining = plan.filter((item) => item.status !== "done").map((item) => item.title);
           const planKey = remaining.join("\n");
           if (remaining.length > 0 && planKey !== lastRemindedPlan) {
             planReminders += 1;
@@ -503,28 +471,17 @@ export async function runAgent({
         ) {
           latestPlan = (toolCall.input as { items: PlanItem[] }).items;
         }
-        if (
-          FILE_CHANGE_TOOLS.has(toolCall.toolName) &&
-          !isSetupOnlyWrite(toolCall.toolName, toolCall.input)
-        )
+        if (FILE_CHANGE_TOOLS.has(toolCall.toolName) && !isSetupOnlyWrite(toolCall.toolName, toolCall.input))
           queueCompletionCheck();
         if (toolCall.toolName === "shell") usedShell = true;
-        const object =
-          output && typeof output === "object"
-            ? (output as Record<string, unknown>)
-            : null;
-        if (toolCall.toolName === "subagent" && object && "note" in object)
-          card.subagentRuns += 1;
+        const object = output && typeof output === "object" ? (output as Record<string, unknown>) : null;
+        if (toolCall.toolName === "subagent" && object && "note" in object) card.subagentRuns += 1;
         const failure = object?.error;
         const exitCode = object?.exitCode;
-        const commandFailed =
-          !error && !failure && typeof exitCode === "number" && exitCode !== 0;
+        const commandFailed = !error && !failure && typeof exitCode === "number" && exitCode !== 0;
         const failed =
           !commandFailed &&
-          (Boolean(error) ||
-            Boolean(failure) ||
-            object?.status === "error" ||
-            object?.status === "failed");
+          (Boolean(error) || Boolean(failure) || object?.status === "error" || object?.status === "failed");
         card.toolCalls += 1;
         if (commandFailed) card.commandFailures += 1;
         if (failed) card.toolErrors += 1;
@@ -532,14 +489,9 @@ export async function runAgent({
           const signature = `${toolCall.toolName}:${JSON.stringify(toolCall.input)}`;
           lastFailure = {
             signature,
-            count:
-              lastFailure.signature === signature ? lastFailure.count + 1 : 1,
+            count: lastFailure.signature === signature ? lastFailure.count + 1 : 1,
           };
-          if (
-            features.loopWarning &&
-            lastFailure.count >= STUCK_REPEATS &&
-            !warnedLoops.has(signature)
-          ) {
+          if (features.loopWarning && lastFailure.count >= STUCK_REPEATS && !warnedLoops.has(signature)) {
             warnedLoops.add(signature);
             steer(`stuck:${toolCall.toolCallId}`, {
               role: "user",
@@ -557,19 +509,9 @@ export async function runAgent({
           toolCallId: toolCall.toolCallId,
           toolName: toolCall.toolName,
           durationMs,
-          status: failed
-            ? "error"
-            : commandFailed
-              ? "command_failed"
-              : "success",
-          errorCode:
-            typeof code === "string" && /^[A-Z][A-Z0-9_]{0,79}$/.test(code)
-              ? code
-              : undefined,
-          detail:
-            failed || commandFailed
-              ? failureDetail(error ?? failure, object)
-              : undefined,
+          status: failed ? "error" : commandFailed ? "command_failed" : "success",
+          errorCode: typeof code === "string" && /^[A-Z][A-Z0-9_]{0,79}$/.test(code) ? code : undefined,
+          detail: failed || commandFailed ? failureDetail(error ?? failure, object) : undefined,
         });
       },
     });
@@ -597,9 +539,7 @@ export async function runAgent({
 function toolProperties(tools: ToolSet, toolName: string) {
   const tool = tools[toolName];
   return tool
-    ? ((toolParameters(tool.inputSchema).properties as Parameters<
-        typeof repairToolInput
-      >[1]) ?? null)
+    ? ((toolParameters(tool.inputSchema).properties as Parameters<typeof repairToolInput>[1]) ?? null)
     : null;
 }
 
@@ -610,8 +550,7 @@ function failureDetail(error: unknown, output: Record<string, unknown> | null) {
       : error && typeof error === "object" && "message" in error
         ? (error as { message: unknown }).message
         : undefined;
-  if (typeof message === "string")
-    return message.replace(/\s+/g, " ").slice(0, 300);
+  if (typeof message === "string") return message.replace(/\s+/g, " ").slice(0, 300);
   if (output && "exitCode" in output)
     return `exit code ${String(output.exitCode)}${output.timedOut ? " (timed out)" : ""}`;
   return undefined;
@@ -620,16 +559,9 @@ function failureDetail(error: unknown, output: Record<string, unknown> | null) {
 /** About 4 characters per token: a display estimate (the budget's own estimate errs high). */
 const displayTokens = (characters: number) => Math.round(characters / 4);
 
-function measurePreamble(
-  instructions: string,
-  turnContext: string | undefined,
-  tools: ToolSet,
-) {
+function measurePreamble(instructions: string, turnContext: string | undefined, tools: ToolSet) {
   const sections = instructionSections(instructions);
-  const definitions = responsesTools(tools).reduce(
-    (total, tool) => total + JSON.stringify(tool).length,
-    0,
-  );
+  const definitions = responsesTools(tools).reduce((total, tool) => total + JSON.stringify(tool).length, 0);
   return {
     system: displayTokens(sections.system.length),
     tools: displayTokens(definitions),
@@ -640,15 +572,7 @@ function measurePreamble(
 }
 
 /** The context by part; the conversation is whatever the model's own count leaves after the rest. */
-function compositionOf(
-  preamble: ReturnType<typeof measurePreamble>,
-  used: number,
-) {
-  const fixed =
-    preamble.system +
-    preamble.tools +
-    preamble.memory +
-    preamble.guidance +
-    preamble.session;
+function compositionOf(preamble: ReturnType<typeof measurePreamble>, used: number) {
+  const fixed = preamble.system + preamble.tools + preamble.memory + preamble.guidance + preamble.session;
   return { ...preamble, conversation: Math.max(0, used - fixed) };
 }

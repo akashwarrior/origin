@@ -12,7 +12,15 @@ it("leaves a waiting message unread when no step is left to answer it", async ()
   setModelClient(fakeModel([streamed({ text: "Done." })]));
   const inbox = new Inbox();
   inbox.queue("check", { role: "user", content: "Check your work." });
-  const result = await runLoop({ purpose: "agent", instructions: "", messages: [{ role: "user", content: "Go" }], tools: {}, maxSteps: 1, signal: new AbortController().signal, inbox });
+  const result = await runLoop({
+    purpose: "agent",
+    instructions: "",
+    messages: [{ role: "user", content: "Go" }],
+    tools: {},
+    maxSteps: 1,
+    signal: new AbortController().signal,
+    inbox,
+  });
   expect(result.text).toBe("Done.");
   expect(result.responseMessages.at(-1)?.role).toBe("assistant");
   expect(inbox.handedOver.has("check")).toBe(false);
@@ -23,10 +31,12 @@ it("lets the model recover when a client tool receives invalid input", async () 
     description: "Ask the user",
     inputSchema: z.strictObject({ question: z.string().min(1) }),
   });
-  setModelClient(fakeModel([
-    streamed({ toolName: "ask", input: { question: "" } }),
-    streamed({ toolName: "ask", input: { question: "Which DB?" } }),
-  ]));
+  setModelClient(
+    fakeModel([
+      streamed({ toolName: "ask", input: { question: "" } }),
+      streamed({ toolName: "ask", input: { question: "Which DB?" } }),
+    ]),
+  );
   const result = await runLoop({
     purpose: "agent",
     instructions: "",
@@ -46,7 +56,13 @@ it("retries a transient mid-stream failure before any tools or text ran", async 
       calls += 1;
       if (calls === 1) {
         return (async function* () {
-          yield { type: "error", code: null, message: "Upstream stream reset", param: null, sequence_number: 0 } as never;
+          yield {
+            type: "error",
+            code: null,
+            message: "Upstream stream reset",
+            param: null,
+            sequence_number: 0,
+          } as never;
         })();
       }
       return (async function* () {
@@ -89,8 +105,14 @@ it("does not retry non-retryable 4xx API errors", async () => {
 
 it("rejects a stream that ends without a terminal response event", async () => {
   setModelClient(fakeModel([streamed({ text: "Partial" }).slice(0, -1)]));
-  await expect(runLoop({
-    purpose: "agent", instructions: "", messages: [{ role: "user", content: "Go" }],
-    tools: {}, maxSteps: 1, signal: new AbortController().signal,
-  })).rejects.toThrow("ended before completion");
+  await expect(
+    runLoop({
+      purpose: "agent",
+      instructions: "",
+      messages: [{ role: "user", content: "Go" }],
+      tools: {},
+      maxSteps: 1,
+      signal: new AbortController().signal,
+    }),
+  ).rejects.toThrow("ended before completion");
 });

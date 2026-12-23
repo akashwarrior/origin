@@ -8,7 +8,12 @@ import prisma from "@/lib/prisma";
 import { SUBAGENT_KINDS } from "@/lib/project-chat/threads.server";
 import { errorMessage } from "@/lib/utils";
 import { usesDaytona } from "./daytona";
-import { describeMachine as inspectMachine, listActivePorts, machineSize, sessionCheckout } from "./machine.server";
+import {
+  describeMachine as inspectMachine,
+  listActivePorts,
+  machineSize,
+  sessionCheckout,
+} from "./machine.server";
 import { getBrowser } from "./browser.server";
 import { capMachineSize, describeMachine } from "./machines";
 
@@ -36,7 +41,10 @@ export async function buildSessionContext(projectId: string, signal?: AbortSigna
       repository: true,
       branch: true,
       user: { select: { accounts: { where: { providerId: "github" }, select: { id: true } } } },
-      pullRequests: { select: { repoFullName: true, number: true, url: true, branch: true }, orderBy: { createdAt: "asc" } },
+      pullRequests: {
+        select: { repoFullName: true, number: true, url: true, branch: true },
+        orderBy: { createdAt: "asc" },
+      },
       // The session agent's own subagents, newest first: the ones it can message instead of starting another.
       threads: {
         where: { depth: 1, kind: { in: [...SUBAGENT_KINDS] } },
@@ -52,7 +60,11 @@ export async function buildSessionContext(projectId: string, signal?: AbortSigna
       nestedDocker: null,
       workspace: `(could not inspect: ${errorMessage(error, String(error))})`,
     })),
-    connected ? listRepositories(project.userId).then((page) => page.repositories).catch(() => null) : [],
+    connected
+      ? listRepositories(project.userId)
+          .then((page) => page.repositories)
+          .catch(() => null)
+      : [],
     machineSize(project).catch(() => capMachineSize(project)),
     listActivePorts(projectId, signal).catch(() => []),
   ]);
@@ -62,7 +74,9 @@ export async function buildSessionContext(projectId: string, signal?: AbortSigna
     `Machine: ${describeMachine({ system: project.machineSystem, ...size })}.`,
     machine.nestedDocker === null
       ? "Docker availability unknown. Check before using it."
-      : machine.nestedDocker ? "Docker and Docker Compose are enabled." : "Docker and Docker Compose are disabled.",
+      : machine.nestedDocker
+        ? "Docker and Docker Compose are enabled."
+        : "Docker and Docker Compose are disabled.",
     connected
       ? usesDaytona() && project.repository
         ? "GitHub: git and gh have read-only access to the selected repository. Publish with openPullRequest."
@@ -70,36 +84,51 @@ export async function buildSessionContext(projectId: string, signal?: AbortSigna
       : "GitHub: not connected. Public repositories can be cloned. Connect GitHub in Settings to work with private repositories.",
   ];
   if (project.repository) {
-    lines.push(`Repository for this session: ${project.repository}, branch ${project.branch}, cloned to ${sessionCheckout(project.repository)} when the machine was created.`);
+    lines.push(
+      `Repository for this session: ${project.repository}, branch ${project.branch}, cloned to ${sessionCheckout(project.repository)} when the machine was created.`,
+    );
   }
   if (repositories === null) {
     lines.push("", "Repositories: GitHub couldn't be reached.");
   } else if (repositories.length) {
-    lines.push("", "Repositories available for new sessions (only the selected repository is authorized for this session):");
+    lines.push(
+      "",
+      "Repositories available for new sessions (only the selected repository is authorized for this session):",
+    );
     for (const repo of repositories.slice(0, REPOSITORIES_SHOWN)) {
-      lines.push(`- ${repo.fullName} (default branch ${repo.defaultBranch})${repo.description ? `: ${repo.description.slice(0, 120)}` : ""}`);
+      lines.push(
+        `- ${repo.fullName} (default branch ${repo.defaultBranch})${repo.description ? `: ${repo.description.slice(0, 120)}` : ""}`,
+      );
     }
-    if (repositories.length > REPOSITORIES_SHOWN) lines.push(`- and ${repositories.length - REPOSITORIES_SHOWN} more`);
+    if (repositories.length > REPOSITORIES_SHOWN)
+      lines.push(`- and ${repositories.length - REPOSITORIES_SHOWN} more`);
   }
   lines.push("", "Currently in /workspace:", machine.workspace || "- (empty: nothing cloned yet)");
   const currentBrowser = getBrowser(projectId);
   if (ports.length || (currentBrowser && currentBrowser.url && currentBrowser.url !== "about:blank")) {
     lines.push("", "Active web servers & Browser tab:");
     for (const entry of ports) {
-      lines.push(`- Port ${entry.port}${entry.process ? ` (${entry.process})` : ""}: internal ${entry.url}${entry.previewUrl ? `, preview ${entry.previewUrl}` : ""}`);
+      lines.push(
+        `- Port ${entry.port}${entry.process ? ` (${entry.process})` : ""}: internal ${entry.url}${entry.previewUrl ? `, preview ${entry.previewUrl}` : ""}`,
+      );
     }
     if (currentBrowser && currentBrowser.url && currentBrowser.url !== "about:blank") {
-      lines.push(`- Browser tab is open at ${currentBrowser.url}${currentBrowser.title ? ` (“${currentBrowser.title}”)` : ""}.`);
+      lines.push(
+        `- Browser tab is open at ${currentBrowser.url}${currentBrowser.title ? ` (“${currentBrowser.title}”)` : ""}.`,
+      );
     }
   }
   if (project.pullRequests.length) {
     lines.push("", "Pull requests opened in this session:");
-    for (const pr of project.pullRequests) lines.push(`- ${pr.repoFullName}#${pr.number} from ${pr.branch}: ${pr.url}`);
+    for (const pr of project.pullRequests)
+      lines.push(`- ${pr.repoFullName}#${pr.number} from ${pr.branch}: ${pr.url}`);
   }
   if (project.threads.length) {
     lines.push("", "Your subagents, newest first (each keeps its conversation; messageSubagent reuses one):");
     for (const thread of project.threads) {
-      lines.push(`- ${subagentId(thread.path)} (${thread.kind === "EXPLORE" ? "explore" : "worker"}, ${SUBAGENT_STATUS[thread.status]}): ${thread.title ?? "untitled"}`);
+      lines.push(
+        `- ${subagentId(thread.path)} (${thread.kind === "EXPLORE" ? "explore" : "worker"}, ${SUBAGENT_STATUS[thread.status]}): ${thread.title ?? "untitled"}`,
+      );
     }
   }
   return lines.join("\n");

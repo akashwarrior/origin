@@ -5,7 +5,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { capMachineSize, type MachineSize } from "./machines.ts";
 
 export function usesDaytona() {
-  const provider = process.env.MACHINE_PROVIDER ?? (process.env.NODE_ENV === "production" ? "daytona" : "docker");
+  const provider =
+    process.env.MACHINE_PROVIDER ?? (process.env.NODE_ENV === "production" ? "daytona" : "docker");
   if (provider !== "docker" && provider !== "daytona") throw new Error("Unknown MACHINE_PROVIDER");
   return provider === "daytona";
 }
@@ -19,7 +20,10 @@ async function api<T>(path: string, method = "GET", body?: unknown, missing = fa
   const key = process.env.DAYTONA_API_KEY?.trim();
   if (!key) throw new Error("DAYTONA_API_KEY is required for Daytona machines.");
   const response = await fetch("https://app.daytona.io/api" + path, {
-    method, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(30_000),
+    method,
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(30_000),
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -27,7 +31,8 @@ async function api<T>(path: string, method = "GET", body?: unknown, missing = fa
   if (!response.ok) throw new Error(`Daytona ${method} ${path.split("?")[0]} failed (${response.status}).`);
   const text = await response.text();
   if (!text) return undefined as T;
-  if (!response.headers.get("content-type")?.includes("json")) throw new Error("Unexpected Daytona response.");
+  if (!response.headers.get("content-type")?.includes("json"))
+    throw new Error("Unexpected Daytona response.");
   return JSON.parse(text) as T;
 }
 
@@ -45,9 +50,10 @@ async function secretId(name: string) {
   if (cached) return cached;
   let cursor: string | undefined;
   do {
-    const page: { items: Secret[]; cursor?: string; nextCursor?: string } =
-      await api("/secret/paginated" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""));
-    const found = page.items.find(item => item.name === name);
+    const page: { items: Secret[]; cursor?: string; nextCursor?: string } = await api(
+      "/secret/paginated" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
+    );
+    const found = page.items.find((item) => item.name === name);
     if (found) {
       vaultIds.set(name, found.id);
       return found.id;
@@ -68,13 +74,24 @@ export async function setRepositorySecret(name: string, value: string) {
   }
 }
 
-export async function startDaytona(name: string, requested: MachineSize, dockerfile: string, github: boolean, existing: Sandbox | null) {
+export async function startDaytona(
+  name: string,
+  requested: MachineSize,
+  dockerfile: string,
+  github: boolean,
+  existing: Sandbox | null,
+) {
   if (!existing) {
     const size = capMachineSize(requested);
     await api("/sandbox", "POST", {
-      name, public: false, labels: { origin: name }, user: "root",
+      name,
+      public: false,
+      labels: { origin: name },
+      user: "root",
       buildInfo: { dockerfileContent: dockerfile },
-      cpu: size.cpus, memory: size.memoryGb, disk: 20,
+      cpu: size.cpus,
+      memory: size.memoryGb,
+      disk: 20,
       autoStopInterval: Math.max(1, Math.ceil(Number(process.env.MACHINE_IDLE_SLEEP_MS ?? 600000) / 60000)),
       autoDeleteInterval: -1,
       ...(github && { secrets: [{ GH_TOKEN: name }] }),
@@ -123,16 +140,21 @@ async function forgetSsh(name: string) {
 async function createLogin(name: string) {
   const sandbox = await findSandbox(name);
   if (sandbox?.state !== "started") throw new Error("The Daytona sandbox is not running.");
-  const { token } = await api<{ token: string }>(pathFor(sandbox.id) + "/ssh-access?expiresInMinutes=10", "POST");
+  const { token } = await api<{ token: string }>(
+    pathFor(sandbox.id) + "/ssh-access?expiresInMinutes=10",
+    "POST",
+  );
   if (!token || !/^[A-Za-z0-9._=-]+$/.test(token)) throw new Error("Invalid Daytona SSH response.");
   const dir = await mkdtemp(join(tmpdir(), "origin-ssh-"));
   await writeFile(join(dir, "config"), "User " + token + "\n", { mode: 0o600 });
   setTimeout(() => {
     void rm(dir, { recursive: true, force: true }).catch(() => undefined);
     const pending = logins.get(name);
-    void pending?.then(login => {
-      if (login.dir === dir && logins.get(name) === pending) logins.delete(name);
-    }).catch(() => undefined);
+    void pending
+      ?.then((login) => {
+        if (login.dir === dir && logins.get(name) === pending) logins.delete(name);
+      })
+      .catch(() => undefined);
   }, 600_000).unref();
   return { dir, expires: Date.now() + 540_000 };
 }
@@ -144,14 +166,34 @@ export async function sshArgs(name: string, command: string) {
   if (!pending) {
     pending = createLogin(name);
     logins.set(name, pending);
-    void pending.catch(() => { if (logins.get(name) === pending) logins.delete(name); });
+    void pending.catch(() => {
+      if (logins.get(name) === pending) logins.delete(name);
+    });
   }
   const { dir } = await pending;
   return [
     // Local SSH diagnostics can include the temporary username. Only forward remote stderr.
-    "-q", "-T", "-F", join(dir, "config"), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-    "-o", "ConnectTimeout=15", "-o", "IdentityAgent=none", "-o", "PubkeyAuthentication=no",
-    "-o", "ControlMaster=auto", "-o", "ControlPersist=60", "-o", "ControlPath=" + join(dir, "socket"),
-    "ssh.app.daytona.io", command,
+    "-q",
+    "-T",
+    "-F",
+    join(dir, "config"),
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "StrictHostKeyChecking=yes",
+    "-o",
+    "ConnectTimeout=15",
+    "-o",
+    "IdentityAgent=none",
+    "-o",
+    "PubkeyAuthentication=no",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPersist=60",
+    "-o",
+    "ControlPath=" + join(dir, "socket"),
+    "ssh.app.daytona.io",
+    command,
   ];
 }

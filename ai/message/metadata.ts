@@ -30,9 +30,7 @@ const messageMetadataSchema = z.object({
     .optional(),
 });
 
-export type ReplyTo = NonNullable<
-  z.infer<typeof messageMetadataSchema>["replyTo"]
->;
+export type ReplyTo = NonNullable<z.infer<typeof messageMetadataSchema>["replyTo"]>;
 
 export const metadataSchema = messageMetadataSchema.optional().nullable();
 

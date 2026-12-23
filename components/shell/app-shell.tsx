@@ -34,34 +34,18 @@ export function AppShell({
 }) {
   return (
     <UserContext value={user}>
-      <SidebarProvider
-        defaultOpen={sidebarOpen}
-        style={{ "--sidebar-width": "18rem" } as CSSProperties}
-      >
+      <SidebarProvider defaultOpen={sidebarOpen} style={{ "--sidebar-width": "18rem" } as CSSProperties}>
         <AppSidebar user={user} />
 
-        <SidebarInset className="h-svh overflow-hidden md:h-[calc(100svh-1rem)]">
-          {children}
-        </SidebarInset>
+        <SidebarInset className="h-svh overflow-hidden md:h-[calc(100svh-1rem)]">{children}</SidebarInset>
       </SidebarProvider>
     </UserContext>
   );
 }
 
-export function PageHeader({
-  children,
-  className,
-}: {
-  children?: React.ReactNode;
-  className?: string;
-}) {
+export function PageHeader({ children, className }: { children?: React.ReactNode; className?: string }) {
   return (
-    <header
-      className={cn(
-        "flex h-14 shrink-0 items-center gap-2 border-b px-3",
-        className,
-      )}
-    >
+    <header className={cn("flex h-14 shrink-0 items-center gap-2 border-b px-3", className)}>
       <SidebarOpenToggle className="-ml-1" />
       {children}
     </header>

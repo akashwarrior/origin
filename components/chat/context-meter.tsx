@@ -6,11 +6,7 @@ import { DEFAULT_COMPACT_AT, MODEL_CONTEXT_WINDOW } from "@/ai/context/budget";
 import type { DataPart } from "@/ai/message/data-part";
 import { CompactAtDialog } from "@/components/chat/compact-at-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { BRAND } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 
@@ -54,18 +50,11 @@ function formatTokens(tokens: number) {
   return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
 }
 
-const toPercent = (value: number) =>
-  `${Math.max(0, Math.min(100, value * 100))}%`;
+const toPercent = (value: number) => `${Math.max(0, Math.min(100, value * 100))}%`;
 
 /** One bar, split into the parts of the context. */
-function ContextBar({
-  segments,
-}: {
-  segments: Array<{ key: string; share: number; className: string }>;
-}) {
-  const placed = segments.reduce<
-    Array<(typeof segments)[number] & { start: number }>
-  >(
+function ContextBar({ segments }: { segments: Array<{ key: string; share: number; className: string }> }) {
+  const placed = segments.reduce<Array<(typeof segments)[number] & { start: number }>>(
     (list, segment) => [
       ...list,
       {
@@ -77,10 +66,7 @@ function ContextBar({
   );
   const start = placed.reduce((total, segment) => total + segment.share, 0);
   return (
-    <div
-      aria-hidden="true"
-      className="relative h-1.5 w-full overflow-hidden rounded-full"
-    >
+    <div aria-hidden="true" className="relative h-1.5 w-full overflow-hidden rounded-full">
       {placed.map((segment) => (
         <span
           key={segment.key}
@@ -126,17 +112,10 @@ export function ContextMeter({
     : (usage?.limit ?? DEFAULT_COMPACT_AT);
   const share = used !== undefined && limit > 0 ? Math.min(1, used / limit) : 0;
   const circumference = 2 * Math.PI * 7;
-  const tone =
-    share >= 0.95
-      ? "text-destructive"
-      : share >= 0.8
-        ? "text-chart-3"
-        : "text-foreground/70";
+  const tone = share >= 0.95 ? "text-destructive" : share >= 0.8 ? "text-chart-3" : "text-foreground/70";
   const composition = usage?.composition;
   const rows = composition
-    ? PARTS.map((part) => ({ ...part, tokens: composition[part.key] })).filter(
-        (row) => row.tokens > 0,
-      )
+    ? PARTS.map((part) => ({ ...part, tokens: composition[part.key] })).filter((row) => row.tokens > 0)
     : [];
   const segments =
     used !== undefined && rows.length
@@ -149,10 +128,7 @@ export function ContextMeter({
   const threshold = (
     <span className="tabular-nums">
       <span className="font-medium text-foreground">{formatTokens(limit)}</span>
-      <span className="text-muted-foreground">
-        {" "}
-        / {formatTokens(contextWindow)}
-      </span>
+      <span className="text-muted-foreground"> / {formatTokens(contextWindow)}</span>
     </span>
   );
 
@@ -167,11 +143,12 @@ export function ContextMeter({
               type="button"
               size={used === undefined ? "icon-xs" : "xs"}
               variant="ghost"
-              className={cn("font-normal text-muted-foreground tabular-nums", used === undefined ? "-mr-1" : "-mr-2")}
+              className={cn(
+                "font-normal text-muted-foreground tabular-nums",
+                used === undefined ? "-mr-1" : "-mr-2",
+              )}
               aria-label={
-                used !== undefined
-                  ? `${Math.round(share * 100)}% of the way to compacting`
-                  : "Context usage"
+                used !== undefined ? `${Math.round(share * 100)}% of the way to compacting` : "Context usage"
               }
             />
           }
@@ -181,14 +158,7 @@ export function ContextMeter({
             aria-hidden="true"
             className={cn("size-4 -rotate-90", used !== undefined && "-translate-y-[0.5px]", tone)}
           >
-            <circle
-              cx="9"
-              cy="9"
-              r="7"
-              fill="none"
-              strokeWidth="2"
-              className="stroke-foreground/15"
-            />
+            <circle cx="9" cy="9" r="7" fill="none" strokeWidth="2" className="stroke-foreground/15" />
             {share >= 0.01 && (
               <circle
                 cx="9"
@@ -202,11 +172,7 @@ export function ContextMeter({
               />
             )}
           </svg>
-          {used !== undefined && (
-            <span aria-hidden="true">
-              {Math.round(share * 100)}%
-            </span>
-          )}
+          {used !== undefined && <span aria-hidden="true">{Math.round(share * 100)}%</span>}
         </PopoverTrigger>
         <PopoverContent
           ref={popupRef}
@@ -228,9 +194,7 @@ export function ContextMeter({
             <ContextBar segments={segments} />
             {rows.length > 0 ? (
               <table className="w-full border-separate border-spacing-0 tabular-nums">
-                <caption className="sr-only">
-                  What fills the context, in tokens
-                </caption>
+                <caption className="sr-only">What fills the context, in tokens</caption>
                 <tbody>
                   {rows.map((row) => (
                     <tr key={row.key}>
@@ -238,10 +202,7 @@ export function ContextMeter({
                         <span className="flex min-w-0 items-center gap-2">
                           <span
                             aria-hidden="true"
-                            className={cn(
-                              "size-2 shrink-0 rounded-full",
-                              row.className,
-                            )}
+                            className={cn("size-2 shrink-0 rounded-full", row.className)}
                           />
                           <span className="truncate">{row.label}</span>
                         </span>
@@ -279,8 +240,7 @@ export function ContextMeter({
             )}
             {share >= 0.8 && (
               <p className="text-xs text-muted-foreground">
-                {BRAND.name} summarizes earlier work when the context reaches{" "}
-                {formatTokens(limit)} tokens.
+                {BRAND.name} summarizes earlier work when the context reaches {formatTokens(limit)} tokens.
               </p>
             )}
           </div>

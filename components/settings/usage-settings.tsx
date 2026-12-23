@@ -14,7 +14,9 @@ const money = (value: number) => `$${value.toFixed(value < 1 ? 4 : 2)}`;
 export function UsageSettings() {
   const usage = useUsage();
   const data = usage.data;
-  const month = data ? new Date(data.since).toLocaleDateString(undefined, { month: "long", timeZone: "UTC" }) : "This month";
+  const month = data
+    ? new Date(data.since).toLocaleDateString(undefined, { month: "long", timeZone: "UTC" })
+    : "This month";
 
   if (usage.isPending)
     return (
@@ -65,7 +67,10 @@ export function UsageSettings() {
                 {money(data.costUsd)} of {money(data.limitUsd)}
               </span>
             </div>
-            <Progress value={Math.min(100, (data.costUsd / data.limitUsd) * 100)} aria-label="Share of the monthly limit used" />
+            <Progress
+              value={Math.min(100, (data.costUsd / data.limitUsd) * 100)}
+              aria-label="Share of the monthly limit used"
+            />
           </div>
         )}
       </SettingsGroup>
@@ -73,7 +78,9 @@ export function UsageSettings() {
       <SettingsGroup title="Token usage">
         <div aria-hidden className="my-4 flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-muted">
           {total > 0 &&
-            tokens.map((item) => <span key={item.label} className={item.color} style={{ flexGrow: item.value }} />)}
+            tokens.map((item) => (
+              <span key={item.label} className={item.color} style={{ flexGrow: item.value }} />
+            ))}
         </div>
         <dl className="flex flex-col divide-y text-sm tabular-nums">
           {tokens.map((item) => (
@@ -86,7 +93,9 @@ export function UsageSettings() {
             </div>
           ))}
         </dl>
-        <p className="pt-3 text-sm text-muted-foreground">Cost is estimated at list prices. Cached input costs about a fiftieth as much.</p>
+        <p className="pt-3 text-sm text-muted-foreground">
+          Cost is estimated at list prices. Cached input costs about a fiftieth as much.
+        </p>
       </SettingsGroup>
     </SettingsPage>
   );

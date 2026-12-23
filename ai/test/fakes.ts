@@ -1,11 +1,7 @@
 import type { ResponseStreamEvent } from "openai/resources/responses/responses";
 
 import type { ModelClient, ModelRequest } from "@/ai/config";
-import type {
-  AgentEnvironment,
-  MemoryNote,
-  MemoryStore,
-} from "@/ai/environment";
+import type { AgentEnvironment, MemoryNote, MemoryStore } from "@/ai/environment";
 import type { ModelMessage } from "@/ai/model/messages";
 
 /** Test doubles for the agent core: a machine in memory and canned model responses. */
@@ -30,8 +26,7 @@ export function streamed(
     id: "resp",
     model: "muse-test",
     status,
-    incomplete_details:
-      status === "incomplete" ? { reason: "max_output_tokens" } : null,
+    incomplete_details: status === "incomplete" ? { reason: "max_output_tokens" } : null,
     usage: {
       input_tokens: usage.input ?? 100,
       input_tokens_details: { cached_tokens: usage.cached ?? 0 },
@@ -40,17 +35,13 @@ export function streamed(
       total_tokens: (usage.input ?? 100) + (usage.output ?? 10),
     },
   });
-  const events: unknown[] = [
-    { type: "response.created", response: response("in_progress") },
-  ];
+  const events: unknown[] = [{ type: "response.created", response: response("in_progress") }];
   if ("text" in step) {
     if (step.reasoning) {
       const item = {
         type: "reasoning",
         id: step.reasoning.id,
-        summary: step.reasoning.summary
-          ? [{ type: "summary_text", text: step.reasoning.summary }]
-          : [],
+        summary: step.reasoning.summary ? [{ type: "summary_text", text: step.reasoning.summary }] : [],
         encrypted_content: step.reasoning.encrypted ?? null,
       };
       events.push({
@@ -89,13 +80,8 @@ export function streamed(
       },
       { type: "response.output_item.done", item: message, output_index: 1 },
       {
-        type:
-          step.finish === "length"
-            ? "response.incomplete"
-            : "response.completed",
-        response: response(
-          step.finish === "length" ? "incomplete" : "completed",
-        ),
+        type: step.finish === "length" ? "response.incomplete" : "response.completed",
+        response: response(step.finish === "length" ? "incomplete" : "completed"),
       },
     );
   } else {
@@ -129,18 +115,13 @@ export function streamed(
 
 export type Reply =
   | ResponseStreamEvent[]
-  | ((
-      request: ModelRequest,
-      signal?: AbortSignal,
-    ) => ResponseStreamEvent[] | Promise<ResponseStreamEvent[]>);
+  | ((request: ModelRequest, signal?: AbortSignal) => ResponseStreamEvent[] | Promise<ResponseStreamEvent[]>);
 
 /**
  * A model that answers each request with the next reply (the last one repeats), recording every
  * request. `route` picks the reply list for a request, e.g. subagents' by their instructions.
  */
-export function fakeModel(
-  replies: Reply[] | ((request: ModelRequest, calls: ModelRequest[]) => Reply),
-) {
+export function fakeModel(replies: Reply[] | ((request: ModelRequest, calls: ModelRequest[]) => Reply)) {
   const calls: ModelRequest[] = [];
   let next = 0;
   const client: ModelClient & { calls: ModelRequest[] } = {
@@ -151,9 +132,7 @@ export function fakeModel(
         typeof replies === "function"
           ? replies(request, calls)
           : replies[Math.min(next++, replies.length - 1)];
-      const events = await (typeof reply === "function"
-        ? reply(request, signal)
-        : reply);
+      const events = await (typeof reply === "function" ? reply(request, signal) : reply);
       return (async function* () {
         for (const event of events) {
           signal?.throwIfAborted();
@@ -168,18 +147,13 @@ export function fakeModel(
 /** The text of what a request sent the model, for assertions. */
 export const sent = (request: ModelRequest) => JSON.stringify(request.input);
 
-export function memoryStore(
-  initial: MemoryNote[] = [],
-): MemoryStore & { notes: MemoryNote[] } {
+export function memoryStore(initial: MemoryNote[] = []): MemoryStore & { notes: MemoryNote[] } {
   const notes = [...initial];
   let next = notes.length + 1;
   return {
     notes,
     async list(repositories) {
-      return notes.filter(
-        (note) =>
-          note.repository === null || repositories.includes(note.repository),
-      );
+      return notes.filter((note) => note.repository === null || repositories.includes(note.repository));
     },
     async save({ id, repository, content }) {
       const existing = id ? notes.find((note) => note.id === id) : undefined;
@@ -212,47 +186,41 @@ export function fakeEnv(
 ) {
   const files = new Map(Object.entries(options.files ?? {}));
   const log: string[] = [];
-  const env: AgentEnvironment & { files: Map<string, string>; log: string[] } =
-    {
-      files,
-      log,
-      workspace: "/workspace",
-      async run(command) {
-        log.push(`run:${command}`);
-        return { exitCode: 0, output: `ran ${command}`, timedOut: false };
-      },
-      async startBackground(name) {
-        return { logFile: `/tmp/${name}.log`, output: "" };
-      },
-      async inspect(script) {
-        return {
-          exitCode: 0,
-          stdout: options.inspect?.(script) ?? "",
-          stderr: "",
-        };
-      },
-      async readFile(path) {
-        log.push(`read:${path}`);
-        const content = files.get(path);
-        if (content === undefined) throw new Error(`ENOENT: ${path}`);
-        return { path, content };
-      },
-      async writeFile(path, content) {
-        log.push(`write:${path}`);
-        files.set(path, content);
-        return { path };
-      },
-    };
+  const env: AgentEnvironment & { files: Map<string, string>; log: string[] } = {
+    files,
+    log,
+    workspace: "/workspace",
+    async run(command) {
+      log.push(`run:${command}`);
+      return { exitCode: 0, output: `ran ${command}`, timedOut: false };
+    },
+    async startBackground(name) {
+      return { logFile: `/tmp/${name}.log`, output: "" };
+    },
+    async inspect(script) {
+      return {
+        exitCode: 0,
+        stdout: options.inspect?.(script) ?? "",
+        stderr: "",
+      };
+    },
+    async readFile(path) {
+      log.push(`read:${path}`);
+      const content = files.get(path);
+      if (content === undefined) throw new Error(`ENOENT: ${path}`);
+      return { path, content };
+    },
+    async writeFile(path, content) {
+      log.push(`write:${path}`);
+      files.set(path, content);
+      return { path };
+    },
+  };
   return env;
 }
 
 /** A finished step of the conversation: the model calls a tool and gets its result. */
-export function toolStep(
-  id: string,
-  toolName: string,
-  input: unknown,
-  output: string,
-): ModelMessage[] {
+export function toolStep(id: string, toolName: string, input: unknown, output: string): ModelMessage[] {
   return [
     {
       role: "assistant",

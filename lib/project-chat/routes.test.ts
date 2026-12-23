@@ -12,10 +12,24 @@ import { recoverSubagents } from "./subagents.server";
 import { retryWorkspaceCleanup } from "./workspace-owner.server";
 
 const mocks = vi.hoisted(() => ({
-  updateRuns: vi.fn(), lock: vi.fn(), count: vi.fn(), active: vi.fn(), updateThread: vi.fn(),
-  removeProject: vi.fn(), removeMachine: vi.fn(), deleteObjects: vi.fn(), write: vi.fn(),
-  listProjects: vi.fn(), findThreads: vi.fn(), findThread: vi.fn(), claimThread: vi.fn(), updateThreads: vi.fn(),
-  createRun: vi.fn(), saveMessage: vi.fn(), runAgent: vi.fn(), chatStreams: vi.fn(),
+  updateRuns: vi.fn(),
+  lock: vi.fn(),
+  count: vi.fn(),
+  active: vi.fn(),
+  updateThread: vi.fn(),
+  removeProject: vi.fn(),
+  removeMachine: vi.fn(),
+  deleteObjects: vi.fn(),
+  write: vi.fn(),
+  listProjects: vi.fn(),
+  findThreads: vi.fn(),
+  findThread: vi.fn(),
+  claimThread: vi.fn(),
+  updateThreads: vi.fn(),
+  createRun: vi.fn(),
+  saveMessage: vi.fn(),
+  runAgent: vi.fn(),
+  chatStreams: vi.fn(),
   redis: { zAdd: vi.fn(), zRem: vi.fn(), zRangeByScore: vi.fn() },
 }));
 vi.mock("server-only", () => ({}));
@@ -26,38 +40,61 @@ vi.mock("@/lib/prisma", () => {
     $transaction: (run: (tx: unknown) => unknown) => run(db),
     project: {
       findFirst: async () => ({ id: "project", machineState: "RUNNING" }),
-      findMany: mocks.listProjects, findUnique: async () => null,
+      findMany: mocks.listProjects,
+      findUnique: async () => null,
       findUniqueOrThrow: async () => ({ userId: "user", compactAt: null, user: { compactAt: null } }),
-      count: async () => 0, delete: mocks.removeProject,
+      count: async () => 0,
+      delete: mocks.removeProject,
     },
     thread: {
       upsert: async () => ({ id: "main", kind: "MAIN", projectId: "project" }),
-      findMany: mocks.findThreads, findUnique: mocks.findThread, findFirst: mocks.claimThread,
-      updateMany: mocks.updateThreads, update: mocks.updateThread,
+      findMany: mocks.findThreads,
+      findUnique: mocks.findThread,
+      findFirst: mocks.claimThread,
+      updateMany: mocks.updateThreads,
+      update: mocks.updateThread,
     },
     asset: { findMany: async () => [{ objectKey: "project/image.jpg", createdAt: new Date(0) }] },
     chatRun: {
-      updateManyAndReturn: mocks.updateRuns, count: mocks.count, findFirst: mocks.active, create: mocks.createRun,
-      updateMany: async () => ({ count: 1 }), update: vi.fn(),
+      updateManyAndReturn: mocks.updateRuns,
+      count: mocks.count,
+      findFirst: mocks.active,
+      create: mocks.createRun,
+      updateMany: async () => ({ count: 1 }),
+      update: vi.fn(),
     },
     contextCheckpoint: { findUnique: async () => null },
     chatMessage: {
-      create: mocks.saveMessage, findFirst: async () => ({ id: "report" }),
+      create: mocks.saveMessage,
+      findFirst: async () => ({ id: "report" }),
       findMany: async () => mocks.saveMessage.mock.calls.map(([{ data }]) => data),
     },
   };
   return { default: db };
 });
 vi.mock("@/lib/sessions/machine.server", () => ({
-  removeMachine: mocks.removeMachine, writeMachineFile: mocks.write, WORKSPACE: "/workspace",
-  ensureMachine: vi.fn(), touchMachine: vi.fn(),
+  removeMachine: mocks.removeMachine,
+  writeMachineFile: mocks.write,
+  WORKSPACE: "/workspace",
+  ensureMachine: vi.fn(),
+  touchMachine: vi.fn(),
 }));
-vi.mock("@/lib/sessions/agent-environment.server", () => ({ sessionEnvironment: () => ({ workspace: "/workspace" }) }));
+vi.mock("@/lib/sessions/agent-environment.server", () => ({
+  sessionEnvironment: () => ({ workspace: "/workspace" }),
+}));
 vi.mock("@/lib/sessions/session-context.server", () => ({ buildSessionContext: vi.fn() }));
 vi.mock("@/lib/sessions/limits.server", () => ({ checkFrequency: vi.fn() }));
-vi.mock("@/lib/sessions/usage.server", () => ({ usageLimitReached: async () => null, recordUsage: async () => {} }));
+vi.mock("@/lib/sessions/usage.server", () => ({
+  usageLimitReached: async () => null,
+  recordUsage: async () => {},
+}));
 vi.mock("@/ai/agent", () => ({ runAgent: mocks.runAgent, emptyScorecard: () => ({}) }));
-vi.mock("@/ai/trace-logger", () => ({ TraceLogger: class { write() {} flush() {} } }));
+vi.mock("@/ai/trace-logger", () => ({
+  TraceLogger: class {
+    write() {}
+    flush() {}
+  },
+}));
 vi.mock("@/lib/sessions/terminals.server", () => ({ closeProjectTerminals: vi.fn() }));
 vi.mock("@/lib/storage", () => ({ deleteStoredObjects: mocks.deleteObjects }));
 vi.mock("./streams.server", () => ({ chatStreams: mocks.chatStreams }));
@@ -79,23 +116,42 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each([{ cpus: 5, memoryGb: 4 }, { cpus: 2, memoryGb: 5 }])("rejects oversized session requests %o", async size => {
+it.each([
+  { cpus: 5, memoryGb: 4 },
+  { cpus: 2, memoryGb: 5 },
+])("rejects oversized session requests %o", async (size) => {
   const response = await create(request("POST", { machine: { system: "ubuntu-24.04", ...size } }), {});
   expect(response.status).toBe(400);
 });
 
 it("searches the user's sessions by title or ID and distinguishes queued main threads from running ones", async () => {
-  mocks.listProjects.mockResolvedValue([{
-    id: "project", createdAt: new Date(), updatedAt: new Date(), _count: { threads: 0 }, pullRequests: [],
-    machineSystem: "ubuntu-24.04", cpus: 8, memoryGb: 16,
-    threads: [{ status: "QUEUED", runs: [] }],
-  }]);
-  const response = await list(new NextRequest("https://example.test/api/projects?query=proj&view=active"), {});
+  mocks.listProjects.mockResolvedValue([
+    {
+      id: "project",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      _count: { threads: 0 },
+      pullRequests: [],
+      machineSystem: "ubuntu-24.04",
+      cpus: 8,
+      memoryGb: 16,
+      threads: [{ status: "QUEUED", runs: [] }],
+    },
+  ]);
+  const response = await list(
+    new NextRequest("https://example.test/api/projects?query=proj&view=active"),
+    {},
+  );
   expect(mocks.listProjects.mock.calls[0][0].where).toEqual({
     userId: "user",
-    OR: [{ title: { contains: "proj", mode: "insensitive" } }, { id: { contains: "proj", mode: "insensitive" } }],
+    OR: [
+      { title: { contains: "proj", mode: "insensitive" } },
+      { id: { contains: "proj", mode: "insensitive" } },
+    ],
   });
-  expect(await response.json()).toMatchObject({ sessions: [{ id: "project", status: "queued", machine: { cpus: 4, memoryGb: 4 } }] });
+  expect(await response.json()).toMatchObject({
+    sessions: [{ id: "project", status: "queued", machine: { cpus: 4, memoryGb: 4 } }],
+  });
 });
 
 it("keeps a report queued through Redis failures and executes it only once when recovery races", async () => {
@@ -107,18 +163,30 @@ it("keeps a report queued through Redis failures and executes it only once when 
   mocks.findThread.mockResolvedValueOnce(main);
   mocks.claimThread.mockResolvedValue({ id: "main" });
   mocks.updateThreads.mockResolvedValue({ count: 1 });
-  const subscribe = vi.fn().mockRejectedValueOnce(new Error("Redis subscribe failed")).mockResolvedValue(undefined);
+  const subscribe = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Redis subscribe failed"))
+    .mockResolvedValue(undefined);
   const unsubscribe = vi.fn().mockResolvedValue(undefined);
   const context = createResumableStreamContext({
     waitUntil: null,
-    publisher: { connect: vi.fn(), get: vi.fn(), incr: vi.fn(), set: vi.fn().mockResolvedValue("OK"), publish: vi.fn() },
+    publisher: {
+      connect: vi.fn(),
+      get: vi.fn(),
+      incr: vi.fn(),
+      set: vi.fn().mockResolvedValue("OK"),
+      publish: vi.fn(),
+    },
     subscriber: { connect: vi.fn(), subscribe, unsubscribe },
   });
   mocks.chatStreams.mockRejectedValueOnce(new Error("Redis offline")).mockResolvedValue({ context });
 
   await recoverSubagents("project");
   await vi.waitFor(() => expect(mocks.chatStreams).toHaveBeenCalledTimes(1));
-  expect(mocks.updateThread).toHaveBeenCalledExactlyOnceWith({ where: { id: "main" }, data: { status: "QUEUED" } });
+  expect(mocks.updateThread).toHaveBeenCalledExactlyOnceWith({
+    where: { id: "main" },
+    data: { status: "QUEUED" },
+  });
   expect(activeChatRun("main")).toBeUndefined();
   mocks.findThreads.mockResolvedValue([queued]);
   await recoverSubagents("project");
@@ -155,9 +223,16 @@ it("returns 409 for a late stop without touching a newer run or its children", a
     mocks.count.mockResolvedValue(1);
     const response = await stop(request("POST", { runId: id }), { params });
     expect(response.status).toBe(409);
-    expect(mocks.updateRuns).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      where: expect.objectContaining({ threadId: "main", id, status: "RUNNING", leaseExpiresAt: expect.anything() }),
-    }));
+    expect(mocks.updateRuns).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          threadId: "main",
+          id,
+          status: "RUNNING",
+          leaseExpiresAt: expect.anything(),
+        }),
+      }),
+    );
     expect(mocks.updateThread).not.toHaveBeenCalled();
     expect(active.run.controller.signal.aborted).toBe(false);
   } finally {
@@ -184,7 +259,13 @@ it("requires a revision on browser saves and reports stale writes as conflicts",
   mocks.write.mockRejectedValueOnce(new FileConflict("changed"));
   const revision = "f".repeat(64);
   expect((await save(request("PUT", { ...file, revision }), { params })).status).toBe(409);
-  expect(mocks.write).toHaveBeenCalledWith("project", "/workspace/app.ts", "edited", expect.anything(), revision);
+  expect(mocks.write).toHaveBeenCalledWith(
+    "project",
+    "/workspace/app.ts",
+    "edited",
+    expect.anything(),
+    revision,
+  );
 });
 
 it("holds the project lock when checking whether deletion is safe", async () => {

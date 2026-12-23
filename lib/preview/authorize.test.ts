@@ -26,13 +26,17 @@ beforeEach(async () => {
   vi.stubEnv("PREVIEW_ORIGIN", "http://localhost:3101");
   const values = new Map<string, string>();
   const store: PreviewStore = {
-    async get(key) { return values.get(key) ?? null; },
+    async get(key) {
+      return values.get(key) ?? null;
+    },
     async getDel(key) {
       const value = values.get(key);
       values.delete(key);
       return value ?? null;
     },
-    async set(key, value) { values.set(key, value); },
+    async set(key, value) {
+      values.set(key, value);
+    },
   };
   mocks.store.mockResolvedValue(store);
   mocks.getSession.mockResolvedValue(user);
@@ -58,9 +62,13 @@ it("round-trips a signed-out owner through login, verifies ownership and consume
   expect(mocks.project).not.toHaveBeenCalled();
   const response = await authorize();
   expect(response.status).toBe(303);
-  expect(response.headers.get("location")).toMatch(/^http:\/\/project1-3000\.localhost:3101\/\.origin\/authorize\?code=[a-f0-9]{64}$/);
+  expect(response.headers.get("location")).toMatch(
+    /^http:\/\/project1-3000\.localhost:3101\/\.origin\/authorize\?code=[a-f0-9]{64}$/,
+  );
   expect(response.headers.get("cache-control")).toContain("no-store");
-  expect(mocks.project).toHaveBeenCalledWith(expect.objectContaining({ where: { id: target.projectId, userId: "owner" } }));
+  expect(mocks.project).toHaveBeenCalledWith(
+    expect.objectContaining({ where: { id: target.projectId, userId: "owner" } }),
+  );
   expect((await authorize()).status).toBe(404);
 });
 
@@ -68,7 +76,9 @@ it("denies another account before inspecting the sandbox", async () => {
   mocks.getSession.mockResolvedValue({ session: { id: "other-login" }, user: { id: "other" } });
   mocks.project.mockResolvedValue(null);
   expect((await authorize()).status).toBe(404);
-  expect(mocks.project).toHaveBeenCalledWith(expect.objectContaining({ where: { id: target.projectId, userId: "other" } }));
+  expect(mocks.project).toHaveBeenCalledWith(
+    expect.objectContaining({ where: { id: target.projectId, userId: "other" } }),
+  );
   expect(mocks.ports).not.toHaveBeenCalled();
 });
 

@@ -1,7 +1,13 @@
 import { runAgent, type Scorecard } from "@/ai/agent";
 import type { ReasoningEffort } from "@/ai/config";
 import { agentInstructions } from "@/ai/context/instructions";
-import { BRIEF_PREFIX, type AgentEnvironment, type SubagentHandle, type SubagentHost, type SubagentKind } from "@/ai/environment";
+import {
+  BRIEF_PREFIX,
+  type AgentEnvironment,
+  type SubagentHandle,
+  type SubagentHost,
+  type SubagentKind,
+} from "@/ai/environment";
 import { Inbox } from "@/ai/loop";
 import type { ModelMessage } from "@/ai/model/messages";
 import { EXPLORE_PROMPT, WORKER_PROMPT } from "@/ai/prompts/subagent";
@@ -10,16 +16,20 @@ import type { TraceLogger } from "@/ai/trace-logger";
 
 import { DEFAULT_SUBAGENT_DEPTH } from "@/ai/subagent-limits";
 
-
 /** What the model and the user call the subagent at `path` ("1.2"): `subagent-1.2`, "Subagent 1.2". */
 export const subagentId = (path: string) => `subagent-${path}`;
 export const subagentName = (path: string) => `Subagent ${path}`;
 export const pathOfSubagentId = (id: string) => id.replace(/^subagent-/, "");
 /** The path of a parent's `number`th subagent: "3" under the session's agent, "1.3" under Subagent 1. */
-export const childPath = (parentPath: string, number: number) => (parentPath ? `${parentPath}.${number}` : String(number));
+export const childPath = (parentPath: string, number: number) =>
+  parentPath ? `${parentPath}.${number}` : String(number);
 
 /** The subagent's instructions: its role's prompt, plus the memory and repository guidance the agent has. */
-export function subagentInstructions(kind: SubagentKind, env: Pick<AgentEnvironment, "workspace" | "inspect" | "memory">, signal?: AbortSignal) {
+export function subagentInstructions(
+  kind: SubagentKind,
+  env: Pick<AgentEnvironment, "workspace" | "inspect" | "memory">,
+  signal?: AbortSignal,
+) {
   return agentInstructions(env, signal, kind === "explore" ? EXPLORE_PROMPT : WORKER_PROMPT);
 }
 
@@ -77,25 +87,31 @@ export class LocalSubagents {
   private count = 0;
   private interrupts = 0;
 
-  constructor(private options: {
-    env: AgentEnvironment;
-    logger: TraceLogger;
-    signal: AbortSignal;
-    maxDepth?: number;
-    /** 1 for the session agent's own subagents. */
-    depth?: number;
-    path?: string;
-    kind?: SubagentKind | "main";
-    promptCacheKey?: string;
-    slot?: WorkerSlot;
-    onUsage?: (scorecard: Scorecard) => void;
-    /** Called when a report is held because the parent's turn has ended: it should wake. */
-    onWake?: () => void;
-  }) {}
+  constructor(
+    private options: {
+      env: AgentEnvironment;
+      logger: TraceLogger;
+      signal: AbortSignal;
+      maxDepth?: number;
+      /** 1 for the session agent's own subagents. */
+      depth?: number;
+      path?: string;
+      kind?: SubagentKind | "main";
+      promptCacheKey?: string;
+      slot?: WorkerSlot;
+      onUsage?: (scorecard: Scorecard) => void;
+      /** Called when a report is held because the parent's turn has ended: it should wake. */
+      onWake?: () => void;
+    },
+  ) {}
 
   get host(): SubagentHost | undefined {
     const depth = this.options.depth ?? 1;
-    const kinds = kindsAt(depth, this.options.maxDepth ?? DEFAULT_SUBAGENT_DEPTH, this.options.kind ?? "main");
+    const kinds = kindsAt(
+      depth,
+      this.options.maxDepth ?? DEFAULT_SUBAGENT_DEPTH,
+      this.options.kind ?? "main",
+    );
     if (!kinds.length) return undefined;
     return {
       kinds,
@@ -104,9 +120,24 @@ export class LocalSubagents {
         const path = childPath(this.options.path ?? "", number);
         const slot = this.options.slot ?? (this.options.slot = new WorkerSlot());
         const child: Child = {
-          handle: { id: subagentId(path), name: subagentName(path), status: kind === "worker" && slot.busy ? "queued" : "running" },
-          kind, effort, title, messages: [], followUps: [],
-          nested: new LocalSubagents({ ...this.options, depth: depth + 1, path, kind, slot, onWake: () => void this.continue(child) }),
+          handle: {
+            id: subagentId(path),
+            name: subagentName(path),
+            status: kind === "worker" && slot.busy ? "queued" : "running",
+          },
+          kind,
+          effort,
+          title,
+          messages: [],
+          followUps: [],
+          nested: new LocalSubagents({
+            ...this.options,
+            depth: depth + 1,
+            path,
+            kind,
+            slot,
+            onWake: () => void this.continue(child),
+          }),
         };
         this.children.set(child.handle.id, child);
         child.running = this.work(child, task);
@@ -233,7 +264,9 @@ export class LocalSubagents {
       title: child.title,
       status,
       text: body,
-      stillRunning: [...this.children.values()].filter((other) => other !== child && other.running).map((other) => ({ ...other.handle, title: other.title })),
+      stillRunning: [...this.children.values()]
+        .filter((other) => other !== child && other.running)
+        .map((other) => ({ ...other.handle, title: other.title })),
     });
     if (this.inbox) this.inbox.steer(`subagent:${child.handle.id}`, { role: "user", content: text });
     else {

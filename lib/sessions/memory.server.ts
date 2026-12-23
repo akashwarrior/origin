@@ -16,8 +16,10 @@ const select = { id: true, repository: true, content: true, updatedAt: true } as
 function clean(content: string, repository: string | null) {
   const text = content.trim();
   if (!text) throw new HttpError(400, "A note needs some text");
-  if (text.length > MEMORY_NOTE_MAX) throw new HttpError(400, `Keep a note under ${MEMORY_NOTE_MAX} characters`);
-  if (repository !== null && !REPOSITORY.test(repository)) throw new HttpError(400, "Use owner/name for the repository");
+  if (text.length > MEMORY_NOTE_MAX)
+    throw new HttpError(400, `Keep a note under ${MEMORY_NOTE_MAX} characters`);
+  if (repository !== null && !REPOSITORY.test(repository))
+    throw new HttpError(400, "Use owner/name for the repository");
   return text;
 }
 
@@ -47,14 +49,24 @@ export async function listMemoryNotes(userId: string): Promise<MemoryNoteView[]>
   }));
 }
 
-export async function saveMemoryNote(userId: string, note: { id?: string; repository: string | null; content: string; sourceProjectId?: string }) {
+export async function saveMemoryNote(
+  userId: string,
+  note: { id?: string; repository: string | null; content: string; sourceProjectId?: string },
+) {
   const content = clean(note.content, note.repository);
   if (!note.id) {
-    return prisma.memoryNote.create({ data: { userId, repository: note.repository, content, sourceProjectId: note.sourceProjectId }, select });
+    return prisma.memoryNote.create({
+      data: { userId, repository: note.repository, content, sourceProjectId: note.sourceProjectId },
+      select,
+    });
   }
   const { count } = await prisma.memoryNote.updateMany({
     where: { id: note.id, userId },
-    data: { repository: note.repository, content, ...(note.sourceProjectId && { sourceProjectId: note.sourceProjectId }) },
+    data: {
+      repository: note.repository,
+      content,
+      ...(note.sourceProjectId && { sourceProjectId: note.sourceProjectId }),
+    },
   });
   if (!count) throw new HttpError(404, `No note ${note.id}`);
   return prisma.memoryNote.findUniqueOrThrow({ where: { id: note.id }, select });
@@ -66,4 +78,7 @@ export async function deleteMemoryNote(userId: string, id: string) {
 }
 
 /** A note as the memory routes take it. */
-export const noteSchema = z.strictObject({ repository: z.string().trim().max(200).nullable(), content: z.string().max(2_000) });
+export const noteSchema = z.strictObject({
+  repository: z.string().trim().max(200).nullable(),
+  content: z.string().max(2_000),
+});

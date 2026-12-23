@@ -8,7 +8,7 @@ export async function register() {
       if (!dev.previewProxy) {
         const { startPreviewService } = await import("./lib/preview/service");
         dev.previewProxy = startPreviewService();
-        dev.previewProxy.on("error", error => console.error("Preview proxy unavailable", error));
+        dev.previewProxy.on("error", (error) => console.error("Preview proxy unavailable", error));
       }
     }
     const [
@@ -31,12 +31,18 @@ export async function register() {
     const recoverSessions = async () => {
       const stale = new Date(Date.now() - 90_000);
       const projects = await prisma.project.findMany({
-        where: { threads: { some: { OR: [
-          { status: "QUEUED" },
-          { status: "RUNNING", updatedAt: { lt: stale }, runs: { none: liveRun() } },
-          { runs: { some: { status: "RUNNING", leaseExpiresAt: { lte: new Date() } } } },
-          { report: { not: null }, reportDeliveredAt: null, updatedAt: { lt: stale } },
-        ] } } },
+        where: {
+          threads: {
+            some: {
+              OR: [
+                { status: "QUEUED" },
+                { status: "RUNNING", updatedAt: { lt: stale }, runs: { none: liveRun() } },
+                { runs: { some: { status: "RUNNING", leaseExpiresAt: { lte: new Date() } } } },
+                { report: { not: null }, reportDeliveredAt: null, updatedAt: { lt: stale } },
+              ],
+            },
+          },
+        },
         select: { id: true },
       });
       for (const { id } of projects) {

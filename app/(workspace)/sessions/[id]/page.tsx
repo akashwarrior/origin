@@ -8,21 +8,10 @@ import { getThreadMessages } from "@/lib/project-chat/messages.server";
 import { mainThread } from "@/lib/project-chat/threads.server";
 import { getOwnedProject } from "@/lib/projects/access.server";
 import { dehydratedState, prefetch } from "@/lib/queries.server";
-import {
-  PANE_WIDTH_COOKIE,
-  paneCookieName,
-  parsePaneState,
-  parsePaneWidth,
-} from "@/lib/workspace-pane";
+import { PANE_WIDTH_COOKIE, paneCookieName, parsePaneState, parsePaneWidth } from "@/lib/workspace-pane";
 
-export default async function SessionPage({
-  params,
-}: PageProps<"/sessions/[id]">) {
-  const [user, { id }, cookieStore] = await Promise.all([
-    requireServerUser(),
-    params,
-    cookies(),
-  ]);
+export default async function SessionPage({ params }: PageProps<"/sessions/[id]">) {
+  const [user, { id }, cookieStore] = await Promise.all([requireServerUser(), params, cookies()]);
 
   const project = await getOwnedProject(id, user.id);
   if (!project) {
@@ -35,13 +24,9 @@ export default async function SessionPage({
       <SessionView
         key={project.id}
         sessionId={project.id}
-        initialMessages={mainThread(project.id).then((thread) =>
-          getThreadMessages(thread.id),
-        )}
+        initialMessages={mainThread(project.id).then((thread) => getThreadMessages(thread.id))}
         // The right pane as it was left in this session, like the left sidebar's cookie.
-        pane={parsePaneState(
-          cookieStore.get(paneCookieName(project.id))?.value,
-        )}
+        pane={parsePaneState(cookieStore.get(paneCookieName(project.id))?.value)}
         paneWidth={parsePaneWidth(cookieStore.get(PANE_WIDTH_COOKIE)?.value)}
       />
     </HydrationBoundary>

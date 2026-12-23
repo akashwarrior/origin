@@ -4,7 +4,14 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 
 import { LockIcon } from "@/components/common/contour";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import { Spinner } from "@/components/ui/spinner";
 import { keys, repositoryPage } from "@/lib/queries";
 import type { GitHubRepository } from "@/lib/sessions/session-types";
@@ -59,7 +66,12 @@ export function RepositoryCommand({
       <CommandList
         onScroll={(event) => {
           const list = event.currentTarget;
-          if (more && !isFetching && !isError && list.scrollTop + list.clientHeight >= list.scrollHeight - 96) {
+          if (
+            more &&
+            !isFetching &&
+            !isError &&
+            list.scrollTop + list.clientHeight >= list.scrollHeight - 96
+          ) {
             void fetchNextPage();
           }
         }}
@@ -79,7 +91,9 @@ export function RepositoryCommand({
             </CommandItem>
           ))}
           {more && !searching && !isError && !isFetching && (
-            <CommandItem value="more" onSelect={() => void fetchNextPage()}>Show more repositories</CommandItem>
+            <CommandItem value="more" onSelect={() => void fetchNextPage()}>
+              Show more repositories
+            </CommandItem>
           )}
         </CommandGroup>
         {isError ? (
@@ -87,7 +101,10 @@ export function RepositoryCommand({
             Couldn’t load repositories. Retry
           </CommandItem>
         ) : loading || isFetching || (searching && more) ? (
-          <div role="status" className="flex items-center justify-center gap-2 p-3 text-xs text-muted-foreground">
+          <div
+            role="status"
+            className="flex items-center justify-center gap-2 p-3 text-xs text-muted-foreground"
+          >
             <Spinner /> {searching ? "Searching repositories…" : "Loading repositories…"}
           </div>
         ) : null}

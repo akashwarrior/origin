@@ -54,17 +54,20 @@ const QUESTIONS = [
   {
     id: "github",
     question: "Do I need a GitHub account?",
-    answer: "You can sign up with email and paste a public repository URL to get started. Connect GitHub to use private repositories or open pull requests.",
+    answer:
+      "You can sign up with email and paste a public repository URL to get started. Connect GitHub to use private repositories or open pull requests.",
   },
   {
     id: "cloud",
     question: `Where does ${BRAND.name} run my code?`,
-    answer: "Each session runs in its own cloud container. Your local checkout stays untouched, and you can work on several tasks at once.",
+    answer:
+      "Each session runs in its own cloud container. Your local checkout stays untouched, and you can work on several tasks at once.",
   },
   {
     id: "later",
     question: "Can I come back to a session later?",
-    answer: "Yes. An idle workspace goes to sleep. Send another message to wake it up with your files and installed dependencies intact.",
+    answer:
+      "Yes. An idle workspace goes to sleep. Send another message to wake it up with your files and installed dependencies intact.",
   },
   {
     id: "merge",
@@ -96,7 +99,10 @@ function StartButton({ className }: { className?: string }) {
     <Button
       nativeButton={false}
       render={<Link href="/signup" />}
-      className={cn("group/start h-auto rounded-full font-[530] tracking-[-0.025em] hover:bg-primary/87", className)}
+      className={cn(
+        "group/start h-auto rounded-full font-[530] tracking-[-0.025em] hover:bg-primary/87",
+        className,
+      )}
     >
       Start for free
       <ArrowRightIcon className="size-[17px] transition-transform group-hover/start:translate-x-[3px]" />
@@ -115,7 +121,10 @@ export function LandingPage() {
     >
       <header className="relative z-10 grid h-[clamp(78px,7vw,102px)] grid-cols-[1fr_auto_1fr] items-center gap-6 px-(--edge) text-[15px] max-[970px]:text-[14px] max-md:flex max-md:h-[66px] max-md:gap-4">
         <Wordmark />
-        <nav aria-label="Main" className="flex gap-[clamp(20px,2.3vw,42px)] max-[970px]:gap-[17px] max-md:hidden">
+        <nav
+          aria-label="Main"
+          className="flex gap-[clamp(20px,2.3vw,42px)] max-[970px]:gap-[17px] max-md:hidden"
+        >
           {SECTIONS.map((section) => (
             <a key={section.href} href={section.href} className={linkClassName}>
               {section.label}
@@ -129,7 +138,14 @@ export function LandingPage() {
           </Link>
           <DropdownMenu>
             <DropdownMenuTrigger
-              render={<Button variant="ghost" size="icon" aria-label="Open menu" className="-mr-2.5 ml-4 size-11 md:hidden" />}
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Open menu"
+                  className="-mr-2.5 ml-4 size-11 md:hidden"
+                />
+              }
             >
               <MenuIcon />
             </DropdownMenuTrigger>
@@ -162,7 +178,8 @@ export function LandingPage() {
             in the cloud.
           </h1>
           <p className="mt-[26px] max-w-[min(46%,23em)] text-[clamp(18px,1.42vw,22px)] leading-[1.55] tracking-[-0.025em] text-balance text-muted-foreground max-[1000px]:max-w-1/2 max-md:mt-5 max-md:max-w-[24em] max-md:text-[17px]">
-            Give {BRAND.name} a task in your repo. It writes the code, runs your tests, and opens a pull request for you to review.
+            Give {BRAND.name} a task in your repo. It writes the code, runs your tests, and opens a pull
+            request for you to review.
           </p>
           <div className="mt-8 flex items-center gap-[clamp(23px,2.1vw,38px)] max-md:mt-[25px] max-[500px]:gap-[17px] max-[500px]:text-[14px]">
             <StartButton className="min-h-[52px] gap-[22px] px-[22px] text-base max-[500px]:min-h-[46px] max-[500px]:gap-2.5 max-[500px]:px-4 max-[500px]:text-[14px]" />
@@ -175,8 +192,15 @@ export function LandingPage() {
 
         <SessionDemo />
 
-        <section id="workspace" aria-labelledby="workspace-title" className="mx-(--edge) my-(--space) scroll-mt-[clamp(28px,6vh,80px)]">
-          <h2 id="workspace-title" className="text-(length:--scale) leading-[1.07] font-normal tracking-[-0.058em] text-balance">
+        <section
+          id="workspace"
+          aria-labelledby="workspace-title"
+          className="mx-(--edge) my-(--space) scroll-mt-[clamp(28px,6vh,80px)]"
+        >
+          <h2
+            id="workspace-title"
+            className="text-(length:--scale) leading-[1.07] font-normal tracking-[-0.058em] text-balance"
+          >
             A workspace for every task.
           </h2>
           <div className="mt-[clamp(48px,5vw,84px)] grid grid-cols-3 gap-[6%] max-[1000px]:gap-[3%] max-md:grid-cols-1 max-md:gap-[38px]">
@@ -189,8 +213,12 @@ export function LandingPage() {
                   subject={feature.id}
                   className="mb-[26px] -ml-[11px] w-[clamp(130px,12vw,190px)] min-[491px]:max-md:row-span-2 min-[491px]:max-md:m-0 min-[491px]:max-md:w-full max-[490px]:mb-[19px] max-[490px]:-ml-2.5 max-[490px]:w-[125px]"
                 />
-                <h3 className="text-[clamp(23px,1.9vw,31px)] leading-[1.07] font-[480] tracking-[-0.043em] text-balance">{feature.title}</h3>
-                <p className="mt-3.5 text-(length:--body) leading-[1.55] text-pretty text-muted-foreground">{feature.copy}</p>
+                <h3 className="text-[clamp(23px,1.9vw,31px)] leading-[1.07] font-[480] tracking-[-0.043em] text-balance">
+                  {feature.title}
+                </h3>
+                <p className="mt-3.5 text-(length:--body) leading-[1.55] text-pretty text-muted-foreground">
+                  {feature.copy}
+                </p>
               </article>
             ))}
           </div>
@@ -201,16 +229,26 @@ export function LandingPage() {
           aria-labelledby="faq-title"
           className="mx-(--edge) grid scroll-mt-24 grid-cols-[39%_53%] justify-between border-t py-(--space) max-md:grid-cols-1 max-md:gap-[30px]"
         >
-          <h2 id="faq-title" className="max-w-[8em] text-(length:--scale) leading-[1.07] font-normal tracking-[-0.058em] text-balance max-md:max-w-[13em]">
+          <h2
+            id="faq-title"
+            className="max-w-[8em] text-(length:--scale) leading-[1.07] font-normal tracking-[-0.058em] text-balance max-md:max-w-[13em]"
+          >
             Frequently asked questions
           </h2>
           <Accordion defaultValue={["pricing"]}>
             {QUESTIONS.map((item) => (
-              <AccordionItem key={item.id} value={item.id} id={item.id} className="scroll-mt-[90px] first:**:data-[slot=accordion-trigger]:pt-[9px]">
+              <AccordionItem
+                key={item.id}
+                value={item.id}
+                id={item.id}
+                className="scroll-mt-[90px] first:**:data-[slot=accordion-trigger]:pt-[9px]"
+              >
                 <AccordionTrigger className="items-center gap-3.5 rounded-none border-0 py-[21px] text-[clamp(17px,1.32vw,21px)] font-[510] tracking-[-0.032em] hover:text-primary hover:no-underline **:data-[slot=accordion-trigger-icon]:size-[18px] aria-expanded:**:data-[slot=accordion-trigger-icon]:text-primary">
                   {item.question}
                 </AccordionTrigger>
-                <AccordionContent className="pb-6 text-(length:--body) leading-[1.55] text-muted-foreground">{item.answer}</AccordionContent>
+                <AccordionContent className="pb-6 text-(length:--body) leading-[1.55] text-muted-foreground">
+                  {item.answer}
+                </AccordionContent>
               </AccordionItem>
             ))}
           </Accordion>
@@ -225,19 +263,34 @@ export function LandingPage() {
           </div>
           <nav aria-label="Product" className="flex flex-col items-start gap-3">
             <strong className="mb-[5px] font-[560]">Product</strong>
-            <a href="#demo" className={cn(linkClassName, "font-[435] text-muted-foreground")}>Interactive demo</a>
-            <a href="#workspace" className={cn(linkClassName, "font-[435] text-muted-foreground")}>Workspace</a>
-            <a href="#faq" className={cn(linkClassName, "font-[435] text-muted-foreground")}>FAQ</a>
+            <a href="#demo" className={cn(linkClassName, "font-[435] text-muted-foreground")}>
+              Interactive demo
+            </a>
+            <a href="#workspace" className={cn(linkClassName, "font-[435] text-muted-foreground")}>
+              Workspace
+            </a>
+            <a href="#faq" className={cn(linkClassName, "font-[435] text-muted-foreground")}>
+              FAQ
+            </a>
           </nav>
           <nav aria-label={BRAND.name} className="flex flex-col items-start gap-3">
             <strong className="mb-[5px] font-[560]">{BRAND.name}</strong>
-            <a href="#pricing" className={cn(linkClassName, "font-[435] text-muted-foreground")}>Pricing</a>
-            <Link href="/login" className={cn(linkClassName, "font-[435] text-muted-foreground")}>Sign in</Link>
+            <a href="#pricing" className={cn(linkClassName, "font-[435] text-muted-foreground")}>
+              Pricing
+            </a>
+            <Link href="/login" className={cn(linkClassName, "font-[435] text-muted-foreground")}>
+              Sign in
+            </Link>
           </nav>
         </div>
         <div className="flex items-center justify-between border-t pt-[19px] pb-[25px] text-muted-foreground">
-          <small className="text-[14px]">© {new Date().getFullYear()} {BRAND.name}</small>
-          <a href="#top" className={cn("flex min-h-9 items-center gap-1.5 text-[14px]", linkClassName, "font-[435]")}>
+          <small className="text-[14px]">
+            © {new Date().getFullYear()} {BRAND.name}
+          </small>
+          <a
+            href="#top"
+            className={cn("flex min-h-9 items-center gap-1.5 text-[14px]", linkClassName, "font-[435]")}
+          >
             Back to top
             <ArrowUpIcon className="size-[15px]" />
           </a>

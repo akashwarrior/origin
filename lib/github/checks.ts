@@ -1,6 +1,13 @@
 import type { PullRequestCheck } from "./pull-request-review";
 
-export type CheckContext = { __typename: "CheckRun"; name: string; status: string; conclusion: string | null; detailsUrl: string | null }
+export type CheckContext =
+  | {
+      __typename: "CheckRun";
+      name: string;
+      status: string;
+      conclusion: string | null;
+      detailsUrl: string | null;
+    }
   | { __typename: "StatusContext"; context: string; state: string; targetUrl: string | null };
 
 export function parseCheck(ctx: CheckContext): PullRequestCheck {
@@ -8,6 +15,10 @@ export function parseCheck(ctx: CheckContext): PullRequestCheck {
   const href = url && /^https:\/\//i.test(url) ? url : null;
   return ctx.__typename === "CheckRun"
     ? { name: ctx.name, status: ctx.status, conclusion: ctx.conclusion, url: href }
-    : { name: ctx.context, status: ctx.state === "PENDING" ? "IN_PROGRESS" : "COMPLETED", conclusion: ctx.state, url: href };
+    : {
+        name: ctx.context,
+        status: ctx.state === "PENDING" ? "IN_PROGRESS" : "COMPLETED",
+        conclusion: ctx.state,
+        url: href,
+      };
 }
-

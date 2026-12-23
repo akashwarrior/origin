@@ -17,7 +17,8 @@ describe("tool call ordering", () => {
       return slow(path, signal);
     };
     const tools = agentTools(env, new AbortController().signal);
-    const exec = <T>(tool: { execute?: (input: T, options: never) => unknown }, input: T, id: string) => tool.execute!(input, options(id));
+    const exec = <T>(tool: { execute?: (input: T, options: never) => unknown }, input: T, id: string) =>
+      tool.execute!(input, options(id));
 
     await Promise.all([
       exec(tools.readFile, { path: "/workspace/a", offset: 1, limit: 10 }, "1"),
@@ -38,8 +39,10 @@ describe("remember", () => {
     const { remember } = agentTools({ ...fakeEnv(), memory }, new AbortController().signal);
     const call = (input: object) => remember.execute!({ repository: null, ...input } as never, options("m"));
 
-    const saved = await call({ action: "save", content: "Prefers small pull requests." }) as { id: string };
-    expect(memory.notes).toMatchObject([{ id: saved.id, repository: null, content: "Prefers small pull requests." }]);
+    const saved = (await call({ action: "save", content: "Prefers small pull requests." })) as { id: string };
+    expect(memory.notes).toMatchObject([
+      { id: saved.id, repository: null, content: "Prefers small pull requests." },
+    ]);
     await call({ action: "save", id: saved.id, repository: "acme/app", content: "Use pnpm." });
     expect(memory.notes).toMatchObject([{ repository: "acme/app", content: "Use pnpm." }]);
     expect(await call({ action: "delete", id: "missing" })).toMatchObject({ status: "error" });
@@ -49,7 +52,9 @@ describe("remember", () => {
 
   it("reports when there is no memory", async () => {
     const { remember } = agentTools(fakeEnv(), new AbortController().signal);
-    expect(await remember.execute!({ action: "save", repository: null, content: "x" } as never, options("m"))).toMatchObject({ error: { code: "MEMORY_UNAVAILABLE" } });
+    expect(
+      await remember.execute!({ action: "save", repository: null, content: "x" } as never, options("m")),
+    ).toMatchObject({ error: { code: "MEMORY_UNAVAILABLE" } });
   });
 });
 
@@ -57,10 +62,33 @@ it("preserves main tool order and limits execution to the main agent and workers
   const env = { ...fakeEnv(), browser: {} as NonNullable<ReturnType<typeof fakeEnv>["browser"]> };
   const signal = new AbortController().signal;
   expect(Object.keys(agentTools(env, signal, "main"))).toEqual([
-    "updatePlan", "shell", "readFile", "searchCode", "findFiles", "fetchUrl", "webSearch",
-    "editFile", "writeFile", "browser", "openPullRequest", "remember", "requestUserInput",
+    "updatePlan",
+    "shell",
+    "readFile",
+    "searchCode",
+    "findFiles",
+    "fetchUrl",
+    "webSearch",
+    "editFile",
+    "writeFile",
+    "browser",
+    "openPullRequest",
+    "remember",
+    "requestUserInput",
   ]);
-  expect(Object.keys(agentTools(env, signal, "explore")).sort()).toEqual(["fetchUrl", "findFiles", "readFile", "searchCode", "webSearch"]);
-  expect(Object.keys(agentTools(env, signal, "side")).sort()).toEqual(["findFiles", "readFile", "searchCode"]);
-  expect(Object.keys(agentTools(env, signal, "worker"))).toEqual(expect.arrayContaining(["shell", "browser", "writeFile"]));
+  expect(Object.keys(agentTools(env, signal, "explore")).sort()).toEqual([
+    "fetchUrl",
+    "findFiles",
+    "readFile",
+    "searchCode",
+    "webSearch",
+  ]);
+  expect(Object.keys(agentTools(env, signal, "side")).sort()).toEqual([
+    "findFiles",
+    "readFile",
+    "searchCode",
+  ]);
+  expect(Object.keys(agentTools(env, signal, "worker"))).toEqual(
+    expect.arrayContaining(["shell", "browser", "writeFile"]),
+  );
 });

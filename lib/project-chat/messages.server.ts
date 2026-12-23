@@ -11,9 +11,21 @@ import { replyParts } from "./activity";
 import type { ProjectChatMessage } from "./protocol";
 
 /** How the chat shows a thread's messages: briefs and reports read as user messages, with their role in metadata. */
-export function toChatMessage(row: { id: string; role: ChatMessageRole; parts: unknown; metadata: unknown; createdAt?: Date; updatedAt?: Date }): ProjectChatMessage {
+export function toChatMessage(row: {
+  id: string;
+  role: ChatMessageRole;
+  parts: unknown;
+  metadata: unknown;
+  createdAt?: Date;
+  updatedAt?: Date;
+}): ProjectChatMessage {
   const parts = row.parts as ProjectChatMessage["parts"];
-  const kind = row.role === ChatMessageRole.BRIEF ? ("brief" as const) : row.role === ChatMessageRole.REPORT ? ("report" as const) : undefined;
+  const kind =
+    row.role === ChatMessageRole.BRIEF
+      ? ("brief" as const)
+      : row.role === ChatMessageRole.REPORT
+        ? ("report" as const)
+        : undefined;
   const metadata: NonNullable<ProjectChatMessage["metadata"]> = {
     ...(row.metadata as ProjectChatMessage["metadata"]),
     ...(kind && { kind }),
@@ -29,7 +41,11 @@ export function toChatMessage(row: { id: string; role: ChatMessageRole; parts: u
 }
 
 /** A thread's messages as the chat shows them. */
-export async function getThreadMessages(threadId: string, db: Prisma.TransactionClient = prisma, after?: MessageBoundary): Promise<ProjectChatMessage[]> {
+export async function getThreadMessages(
+  threadId: string,
+  db: Prisma.TransactionClient = prisma,
+  after?: MessageBoundary,
+): Promise<ProjectChatMessage[]> {
   const rows = await db.chatMessage.findMany({
     where: { threadId, ...(after && messageBoundaryFilter(after)) },
     orderBy: conversationOrder,
@@ -78,7 +94,15 @@ export async function getModelMessages(threadId: string, { after }: { after?: Me
   const rows: StoredMessageRow[] = await prisma.chatMessage.findMany({
     where: { threadId, ...(after ? messageBoundaryFilter(after) : {}) },
     orderBy: conversationOrder,
-    select: { id: true, role: true, parts: true, metadata: true, modelParts: true, modelContext: true, createdAt: true },
+    select: {
+      id: true,
+      role: true,
+      parts: true,
+      metadata: true,
+      modelParts: true,
+      modelContext: true,
+      createdAt: true,
+    },
   });
   return { rows, messages: rows.flatMap(rowModelMessages) };
 }

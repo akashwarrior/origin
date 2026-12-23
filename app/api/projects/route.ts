@@ -17,11 +17,20 @@ const createSchema = z.strictObject({
   title: z.string().trim().min(1).max(120).optional(),
   machine: machineConfigSchema.default(DEFAULT_MACHINE),
   /** The repository to start from: cloned on this branch when the session's machine is created. */
-  repository: z.strictObject({
-    fullName: z.string().regex(/^[A-Za-z0-9-]+\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/, "Invalid repository").max(200),
-    // Git's ref rules, roughly: no spaces, control characters, "..", or a leading "-".
-    branch: z.string().min(1).max(255).regex(/^(?!-)(?!.*\.\.)[^\s~^:?*\[\\\x00-\x1f\x7f]+$/, "Invalid branch"),
-  }).optional(),
+  repository: z
+    .strictObject({
+      fullName: z
+        .string()
+        .regex(/^[A-Za-z0-9-]+\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/, "Invalid repository")
+        .max(200),
+      // Git's ref rules, roughly: no spaces, control characters, "..", or a leading "-".
+      branch: z
+        .string()
+        .min(1)
+        .max(255)
+        .regex(/^(?!-)(?!.*\.\.)[^\s~^:?*\[\\\x00-\x1f\x7f]+$/, "Invalid branch"),
+    })
+    .optional(),
 });
 
 /** The user's sessions, most recently active first. */
@@ -38,7 +47,12 @@ export const POST = route(async (request) => {
   const overLimit = await usageLimitReached(userId);
   if (overLimit) throw new HttpError(429, overLimit);
   return Response.json(
-    await createSession(userId, { title, machine, repository: repository?.fullName ?? null, branch: repository?.branch ?? null }),
+    await createSession(userId, {
+      title,
+      machine,
+      repository: repository?.fullName ?? null,
+      branch: repository?.branch ?? null,
+    }),
     { status: 201 },
   );
 });

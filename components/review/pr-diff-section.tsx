@@ -178,15 +178,25 @@ export const PrDiffSection = memo(function PrDiffSection({
     });
     const averageChanges = (summary.stats.additions + summary.stats.deletions) / Math.max(1, slots.length);
     const initialHeight = Math.min(1500, Math.max(240, 180 + averageChanges * 20));
-    const pendingHeight = collapseMode === "collapsed"
-      ? COLLAPSED_CARD_HEIGHT
-      : Math.round(files.length ? Math.max(120, height / files.length) : initialHeight);
+    const pendingHeight =
+      collapseMode === "collapsed"
+        ? COLLAPSED_CARD_HEIGHT
+        : Math.round(files.length ? Math.max(120, height / files.length) : initialHeight);
     return {
       estimates,
       pendingHeight,
       virtual: slots.length > MAX_STATIC_FILES || height > MAX_STATIC_HEIGHT || size > MAX_STATIC_PATCH_SIZE,
     };
-  }, [slots, patches, diffStyle, isFileCollapsed, summary.stats.additions, summary.stats.deletions, collapseMode, files.length]);
+  }, [
+    slots,
+    patches,
+    diffStyle,
+    isFileCollapsed,
+    summary.stats.additions,
+    summary.stats.deletions,
+    collapseMode,
+    files.length,
+  ]);
 
   const layout = useMemo(() => {
     const offsets = new Float64Array(slots.length + 1);
@@ -202,7 +212,7 @@ export const PrDiffSection = memo(function PrDiffSection({
       if (viewedSet.has(path)) viewedCount++;
       const collapsed = isFileCollapsed(path);
       if (!collapsed) allCollapsed = false;
-      const height = collapsed ? COLLAPSED_CARD_HEIGHT : measuredHeights.get(path) ?? estimates[i];
+      const height = collapsed ? COLLAPSED_CARD_HEIGHT : (measuredHeights.get(path) ?? estimates[i]);
       offsets[i + 1] = offsets[i] + height + CARD_GAP;
     }
     return { offsets, viewedCount, allCollapsed };
@@ -274,8 +284,12 @@ export const PrDiffSection = memo(function PrDiffSection({
         scroller.scrollTop = max;
       } else if (top > 0) {
         const index = Math.min(slots.length - 1, findStartIndex(prev.offsets, slots.length, top));
-        const within = Math.min(top - prev.offsets[index], layout.offsets[index + 1] - layout.offsets[index] - 1);
-        const listTop = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+        const within = Math.min(
+          top - prev.offsets[index],
+          layout.offsets[index + 1] - layout.offsets[index] - 1,
+        );
+        const listTop =
+          list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
         const target = listTop + layout.offsets[index] + within;
         if (Math.abs(target - scroller.scrollTop) > 1) scroller.scrollTop = target;
       }
@@ -301,7 +315,9 @@ export const PrDiffSection = memo(function PrDiffSection({
       position.current = { top, scrollTop, atEnd };
       if (loading) {
         const { offsets } = previousLayout.current;
-        prioritize(Math.min(offsets.length - 2, findStartIndex(offsets, offsets.length - 1, top + height / 2)));
+        prioritize(
+          Math.min(offsets.length - 2, findStartIndex(offsets, offsets.length - 1, top + height / 2)),
+        );
       }
       const overscan = fast ? 160 : Math.max(800, height * 1.5);
       setScrollWindow((prev) => {
@@ -381,7 +397,9 @@ export const PrDiffSection = memo(function PrDiffSection({
   }, [collapsedOverride, scrollContainerRef]);
 
   const { offsets, viewedCount, allCollapsed } = layout;
-  const startIndex = virtual ? Math.min(slots.length - 1, findStartIndex(offsets, slots.length, scrollWindow.top)) : 0;
+  const startIndex = virtual
+    ? Math.min(slots.length - 1, findStartIndex(offsets, slots.length, scrollWindow.top))
+    : 0;
   const endIndex = virtual
     ? Math.max(startIndex + 1, findEndIndex(offsets, slots.length, scrollWindow.bottom))
     : slots.length;
@@ -474,7 +492,12 @@ export const PrDiffSection = memo(function PrDiffSection({
                   size="sm"
                   variant="outline"
                   disabled={files.length !== summary.stats.changedFiles}
-                  onClick={() => onSetViewed(files.map((f) => f.path), !allViewed)}
+                  onClick={() =>
+                    onSetViewed(
+                      files.map((f) => f.path),
+                      !allViewed,
+                    )
+                  }
                 >
                   <CheckIcon />
                   {allViewed ? "Unmark viewed" : "Mark viewed"}
@@ -497,7 +520,9 @@ export const PrDiffSection = memo(function PrDiffSection({
         {slots.length < summary.stats.changedFiles && (
           <p className="text-sm text-muted-foreground">
             This review shows the first {slots.length.toLocaleString()} files.{" "}
-            <a className="underline" href={summary.githubUrl} target="_blank" rel="noopener noreferrer">Open on GitHub</a>
+            <a className="underline" href={summary.githubUrl} target="_blank" rel="noopener noreferrer">
+              Open on GitHub
+            </a>
           </p>
         )}
         {!slots.length ? (

@@ -40,7 +40,10 @@ const terminals = (local.sessionTerminals ??= new Map());
 const ttyFile = (id: string) => `/tmp/agent/term-${id}.tty`;
 
 function clampSize(cols: number, rows: number) {
-  return { cols: Math.max(20, Math.min(400, Math.round(cols))), rows: Math.max(5, Math.min(200, Math.round(rows))) };
+  return {
+    cols: Math.max(20, Math.min(400, Math.round(cols))),
+    rows: Math.max(5, Math.min(200, Math.round(rows))),
+  };
 }
 
 export function listTerminals(projectId: string) {
@@ -65,12 +68,35 @@ export async function createTerminal(projectId: string, { follow, ...size }: Ter
   const startup = `mkdir -p /tmp/agent; tty > ${ttyFile(id)}; stty cols ${cols} rows ${rows}; cd ${machine.workspace}; ${run}`;
 
   const args = machine.remote
-    ? await sshArgs(machine.name, `exec env TERM=xterm-256color GIT_TERMINAL_PROMPT=0 script -qfc ${shellQuote(startup)} /dev/null`)
-    : ["exec", "-i", "-e", "TERM=xterm-256color", "-e", "GIT_TERMINAL_PROMPT=0", machine.name, "script", "-qfc", startup, "/dev/null"];
+    ? await sshArgs(
+        machine.name,
+        `exec env TERM=xterm-256color GIT_TERMINAL_PROMPT=0 script -qfc ${shellQuote(startup)} /dev/null`,
+      )
+    : [
+        "exec",
+        "-i",
+        "-e",
+        "TERM=xterm-256color",
+        "-e",
+        "GIT_TERMINAL_PROMPT=0",
+        machine.name,
+        "script",
+        "-qfc",
+        startup,
+        "/dev/null",
+      ];
   const child = spawn(machine.remote ? "ssh" : "docker", args, { stdio: ["pipe", "pipe", "pipe"] });
 
   const terminal: Terminal = {
-    id, projectId, process: child, scrollback: [], scrollbackBytes: 0, listeners: new Set(), exited: false, createdAt: Date.now(), follow,
+    id,
+    projectId,
+    process: child,
+    scrollback: [],
+    scrollbackBytes: 0,
+    listeners: new Set(),
+    exited: false,
+    createdAt: Date.now(),
+    follow,
   };
   const emit = (data: Buffer) => {
     terminal.scrollback.push(data);
@@ -113,8 +139,11 @@ export async function resizeTerminal(terminal: Terminal, size: { cols: number; r
   if (terminal.exited) return;
   const { cols, rows } = clampSize(size.cols, size.rows);
   // Setting the size on the pty makes the kernel send SIGWINCH to the shell's foreground job.
-  await inspectMachine(terminal.projectId, `t=$(cat ${ttyFile(terminal.id)} 2>/dev/null) && stty -F "$t" cols ${cols} rows ${rows}`, { timeoutMs: 10_000 })
-    .catch(() => undefined);
+  await inspectMachine(
+    terminal.projectId,
+    `t=$(cat ${ttyFile(terminal.id)} 2>/dev/null) && stty -F "$t" cols ${cols} rows ${rows}`,
+    { timeoutMs: 10_000 },
+  ).catch(() => undefined);
 }
 
 export function closeTerminal(terminal: Terminal) {
@@ -140,6 +169,9 @@ export const terminalSizeSchema = z.strictObject({
 
 /** A new terminal: its size, and the background process to follow instead of opening a shell. */
 export const terminalOptionsSchema = terminalSizeSchema.extend({
-  follow: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).optional(),
+  follow: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
+    .optional(),
 });
 type TerminalOptions = z.infer<typeof terminalOptionsSchema>;

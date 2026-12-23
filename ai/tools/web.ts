@@ -9,8 +9,7 @@ type ExaResult = { title?: string | null; url?: string; publishedDate?: string |
 
 /** Web search through Exa (needs EXA_API_KEY). Shared by the agent and its subagents. */
 export const webSearch = tool({
-  description:
-    `Search the web. Returns the top 10 results with up to ${RESULT_TEXT_CHARACTERS / 1000}k characters of each page's text. Read a page in full with fetchUrl.`,
+  description: `Search the web. Returns the top 10 results with up to ${RESULT_TEXT_CHARACTERS / 1000}k characters of each page's text. Read a page in full with fetchUrl.`,
   inputSchema: z.strictObject({
     query: z.string().min(1).max(500),
   }),
@@ -28,7 +27,8 @@ export const webSearch = tool({
       }),
       signal,
     });
-    if (!response.ok) throw new Error(`Exa API error: ${response.status} - ${(await response.text()).slice(0, 500)}`);
+    if (!response.ok)
+      throw new Error(`Exa API error: ${response.status} - ${(await response.text()).slice(0, 500)}`);
     const { results = [] } = (await response.json()) as { results?: ExaResult[] };
     return {
       results: results.map(({ title, url, publishedDate, text }) => ({

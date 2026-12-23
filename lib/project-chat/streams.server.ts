@@ -2,11 +2,7 @@ import "server-only";
 
 import { UI_STREAM_HEADERS } from "@/ai/ui-stream";
 import { createClient } from "redis";
-import {
-  createResumableStreamContext,
-  type Publisher,
-  type Subscriber,
-} from "resumable-stream";
+import { createResumableStreamContext, type Publisher, type Subscriber } from "resumable-stream";
 
 import prisma from "@/lib/prisma";
 import { liveRun } from "./runs.server";
@@ -22,9 +18,7 @@ const local = globalThis as typeof globalThis & {
   streamConnection?: Promise<StreamConnection>;
 };
 
-async function connectStreams(
-  onDisconnect: () => void,
-): Promise<StreamConnection> {
+async function connectStreams(onDisconnect: () => void): Promise<StreamConnection> {
   const url = process.env.REDIS_URL;
   if (!url) throw new Error("REDIS_URL is required for chat streaming");
   const publisher = createClient({
@@ -76,10 +70,8 @@ async function connectStreams(
       } satisfies Publisher,
       subscriber: {
         connect: () => subscriber.connect(),
-        subscribe: (channel, listener) =>
-          subscriber.subscribe(channel, listener),
-        unsubscribe: (channel) =>
-          subscriber.unsubscribe(channel).catch(() => undefined),
+        subscribe: (channel, listener) => subscriber.subscribe(channel, listener),
+        unsubscribe: (channel) => subscriber.unsubscribe(channel).catch(() => undefined),
       } satisfies Subscriber,
     });
     return { context, signal, redis: publisher };
@@ -108,10 +100,7 @@ export function streamResponse(stream: ReadableStream<string>) {
   });
 }
 
-export async function resumeChatStream(
-  runId: string,
-  requestSignal: AbortSignal,
-) {
+export async function resumeChatStream(runId: string, requestSignal: AbortSignal) {
   const { context, signal } = await chatStreams();
   const stream = await observeResumedStream(
     context.resumeExistingStream(runId),

@@ -1,7 +1,23 @@
-import { Agent, createServer, request, STATUS_CODES, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
+import {
+  Agent,
+  createServer,
+  request,
+  STATUS_CODES,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { Duplex, PassThrough } from "node:stream";
 
-import { beginPreview, callbackPath, previewCookies, readGrant, redeemPreview, type Grant, type PreviewStore } from "./access.ts";
+import {
+  beginPreview,
+  callbackPath,
+  previewCookies,
+  readGrant,
+  redeemPreview,
+  type Grant,
+  type PreviewStore,
+} from "./access.ts";
 import { parseTarget, previewOrigin, type PreviewConfig, type Target } from "./target.ts";
 
 type Dependencies = {
@@ -12,10 +28,20 @@ type Dependencies = {
 };
 
 const restricted = new Set([
-  "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te",
-  "trailer", "transfer-encoding", "upgrade", "forwarded", "x-real-ip", "x-daytona-preview-token",
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "forwarded",
+  "x-real-ip",
+  "x-daytona-preview-token",
 ]);
-const reservedCookie = /^(?:(?:__Host-)?origin-preview(?:-verifier)?|(?:__Secure-)?better-auth\.session_(?:token|data)(?:\.\d+)?)$/i;
+const reservedCookie =
+  /^(?:(?:__Host-)?origin-preview(?:-verifier)?|(?:__Secure-)?better-auth\.session_(?:token|data)(?:\.\d+)?)$/i;
 
 function filteredHeaders(input: IncomingHttpHeaders) {
   const headers = { ...input };
@@ -27,16 +53,23 @@ function filteredHeaders(input: IncomingHttpHeaders) {
 }
 
 function cookiesOf(req: IncomingMessage) {
-  return (req.headers.cookie ?? "").split(";").map(part => part.trim()).filter(Boolean);
+  return (req.headers.cookie ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean);
 }
 
 function cookieValue(req: IncomingMessage, name: string) {
-  return cookiesOf(req).find(part => part.startsWith(name + "="))?.slice(name.length + 1) ?? "";
+  return (
+    cookiesOf(req)
+      .find((part) => part.startsWith(name + "="))
+      ?.slice(name.length + 1) ?? ""
+  );
 }
 
 function upstreamHeaders(req: IncomingMessage, target: Target, url: URL, websocket: boolean) {
   const headers = filteredHeaders(req.headers);
-  const cookies = cookiesOf(req).filter(part => !reservedCookie.test(part.split("=")[0].trim()));
+  const cookies = cookiesOf(req).filter((part) => !reservedCookie.test(part.split("=")[0].trim()));
   if (cookies.length) headers.cookie = cookies.join("; ");
   else delete headers.cookie;
   headers.host = `localhost:${target.port}`;
@@ -53,8 +86,9 @@ function browserHeaders(input: IncomingHttpHeaders, url: URL, port: number) {
   const headers = filteredHeaders(input);
   // A preview may manage its own app cookies, never proxy cookies or cookies on sibling hosts.
   if (headers["set-cookie"]) {
-    headers["set-cookie"] = headers["set-cookie"].filter(cookie =>
-      !reservedCookie.test(cookie.split("=")[0].trim()) && !/;\s*domain\s*=/i.test(cookie));
+    headers["set-cookie"] = headers["set-cookie"].filter(
+      (cookie) => !reservedCookie.test(cookie.split("=")[0].trim()) && !/;\s*domain\s*=/i.test(cookie),
+    );
   }
   delete headers["clear-site-data"];
   delete headers["alt-svc"];
@@ -66,8 +100,10 @@ function browserHeaders(input: IncomingHttpHeaders, url: URL, port: number) {
   const location = headers.location;
   if (location && URL.canParse(location, url)) {
     const redirect = new URL(location, url);
-    if (["localhost", "127.0.0.1", "0.0.0.0"].includes(redirect.hostname) &&
-        Number(redirect.port || (redirect.protocol === "https:" ? 443 : 80)) === port) {
+    if (
+      ["localhost", "127.0.0.1", "0.0.0.0"].includes(redirect.hostname) &&
+      Number(redirect.port || (redirect.protocol === "https:" ? 443 : 80)) === port
+    ) {
       headers.location = url.origin + redirect.pathname + redirect.search + redirect.hash;
     }
   }
@@ -101,20 +137,23 @@ export function createPreviewServer(deps: Dependencies) {
   // Limit simultaneous Docker execs per project and port during asset bursts. The agent
   // keys its queue by host and port and reuses a connection while requests are pending.
   const agent = new Agent({ maxSockets: 8, keepAlive: false });
-  agent.createConnection = options => {
+  agent.createConnection = (options) => {
     // Reserve the agent slot synchronously, including while Daytona establishes SSH.
     const input = new PassThrough();
     const output = new PassThrough();
     const bridge = Duplex.from({ readable: output, writable: input });
     bridge.on("error", () => bridge.destroy());
     const connection = deps.connect({ projectId: options.host!, port: Number(options.port) });
-    void Promise.resolve(connection).then(socket => {
-      socket.on("error", () => bridge.destroy());
-      if (bridge.destroyed) return socket.destroy();
-      bridge.once("close", () => socket.destroy());
-      socket.once("close", () => output.end());
-      input.pipe(socket).pipe(output);
-    }, error => bridge.destroy(error));
+    void Promise.resolve(connection).then(
+      (socket) => {
+        socket.on("error", () => bridge.destroy());
+        if (bridge.destroyed) return socket.destroy();
+        bridge.once("close", () => socket.destroy());
+        socket.once("close", () => output.end());
+        input.pipe(socket).pipe(output);
+      },
+      (error) => bridge.destroy(error),
+    );
     return bridge;
   };
 
@@ -122,30 +161,52 @@ export function createPreviewServer(deps: Dependencies) {
     const fail = (status: number, text: string) => {
       if (upgrade) return rejectUpgrade(upgrade, status);
       if (res?.headersSent) return res.destroy();
-      res?.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end(text);
+      res
+        ?.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" })
+        .end(text);
     };
-    const redirect = (location: string, values: string[]) => res?.writeHead(303, {
-      Location: location, "Set-Cookie": values, "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer",
-    }).end();
+    const redirect = (location: string, values: string[]) =>
+      res
+        ?.writeHead(303, {
+          Location: location,
+          "Set-Cookie": values,
+          "Cache-Control": "private, no-store",
+          "Referrer-Policy": "no-referrer",
+        })
+        .end();
 
     try {
       const target = parseTarget(req.headers.host ?? "", config);
       const path = req.url ?? "";
-      if (!target || !path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return fail(404, "Invalid preview.");
+      if (!target || !path.startsWith("/") || path.startsWith("//") || path.includes("\\"))
+        return fail(404, "Invalid preview.");
       if (path.length > 8192) return fail(414, "Preview URL too long.");
       const url = new URL(previewOrigin(target, config) + path);
-      const navigation = !upgrade && req.method === "GET" && (!req.headers["sec-fetch-mode"] || req.headers["sec-fetch-mode"] === "navigate");
-      if ((upgrade && (req.headers.upgrade?.toLowerCase() !== "websocket" || req.headers.origin !== url.origin)) ||
-          (!navigation && req.headers.origin && req.headers.origin !== url.origin) ||
-          (!navigation && ["same-site", "cross-site"].includes(String(req.headers["sec-fetch-site"]))) ||
-          req.headers["service-worker"] || req.headers["sec-fetch-dest"] === "iframe") {
+      const navigation =
+        !upgrade &&
+        req.method === "GET" &&
+        (!req.headers["sec-fetch-mode"] || req.headers["sec-fetch-mode"] === "navigate");
+      if (
+        (upgrade &&
+          (req.headers.upgrade?.toLowerCase() !== "websocket" || req.headers.origin !== url.origin)) ||
+        (!navigation && req.headers.origin && req.headers.origin !== url.origin) ||
+        (!navigation && ["same-site", "cross-site"].includes(String(req.headers["sec-fetch-site"]))) ||
+        req.headers["service-worker"] ||
+        req.headers["sec-fetch-dest"] === "iframe"
+      ) {
         return fail(403, "Open the preview in its own tab.");
       }
 
       const store = await deps.store();
       if (url.pathname === callbackPath) {
         if (!navigation) return fail(403, "Invalid authorization.");
-        const result = await redeemPreview(store, config, target, cookieValue(req, cookies.verifier), url.searchParams.get("code") ?? "");
+        const result = await redeemPreview(
+          store,
+          config,
+          target,
+          cookieValue(req, cookies.verifier),
+          url.searchParams.get("code") ?? "",
+        );
         if (!result) return fail(403, "This authorization expired. Reopen the preview from Origin.");
         return redirect(result.location, result.cookies);
       }
@@ -153,7 +214,7 @@ export function createPreviewServer(deps: Dependencies) {
       const key = cookieValue(req, cookies.grant);
       const allowed = async () => {
         const grant = await readGrant(store, config, target, key);
-        return grant && await deps.active(grant);
+        return grant && (await deps.active(grant));
       };
       if (!(await allowed())) {
         if (!navigation) return fail(401, "Sign in to Origin to open this preview.");
@@ -164,7 +225,11 @@ export function createPreviewServer(deps: Dependencies) {
       const client = upgrade?.socket ?? res!;
       if (client.destroyed) return;
       const upstream = request({
-        agent, host: target.projectId, port: target.port, method: req.method, path,
+        agent,
+        host: target.projectId,
+        port: target.port,
+        method: req.method,
+        path,
         headers: upstreamHeaders(req, target, url, !!upgrade),
       });
       const timeout = setTimeout(() => upstream.destroy(new Error("Preview timed out")), 60_000);
@@ -175,13 +240,18 @@ export function createPreviewServer(deps: Dependencies) {
       };
       // Ordinary requests check on every access. Recheck long-lived streams and live reload too.
       const recheck = setInterval(() => {
-        void allowed().then(ok => { if (!ok) client.destroy(); }).catch(() => client.destroy());
+        void allowed()
+          .then((ok) => {
+            if (!ok) client.destroy();
+          })
+          .catch(() => client.destroy());
       }, 15_000);
       client.once("close", cleanup);
       upstream.on("error", () => {
-        if (!client.destroyed) fail(502, "The preview server is unavailable. Check that it is running in Origin.");
+        if (!client.destroyed)
+          fail(502, "The preview server is unavailable. Check that it is running in Origin.");
       });
-      upstream.on("response", response => {
+      upstream.on("response", (response) => {
         clearTimeout(timeout);
         if (!res) {
           response.destroy();

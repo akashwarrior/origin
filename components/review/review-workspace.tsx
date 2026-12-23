@@ -56,7 +56,11 @@ const EMPTY_VIEWED: string[] = [];
 const REVIEW_CHOICES: { value: ReviewEvent; label: string; description: string }[] = [
   { value: "COMMENT", label: "Comment", description: "Submit general feedback without approval." },
   { value: "APPROVE", label: "Approve", description: "Give your approval to merge these changes." },
-  { value: "REQUEST_CHANGES", label: "Request changes", description: "Submit feedback that must be addressed before merging." },
+  {
+    value: "REQUEST_CHANGES",
+    label: "Request changes",
+    description: "Submit feedback that must be addressed before merging.",
+  },
 ];
 
 function ReviewDialog({
@@ -103,7 +107,8 @@ function ReviewDialog({
             <DialogTitle>Review {title}</DialogTitle>
             {pendingCount > 0 && (
               <DialogDescription>
-                {pendingCount} pending {pendingCount === 1 ? "comment" : "comments"} will be submitted with your review.
+                {pendingCount} pending {pendingCount === 1 ? "comment" : "comments"} will be submitted with
+                your review.
               </DialogDescription>
             )}
           </DialogHeader>
@@ -217,9 +222,12 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
   const handleToggleDraft = useCallback((draft: boolean) => mutateUpdate({ draft }), [mutateUpdate]);
 
   const { mutate: mutateMerge } = mergePull;
-  const handleMerge = useCallback((method: MergeMethod) => {
-    if (summary) mutateMerge({ method, sha: summary.head.sha });
-  }, [mutateMerge, summary]);
+  const handleMerge = useCallback(
+    (method: MergeMethod) => {
+      if (summary) mutateMerge({ method, sha: summary.head.sha });
+    },
+    [mutateMerge, summary],
+  );
 
   const { mutate: mutateConvComment } = addConversationComment;
   const handleAddComment = useCallback((body: string) => mutateConvComment(body), [mutateConvComment]);
@@ -323,7 +331,12 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
                 >
                   <GitHubMark />
                 </TooltipButton>
-                <Button variant="ghost" size="sm" disabled={openInSession.isPending} onClick={() => openSession()}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={openInSession.isPending}
+                  onClick={() => openSession()}
+                >
                   {openInSession.isPending && <Spinner />}
                   New session
                   <ArrowUpRightIcon data-icon="inline-end" />

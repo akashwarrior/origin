@@ -51,11 +51,7 @@ import { orbSeed, SubagentDots } from "@/components/common/glyphs";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBackgroundProcesses, useSideChats, useTerminals } from "@/hooks/use-sessions";
-import type {
-  TabKind,
-  WorkspaceTab,
-  WorkspaceTabs,
-} from "@/hooks/use-workspace-tabs";
+import type { TabKind, WorkspaceTab, WorkspaceTabs } from "@/hooks/use-workspace-tabs";
 import type { SessionDetails } from "@/lib/sessions/session-types";
 import { cn } from "@/lib/utils";
 import { BRAND } from "@/lib/brand";
@@ -112,8 +108,7 @@ const TOOLS: Array<{
 
 function TabIcon({ tab }: { tab: WorkspaceTab }) {
   const className = "size-3.5 shrink-0";
-  if (tab.kind === "file")
-    return <FileTypeIcon path={tab.path ?? ""} className={className} />;
+  if (tab.kind === "file") return <FileTypeIcon path={tab.path ?? ""} className={className} />;
   if (tab.kind === "launcher") return <SearchIcon className={className} />;
   if (tab.kind === "subagent") return <SubagentDots seed={orbSeed(tab.threadId)} className={className} />;
   if (tab.kind === "process") return <SquareTerminalIcon className={className} />;
@@ -174,14 +169,18 @@ function Launcher({
   const client = useQueryClient();
   /** Closes a shell, or stops one of the agent's processes, and any tab showing it. */
   const closeTerminal = async (target: { terminalId: string } | { process: string }) => {
-    const url = "terminalId" in target
-      ? `/api/projects/${session.id}/terminals/${target.terminalId}`
-      : `/api/projects/${session.id}/processes?name=${encodeURIComponent(target.process)}`;
+    const url =
+      "terminalId" in target
+        ? `/api/projects/${session.id}/terminals/${target.terminalId}`
+        : `/api/projects/${session.id}/processes?name=${encodeURIComponent(target.process)}`;
     await fetch(url, { method: "DELETE" }).catch(() => undefined);
     for (const tab of workspace.tabs) {
-      if ("terminalId" in target ? tab.terminalId === target.terminalId : tab.process === target.process) workspace.close(tab.id);
+      if ("terminalId" in target ? tab.terminalId === target.terminalId : tab.process === target.process)
+        workspace.close(tab.id);
     }
-    await client.invalidateQueries({ queryKey: keys.session(session.id, "terminalId" in target ? "terminals" : "processes") });
+    await client.invalidateQueries({
+      queryKey: keys.session(session.id, "terminalId" in target ? "terminals" : "processes"),
+    });
   };
   const router = useRouter();
   const [query, setQuery] = useState("");
@@ -189,7 +188,8 @@ function Launcher({
   const shells = (useTerminals(session.id, active).data ?? [])
     .filter((terminal) => !terminal.follow)
     .sort((a, b) => a.createdAt - b.createdAt);
-  const processes = useBackgroundProcesses(session.id, active && session.machineState === "RUNNING").data ?? [];
+  const processes =
+    useBackgroundProcesses(session.id, active && session.machineState === "RUNNING").data ?? [];
   return (
     <ScrollArea className="h-full">
       <div className="mx-auto flex w-full max-w-md flex-col gap-5 px-4 py-12">
@@ -213,9 +213,7 @@ function Launcher({
                 >
                   <Icon />
                   <span>{label}</span>
-                  <span className="truncate text-xs text-muted-foreground max-sm:hidden">
-                    {description}
-                  </span>
+                  <span className="truncate text-xs text-muted-foreground max-sm:hidden">{description}</span>
                   {hotkey && (
                     <CommandShortcut>
                       <Keys hotkey={hotkey} />
@@ -251,7 +249,9 @@ function Launcher({
                   >
                     <MessageCircleIcon />
                     <span className="truncate">{chat.title}</span>
-                    <CommandShortcut className="tracking-normal">{shortTimeAgo(chat.createdAt)}</CommandShortcut>
+                    <CommandShortcut className="tracking-normal">
+                      {shortTimeAgo(chat.createdAt)}
+                    </CommandShortcut>
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -267,8 +267,13 @@ function Launcher({
                   >
                     <SquareTerminalIcon />
                     <span className="truncate">Terminal {index + 1}</span>
-                    <CommandShortcut className="tracking-normal">{shortTimeAgo(new Date(terminal.createdAt).toISOString())}</CommandShortcut>
-                    <CloseItemButton label={`Close Terminal ${index + 1}`} onClose={() => closeTerminal({ terminalId: terminal.id })} />
+                    <CommandShortcut className="tracking-normal">
+                      {shortTimeAgo(new Date(terminal.createdAt).toISOString())}
+                    </CommandShortcut>
+                    <CloseItemButton
+                      label={`Close Terminal ${index + 1}`}
+                      onClose={() => closeTerminal({ terminalId: terminal.id })}
+                    />
                   </CommandItem>
                 ))}
                 {processes.map((process) => (
@@ -280,8 +285,15 @@ function Launcher({
                   >
                     <SquareTerminalIcon />
                     <span className="truncate font-mono text-xs">{process.name}</span>
-                    <CommandShortcut className="tracking-normal">{process.running ? `${BRAND.name} · running` : `${BRAND.name} · exited`}</CommandShortcut>
-                    {process.running && <CloseItemButton label={`Stop ${process.name}`} onClose={() => closeTerminal({ process: process.name })} />}
+                    <CommandShortcut className="tracking-normal">
+                      {process.running ? `${BRAND.name} · running` : `${BRAND.name} · exited`}
+                    </CommandShortcut>
+                    {process.running && (
+                      <CloseItemButton
+                        label={`Stop ${process.name}`}
+                        onClose={() => closeTerminal({ process: process.name })}
+                      />
+                    )}
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -344,9 +356,7 @@ function TabBody({
           line={tab.line}
           onOpenFile={workspace.openFile}
           onOpenChanges={() => onOpenTool("changes")}
-          onDirtyChange={(dirty) =>
-            tab.dirty !== dirty && workspace.update(tab.id, { dirty })
-          }
+          onDirtyChange={(dirty) => tab.dirty !== dirty && workspace.update(tab.id, { dirty })}
         />
       );
     case "changes":
@@ -357,9 +367,7 @@ function TabBody({
           projectId={session.id}
           terminalId={tab.terminalId}
           active={active}
-          onTerminalId={(terminalId) =>
-            workspace.update(tab.id, { terminalId })
-          }
+          onTerminalId={(terminalId) => workspace.update(tab.id, { terminalId })}
         />
       );
     case "process":
@@ -377,9 +385,7 @@ function TabBody({
         <BrowserView
           projectId={session.id}
           active={active}
-          onTitleChange={(title) =>
-            title && tab.title !== title && workspace.update(tab.id, { title })
-          }
+          onTitleChange={(title) => title && tab.title !== title && workspace.update(tab.id, { title })}
           onSendChat={onSendChat}
         />
       );
@@ -399,7 +405,9 @@ function TabBody({
           threadId={tab.sideChatId}
           placeholder={() => "Ask about this session…"}
           // Named by its first question once asked.
-          onThread={(thread) => thread.title && tab.title !== thread.title && workspace.update(tab.id, { title: thread.title })}
+          onThread={(thread) =>
+            thread.title && tab.title !== thread.title && workspace.update(tab.id, { title: thread.title })
+          }
           header={(thread) => thread?.branchedFrom && <BranchedFrom label={thread.branchedFrom.label} />}
           empty={<SideChatEmpty />}
           takePendingMessage={() => {
@@ -451,11 +459,17 @@ function Pane({
     <Tabs
       className="h-full min-h-0 gap-0 bg-background"
       value={workspace.activeId}
-      onValueChange={(id) => { if (typeof id === "string") workspace.activate(id); }}
+      onValueChange={(id) => {
+        if (typeof id === "string") workspace.activate(id);
+      }}
     >
       <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
         <ScrollArea orientation="horizontal" className="min-w-0 flex-1">
-          <TabsList activateOnFocus aria-label="Workspace" className="gap-1 bg-transparent p-0 group-data-horizontal/tabs:h-10">
+          <TabsList
+            activateOnFocus
+            aria-label="Workspace"
+            className="gap-1 bg-transparent p-0 group-data-horizontal/tabs:h-10"
+          >
             {workspace.tabs.map((tab) => {
               const selected = tab.id === workspace.activeId;
               const closeButton = (
@@ -463,26 +477,30 @@ function Pane({
                   size="icon-sm"
                   variant={selected ? "secondary" : "ghost"}
                   aria-label={`Close ${tabLabel(tab)}`}
-                  onClick={tab.dirty ? undefined : () => {
-                    if ((tab.kind === "terminal" || tab.kind === "process") && tab.terminalId) {
-                      void fetch(`/api/projects/${session.id}/terminals/${tab.terminalId}`, {
-                        method: "DELETE",
-                        keepalive: true,
-                      }).catch(() => undefined);
-                    }
-                    workspace.close(tab.id);
-                  }}
-                  className={cn("opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100", selected && "opacity-100")}
+                  onClick={
+                    tab.dirty
+                      ? undefined
+                      : () => {
+                          if ((tab.kind === "terminal" || tab.kind === "process") && tab.terminalId) {
+                            void fetch(`/api/projects/${session.id}/terminals/${tab.terminalId}`, {
+                              method: "DELETE",
+                              keepalive: true,
+                            }).catch(() => undefined);
+                          }
+                          workspace.close(tab.id);
+                        }
+                  }
+                  className={cn(
+                    "opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100",
+                    selected && "opacity-100",
+                  )}
                 >
                   <XIcon />
                 </Button>
               );
               return (
                 // A tab is its button and its close button, joined.
-                <ButtonGroup
-                  key={tab.id}
-                  className="group/tab max-w-52 shrink-0"
-                >
+                <ButtonGroup key={tab.id} className="group/tab max-w-52 shrink-0">
                   <TabsTrigger
                     value={tab.id}
                     className="h-8 min-w-0 flex-initial gap-1 px-2.5 font-normal text-muted-foreground hover:bg-muted data-active:bg-secondary group-data-[variant=default]/tabs-list:data-active:shadow-none dark:data-active:border-transparent dark:data-active:bg-secondary"
@@ -505,10 +523,15 @@ function Pane({
                     )}
                   </TabsTrigger>
                   {tab.dirty ? (
-                    <DiscardChangesDialog path={tab.path ?? tabLabel(tab)} onDiscard={() => workspace.close(tab.id)}>
+                    <DiscardChangesDialog
+                      path={tab.path ?? tabLabel(tab)}
+                      onDiscard={() => workspace.close(tab.id)}
+                    >
                       {closeButton}
                     </DiscardChangesDialog>
-                  ) : closeButton}
+                  ) : (
+                    closeButton
+                  )}
                 </ButtonGroup>
               );
             })}
@@ -521,10 +544,7 @@ function Pane({
             </TooltipButton>
           </TabsList>
         </ScrollArea>
-        <TooltipButton
-          label={expanded ? "Show the chat" : "Expand"}
-          onClick={onToggleExpand}
-        >
+        <TooltipButton label={expanded ? "Show the chat" : "Expand"} onClick={onToggleExpand}>
           {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
         </TooltipButton>
         <TooltipButton label="Close panel" onClick={onClose}>
@@ -557,7 +577,9 @@ function Pane({
 function BranchedFrom({ label }: { label: string }) {
   return (
     <Item variant="muted" size="sm" className="mx-4 mt-4 w-auto max-w-3xl self-stretch">
-      <ItemMedia variant="icon"><GitBranchIcon /></ItemMedia>
+      <ItemMedia variant="icon">
+        <GitBranchIcon />
+      </ItemMedia>
       <ItemContent>
         <ItemDescription>Branched from</ItemDescription>
         <ItemTitle className="line-clamp-2 font-normal">{label}</ItemTitle>

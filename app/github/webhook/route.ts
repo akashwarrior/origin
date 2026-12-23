@@ -16,7 +16,7 @@ const delivery = z.object({
 const events = new Set(["pull_request", "pull_request_review", "check_run", "check_suite", "status", "push"]);
 
 // GitHub authenticates this callback with the exact request bytes, independently of browser cookies.
-export const POST = route(async request => {
+export const POST = route(async (request) => {
   const secret = process.env.GITHUB_WEBHOOK_SECRET;
   if (!secret) throw new HttpError(503, "Webhook is not configured.");
   const signature = request.headers.get("x-hub-signature-256");
@@ -32,10 +32,14 @@ export const POST = route(async request => {
     mac.update(chunk);
     chunks.push(Buffer.from(chunk));
   }
-  if (!timingSafeEqual(mac.digest(), Buffer.from(signature.slice(7), "hex"))) throw new HttpError(401, "Invalid signature.");
+  if (!timingSafeEqual(mac.digest(), Buffer.from(signature.slice(7), "hex")))
+    throw new HttpError(401, "Invalid signature.");
   const event = request.headers.get("x-github-event") ?? "";
   if (events.has(event)) {
-    const payload = await parseJson(new Request(request.url, { method: "POST", body: Buffer.concat(chunks) }), delivery);
+    const payload = await parseJson(
+      new Request(request.url, { method: "POST", body: Buffer.concat(chunks) }),
+      delivery,
+    );
     const repo = payload.repository.full_name;
     // Event order is not guaranteed. Only queue a fresh read, never write payload state directly.
     const headSha = payload.check_run?.head_sha ?? payload.check_suite?.head_sha ?? payload.sha;

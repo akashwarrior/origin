@@ -13,7 +13,18 @@ import { errorMessage } from "@/lib/utils";
 import { BRIEF_PREFIX } from "./protocol";
 import { activeChatRun, getActiveChatRunId, liveRun } from "./runs.server";
 import { lockWorkspace } from "./workspace-owner.server";
-import { ACTIVE_STATUSES, agentRole, descendants, FINISHED_STATUSES, isSubagent, reportStatus, SUBAGENT_KINDS, threadName, threadSelect, type ThreadRef } from "./threads.server";
+import {
+  ACTIVE_STATUSES,
+  agentRole,
+  descendants,
+  FINISHED_STATUSES,
+  isSubagent,
+  reportStatus,
+  SUBAGENT_KINDS,
+  threadName,
+  threadSelect,
+  type ThreadRef,
+} from "./threads.server";
 
 /**
  * Each subagent runs in a thread of the session,
@@ -25,7 +36,10 @@ import { ACTIVE_STATUSES, agentRole, descendants, FINISHED_STATUSES, isSubagent,
 
 /** How deep subagents may nest for this session's owner (Settings > Agent). */
 async function maxDepthFor(projectId: string) {
-  const project = await prisma.project.findUnique({ where: { id: projectId }, select: { user: { select: { subagentDepth: true } } } });
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { user: { select: { subagentDepth: true } } },
+  });
   return Math.min(MAX_SUBAGENT_DEPTH, Math.max(0, project?.user.subagentDepth ?? DEFAULT_SUBAGENT_DEPTH));
 }
 
@@ -48,14 +62,22 @@ export async function subagentHost(thread: ThreadRef, runId: string): Promise<Su
     start: async ({ kind, effort, title, task, toolCallId }) => {
       const child = await prisma.$transaction(async (tx) => {
         await lockParent(tx);
-        const number = 1 + await tx.thread.count({
-          where: { parentId: thread.id, kind: { in: [...SUBAGENT_KINDS] } },
-        });
+        const number =
+          1 +
+          (await tx.thread.count({
+            where: { parentId: thread.id, kind: { in: [...SUBAGENT_KINDS] } },
+          }));
         const created = await tx.thread.create({
           data: {
-            projectId: thread.projectId, parentId: thread.id, parentToolCallId: toolCallId,
+            projectId: thread.projectId,
+            parentId: thread.id,
+            parentToolCallId: toolCallId,
             kind: kind === "explore" ? "EXPLORE" : "WORKER",
-            path: childPath(thread.path, number), depth: thread.depth + 1, title, effort, status: "QUEUED",
+            path: childPath(thread.path, number),
+            depth: thread.depth + 1,
+            title,
+            effort,
+            status: "QUEUED",
           },
           select: threadSelect,
         });
@@ -113,7 +135,9 @@ async function childOf(parent: ThreadRef, id: string, db: Prisma.TransactionClie
 function brief(child: ThreadRef, task: string, parent: ThreadRef, db: Prisma.TransactionClient) {
   return db.chatMessage.create({
     data: {
-      threadId: child.id, role: ChatMessageRole.BRIEF, parts: [{ type: "text", text: task }],
+      threadId: child.id,
+      role: ChatMessageRole.BRIEF,
+      parts: [{ type: "text", text: task }],
       ...(isSubagent(parent) && { metadata: { from: threadName(parent) } }),
     },
   });
@@ -129,12 +153,18 @@ function delivered(thread: ThreadRef, status: SubagentHandle["status"], delivery
 
 /** The database owns the queue. A busy worker leaves the next brief queued until it finishes. */
 function launch(thread: ThreadRef): SubagentHandle {
-  void import("./run.server").then(({ startBackgroundRun }) => startBackgroundRun(thread)).catch(async (error) => {
-    if (error instanceof HttpError && error.status === 409) return;
-    console.error("Background run failed to start", error);
-    if (!await prisma.thread.count({ where: { id: thread.id, status: "QUEUED" } })) return;
-    await afterThreadRun({ ...thread, status: "QUEUED" }, { status: "failed", text: errorMessage(error, "Could not start the run.") });
-  }).catch(console.error);
+  void import("./run.server")
+    .then(({ startBackgroundRun }) => startBackgroundRun(thread))
+    .catch(async (error) => {
+      if (error instanceof HttpError && error.status === 409) return;
+      console.error("Background run failed to start", error);
+      if (!(await prisma.thread.count({ where: { id: thread.id, status: "QUEUED" } }))) return;
+      await afterThreadRun(
+        { ...thread, status: "QUEUED" },
+        { status: "failed", text: errorMessage(error, "Could not start the run.") },
+      );
+    })
+    .catch(console.error);
   return handleOf(thread, "queued");
 }
 
@@ -185,7 +215,11 @@ export async function afterThreadRun(thread: ThreadRef, end: RunEnd) {
   await wakeIfNeeded(thread.id);
 }
 
-async function endOfTurn(tx: Prisma.TransactionClient, thread: ThreadRef, end: RunEnd): Promise<Prisma.ThreadUpdateInput> {
+async function endOfTurn(
+  tx: Prisma.TransactionClient,
+  thread: ThreadRef,
+  end: RunEnd,
+): Promise<Prisma.ThreadUpdateInput> {
   if (end.startedAt && end.status !== "stopped") {
     const afterTurn = new Date(Math.max(Date.now(), (end.finishedAt?.getTime() ?? 0) + 1));
     const { count } = await tx.chatMessage.updateMany({
@@ -196,11 +230,15 @@ async function endOfTurn(tx: Prisma.TransactionClient, thread: ThreadRef, end: R
   }
   if (end.status !== "stopped" && end.status !== "failed") {
     const waiting = await tx.thread.count({
-      where: { parentId: thread.id, OR: [{ status: { in: ACTIVE_STATUSES } }, { report: { not: null }, reportDeliveredAt: null }] },
+      where: {
+        parentId: thread.id,
+        OR: [{ status: { in: ACTIVE_STATUSES } }, { report: { not: null }, reportDeliveredAt: null }],
+      },
     });
     if (waiting) return { status: "IDLE" };
   }
-  const status: ThreadStatus = end.status === "stopped" ? "STOPPED" : end.status === "failed" ? "FAILED" : "DONE";
+  const status: ThreadStatus =
+    end.status === "stopped" ? "STOPPED" : end.status === "failed" ? "FAILED" : "DONE";
   return { status, report: end.text || "(no report)", reportDeliveredAt: null, finishedAt: new Date() };
 }
 
@@ -221,7 +259,11 @@ function reportText(child: ThreadRef, siblings: Awaited<ReturnType<typeof workin
     title: child.title ?? "",
     status: reportStatus(child.status),
     text: child.report ?? "",
-    stillRunning: stillRunning.map((other) => ({ id: subagentId(other.path), name: threadName(other), title: other.title ?? "" })),
+    stillRunning: stillRunning.map((other) => ({
+      id: subagentId(other.path),
+      name: threadName(other),
+      title: other.title ?? "",
+    })),
   });
 }
 
@@ -230,7 +272,10 @@ async function deliverReport(child: ThreadRef) {
   const running = activeChatRun(child.parentId);
   if (running) {
     // Marked delivered once the agent has read it and its turn is saved; otherwise it wakes the thread later.
-    running.inbox.steer(`subagent:${child.id}`, { role: "user", content: reportText(child, await workingSiblings(child.parentId)) });
+    running.inbox.steer(`subagent:${child.id}`, {
+      role: "user",
+      content: reportText(child, await workingSiblings(child.parentId)),
+    });
     return;
   }
   await wakeIfNeeded(child.parentId);
@@ -238,11 +283,16 @@ async function deliverReport(child: ThreadRef) {
 
 /** Starts a run on an idle thread whose subagents have reports waiting, with the reports as its messages. */
 async function wakeIfNeeded(threadId: string) {
-  if (activeChatRun(threadId) || await getActiveChatRunId(threadId)) return;
+  if (activeChatRun(threadId) || (await getActiveChatRunId(threadId))) return;
   const thread = await prisma.thread.findUnique({ where: { id: threadId }, select: threadSelect });
   if (!thread || ["STOPPED", "FAILED", "QUEUED"].includes(thread.status)) return;
   const ready = await prisma.thread.findMany({
-    where: { parentId: threadId, report: { not: null }, reportDeliveredAt: null, status: { in: [...FINISHED_STATUSES] } },
+    where: {
+      parentId: threadId,
+      report: { not: null },
+      reportDeliveredAt: null,
+      status: { in: [...FINISHED_STATUSES] },
+    },
     orderBy: { finishedAt: "asc" },
     select: threadSelect,
   });
@@ -264,9 +314,17 @@ async function wakeIfNeeded(threadId: string) {
       if (!claimed.count) continue;
       await tx.chatMessage.create({
         data: {
-          threadId, role: ChatMessageRole.REPORT,
+          threadId,
+          role: ChatMessageRole.REPORT,
           parts: [{ type: "text", text: reportText(child, siblings) }],
-          metadata: { subagent: { threadId: child.id, name: threadName(child), title: child.title ?? "", status: reportStatus(child.status) } },
+          metadata: {
+            subagent: {
+              threadId: child.id,
+              name: threadName(child),
+              title: child.title ?? "",
+              status: reportStatus(child.status),
+            },
+          },
         },
       });
       delivered = true;
@@ -328,15 +386,21 @@ export async function stopThreadTree(root: ThreadRef, runId?: string) {
 /** Resume queued work and report abandoned turns after their lease expires. */
 export async function recoverSubagents(projectId: string) {
   const stranded = await prisma.thread.findMany({
-    where: { projectId, OR: [
-      { status: "QUEUED" },
-      { status: "RUNNING", updatedAt: { lt: new Date(Date.now() - 90_000) }, runs: { none: liveRun() } },
-      { status: { in: ["IDLE", "DONE"] }, children: { some: { report: { not: null }, reportDeliveredAt: null } } },
-    ] },
+    where: {
+      projectId,
+      OR: [
+        { status: "QUEUED" },
+        { status: "RUNNING", updatedAt: { lt: new Date(Date.now() - 90_000) }, runs: { none: liveRun() } },
+        {
+          status: { in: ["IDLE", "DONE"] },
+          children: { some: { report: { not: null }, reportDeliveredAt: null } },
+        },
+      ],
+    },
     select: threadSelect,
   });
   for (const thread of stranded) {
-    if (activeChatRun(thread.id) || await getActiveChatRunId(thread.id)) continue;
+    if (activeChatRun(thread.id) || (await getActiveChatRunId(thread.id))) continue;
     if (thread.status === "QUEUED") {
       launch(thread);
       continue;

@@ -78,7 +78,10 @@ function normalize(key: string) {
 /** A trailing "+" is the plus key ("mod++"). Null for a hotkey without exactly one key. */
 function parseHotkey(hotkey: string): Hotkey | null {
   const parsed: Hotkey = { key: "", mod: false, ctrl: false, meta: false, alt: false, shift: false };
-  for (const token of hotkey.trim().split(/\+(?!$)/).map(normalize)) {
+  for (const token of hotkey
+    .trim()
+    .split(/\+(?!$)/)
+    .map(normalize)) {
     if (MODIFIERS.has(token)) parsed[token as Modifier] = true;
     else if (parsed.key) return null;
     else parsed.key = token;

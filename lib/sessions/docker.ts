@@ -83,9 +83,9 @@ export function runProcess(binary: string, args: string[], options: DockerOption
 
     const timer = options.timeoutMs
       ? setTimeout(() => {
-        timedOut = true;
-        child.kill("SIGKILL");
-      }, options.timeoutMs)
+          timedOut = true;
+          child.kill("SIGKILL");
+        }, options.timeoutMs)
       : undefined;
     const abort = () => child.kill("SIGTERM");
     signal?.addEventListener("abort", abort, { once: true });
@@ -120,7 +120,9 @@ export function dockerFailure(action: string, result: DockerResult) {
     return new Error("Cannot connect to Docker. Start the Docker daemon and try again.");
   }
   if (/permission denied.*docker\.sock/i.test(detail)) {
-    return new Error("No permission to use Docker. Add your user to the docker group or use rootless Docker.");
+    return new Error(
+      "No permission to use Docker. Add your user to the docker group or use rootless Docker.",
+    );
   }
   return new Error(`${action} failed${detail ? `: ${detail}` : ""}`);
 }

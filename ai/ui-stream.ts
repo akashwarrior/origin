@@ -86,7 +86,8 @@ export class UIMessageBuilder {
 
   constructor(parts: UIPart[] = []) {
     this.parts = parts.map((part) => ({ ...part }));
-    for (const part of this.parts) if (typeof part.toolCallId === "string") this.tools.set(part.toolCallId, part);
+    for (const part of this.parts)
+      if (typeof part.toolCallId === "string") this.tools.set(part.toolCallId, part);
   }
 
   apply(chunk: UIChunk) {
@@ -96,7 +97,11 @@ export class UIMessageBuilder {
         return;
       case "text-start":
       case "reasoning-start": {
-        const part: UIPart = { type: chunk.type === "text-start" ? "text" : "reasoning", text: "", state: "streaming" };
+        const part: UIPart = {
+          type: chunk.type === "text-start" ? "text" : "reasoning",
+          text: "",
+          state: "streaming",
+        };
         this.open.set(`${part.type}:${chunk.id}`, part);
         this.parts.push(part);
         return;
@@ -124,7 +129,11 @@ export class UIMessageBuilder {
         this.tool(chunk.toolCallId, chunk.toolName, { state: "input-available", input: chunk.input });
         return;
       case "tool-input-error":
-        this.tool(chunk.toolCallId, chunk.toolName, { state: "output-error", input: chunk.input, errorText: chunk.errorText });
+        this.tool(chunk.toolCallId, chunk.toolName, {
+          state: "output-error",
+          input: chunk.input,
+          errorText: chunk.errorText,
+        });
         return;
       case "tool-output-available": {
         const part = this.tools.get(chunk.toolCallId);
@@ -143,7 +152,9 @@ export class UIMessageBuilder {
         if (chunk.type.startsWith("data-")) {
           const data = chunk as DataChunk;
           if (data.transient) return;
-          const existing = data.id ? this.parts.find((part) => part.type === data.type && part.id === data.id) : undefined;
+          const existing = data.id
+            ? this.parts.find((part) => part.type === data.type && part.id === data.id)
+            : undefined;
           if (existing) existing.data = data.data;
           else this.parts.push({ type: data.type, ...(data.id && { id: data.id }), data: data.data });
         }

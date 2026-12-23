@@ -1,4 +1,9 @@
-import { GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestDraftIcon, GitPullRequestIcon } from "@/components/common/contour";
+import {
+  GitMergeIcon,
+  GitPullRequestClosedIcon,
+  GitPullRequestDraftIcon,
+  GitPullRequestIcon,
+} from "@/components/common/contour";
 import type { PullState } from "@/generated/prisma/enums";
 
 export const pullIcons = {

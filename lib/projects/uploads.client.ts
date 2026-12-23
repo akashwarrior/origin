@@ -20,7 +20,13 @@ function aborted() {
 }
 
 /** PUTs the file to storage, reporting bytes sent (fetch can't report upload progress). */
-function put(url: string, headers: Record<string, string>, file: File, signal: AbortSignal | undefined, onProgress: (loaded: number) => void) {
+function put(
+  url: string,
+  headers: Record<string, string>,
+  file: File,
+  signal: AbortSignal | undefined,
+  onProgress: (loaded: number) => void,
+) {
   return new Promise<void>((resolve, reject) => {
     if (signal?.aborted) return reject(aborted());
     const request = new XMLHttpRequest();
@@ -33,7 +39,12 @@ function put(url: string, headers: Record<string, string>, file: File, signal: A
     request.open("PUT", url);
     for (const [name, value] of Object.entries(headers)) request.setRequestHeader(name, value);
     request.upload.onprogress = (event) => event.lengthComputable && onProgress(event.loaded);
-    request.onload = () => settle(request.status >= 200 && request.status < 300 ? undefined : new Error(`Attachment upload failed (${request.status})`));
+    request.onload = () =>
+      settle(
+        request.status >= 200 && request.status < 300
+          ? undefined
+          : new Error(`Attachment upload failed (${request.status})`),
+      );
     request.onerror = () => settle(new Error("Failed to upload the attachment"));
     request.onabort = () => settle(aborted());
     signal?.addEventListener("abort", abort, { once: true });
@@ -47,16 +58,27 @@ export async function uploadProjectAsset(
   file: File,
   { signal, onProgress }: { signal?: AbortSignal; onProgress?: (progress: number) => void } = {},
 ): Promise<ChatFilePart> {
-  const { assets: [asset] } = await sendJson<{ assets: Array<{ id: string; uploadUrl: string; headers: Record<string, string> }> }>(
-    assetsUrl(projectId), "POST", { files: [{ filename: file.name, mediaType: file.type, size: file.size }] },
-    "Failed to prepare the attachment", signal,
+  const {
+    assets: [asset],
+  } = await sendJson<{ assets: Array<{ id: string; uploadUrl: string; headers: Record<string, string> }> }>(
+    assetsUrl(projectId),
+    "POST",
+    { files: [{ filename: file.name, mediaType: file.type, size: file.size }] },
+    "Failed to prepare the attachment",
+    signal,
   );
   try {
     await put(asset.uploadUrl, asset.headers, file, signal, (loaded) => {
       if (file.size > 0) onProgress?.(Math.min(99, Math.round((loaded / file.size) * 100)));
     });
-    const { files: [stored] } = await sendJson<{ files: ChatFilePart[] }>(
-      assetsUrl(projectId), "PATCH", { assetIds: [asset.id] }, "Failed to finish the attachment", signal,
+    const {
+      files: [stored],
+    } = await sendJson<{ files: ChatFilePart[] }>(
+      assetsUrl(projectId),
+      "PATCH",
+      { assetIds: [asset.id] },
+      "Failed to finish the attachment",
+      signal,
     );
     onProgress?.(100);
     return stored;

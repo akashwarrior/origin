@@ -14,7 +14,11 @@ const highlight = HighlightStyle.define([
   { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.modifier], color: "var(--chart-4)" },
   { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "var(--chart-2)" },
   { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "var(--chart-3)" },
-  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: "var(--muted-foreground)", fontStyle: "italic" },
+  {
+    tag: [tags.comment, tags.lineComment, tags.blockComment],
+    color: "var(--muted-foreground)",
+    fontStyle: "italic",
+  },
   { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--chart-1)" },
   { tag: [tags.typeName, tags.className, tags.namespace, tags.tagName], color: "var(--primary)" },
   { tag: [tags.propertyName, tags.attributeName], color: "var(--chart-5)" },
@@ -27,21 +31,42 @@ const theme = EditorView.theme({
   "&": { height: "100%", fontSize: "13px", backgroundColor: "var(--background)", color: "var(--foreground)" },
   ".cm-scroller": { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", lineHeight: "1.6" },
   ".cm-content": { caretColor: "var(--foreground)", padding: "8px 0" },
-  ".cm-gutters": { backgroundColor: "var(--background)", color: "var(--muted-foreground)", border: "none", paddingLeft: "8px" },
+  ".cm-gutters": {
+    backgroundColor: "var(--background)",
+    color: "var(--muted-foreground)",
+    border: "none",
+    paddingLeft: "8px",
+  },
   ".cm-activeLine": { backgroundColor: "color-mix(in oklab, var(--muted) 55%, transparent)" },
   ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--foreground)" },
-  ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": { backgroundColor: "var(--selection) !important" },
+  ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
+    backgroundColor: "var(--selection) !important",
+  },
   ".cm-cursor": { borderLeftColor: "var(--foreground)" },
   ".cm-matchingBracket": { backgroundColor: "var(--accent)", outline: "1px solid var(--border)" },
   ".cm-foldGutter span": { color: "var(--muted-foreground)" },
-  ".cm-panels": { backgroundColor: "var(--popover)", color: "var(--popover-foreground)", borderColor: "var(--border)" },
-  ".cm-tooltip": { backgroundColor: "var(--popover)", color: "var(--popover-foreground)", border: "1px solid var(--border)" },
+  ".cm-panels": {
+    backgroundColor: "var(--popover)",
+    color: "var(--popover-foreground)",
+    borderColor: "var(--border)",
+  },
+  ".cm-tooltip": {
+    backgroundColor: "var(--popover)",
+    color: "var(--popover-foreground)",
+    border: "1px solid var(--border)",
+  },
   "&.cm-focused": { outline: "none" },
 });
 
 const externalChange = Annotation.define<boolean>();
 
-export function CodeEditor({ path, value, line, onChange, onSave }: {
+export function CodeEditor({
+  path,
+  value,
+  line,
+  onChange,
+  onSave,
+}: {
   path: string;
   value: string;
   /** Scroll to and select this line once loaded. */
@@ -67,13 +92,18 @@ export function CodeEditor({ path, value, line, onChange, onSave }: {
           basicSetup,
           keymap.of([
             indentWithTab,
-            { key: "Mod-s", preventDefault: true, run: (target) => (callbacks.current.onSave(target.state.doc.toString()), true) },
+            {
+              key: "Mod-s",
+              preventDefault: true,
+              run: (target) => (callbacks.current.onSave(target.state.doc.toString()), true),
+            },
           ]),
           language.of([]),
           syntaxHighlighting(highlight),
           theme,
           EditorView.updateListener.of((update) => {
-            if (update.docChanged && !update.transactions.some((tr) => tr.annotation(externalChange))) callbacks.current.onChange(update.state.doc.toString());
+            if (update.docChanged && !update.transactions.some((tr) => tr.annotation(externalChange)))
+              callbacks.current.onChange(update.state.doc.toString());
           }),
         ],
       }),

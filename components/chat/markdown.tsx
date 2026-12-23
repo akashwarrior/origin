@@ -17,11 +17,7 @@ const transformUrl: NonNullable<StreamdownProps["urlTransform"]> = (url, key, no
  * default `<div>` image wrapper which causes a React `<p> > <div>` hydration error whenever a
  * caption and image share a paragraph.
  */
-function MarkdownImage({
-  src,
-  alt,
-  className,
-}: ComponentPropsWithoutRef<"img"> & { node?: unknown }) {
+function MarkdownImage({ src, alt, className }: ComponentPropsWithoutRef<"img"> & { node?: unknown }) {
   if (typeof src !== "string" || !src) return null;
   const normalized = normalizeAssetUrl(src);
   return (

@@ -26,7 +26,10 @@ function NoteForm({ note, scopes, onDone }: { note?: MemoryNoteView; scopes: str
   const [scope, setScope] = useState(note?.repository ?? EVERYWHERE);
   const text = content.trim();
   const saving = add.isPending || update.isPending;
-  const items = [{ value: EVERYWHERE, label: "All sessions" }, ...scopes.map((name) => ({ value: name, label: name }))];
+  const items = [
+    { value: EVERYWHERE, label: "All sessions" },
+    ...scopes.map((name) => ({ value: name, label: name })),
+  ];
 
   return (
     <form
@@ -73,7 +76,12 @@ function NoteForm({ note, scopes, onDone }: { note?: MemoryNoteView; scopes: str
         <Button type="button" variant="ghost" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit" disabled={!text || saving || (note && text === note.content && scope === (note.repository ?? EVERYWHERE))}>
+        <Button
+          type="submit"
+          disabled={
+            !text || saving || (note && text === note.content && scope === (note.repository ?? EVERYWHERE))
+          }
+        >
           Save note
         </Button>
       </div>
@@ -81,10 +89,22 @@ function NoteForm({ note, scopes, onDone }: { note?: MemoryNoteView; scopes: str
   );
 }
 
-function NoteItem({ note, onEdit, disabled }: { note: MemoryNoteView; onEdit: () => void; disabled: boolean }) {
+function NoteItem({
+  note,
+  onEdit,
+  disabled,
+}: {
+  note: MemoryNoteView;
+  onEdit: () => void;
+  disabled: boolean;
+}) {
   const { remove } = useMemoryMutations();
   const [confirming, setConfirming] = useState(false);
-  const saved = new Date(note.updatedAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  const saved = new Date(note.updatedAt).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 
   return (
     <Item variant="outline" className="flex-col items-stretch">
@@ -152,8 +172,8 @@ export function MemorySettings() {
     <SettingsPage title="Memory">
       <div className="flex items-start justify-between gap-4">
         <p className="max-w-prose text-sm text-pretty text-muted-foreground">
-          The agent reads these notes at the start of each session, and checks notes about code before relying on them. Scope a note to one
-          repository or use it everywhere.
+          The agent reads these notes at the start of each session, and checks notes about code before relying
+          on them. Scope a note to one repository or use it everywhere.
         </p>
         <Button variant="outline" disabled={editing !== null} onClick={() => setEditing("new")}>
           <PlusIcon />
@@ -171,7 +191,12 @@ export function MemorySettings() {
             editing === note.id ? (
               <NoteForm key={note.id} note={note} scopes={scopes} onDone={() => setEditing(null)} />
             ) : (
-              <NoteItem key={note.id} note={note} disabled={editing !== null} onEdit={() => setEditing(note.id)} />
+              <NoteItem
+                key={note.id}
+                note={note}
+                disabled={editing !== null}
+                onEdit={() => setEditing(note.id)}
+              />
             ),
           )}
         </ItemGroup>

@@ -7,8 +7,7 @@ import type { PublishedPullRequest } from "@/ai/message/data-part";
 import { pullRequestPath } from "@/lib/github/pull-request-review";
 
 type Props = { state?: PullState } & (
-  | { pull: PublishedPullRequest }
-  | { title: string; number: number; onClick: () => void }
+  { pull: PublishedPullRequest } | { title: string; number: number; onClick: () => void }
 );
 
 /** The public demo opens a local patch. A real session links directly to the PR in Review. */

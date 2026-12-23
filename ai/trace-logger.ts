@@ -8,14 +8,32 @@ import path from "node:path";
  */
 
 const metadataFields = new Set([
-  "toolName", "toolCallId", "stepNumber",
-  "status", "errorCode", "finishReason", "messageCount",
-  "durationMs", "sourceTokenCount",
-  "estimatedTokens", "reportedInputTokens", "tokenLimit",
-  "finalTextCharacters", "textCharacters", "detail",
+  "toolName",
+  "toolCallId",
+  "stepNumber",
+  "status",
+  "errorCode",
+  "finishReason",
+  "messageCount",
+  "durationMs",
+  "sourceTokenCount",
+  "estimatedTokens",
+  "reportedInputTokens",
+  "tokenLimit",
+  "finalTextCharacters",
+  "textCharacters",
+  "detail",
   "modelId",
-  "steps", "toolCalls", "toolErrors", "commandFailures", "subagentRuns",
-  "inputTokens", "cachedInputTokens", "outputTokens", "reasoningTokens", "costUsd",
+  "steps",
+  "toolCalls",
+  "toolErrors",
+  "commandFailures",
+  "subagentRuns",
+  "inputTokens",
+  "cachedInputTokens",
+  "outputTokens",
+  "reasoningTokens",
+  "costUsd",
 ]);
 
 function metadataOnly(data: unknown) {
@@ -54,11 +72,13 @@ export class TraceLogger {
       event,
       data: metadataOnly(data),
     });
-    this.#queue = this.#queue.then(async () => {
-      this.#dirReady ??= mkdir(path.dirname(this.filePath), { recursive: true });
-      await this.#dirReady;
-      await appendFile(this.filePath, line + "\n", "utf8");
-    }).catch(() => {});
+    this.#queue = this.#queue
+      .then(async () => {
+        this.#dirReady ??= mkdir(path.dirname(this.filePath), { recursive: true });
+        await this.#dirReady;
+        await appendFile(this.filePath, line + "\n", "utf8");
+      })
+      .catch(() => {});
     return this.#queue;
   }
 

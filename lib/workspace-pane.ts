@@ -25,8 +25,13 @@ export function parsePaneState(value: string | undefined): PaneState {
   if (!value) return EMPTY_PANE;
   try {
     const parsed = JSON.parse(decodeURIComponent(value)) as Partial<PaneState>;
-    const tabs = Array.isArray(parsed.tabs) ? parsed.tabs.filter((tab): tab is string => typeof tab === "string").slice(0, MAX_TABS) : [];
-    const active = typeof parsed.active === "number" && parsed.active >= 0 && parsed.active < tabs.length ? parsed.active : 0;
+    const tabs = Array.isArray(parsed.tabs)
+      ? parsed.tabs.filter((tab): tab is string => typeof tab === "string").slice(0, MAX_TABS)
+      : [];
+    const active =
+      typeof parsed.active === "number" && parsed.active >= 0 && parsed.active < tabs.length
+        ? parsed.active
+        : 0;
     return { open: parsed.open === true && tabs.length > 0, tabs, active };
   } catch {
     return EMPTY_PANE;

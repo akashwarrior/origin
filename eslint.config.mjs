@@ -1,14 +1,25 @@
-import { defineConfig, globalIgnores } from "eslint/config";
+import { defineConfig } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
 /** What the agent core must not depend on, so it can run outside the web app (a worker, a benchmark). */
 const appOnlyImports = [
-  "@/lib/*", "!@/lib/brand", "!@/lib/assets", "!@/lib/utils",
-  "@/generated/*", "@/components/*", "@/hooks/*", "@/app/*",
-  "next", "next/*", "react", "react-dom", "server-only",
+  "@/lib/*",
+  "!@/lib/brand",
+  "!@/lib/assets",
+  "!@/lib/utils",
+  "@/generated/*",
+  "@/components/*",
+  "@/hooks/*",
+  "@/app/*",
+  "next",
+  "next/*",
+  "react",
+  "react-dom",
+  "server-only",
 ];
-const boundaryMessage = "The agent core (ai/) must not depend on the web app: no database, Next.js or UI code.";
+const boundaryMessage =
+  "The agent core (ai/) must not depend on the web app: no database, Next.js or UI code.";
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -31,14 +42,6 @@ const eslintConfig = defineConfig([
       "react-hooks/exhaustive-deps": "off",
     },
   },
-  // Override default ignores of eslint-config-next.
-  globalIgnores([
-    // Default ignores of eslint-config-next:
-    ".next/**",
-    "out/**",
-    "build/**",
-    "next-env.d.ts",
-  ]),
 ]);
 
 export default eslintConfig;

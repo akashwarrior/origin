@@ -37,7 +37,8 @@ export const MACHINE_PRESETS: readonly MachineConfig[] = [
   { ...DEFAULT_MACHINE, cpus: MACHINE_LIMITS.cpus.max, memoryGb: MACHINE_LIMITS.memoryGb.max },
 ];
 
-export const systemLabel = (system: string) => MACHINE_SYSTEMS.find((entry) => entry.id === system)?.label ?? system;
+export const systemLabel = (system: string) =>
+  MACHINE_SYSTEMS.find((entry) => entry.id === system)?.label ?? system;
 
 /** "Ubuntu 24.04 · 2 vCPU · 2 GB" */
 export const describeMachine = (machine: { system: string; cpus: number; memoryGb: number }) =>

@@ -5,25 +5,42 @@ import { BRAND } from "@/lib/brand";
 
 const TRANSCRIPT_LIMIT = 40_000;
 
-type Part = { type: string; text?: string; input?: Record<string, unknown>; output?: Record<string, unknown>; state?: string };
+type Part = {
+  type: string;
+  text?: string;
+  input?: Record<string, unknown>;
+  output?: Record<string, unknown>;
+  state?: string;
+};
 
 function describePart(part: Part): string | null {
   const input = part.input ?? {};
   const first = (value: unknown) => (typeof value === "string" ? value.split("\n")[0].slice(0, 200) : "");
   switch (part.type) {
-    case "text": return part.text?.trim() ? `Agent: ${part.text.trim()}` : null;
-    case "tool-shell": return `  ran: ${first(input.command)}${part.output && "exitCode" in part.output ? ` (exit ${String(part.output.exitCode)})` : ""}`;
-    case "tool-readFile": return `  read ${first(input.path)}`;
-    case "tool-editFile": return `  edited ${first(input.path)}`;
-    case "tool-writeFile": return `  wrote ${first(input.path)}`;
-    case "tool-searchCode": return `  searched for ${first(input.pattern)}`;
-    case "tool-webSearch": return `  searched the web for ${first(input.query)}`;
+    case "text":
+      return part.text?.trim() ? `Agent: ${part.text.trim()}` : null;
+    case "tool-shell":
+      return `  ran: ${first(input.command)}${part.output && "exitCode" in part.output ? ` (exit ${String(part.output.exitCode)})` : ""}`;
+    case "tool-readFile":
+      return `  read ${first(input.path)}`;
+    case "tool-editFile":
+      return `  edited ${first(input.path)}`;
+    case "tool-writeFile":
+      return `  wrote ${first(input.path)}`;
+    case "tool-searchCode":
+      return `  searched for ${first(input.pattern)}`;
+    case "tool-webSearch":
+      return `  searched the web for ${first(input.query)}`;
     case "tool-updatePlan": {
-      const items = Array.isArray(input.items) ? input.items as Array<{ title?: string; status?: string }> : [];
+      const items = Array.isArray(input.items)
+        ? (input.items as Array<{ title?: string; status?: string }>)
+        : [];
       return `  plan: ${items.map((item) => `[${item.status}] ${item.title}`).join("; ")}`;
     }
-    case "tool-openPullRequest": return `  opened pull request ${first(part.output?.url)}`;
-    default: return null;
+    case "tool-openPullRequest":
+      return `  opened pull request ${first(part.output?.url)}`;
+    default:
+      return null;
   }
 }
 
@@ -38,7 +55,11 @@ async function sessionTranscript(projectId: string) {
   for (const row of rows) {
     const parts = (row.parts ?? []) as Part[];
     if (row.role === "USER") {
-      const text = parts.filter((part) => part.type === "text").map((part) => part.text).join("\n").trim();
+      const text = parts
+        .filter((part) => part.type === "text")
+        .map((part) => part.text)
+        .join("\n")
+        .trim();
       if (text) lines.push(`\n[message ${row.id}] User: ${text}`);
     } else {
       lines.push(`[message ${row.id}]`);
@@ -49,7 +70,9 @@ async function sessionTranscript(projectId: string) {
     }
   }
   const transcript = lines.join("\n");
-  return transcript.length > TRANSCRIPT_LIMIT ? `…(earlier part omitted)\n${transcript.slice(-TRANSCRIPT_LIMIT)}` : transcript;
+  return transcript.length > TRANSCRIPT_LIMIT
+    ? `…(earlier part omitted)\n${transcript.slice(-TRANSCRIPT_LIMIT)}`
+    : transcript;
 }
 
 export async function sideChatInstructions(projectId: string, branchedFrom: { label?: string } | null) {
@@ -57,7 +80,11 @@ export async function sideChatInstructions(projectId: string, branchedFrom: { la
   return [
     `You are ${BRAND.name}, answering a side question about one of your work sessions while it carries on. You can read the transcript below and the session's files in /workspace; you can't change files, run commands or affect the session.`,
     "Answer in a sentence or two first, then any details that matter. Read files only for questions about code, and cite what you read as `path/to/file.ts:42`. If the answer depends on something you couldn't find, say what. No headings in short answers.",
-    branchedFrom?.label ? `The user opened this side chat from this point in the session: "${branchedFrom.label}"` : "",
+    branchedFrom?.label
+      ? `The user opened this side chat from this point in the session: "${branchedFrom.label}"`
+      : "",
     `# Session transcript\n${transcript || "(nothing has happened yet)"}`,
-  ].filter(Boolean).join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }

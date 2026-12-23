@@ -8,15 +8,17 @@
 const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g;
 
 export function cleanOutput(output: string) {
-  return output
-    .replace(ANSI, "")
-    // A carriage return without a newline redraws the line (progress bars): keep the last drawing.
-    .split("\n")
-    .map((line) => {
-      const text = line.endsWith("\r") ? line.slice(0, -1) : line;
-      return text.slice(text.lastIndexOf("\r") + 1);
-    })
-    .join("\n");
+  return (
+    output
+      .replace(ANSI, "")
+      // A carriage return without a newline redraws the line (progress bars): keep the last drawing.
+      .split("\n")
+      .map((line) => {
+        const text = line.endsWith("\r") ? line.slice(0, -1) : line;
+        return text.slice(text.lastIndexOf("\r") + 1);
+      })
+      .join("\n")
+  );
 }
 
 /** The first `head` and last `tail` characters, cut at line breaks, with a note of what is left out. */

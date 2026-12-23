@@ -25,13 +25,22 @@ function assetIdsIn(messages: unknown) {
 }
 
 function isModelMessages(value: unknown): value is ModelMessage[] {
-  return Array.isArray(value) && value.every((message) => isRecord(message) && ["user", "assistant", "tool"].includes(String(message.role)));
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (message) => isRecord(message) && ["user", "assistant", "tool"].includes(String(message.role)),
+    )
+  );
 }
 
 /** The stored compacted context, once its attachments are known to still exist. */
-export async function checkpointMessages(checkpoint: StoredContextCheckpoint, assets: AssetStore): Promise<ModelMessage[]> {
+export async function checkpointMessages(
+  checkpoint: StoredContextCheckpoint,
+  assets: AssetStore,
+): Promise<ModelMessage[]> {
   const messages = checkpoint.checkpointMessages;
-  if (!isModelMessages(messages)) throw new Error("Stored context checkpoint does not contain valid model messages");
+  if (!isModelMessages(messages))
+    throw new Error("Stored context checkpoint does not contain valid model messages");
   const ids = assetIdsIn(messages);
   if (ids.length && (await assets.describe(ids)).length !== ids.length) {
     throw new Error("Stored context checkpoint references unavailable assets");

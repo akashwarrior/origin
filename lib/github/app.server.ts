@@ -34,7 +34,8 @@ function pem(value: string) {
 function appConfig() {
   const clientId = process.env.GITHUB_CLIENT_ID;
   const privateKey = process.env.GITHUB_APP_PRIVATE_KEY;
-  if (!clientId || !privateKey) throw new Error("Set GITHUB_CLIENT_ID and GITHUB_APP_PRIVATE_KEY (see README).");
+  if (!clientId || !privateKey)
+    throw new Error("Set GITHUB_CLIENT_ID and GITHUB_APP_PRIVATE_KEY (see README).");
   return { clientId, privateKey: pem(privateKey) };
 }
 
@@ -48,10 +49,12 @@ const local = globalThis as typeof globalThis & {
 
 /** The app's URL name (github.com/apps/<slug>), asked of GitHub once rather than configured. */
 function appSlug() {
-  local.appSlug ??= github<{ slug: string }>(appJwt(), "/app").then(({ data }) => data.slug).catch((error) => {
-    local.appSlug = undefined;
-    throw error;
-  });
+  local.appSlug ??= github<{ slug: string }>(appJwt(), "/app")
+    .then(({ data }) => data.slug)
+    .catch((error) => {
+      local.appSlug = undefined;
+      throw error;
+    });
   return local.appSlug;
 }
 
@@ -80,9 +83,16 @@ function installationToken(installationId: number): Promise<string> {
   if (cached && cached.expiresAt - Date.now() > 5 * 60_000) return Promise.resolve(cached.token);
   const pending = pendingInstallationTokens.get(installationId);
   if (pending) return pending;
-  const next = github<{ token: string; expires_at: string }>(appJwt(), `/app/installations/${installationId}/access_tokens`, { method: "POST" })
+  const next = github<{ token: string; expires_at: string }>(
+    appJwt(),
+    `/app/installations/${installationId}/access_tokens`,
+    { method: "POST" },
+  )
     .then(({ data }) => {
-      installationTokens.set(installationId, { token: data.token, expiresAt: new Date(data.expires_at).getTime() });
+      installationTokens.set(installationId, {
+        token: data.token,
+        expiresAt: new Date(data.expires_at).getTime(),
+      });
       return data.token;
     })
     .finally(() => pendingInstallationTokens.delete(installationId));
@@ -135,10 +145,17 @@ export function userToken(userId: string): Promise<string> {
   return next;
 }
 
-type RawInstallation = { id: number; account: { login: string; type: string } | null; repository_selection: string };
+type RawInstallation = {
+  id: number;
+  account: { login: string; type: string } | null;
+  repository_selection: string;
+};
 
 async function fetchInstallations(token: string) {
-  const { data } = await github<{ installations: RawInstallation[] }>(token, "/user/installations?per_page=100");
+  const { data } = await github<{ installations: RawInstallation[] }>(
+    token,
+    "/user/installations?per_page=100",
+  );
   return data.installations.map((installation) => ({
     id: installation.id,
     accountLogin: installation.account?.login ?? "unknown",
@@ -161,7 +178,10 @@ export async function getGitHubAccount(userId: string): Promise<GitHubAccount | 
   const token = await userToken(userId).catch(() => null);
   if (!token) return null;
   const [user, installations, url] = await Promise.all([
-    github<{ login: string; avatar_url: string }>(token, "/user").then(({ data }) => data, () => null),
+    github<{ login: string; avatar_url: string }>(token, "/user").then(
+      ({ data }) => data,
+      () => null,
+    ),
     fetchInstallations(token).catch((error: unknown) => error as Error),
     installUrl().catch((error: unknown) => error as Error),
   ]);
@@ -175,19 +195,30 @@ export async function getGitHubAccount(userId: string): Promise<GitHubAccount | 
 /** Check the human's current access before granting the machine read access to a single installation repo. */
 export async function repositoryReader(userId: string, fullName: string) {
   const { data: repo } = await github<{ id: number; full_name: string; permissions?: { pull?: boolean } }>(
-    await userToken(userId), "/repos/" + fullName,
+    await userToken(userId),
+    "/repos/" + fullName,
   );
   if (repo.full_name.toLowerCase() !== fullName.toLowerCase() || !repo.permissions?.pull) {
     throw new HttpError(403, "You do not have read access to this repository.");
   }
   const jwt = appJwt();
   const { data: installation } = await github<{ id: number }>(jwt, `/repos/${fullName}/installation`);
-  const { data } = await github<{ token: string }>(jwt, `/app/installations/${installation.id}/access_tokens`, {
-    method: "POST",
-    body: JSON.stringify({
-      repository_ids: [repo.id],
-      permissions: { contents: "read", issues: "read", pull_requests: "read", checks: "read", statuses: "read" },
-    }),
-  });
+  const { data } = await github<{ token: string }>(
+    jwt,
+    `/app/installations/${installation.id}/access_tokens`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        repository_ids: [repo.id],
+        permissions: {
+          contents: "read",
+          issues: "read",
+          pull_requests: "read",
+          checks: "read",
+          statuses: "read",
+        },
+      }),
+    },
+  );
   return data.token;
 }

@@ -14,13 +14,22 @@ export const POST = route(async (request, { params }: RouteContext<"/api/project
   const { runId, pulls } = await parseJson(request, receipt);
   if (runId) {
     await prisma.chatRun.updateMany({
-      where: { id: runId, thread: { projectId, kind: "MAIN" }, seen: false, status: { in: ["COMMITTED", "FAILED"] } },
+      where: {
+        id: runId,
+        thread: { projectId, kind: "MAIN" },
+        seen: false,
+        status: { in: ["COMMITTED", "FAILED"] },
+      },
       data: { seen: true },
     });
   }
   if (pulls.length) {
     await prisma.sessionPullRequest.updateMany({
-      where: { projectId, unread: true, OR: pulls.map(({ id, version }) => ({ id, updatedAt: new Date(version) })) },
+      where: {
+        projectId,
+        unread: true,
+        OR: pulls.map(({ id, version }) => ({ id, updatedAt: new Date(version) })),
+      },
       data: { unread: false },
     });
   }

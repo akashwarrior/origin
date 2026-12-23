@@ -4,7 +4,17 @@ import { useCallback, useEffect, useState } from "react";
 
 import { randomUuid } from "@/lib/utils";
 
-export type TabKind = "launcher" | "progress" | "files" | "file" | "changes" | "terminal" | "process" | "browser" | "side-chat" | "subagent";
+export type TabKind =
+  | "launcher"
+  | "progress"
+  | "files"
+  | "file"
+  | "changes"
+  | "terminal"
+  | "process"
+  | "browser"
+  | "side-chat"
+  | "subagent";
 
 export type WorkspaceTab = {
   id: string;
@@ -46,17 +56,25 @@ function tabFromParam(param: string | null, id: string = randomUuid()): Workspac
   const kind = separator < 0 ? param : param.slice(0, separator);
   const ref = separator < 0 ? "" : param.slice(separator + 1);
   switch (kind) {
-    case "new": return { id, kind: "launcher" };
+    case "new":
+      return { id, kind: "launcher" };
     case "progress":
     case "files":
     case "changes":
-    case "browser": return { id, kind };
-    case "terminal": return { id, kind: "terminal", terminalId: ref || undefined };
-    case "process": return ref ? { id, kind: "process", process: ref } : null;
-    case "side-chat": return ref ? { id, kind: "side-chat", sideChatId: ref } : null;
-    case "subagent": return ref ? { id, kind: "subagent", threadId: ref } : null;
-    case "file": return ref ? { id, kind: "file", path: ref } : { id, kind: "files" };
-    default: return null;
+    case "browser":
+      return { id, kind };
+    case "terminal":
+      return { id, kind: "terminal", terminalId: ref || undefined };
+    case "process":
+      return ref ? { id, kind: "process", process: ref } : null;
+    case "side-chat":
+      return ref ? { id, kind: "side-chat", sideChatId: ref } : null;
+    case "subagent":
+      return ref ? { id, kind: "subagent", threadId: ref } : null;
+    case "file":
+      return ref ? { id, kind: "file", path: ref } : { id, kind: "files" };
+    default:
+      return null;
   }
 }
 
@@ -94,16 +112,19 @@ export function useWorkspaceTabs(saved: string[] = [], savedActive = 0) {
   const open = useCallback((kind: TabKind, extra: Partial<WorkspaceTab> = {}) => {
     const next: WorkspaceTab = { id: randomUuid(), kind, ...extra };
     setState((current) => {
-      const existing = current.tabs.find((tab) =>
-        (SINGLETONS.has(kind) && tab.kind === kind) ||
-        (extra.sideChatId && tab.sideChatId === extra.sideChatId) ||
-        (extra.terminalId && tab.terminalId === extra.terminalId) ||
-        (extra.process && tab.process === extra.process) ||
-        (extra.threadId && tab.threadId === extra.threadId));
+      const existing = current.tabs.find(
+        (tab) =>
+          (SINGLETONS.has(kind) && tab.kind === kind) ||
+          (extra.sideChatId && tab.sideChatId === extra.sideChatId) ||
+          (extra.terminalId && tab.terminalId === extra.terminalId) ||
+          (extra.process && tab.process === extra.process) ||
+          (extra.threadId && tab.threadId === extra.threadId),
+      );
       if (existing) return { ...current, activeId: existing.id };
-      const launcher = kind === "launcher"
-        ? -1
-        : current.tabs.findIndex((tab) => tab.id === current.activeId && tab.kind === "launcher");
+      const launcher =
+        kind === "launcher"
+          ? -1
+          : current.tabs.findIndex((tab) => tab.id === current.activeId && tab.kind === "launcher");
       return place(current, launcher, next);
     });
     return next.id;
@@ -118,12 +139,17 @@ export function useWorkspaceTabs(saved: string[] = [], savedActive = 0) {
       const existing = current.tabs.find((tab) => tab.kind === "file" && tab.path === path);
       if (existing) {
         return {
-          tabs: line ? current.tabs.map((tab) => (tab.id === existing.id ? { ...tab, line } : tab)) : current.tabs,
+          tabs: line
+            ? current.tabs.map((tab) => (tab.id === existing.id ? { ...tab, line } : tab))
+            : current.tabs,
           activeId: existing.id,
         };
       }
-      const reusable = current.tabs.findIndex((tab) =>
-        tab.id === current.activeId && (tab.kind === "files" || tab.kind === "launcher" || (tab.kind === "file" && !tab.dirty)));
+      const reusable = current.tabs.findIndex(
+        (tab) =>
+          tab.id === current.activeId &&
+          (tab.kind === "files" || tab.kind === "launcher" || (tab.kind === "file" && !tab.dirty)),
+      );
       return place(current, reusable, { id: randomUuid(), kind: "file", path, line });
     });
   }, []);
@@ -135,13 +161,19 @@ export function useWorkspaceTabs(saved: string[] = [], savedActive = 0) {
       const remaining = current.tabs.filter((tab) => tab.id !== id);
       return {
         tabs: remaining,
-        activeId: current.activeId === id ? (remaining[Math.min(index, remaining.length - 1)]?.id ?? null) : current.activeId,
+        activeId:
+          current.activeId === id
+            ? (remaining[Math.min(index, remaining.length - 1)]?.id ?? null)
+            : current.activeId,
       };
     });
   }, []);
 
   const update = useCallback((id: string, patch: Partial<WorkspaceTab>) => {
-    setState((current) => ({ ...current, tabs: current.tabs.map((tab) => (tab.id === id ? { ...tab, ...patch } : tab)) }));
+    setState((current) => ({
+      ...current,
+      tabs: current.tabs.map((tab) => (tab.id === id ? { ...tab, ...patch } : tab)),
+    }));
   }, []);
 
   const activate = useCallback((id: string) => setState((current) => ({ ...current, activeId: id })), []);

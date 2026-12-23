@@ -1,16 +1,8 @@
 import "server-only";
 
-import type {
-  AgentEnvironment,
-  AssetStore,
-  MemoryStore,
-  PlanItem,
-} from "@/ai/environment";
+import type { AgentEnvironment, AssetStore, MemoryStore, PlanItem } from "@/ai/environment";
 import { AssetStatus } from "@/generated/prisma/enums";
-import {
-  isSupportedChatAttachmentType,
-  type SupportedChatAttachmentType,
-} from "@/lib/assets";
+import { isSupportedChatAttachmentType, type SupportedChatAttachmentType } from "@/lib/assets";
 import prisma from "@/lib/prisma";
 import { saveProjectAsset } from "@/lib/projects/uploads.server";
 import { getAssetObjectBytes } from "@/lib/storage";
@@ -45,8 +37,7 @@ export function sessionEnvironment(
   return {
     workspace: WORKSPACE,
     run: (command, options) => runOnMachine(projectId, command, options),
-    startBackground: (name, command, options) =>
-      startBackground(projectId, name, command, options),
+    startBackground: (name, command, options) => startBackground(projectId, name, command, options),
     inspect: (script, options) => inspectMachine(projectId, script, options),
     readFile: (path, signal) => readMachineFile(projectId, path, signal),
     writeFile: (path, content, signal, revision) =>
@@ -64,25 +55,28 @@ export function sessionEnvironment(
       return Array.isArray(project?.plan) ? (project.plan as PlanItem[]) : [];
     },
 
-    async openPullRequest({
-      repoPath, signal,
-      repository,
-      branch,
-      base,
-      title,
-      body: written,
-      draft,
-    }) {
+    async openPullRequest({ repoPath, signal, repository, branch, base, title, body: written, draft }) {
       const body = withSessionLink(written, projectId);
       // The app's token reaches every repository the app is installed on, not just this person's.
       repositoryUrl(repository);
       const selected = await prisma.project.findUniqueOrThrow({
-        where: { id: projectId }, select: { repository: true, branch: true, userId: true },
+        where: { id: projectId },
+        select: { repository: true, branch: true, userId: true },
       });
-      if (selected.repository?.toLowerCase() !== repository.toLowerCase()) throw new Error("Publish only to the repository selected for this session.");
+      if (selected.repository?.toLowerCase() !== repository.toLowerCase())
+        throw new Error("Publish only to the repository selected for this session.");
       const { token, defaultBranch } = await requirePushAccess(selected.userId, repository);
-      if (branch === defaultBranch || branch === selected.branch) throw new Error("Create a new agent/<topic> branch before publishing.");
-      await publishBranch(await ensureMachine(projectId, signal), repository, repoPath, branch, base, token, signal);
+      if (branch === defaultBranch || branch === selected.branch)
+        throw new Error("Create a new agent/<topic> branch before publishing.");
+      await publishBranch(
+        await ensureMachine(projectId, signal),
+        repository,
+        repoPath,
+        branch,
+        base,
+        token,
+        signal,
+      );
       const existing = await prisma.sessionPullRequest.findFirst({
         where: { projectId, repoFullName: repository, branch, state: { in: ["OPEN", "DRAFT"] } },
         orderBy: { createdAt: "desc" },
@@ -97,7 +91,10 @@ export function sessionEnvironment(
             draft,
           });
       const published = {
-        title, url: pr.url, headSha: pr.headSha, nextSyncAt: new Date(),
+        title,
+        url: pr.url,
+        headSha: pr.headSha,
+        nextSyncAt: new Date(),
         state: pr.state,
       };
       await prisma.sessionPullRequest.upsert({
@@ -117,7 +114,13 @@ export function sessionEnvironment(
           base,
         },
         update: {
-          ...published, ci: null, review: null, conflict: false, checks: [], checkCount: 0, syncedAt: null,
+          ...published,
+          ci: null,
+          review: null,
+          conflict: false,
+          checks: [],
+          checkCount: 0,
+          syncedAt: null,
         },
       });
       return {

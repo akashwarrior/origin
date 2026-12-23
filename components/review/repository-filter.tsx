@@ -40,7 +40,11 @@ export function RepositoryFilter({ page, value, onChange }: FilterProps) {
           <CommandItem value={label} data-checked={!value} onSelect={() => choose(null)}>
             <span className="flex flex-col">
               {label}
-              {recent && <span className="text-xs text-muted-foreground">{REVIEW_REPO_LIMIT} most recently pushed</span>}
+              {recent && (
+                <span className="text-xs text-muted-foreground">
+                  {REVIEW_REPO_LIMIT} most recently pushed
+                </span>
+              )}
             </span>
           </CommandItem>
         </RepositoryCommand>

@@ -15,31 +15,32 @@ export function emailPasswordOptions() {
     minPasswordLength: 8,
     resetPasswordTokenExpiresIn: RESET_MINUTES * 60,
     revokeSessionsOnPasswordReset: true,
-    sendResetPassword: apiKey && from && origin
-      ? async ({ user, token }) => {
-          // Keep both the email and its redirect on the configured app origin.
-          const link = new URL(`/api/auth/reset-password/${encodeURIComponent(token)}`, origin);
-          link.searchParams.set("callbackURL", "/reset-password");
+    sendResetPassword:
+      apiKey && from && origin
+        ? async ({ user, token }) => {
+            // Keep both the email and its redirect on the configured app origin.
+            const link = new URL(`/api/auth/reset-password/${encodeURIComponent(token)}`, origin);
+            link.searchParams.set("callbackURL", "/reset-password");
 
-          // Delivery time must not tell the requester whether this account exists.
-          after(async () => {
-            try {
-              const response = await fetch("https://api.resend.com/emails", {
-                method: "POST",
-                headers: {
-                  Authorization: `Bearer ${apiKey}`,
-                  "Content-Type": "application/json",
-                },
-                signal: AbortSignal.timeout(10_000),
-                body: JSON.stringify({ from, to: [user.email], ...resetMessage(link) }),
-              });
-              if (!response.ok) console.error("Resend rejected password reset email", response.status);
-            } catch {
-              console.error("Could not reach Resend to send password reset email");
-            }
-          });
-        }
-      : undefined,
+            // Delivery time must not tell the requester whether this account exists.
+            after(async () => {
+              try {
+                const response = await fetch("https://api.resend.com/emails", {
+                  method: "POST",
+                  headers: {
+                    Authorization: `Bearer ${apiKey}`,
+                    "Content-Type": "application/json",
+                  },
+                  signal: AbortSignal.timeout(10_000),
+                  body: JSON.stringify({ from, to: [user.email], ...resetMessage(link) }),
+                });
+                if (!response.ok) console.error("Resend rejected password reset email", response.status);
+              } catch {
+                console.error("Could not reach Resend to send password reset email");
+              }
+            });
+          }
+        : undefined,
   } satisfies BetterAuthOptions["emailAndPassword"];
 }
 

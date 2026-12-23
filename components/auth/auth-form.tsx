@@ -10,13 +10,7 @@ import { PasswordInput } from "@/components/auth/password-input";
 import { GitHubMark } from "@/components/common/github-mark";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  FieldSeparator,
-} from "@/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth-client";
@@ -60,12 +54,7 @@ export function AuthForm({
       router.replace(callback);
       router.refresh();
     } catch (cause) {
-      setError(
-        errorMessage(
-          cause,
-          isLogin ? "Couldn't sign you in" : "Couldn't create your account",
-        ),
-      );
+      setError(errorMessage(cause, isLogin ? "Couldn't sign you in" : "Couldn't create your account"));
       setPending(null);
     }
   };
@@ -93,7 +82,11 @@ export function AuthForm({
       <AuthHeading>{isLogin ? `Sign in to ${BRAND.name}` : "Create your account"}</AuthHeading>
       <p className="mt-2.5 mb-7 text-[15px] leading-6 text-muted-foreground">
         {isLogin ? `New to ${BRAND.name}? ` : "Already have an account? "}
-        <Link replace href={isLogin ? "/signup" : "/login"} className="font-medium text-primary underline-offset-4 hover:underline">
+        <Link
+          replace
+          href={isLogin ? "/signup" : "/login"}
+          className="font-medium text-primary underline-offset-4 hover:underline"
+        >
           {isLogin ? "Create an account" : "Sign in"}
         </Link>
       </p>
@@ -115,7 +108,13 @@ export function AuthForm({
                     onClick={() => void social(provider)}
                     className="only:col-span-2"
                   >
-                    {pending === provider ? <Spinner /> : provider === "github" ? <GitHubMark /> : <GoogleMark />}
+                    {pending === provider ? (
+                      <Spinner />
+                    ) : provider === "github" ? (
+                      <GitHubMark />
+                    ) : (
+                      <GoogleMark />
+                    )}
                     {label}
                   </Button>
                 );
@@ -157,7 +156,10 @@ export function AuthForm({
             <div className="flex items-center justify-between gap-2">
               <FieldLabel htmlFor="password">Password</FieldLabel>
               {isLogin ? (
-                <Link href="/forgot-password" className="text-sm font-medium text-primary underline-offset-4 hover:underline">
+                <Link
+                  href="/forgot-password"
+                  className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+                >
                   Forgot password?
                 </Link>
               ) : (
@@ -183,7 +185,10 @@ export function AuthForm({
             {pending === "email" && <Spinner />}
             {isLogin ? "Sign in" : "Create account"}
             {pending !== "email" && (
-              <ArrowRightIcon data-icon="inline-end" className="transition-transform group-hover:translate-x-0.5" />
+              <ArrowRightIcon
+                data-icon="inline-end"
+                className="transition-transform group-hover:translate-x-0.5"
+              />
             )}
           </Button>
         </form>

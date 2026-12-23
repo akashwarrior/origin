@@ -25,7 +25,10 @@ export function repositoryName(remote: string) {
 }
 
 /** The repositories on the machine, and the guidance file of each. */
-export async function readRepositories(env: Pick<AgentEnvironment, "workspace" | "inspect">, signal?: AbortSignal) {
+export async function readRepositories(
+  env: Pick<AgentEnvironment, "workspace" | "inspect">,
+  signal?: AbortSignal,
+) {
   const files = GUIDANCE_FILES.map((name) => JSON.stringify(name)).join(" ");
   const script = `find "$WORKSPACE" -maxdepth 3 -name .git -prune -printf '%h\\n' 2>/dev/null | sort | while IFS= read -r d; do
   printf '${SEPARATOR}repo\\t%s\\t%s\\n' "$d" "$(git -C "$d" remote get-url origin 2>/dev/null)"
@@ -67,7 +70,10 @@ function guidanceSection(files: GuidanceFile[]) {
     if (!file.content) continue;
     const room = CONTEXT_BUDGET.guidanceCharacters - used;
     if (room <= 0) break;
-    const content = file.content.length > room ? `${file.content.slice(0, room)}\n…[truncated; read the file for the rest]` : file.content;
+    const content =
+      file.content.length > room
+        ? `${file.content.slice(0, room)}\n…[truncated; read the file for the rest]`
+        : file.content;
     used += content.length;
     parts.push(`## ${file.path}\n\n${content}`);
   }
@@ -89,13 +95,13 @@ export async function agentInstructions(
    */
   base: string = agentPrompt.trim(),
 ) {
-  const { repositories, guidance } = await readRepositories(env, signal)
-    .catch(() => ({ repositories: [] as Repository[], guidance: [] as GuidanceFile[] }));
+  const { repositories, guidance } = await readRepositories(env, signal).catch(() => ({
+    repositories: [] as Repository[],
+    guidance: [] as GuidanceFile[],
+  }));
   const names = repositories.flatMap((repository) => repository.fullName ?? []);
   const notes = env.memory ? await env.memory.list(names).catch(() => []) : [];
-  return [base, memorySection(notes), guidanceSection(guidance)]
-    .filter(Boolean)
-    .join("\n\n");
+  return [base, memorySection(notes), guidanceSection(guidance)].filter(Boolean).join("\n\n");
 }
 
 export const TURN_CONTEXT_OPEN = "<turn-context>";
