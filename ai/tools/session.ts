@@ -46,6 +46,7 @@ export const openPullRequest = (env: AgentEnvironment, signal: AbortSignal) =>
         ),
       base: z
         .string()
+        .min(1)
         .max(200)
         .optional()
         .describe("Branch to merge into. Defaults to the repository's default branch."),
@@ -55,22 +56,21 @@ export const openPullRequest = (env: AgentEnvironment, signal: AbortSignal) =>
       if (!env.openPullRequest)
         return toolFailure("UNAVAILABLE", "Pull requests cannot be opened from this environment.");
       try {
-        const info = await env.inspect(
-          `git remote get-url origin && git rev-parse --abbrev-ref HEAD && (git symbolic-ref --quiet --short refs/remotes/origin/HEAD || echo origin/main)`,
-          { cwd: repoPath, signal },
-        );
+        const info = await env.inspect(`git remote get-url origin && git rev-parse --abbrev-ref HEAD`, {
+          cwd: repoPath,
+          signal,
+        });
         if (info.exitCode !== 0)
           return toolFailure(
             "NOT_A_REPOSITORY",
             info.stderr || `${repoPath} is not a git checkout with an origin remote.`,
           );
-        const [remote = "", branch = "", defaultRef = ""] = info.stdout.trim().split("\n");
+        const [remote = "", branch = ""] = info.stdout.trim().split("\n");
         const repository = repositoryName(remote);
         if (!repository) return toolFailure("NOT_GITHUB", `origin (${remote}) is not a GitHub repository.`);
-        const baseBranch = base ?? defaultRef.replace(/^origin\//, "");
         if (branch === "HEAD")
           return toolFailure("DETACHED_HEAD", "Check out a branch before opening a pull request.");
-        if (branch === baseBranch) {
+        if (branch === base) {
           return toolFailure(
             "ON_BASE_BRANCH",
             `You are on ${branch}, the base branch.`,
@@ -85,7 +85,7 @@ export const openPullRequest = (env: AgentEnvironment, signal: AbortSignal) =>
           signal,
           repository,
           branch,
-          base: baseBranch,
+          base,
           title,
           body,
           draft,

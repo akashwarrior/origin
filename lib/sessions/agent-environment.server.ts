@@ -55,7 +55,16 @@ export function sessionEnvironment(
       return Array.isArray(project?.plan) ? (project.plan as PlanItem[]) : [];
     },
 
-    async openPullRequest({ repoPath, signal, repository, branch, base, title, body: written, draft }) {
+    async openPullRequest({
+      repoPath,
+      signal,
+      repository,
+      branch,
+      base: requestedBase,
+      title,
+      body: written,
+      draft,
+    }) {
       const body = withSessionLink(written, projectId);
       // The app's token reaches every repository the app is installed on, not just this person's.
       repositoryUrl(repository);
@@ -68,6 +77,11 @@ export function sessionEnvironment(
       const { token, defaultBranch } = await requirePushAccess(selected.userId, repository);
       if (branch === defaultBranch || branch === selected.branch)
         throw new Error("Create a new agent/<topic> branch before publishing.");
+      const existing = await prisma.sessionPullRequest.findFirst({
+        where: { projectId, repoFullName: repository, branch, state: { in: ["OPEN", "DRAFT"] } },
+        orderBy: { createdAt: "desc" },
+      });
+      const base = existing?.base ?? requestedBase ?? defaultBranch;
       await publishBranch(
         await ensureMachine(projectId, signal),
         repository,
@@ -77,10 +91,6 @@ export function sessionEnvironment(
         token,
         signal,
       );
-      const existing = await prisma.sessionPullRequest.findFirst({
-        where: { projectId, repoFullName: repository, branch, state: { in: ["OPEN", "DRAFT"] } },
-        orderBy: { createdAt: "desc" },
-      });
       const pr = existing
         ? await updatePullRequest(repository, existing.number, { title, body })
         : await createPullRequest(repository, {

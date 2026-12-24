@@ -17,7 +17,7 @@ type PullRequestRequest = {
   /** "owner/name" on GitHub. */
   repository: string;
   branch: string;
-  base: string;
+  base?: string;
   title: string;
   body: string;
   draft: boolean;

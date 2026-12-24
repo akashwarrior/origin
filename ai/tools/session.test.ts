@@ -16,7 +16,7 @@ it("tells the agent which uncommitted changes a pull request left out", async ()
   const env = fakeEnv({
     inspect: (script) =>
       script.startsWith("git remote")
-        ? "https://github.com/acme/app.git\norigin/fix\norigin/main"
+        ? "https://github.com/acme/app.git\nagent/fix"
         : script === "git status --porcelain"
           ? " M src/a.ts\n?? notes.md\n"
           : "",
