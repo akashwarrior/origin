@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { ResponseStreamEvent } from "openai/resources/responses/responses";
 
 import {
@@ -7,6 +8,7 @@ import {
   type ModelRequest,
   type ReasoningEffort,
 } from "@/ai/config";
+import { BRIEF_PREFIX } from "@/ai/environment";
 import {
   messageText,
   type AssistantPart,
@@ -34,18 +36,17 @@ export type StepUsage = {
   reasoningTokens: number;
 };
 
-export type LoopStep = {
+type LoopStep = {
   stepNumber: number;
   modelId: string;
   content: AssistantPart[];
-  toolResults: ToolResultPart[];
   finishReason: FinishReason;
   usage: StepUsage;
   /** The visible text the step wrote. */
   text: string;
 };
 
-export type ToolEnd = {
+type ToolEnd = {
   toolCall: ToolCallPart;
   /** False when the input was rejected before the tool ran. */
   executed: boolean;
@@ -57,6 +58,7 @@ export type ToolEnd = {
 
 /** Messages for the model from outside it: `steer` arrives before the next step; `queue` once the model would stop. */
 export class Inbox {
+  refresh?: () => Promise<void>;
   private steered: Array<{ id: string; message: ModelMessage }> = [];
   private queued: Array<{ id: string; message: ModelMessage }> = [];
   /** Ids of the messages handed over so far (whatever is still waiting was never read). */
@@ -79,12 +81,26 @@ export class Inbox {
     return taken;
   }
 
+  snapshot() {
+    return { steered: this.steered, queued: this.queued, handedOver: [...this.handedOver] };
+  }
+
+  restore(state: ReturnType<Inbox["snapshot"]>) {
+    this.steered = state.steered;
+    this.queued = state.queued;
+    for (const id of state.handedOver) this.handedOver.add(id);
+  }
+
   get pending() {
     return this.steered.length + this.queued.length;
   }
 }
 
+export type LoopProgress = { messages: ModelMessage[]; responseMessages: ModelMessage[]; steps: LoopStep[] };
+
 export type LoopOptions = {
+  progress?: LoopProgress;
+  pauseAt?: number;
   purpose: ModelPurpose;
   reasoningEffort?: ReasoningEffort;
   promptCacheKey?: string;
@@ -96,6 +112,7 @@ export type LoopOptions = {
   signal: AbortSignal;
   write?: (chunk: UIChunk) => void;
   readAsset?: ReadAsset;
+  textAttachmentBytes?: number;
   /** Images already captured by tools in this run, keyed by their stored asset id. */
   assetCache?: Map<string, string>;
   inbox?: Inbox;
@@ -113,7 +130,8 @@ export type LoopOptions = {
   repairInput?: (toolName: string, input: unknown) => unknown;
 };
 
-export type LoopResult = {
+type LoopResult = {
+  paused?: boolean;
   /** The working context at the end (compacted, if it was). */
   messages: ModelMessage[];
   /** Everything this run added to the conversation, in order: for storing and replaying the turn. */
@@ -140,26 +158,11 @@ function isRetryableStreamError(error: unknown) {
   return true;
 }
 
-function sleep(ms: number, signal: AbortSignal) {
-  return new Promise<void>((resolve, reject) => {
-    if (signal.aborted) return reject(signal.reason ?? new Error("Aborted"));
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal.reason ?? new Error("Aborted"));
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   const { tools, signal, write = () => {}, inbox = new Inbox() } = options;
-  let messages = options.messages;
-  const responseMessages: ModelMessage[] = [];
-  const steps: LoopStep[] = [];
+  let messages = options.progress?.messages ?? options.messages;
+  const responseMessages = options.progress?.responseMessages ?? [];
+  const steps = options.progress?.steps ?? [];
   const assetCache = options.assetCache ?? new Map<string, string>();
   const definitions = responsesTools(tools);
   const add = (message: ModelMessage) => {
@@ -168,15 +171,32 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   };
   const deliver = (stopping: boolean) => {
     for (const { id, message } of inbox.take(stopping)) {
-      add(message);
+      const origin = id.startsWith(BRIEF_PREFIX)
+        ? "brief"
+        : id.startsWith("subagent:")
+          ? "report"
+          : "steering";
+      add(message.role === "user" ? { ...message, origin } : message);
       write({ type: "steering-message", id, parts: [{ type: "text", text: messageText(message) }] });
     }
   };
 
   let finishReason: FinishReason = "other";
   let awaitingClient = false;
-  for (let stepNumber = 0; stepNumber < options.maxSteps; stepNumber++) {
+  for (let stepNumber = steps.length; stepNumber < options.maxSteps; stepNumber++) {
     signal.throwIfAborted();
+    // A handoff is safe only between steps, after every tool result has joined the conversation.
+    if (options.pauseAt !== undefined && Date.now() >= options.pauseAt) {
+      return {
+        paused: true,
+        messages,
+        responseMessages,
+        steps,
+        finishReason,
+        text: "",
+        awaitingClient: false,
+      };
+    }
     deliver(false);
     const prepared = (await options.prepareStep?.({ messages, steps })) ?? {};
     if (prepared.messages) messages = prepared.messages;
@@ -185,6 +205,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     const input = await responsesInput(options.instructions, messages, {
       readAsset: options.readAsset,
       cache: assetCache,
+      textAttachmentBytes: options.textAttachmentBytes,
     });
     const request: ModelRequest = {
       ...requestSettings(options.purpose, {
@@ -231,14 +252,18 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
           await Promise.allSettled(executions);
           throw error;
         }
-        await sleep(1_000 * (attempt + 1), signal);
+        try {
+          await delay(1_000 * (attempt + 1), undefined, { signal });
+        } catch (delayError) {
+          signal.throwIfAborted();
+          throw delayError;
+        }
       }
     }
     options.onUsage?.(step.usage);
     const results = (await Promise.all(executions)).filter(
       (result): result is ToolResultPart => result !== null,
     );
-    step.toolResults = results;
     write({ type: "finish-step" });
 
     if (step.content.length) add({ role: "assistant", content: step.content });
@@ -246,6 +271,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     steps.push(step);
     finishReason = step.finishReason;
     await options.onStepEnd?.(step);
+    await inbox.refresh?.();
 
     const calls = step.content.filter((part): part is ToolCallPart => part.type === "tool-call");
     // A call to a tool the client answers (a question for the user) ends the run until it does.
@@ -460,7 +486,6 @@ async function readStep(
     stepNumber,
     modelId,
     content,
-    toolResults: [],
     finishReason: hasCalls ? "tool-calls" : incomplete ? "length" : "stop",
     usage,
     text,

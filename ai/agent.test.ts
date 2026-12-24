@@ -238,6 +238,11 @@ describe("runAgent completion check", () => {
     setModelClient(fake);
     const outcome = await run([{ role: "user", content: "Write b.ts" }]);
     expect(outcome.checkedWork).toBe(true);
+    expect(outcome.responseMessages).toContainEqual({
+      role: "user",
+      origin: "steering",
+      content: COMPLETION_CHECK,
+    });
     expect(fake.calls).toHaveLength(4);
     const calls = fake.calls.map(sent);
     const check = encoded(COMPLETION_CHECK);
@@ -245,6 +250,23 @@ describe("runAgent completion check", () => {
     expect(calls[2]).toContain(check);
     expect(calls[3].split(check).length - 1).toBe(1);
     expect(outcome.text).toBe("Checked edge cases; done.");
+  });
+
+  it("rejects missing replacements and skips the review after unsuccessful edits", async () => {
+    const machine = fakeEnv({ files: { "file.txt": "keep" } });
+    const fake = fakeModel([
+      streamed({ toolName: "editFile", input: { path: "file.txt", oldString: "keep" } }),
+      streamed({ toolName: "editFile", input: { path: "file.txt", oldString: "keep", newString: null } }),
+      streamed({ toolName: "editFile", input: { path: "file.txt", oldString: "missing", newString: "new" } }),
+      streamed({ text: "No changes." }),
+    ]);
+    setModelClient(fake);
+    const outcome = await run([{ role: "user", content: "Edit file.txt" }], { env: machine });
+    expect(outcome.scorecard.toolErrors).toBe(3);
+    expect(machine.log).toEqual(["read:file.txt"]);
+    expect(machine.files.get("file.txt")).toBe("keep");
+    expect(outcome.checkedWork).toBe(false);
+    expect(fake.calls).toHaveLength(4);
   });
 
   it("asks for a review after the code changed through the shell", async () => {
@@ -425,13 +447,9 @@ describe("runAgent subagents", () => {
       toolCallId,
     });
 
-  it("starts a subagent in the background, and its report wakes the agent once its turn has ended", async () => {
+  it("holds a background report for the agent after its turn ends", async () => {
     const calls = routed(
-      [
-        call({ task: "Where is a defined, exactly?" }),
-        streamed({ text: "Started Subagent 1." }),
-        streamed({ text: "a is in a.ts:1." }),
-      ],
+      [call({ task: "Where is a defined, exactly?" }), streamed({ text: "Started Subagent 1." })],
       [streamed({ text: "a is exported from /workspace/a.ts:1." })],
     );
     const host = subagents();
@@ -445,16 +463,50 @@ describe("runAgent subagents", () => {
     const [report] = host.takeUndelivered();
     expect(report).toContain('<subagent-report id="subagent-1" name="Subagent 1"');
     expect(report).toContain("a is exported from /workspace/a.ts:1.");
-    const second = await run([{ role: "user", content: report }], { env: { ...env, subagents: host.host } });
-    expect(second.text).toBe("a is in a.ts:1.");
+  });
+
+  it("waits for nested work and wakes each waiting ancestor exactly once", async () => {
+    const leaf = Promise.withResolvers<void>();
+    setModelClient(
+      fakeModel((request) => {
+        const input = sent(request);
+        if (input.includes("Verified dependency.")) return streamed({ text: "Finished review." });
+        if (input.includes("Found definition.")) return streamed({ text: "Verified dependency." });
+        if (input.includes("Find definition"))
+          return async () => {
+            await leaf.promise;
+            return streamed({ text: "Found definition." });
+          };
+        return streamed({ text: "Still waiting." });
+      }),
+    );
+    const host = subagents();
+    const start = async (parent: LocalSubagents, task: string) => {
+      const { id } = await parent.host!.start({
+        kind: "explore",
+        effort: "low",
+        title: task,
+        task,
+        toolCallId: task,
+      });
+      return parent.children.get(id)!;
+    };
+    const first = await start(host, "Review");
+    const second = await start(first.nested, "Check dependency");
+    await start(second.nested, "Find definition");
+    await Promise.all([first.running, second.running]);
+    expect(host.takeUndelivered()).toEqual([]);
+    const done = host.settled();
+    leaf.resolve();
+    await done;
+    expect(host.takeUndelivered()).toEqual([expect.stringContaining("Finished review.")]);
   });
 
   it("delivers a report into the agent's running turn", async () => {
     const host = subagents();
     const inbox = new Inbox();
     host.inbox = inbox;
-    let reported!: () => void;
-    const done = new Promise<void>((resolve) => (reported = resolve));
+    const { promise: done, resolve: reported } = Promise.withResolvers<void>();
     const original = inbox.steer.bind(inbox);
     inbox.steer = (id, message) => {
       original(id, message);
@@ -476,6 +528,9 @@ describe("runAgent subagents", () => {
       inbox,
     });
     expect(sent(calls.main()[2])).toContain("In a.ts:1.");
+    expect(outcome.responseMessages).toContainEqual(
+      expect.objectContaining({ role: "user", origin: "report" }),
+    );
     expect(outcome.text).toBe("Both agree.");
     expect(host.takeUndelivered()).toEqual([]);
   });
@@ -504,8 +559,7 @@ describe("runAgent subagents", () => {
   });
 
   it("takes up a message sent while it works in its next turn, as its own message", async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
     const calls = routed(
       [call({ task: "Find where a is defined." }), streamed({ text: "Waiting." })],
       [
@@ -531,12 +585,12 @@ describe("runAgent subagents", () => {
     // Not slipped into the first turn: the second turn starts with it, after the first turn's answer.
     expect(sent(calls.sub()[0])).not.toContain("And where is it used?");
     const second = sent(calls.sub()[1]);
+    expect(second).toContain("Defined in a.ts:1.");
     expect(second.indexOf("Defined in a.ts:1.")).toBeLessThan(second.indexOf("And where is it used?"));
   });
 
   it("hands an interrupting message to a running subagent before its next step", async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
     const calls = routed(
       [call({ task: "Find where a is defined." }), streamed({ text: "Waiting." })],
       [
@@ -562,11 +616,15 @@ describe("runAgent subagents", () => {
     expect(calls.sub()).toHaveLength(2);
     expect(sent(calls.sub()[0])).not.toContain("Also find where it is used.");
     expect(sent(calls.sub()[1])).toContain("Also find where it is used.");
+    expect(host.children.get("subagent-1")!.messages).toContainEqual({
+      role: "user",
+      origin: "brief",
+      content: "Also find where it is used.",
+    });
   });
 
   it("gives a message to a worker waiting for the machine with its first turn", async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
     const calls = routed(
       [
         call({ type: "worker", task: "Run the tests." }, "w1"),
@@ -920,4 +978,31 @@ it("uses a saved screenshot immediately and loads its stored reference only on a
   expect(JSON.stringify(first.responseMessages)).not.toContain(bytes.toString("base64"));
   await run([request, ...first.responseMessages, { role: "user", content: "Which page?" }], { env: machine });
   expect(read).toHaveBeenCalledExactlyOnceWith("home");
+});
+
+it("resumes between steps without repeating tools or losing results and usage", async () => {
+  const model = fakeModel([
+    streamed({ toolName: "readFile", input: { path: "/workspace/a.ts" } }),
+    streamed({ text: "Done." }),
+  ]);
+  setModelClient(model);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100);
+  try {
+    const first = await run([{ role: "user", content: "Read a.ts" }], {
+      pauseAt: 200,
+      checkBudget: async () => {
+        clock.mockReturnValue(201);
+      },
+    });
+    expect(first.paused?.progress.steps).toHaveLength(1);
+    expect(model.calls).toHaveLength(1);
+    const resumed = await run([], { checkpoint: JSON.parse(JSON.stringify(first.paused)) });
+    expect(resumed.text).toBe("Done.");
+    expect(sent(model.calls[1])).toContain("export const a = 1;");
+    expect(resumed.scorecard.steps).toBe(2);
+    expect(resumed.scorecard.toolCalls).toBe(1);
+    expect(resumed.responseMessages.filter((message) => message.role === "tool")).toHaveLength(1);
+  } finally {
+    clock.mockRestore();
+  }
 });

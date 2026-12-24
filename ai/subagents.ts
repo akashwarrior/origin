@@ -40,7 +40,7 @@ export function kindsAt(depth: number, maxDepth: number, parentKind: SubagentKin
 }
 
 /** One worker at a time per session: workers share the machine's files. */
-export class WorkerSlot {
+class WorkerSlot {
   private tail: Promise<unknown> = Promise.resolve();
   busy = false;
 
@@ -153,7 +153,7 @@ export class LocalSubagents {
         }
         // Waiting for the worker slot: the message joins its first turn.
         if (!child.inbox) {
-          child.messages.push({ role: "user", content: message });
+          child.messages.push({ role: "user", origin: "brief", content: message });
           return { ...child.handle, status: "queued", delivery: "on-start" };
         }
         if (interrupt) {
@@ -181,16 +181,26 @@ export class LocalSubagents {
 
   /** Reports held for the parent, plus any that reached its inbox after its last step. */
   takeUndelivered() {
-    const late = this.inbox?.take(true).map(({ message }) => message.content as string) ?? [];
+    const late =
+      this.inbox
+        ?.take(true)
+        .filter(({ id }) => id.startsWith("subagent:"))
+        .map(({ message }) => message.content as string) ?? [];
     const reports = [...this.pending, ...late];
     this.pending = [];
     return reports;
   }
 
+  private runningTurns(): Promise<void>[] {
+    return [...this.children.values()].flatMap((child) =>
+      child.running ? [child.running] : child.nested.runningTurns(),
+    );
+  }
+
   /** Resolves once every subagent (and theirs) has finished. */
   async settled() {
     for (;;) {
-      const running = [...this.children.values()].flatMap((child) => child.running ?? []);
+      const running = this.runningTurns();
       if (!running.length) return;
       await Promise.all(running);
     }
@@ -199,11 +209,11 @@ export class LocalSubagents {
   private async continue(child: Child) {
     if (child.running) return;
     const reports = child.nested.takeUndelivered();
-    if (reports.length) child.running = this.work(child, reports.join("\n\n"));
+    if (reports.length) child.running = this.work(child, reports.join("\n\n"), "report");
   }
 
-  private async work(child: Child, message: string) {
-    child.messages.push({ role: "user", content: message });
+  private async work(child: Child, message: string, origin: "brief" | "report" = "brief") {
+    child.messages.push({ role: "user", origin, content: message });
     const { env, logger } = this.options;
     child.stopper = new AbortController();
     const signal = AbortSignal.any([this.options.signal, child.stopper.signal]);
@@ -229,7 +239,10 @@ export class LocalSubagents {
       } finally {
         child.inbox = undefined;
         child.nested.inbox = undefined;
-        child.nested.pending.push(...inbox.take(true).map(({ message }) => message.content as string));
+        for (const { id, message } of inbox.take(true)) {
+          if (id.startsWith(BRIEF_PREFIX)) child.followUps.push(message.content as string);
+          else if (id.startsWith("subagent:")) child.nested.pending.push(message.content as string);
+        }
       }
     };
     let outcome: Awaited<ReturnType<typeof run>> | null = null;
@@ -247,8 +260,7 @@ export class LocalSubagents {
     }
     // A subagent waiting on its own subagents reports once they have, and it has carried on.
     if (child.nested.pending.length) return this.continue(child);
-    const running = [...child.nested.children.values()].filter((grandchild) => grandchild.running);
-    if (running.length) return;
+    if (child.nested.runningTurns().length) return;
     this.report(
       child,
       outcome.generationFailed ? "failed" : "done",
@@ -265,7 +277,7 @@ export class LocalSubagents {
       status,
       text: body,
       stillRunning: [...this.children.values()]
-        .filter((other) => other !== child && other.running)
+        .filter((other) => other !== child && (other.running || other.nested.runningTurns().length))
         .map((other) => ({ ...other.handle, title: other.title })),
     });
     if (this.inbox) this.inbox.steer(`subagent:${child.handle.id}`, { role: "user", content: text });

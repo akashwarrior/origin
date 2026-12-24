@@ -1,5 +1,4 @@
 cd /workspace/store && python3 - <<'X'
-import re
 p = "store/orders.py"; s = open(p).read()
 s = s.replace("    lines: list = field(default_factory=list)\n", "    lines: list = field(default_factory=list)\n    discount_code: str | None = None\n")
 open(p, "w").write(s)

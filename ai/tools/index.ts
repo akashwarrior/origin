@@ -37,12 +37,14 @@ function callOrder() {
       ...tool,
       execute: (input, options) => {
         const turn = changes ? everything : lastChange;
-        let finish!: () => void;
-        const settled = new Promise<void>((resolve) => (finish = resolve));
+        const { promise: settled, resolve: finish } = Promise.withResolvers<void>();
         everything = Promise.all([everything, settled]);
         if (changes) lastChange = settled;
         const started = turn.then(() => execute(input, options) as Promise<Output> | Output);
-        started.then(finish, finish);
+        started.then(
+          () => finish(),
+          () => finish(),
+        );
         return started;
       },
     };
@@ -169,5 +171,3 @@ export type ToolSet = {
     ? { input: ToolIO<MainTools[Name]>["input"]; output: UserInputResponse }
     : ToolIO<MainTools[Name]>;
 };
-
-export type { AgentToolSet };

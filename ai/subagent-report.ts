@@ -3,7 +3,7 @@
  * back (`parseSubagentReport`) to show "Researcher finished" with what it returned.
  */
 
-export type SubagentReportStatus = "done" | "stopped" | "failed";
+type SubagentReportStatus = "done" | "stopped" | "failed";
 
 /** A subagent's report as the message its parent receives. */
 export function subagentReportMessage(report: {

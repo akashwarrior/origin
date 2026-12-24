@@ -11,7 +11,7 @@ const run = promisify(execFile);
 /** Every trial gets the same machine: the session image, the same limits, no network. */
 const LIMITS = ["--cpus", "2", "--memory", "4g", "--network", "none"];
 
-export type EvalMachine = {
+type EvalMachine = {
   env: AgentEnvironment;
   /** Runs a script as root in the machine, outside anything the agent sees. */
   sh(script: string): Promise<{ exitCode: number; output: string }>;

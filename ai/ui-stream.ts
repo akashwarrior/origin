@@ -4,7 +4,7 @@
  * message that is stored, the same way the browser does.
  */
 
-export type DataChunk = { type: `data-${string}`; id?: string; data: unknown; transient?: boolean };
+type DataChunk = { type: `data-${string}`; id?: string; data: unknown; transient?: boolean };
 
 export type UIChunk =
   | { type: "start"; messageId?: string }

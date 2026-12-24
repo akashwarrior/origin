@@ -869,8 +869,7 @@ async function saveTurn({
   run: ActiveRun;
   signal: AbortSignal;
 }) {
-  const checkpoint =
-    outcome.compacted && outcome.completedStep ? checkpointForStorage(outcome.finalMessages) : null;
+  const checkpoint = outcome.compacted ? checkpointForStorage(outcome.finalMessages) : null;
   return prisma.$transaction(async (tx) => {
     signal.throwIfAborted();
     const committed = await tx.chatRun.updateMany({

@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { PRICE_PER_MILLION, type ReasoningEffort } from "@/ai/config";
 import { CONTEXT_BUDGET, MODEL_CONTEXT_WINDOW, type ContextBudget } from "@/ai/context/budget";
 import { compactContext } from "@/ai/context/compact";
@@ -5,7 +6,7 @@ import { estimateTokens } from "@/ai/context/estimate";
 import { instructionSections } from "@/ai/context/instructions";
 import { pruneToolOutputs } from "@/ai/context/prune";
 import type { AgentEnvironment, PlanItem } from "@/ai/environment";
-import { Inbox, runLoop, type FinishReason, type StepUsage } from "@/ai/loop";
+import { Inbox, runLoop, type FinishReason, type LoopProgress, type StepUsage } from "@/ai/loop";
 import type { DataPart } from "@/ai/message/data-part";
 import type { ModelMessage } from "@/ai/model/messages";
 import { responsesTools } from "@/ai/model/responses";
@@ -114,8 +115,25 @@ export function addStepUsage(card: Scorecard, usage: StepUsage) {
   card.costUsd = costOf(card);
 }
 
+export type AgentCheckpoint = {
+  progress: LoopProgress;
+  inbox: ReturnType<Inbox["snapshot"]>;
+  scorecard: Scorecard;
+  compacted: boolean;
+  checkedWork: boolean;
+  lastFailure: { signature: string; count: number };
+  warnedLoops: string[];
+  latestPlan: PlanItem[] | null;
+  calledTools: boolean;
+  usedShell: boolean;
+  startState: string | null;
+  planReminders: number;
+  lastRemindedPlan: string;
+};
+
 /** What a run did. */
 export type AgentOutcome = {
+  paused?: AgentCheckpoint;
   /** The model or the stream failed (not a stop). */
   generationFailed: boolean;
   error?: string;
@@ -123,7 +141,6 @@ export type AgentOutcome = {
   finalMessages: ModelMessage[];
   /** Everything the run added to the conversation, in order: stored and replayed as the turn. */
   responseMessages: ModelMessage[];
-  completedStep: boolean;
   compacted: boolean;
   /** The agent changed files and was asked to check its work before finishing. */
   checkedWork: boolean;
@@ -136,6 +153,8 @@ export type AgentOutcome = {
 };
 
 export type AgentRunOptions = {
+  checkpoint?: AgentCheckpoint;
+  pauseAt?: number;
   env: AgentEnvironment;
   role?: AgentRole;
   /** The conversation so far, ending with the message to act on. */
@@ -164,11 +183,8 @@ export type AgentRunOptions = {
 };
 
 /** Returns true for local `.env*` config writes so setup-only tasks don't trigger code-change audits. */
-function isSetupOnlyWrite(toolName: string, input: unknown): boolean {
-  if (toolName !== "writeFile" && toolName !== "editFile") return false;
-  const raw = typeof input === "object" && input !== null ? (input as { path?: unknown }).path : undefined;
-  if (typeof raw !== "string") return false;
-  const base = raw.split("/").pop() ?? "";
+function isSetupOnlyWrite(path: string): boolean {
+  const base = basename(path);
   return base === ".env" || base.startsWith(".env.");
 }
 
@@ -202,16 +218,19 @@ export async function runAgent({
   write = () => {},
   inbox = new Inbox(),
   features: overrides,
-  scorecard = emptyScorecard(),
+  checkpoint,
+  pauseAt,
+  scorecard = checkpoint?.scorecard ?? emptyScorecard(),
   checkBudget,
 }: AgentRunOptions): Promise<AgentOutcome> {
+  if (checkpoint) inbox.restore(checkpoint.inbox);
   const features = { ...DEFAULT_FEATURES, ...overrides };
   const budget = features.budget;
   const stepLimit = STEP_LIMITS[role];
   const steer = (id: string, message: ModelMessage, queued = false) => {
     if (queued) inbox.queue(id, message);
     else inbox.steer(id, message);
-    void logger.write("generation.steered", { detail: id });
+    void logger.write("generation.steered", { detail: id.split(":")[0] });
   };
   // Reuse captured bytes for this run and replay saved images by ID on later turns.
   const assetCache = new Map<string, string>();
@@ -231,20 +250,23 @@ export async function runAgent({
     earlierTurns: features.replayEarlierReasoning,
   });
   const messages: ModelMessage[] = turnContext
-    ? [...replayable.slice(0, -1), { role: "user", content: turnContext }, ...replayable.slice(-1)]
+    ? [
+        ...replayable.slice(0, -1),
+        { role: "user", origin: "context", content: turnContext },
+        ...replayable.slice(-1),
+      ]
     : replayable;
   const outcome: AgentOutcome = {
     generationFailed: false,
     finalMessages: messages,
     responseMessages: [],
-    completedStep: false,
-    compacted: false,
-    checkedWork: false,
+    compacted: checkpoint?.compacted ?? false,
+    checkedWork: checkpoint?.checkedWork ?? false,
     awaitingUserInput: false,
     text: "",
     scorecard,
   };
-  const startedAt = Date.now();
+  const startedAt = Date.now() - scorecard.durationMs;
   let latestUsage: DataPart["context-usage"] | undefined;
   const preamble = measurePreamble(instructions, turnContext, tools);
   // Once the run has changed files, its first final answer is followed by one review pass:
@@ -255,17 +277,21 @@ export async function runAgent({
     steer("completion-check", { role: "user", content: COMPLETION_CHECK }, true);
   };
   // The same failing call again and again: say so once, instead of letting it burn the run.
-  let lastFailure = { signature: "", count: 0 };
-  const warnedLoops = new Set<string>();
+  let lastFailure = checkpoint?.lastFailure ?? { signature: "", count: 0 };
+  const warnedLoops = new Set<string>(checkpoint?.warnedLoops);
   // The plan set in this run; until then, the one left from an earlier turn counts once the run works.
-  let latestPlan: PlanItem[] | null = null;
+  let latestPlan: PlanItem[] | null = checkpoint?.latestPlan ?? null;
   const earlierPlan = role === "main" && env.readPlan ? env.readPlan().catch(() => []) : Promise.resolve([]);
-  let calledTools = false;
+  let calledTools = checkpoint?.calledTools ?? false;
   // Edits through the shell don't show up as editFile/writeFile calls: compare the repositories instead.
-  const startState = role === "main" && features.completionCheck ? workspaceState(env, signal) : null;
-  let usedShell = false;
-  let planReminders = 0;
-  let lastRemindedPlan = "";
+  const startState = checkpoint
+    ? Promise.resolve(checkpoint.startState)
+    : role === "main" && features.completionCheck
+      ? workspaceState(env, signal)
+      : null;
+  let usedShell = checkpoint?.usedShell ?? false;
+  let planReminders = checkpoint?.planReminders ?? 0;
+  let lastRemindedPlan = checkpoint?.lastRemindedPlan ?? "";
   // One part per reply, replaced after each step: the provider's count for the latest step.
   const usage = (data: DataPart["context-usage"]) =>
     write({ type: "data-context-usage", id: "context-usage", data });
@@ -276,6 +302,8 @@ export async function runAgent({
   });
   try {
     const result = await runLoop({
+      pauseAt,
+      progress: checkpoint?.progress,
       purpose: role === "main" ? "agent" : role === "side" ? "sideChat" : "subagent",
       reasoningEffort,
       promptCacheKey,
@@ -287,6 +315,7 @@ export async function runAgent({
       write,
       inbox,
       assetCache,
+      textAttachmentBytes: budget.textAttachmentBytes,
       readAsset: env.assets ? (id) => env.assets!.read(id) : undefined,
       // A large call sometimes arrives with a nested array as a JSON string, raw line breaks in a string,
       // or a key the tool does not take; mend it instead of rejecting a whole page of source.
@@ -303,7 +332,7 @@ export async function runAgent({
         await checkBudget?.();
         let prepared = stepMessages;
         const stepsLeft = stepLimit - steps.length;
-        const estimatedTokens = estimateTokens(prepared);
+        const estimatedTokens = estimateTokens(prepared, budget.textAttachmentBytes);
         const previous = steps.at(-1);
         const reportedInputTokens = previous
           ? previous.usage.inputTokens + previous.usage.cachedInputTokens
@@ -328,6 +357,7 @@ export async function runAgent({
               signal,
               logger,
               keepRecentTokens: budget.keepRecentTokens,
+              textAttachmentBytes: budget.textAttachmentBytes,
             });
             prepared = compacted.messages;
             outcome.compacted = true;
@@ -354,7 +384,7 @@ export async function runAgent({
             prepared = pruned.messages;
             await logger.write("context.pruned", {
               sourceTokenCount,
-              estimatedTokens: estimateTokens(prepared),
+              estimatedTokens: estimateTokens(prepared, budget.textAttachmentBytes),
               messageCount: pruned.clearedCount,
             });
           }
@@ -366,7 +396,8 @@ export async function runAgent({
             ...prepared,
             {
               role: "user",
-              content: `Only ${stepsLeft} steps remain in this run before it is cut off. Finish the current step, commit and push what works, then report the result and anything unfinished.`,
+              origin: "steering",
+              content: `Only ${stepsLeft} steps remain in this run before it is cut off. Finish what you can within the requested scope. Respect all limits on committing and publishing. Report the result and anything unfinished.`,
             },
           ];
         }
@@ -380,7 +411,6 @@ export async function runAgent({
 
       onUsage: (usage) => addStepUsage(scorecard, usage),
       onStepEnd: async (step) => {
-        outcome.completedStep = true;
         const { inputTokens, cachedInputTokens, outputTokens, reasoningTokens } = step.usage;
         const used = inputTokens + cachedInputTokens + outputTokens;
         latestUsage = {
@@ -452,21 +482,10 @@ export async function runAgent({
           await logger.write("tool.call_rejected", {
             toolCallId: toolCall.toolCallId,
             toolName: toolCall.toolName,
-            detail: error,
+            errorCode: "INVALID_INPUT",
           });
           return;
         }
-        if (
-          toolCall.toolName === "updatePlan" &&
-          !error &&
-          typeof toolCall.input === "object" &&
-          toolCall.input !== null &&
-          Array.isArray((toolCall.input as { items?: unknown }).items)
-        ) {
-          latestPlan = (toolCall.input as { items: PlanItem[] }).items;
-        }
-        if (FILE_CHANGE_TOOLS.has(toolCall.toolName) && !isSetupOnlyWrite(toolCall.toolName, toolCall.input))
-          queueCompletionCheck();
         if (toolCall.toolName === "shell") usedShell = true;
         const object = output && typeof output === "object" ? (output as Record<string, unknown>) : null;
         if (toolCall.toolName === "subagent" && object && "note" in object) card.subagentRuns += 1;
@@ -476,6 +495,15 @@ export async function runAgent({
         const failed =
           !commandFailed &&
           (Boolean(error) || Boolean(failure) || object?.status === "error" || object?.status === "failed");
+        if (toolCall.toolName === "updatePlan" && !failed) {
+          latestPlan = (toolCall.input as { items: PlanItem[] }).items;
+        }
+        if (
+          FILE_CHANGE_TOOLS.has(toolCall.toolName) &&
+          object?.status === "success" &&
+          !isSetupOnlyWrite((toolCall.input as { path: string }).path)
+        )
+          queueCompletionCheck();
         card.toolCalls += 1;
         if (commandFailed) card.commandFailures += 1;
         if (failed) card.toolErrors += 1;
@@ -504,11 +532,35 @@ export async function runAgent({
           toolName: toolCall.toolName,
           durationMs,
           status: failed ? "error" : commandFailed ? "command_failed" : "success",
-          errorCode: typeof code === "string" && /^[A-Z][A-Z0-9_]{0,79}$/.test(code) ? code : undefined,
-          detail: failed || commandFailed ? failureDetail(error ?? failure, object) : undefined,
+          errorCode:
+            typeof code === "string" && /^[A-Z][A-Z0-9_]{0,79}$/.test(code)
+              ? code
+              : failed
+                ? "FAILED"
+                : undefined,
         });
       },
     });
+    if (result.paused)
+      outcome.paused = {
+        progress: {
+          messages: result.messages,
+          responseMessages: result.responseMessages,
+          steps: result.steps,
+        },
+        inbox: inbox.snapshot(),
+        scorecard,
+        checkedWork: outcome.checkedWork,
+        compacted: outcome.compacted,
+        lastFailure,
+        warnedLoops: [...warnedLoops],
+        latestPlan,
+        calledTools,
+        usedShell,
+        startState: await startState,
+        planReminders,
+        lastRemindedPlan,
+      };
     outcome.finalMessages = result.messages;
     outcome.responseMessages = result.responseMessages;
     outcome.text = result.text;
@@ -522,7 +574,7 @@ export async function runAgent({
   } finally {
     outcome.scorecard.durationMs = Date.now() - startedAt;
     await logger.write("generation.scorecard", outcome.scorecard);
-    await logger.write("generation.finished", {
+    await logger.write(outcome.paused ? "generation.paused" : "generation.finished", {
       finishReason: outcome.finishReason,
       finalTextCharacters: outcome.text.length,
     });
@@ -535,19 +587,6 @@ function toolProperties(tools: ToolSet, toolName: string) {
   return tool
     ? ((toolParameters(tool.inputSchema).properties as Parameters<typeof repairToolInput>[1]) ?? null)
     : null;
-}
-
-function failureDetail(error: unknown, output: Record<string, unknown> | null) {
-  const message =
-    typeof error === "string"
-      ? error
-      : error && typeof error === "object" && "message" in error
-        ? (error as { message: unknown }).message
-        : undefined;
-  if (typeof message === "string") return message.replace(/\s+/g, " ").slice(0, 300);
-  if (output && "exitCode" in output)
-    return `exit code ${String(output.exitCode)}${output.timedOut ? " (timed out)" : ""}`;
-  return undefined;
 }
 
 /** About 4 characters per token: a display estimate (the budget's own estimate errs high). */

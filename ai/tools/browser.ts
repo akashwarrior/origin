@@ -25,8 +25,6 @@ const browserInputSchema = z.strictObject({
   fullPage: z.boolean().optional().describe("Capture the full scrollable page instead of the viewport."),
 });
 
-export type BrowserToolInput = z.infer<typeof browserInputSchema>;
-
 function screenshotResult(shot: BrowserScreenshot, attachImage?: AttachImage) {
   attachImage?.({
     path: `browser:${shot.url || "page"}`,

@@ -13,15 +13,27 @@ import { tool } from "./tool";
  *   machine at once.
  */
 
-/** What the call returns: to the model, everything but `threadId`; the user's view links the thread. */
-export type SubagentStarted = {
-  id: string;
-  name: string;
-  threadId?: string;
-  status: SubagentHandle["status"];
-  /** For the model: what to do while it works. */
-  note: string;
-};
+type SubagentStarted = SubagentHandle & { note: string };
+
+/** The thread link is only for the UI. The model addresses subagents by id. */
+function subagentOutput({
+  output,
+}: {
+  output: SubagentHandle | SubagentStarted | SubagentMessaged | ReturnType<typeof toolFailure>;
+}) {
+  if ("error" in output) return { type: "json" as const, value: output };
+  const { id, name, status } = output;
+  return {
+    type: "json" as const,
+    value: {
+      id,
+      name,
+      status,
+      ...("note" in output && { note: output.note }),
+      ...("delivery" in output && { delivery: output.delivery }),
+    },
+  };
+}
 
 const NOTE =
   "Its report will arrive as a message. Don't wait on it with sleep or polling, or redo its work: continue with other work, or tell the user in a sentence what you started and end your turn; the report wakes you.";
@@ -61,19 +73,12 @@ export const subagent = (host: SubagentHost) => {
         return toolFailure("START_FAILED", error);
       }
     },
-    // The thread id is for the user's view; the model refers to subagents by `id`.
-    toModelOutput: ({ output }) => {
-      if (!("note" in output)) return { type: "json", value: output };
-      return {
-        type: "json",
-        value: { id: output.id, name: output.name, status: output.status, note: output.note },
-      };
-    },
+    toModelOutput: subagentOutput,
   });
 };
 
 /** What messaging a subagent returns: to the model, everything but `threadId`. */
-export type SubagentMessaged = SubagentStarted & { delivery: SubagentDelivery };
+type SubagentMessaged = SubagentStarted & { delivery: SubagentDelivery };
 
 const DELIVERY_NOTE: Record<SubagentDelivery, string> = {
   now: "It reads the message before its next step.",
@@ -107,20 +112,7 @@ export const messageSubagent = (host: SubagentHost) =>
         );
       }
     },
-    // The thread id is for the user's view; the model refers to subagents by `id`.
-    toModelOutput: ({ output }) => {
-      if (!("note" in output)) return { type: "json", value: output };
-      return {
-        type: "json",
-        value: {
-          id: output.id,
-          name: output.name,
-          status: output.status,
-          delivery: output.delivery,
-          note: output.note,
-        },
-      };
-    },
+    toModelOutput: subagentOutput,
   });
 
 /** Stops a subagent the agent started, when the person asks or its work is no longer needed. */
@@ -133,15 +125,10 @@ export const stopSubagent = (host: SubagentHost) =>
     }),
     execute: async ({ id }) => {
       try {
-        const { name, status, threadId } = await host.stop({ id });
-        return { id, name, status, threadId };
+        return await host.stop({ id });
       } catch (error) {
         return toolFailure("STOP_FAILED", error, "Check the id: you can only stop subagents you started.");
       }
     },
-    // The thread id is for the user's view (a link to the subagent); the model refers to it by `id`.
-    toModelOutput: ({ output }) => {
-      if (!("name" in output)) return { type: "json", value: output };
-      return { type: "json", value: { id: output.id, name: output.name, status: output.status } };
-    },
+    toModelOutput: subagentOutput,
   });

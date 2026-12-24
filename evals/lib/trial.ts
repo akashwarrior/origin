@@ -39,7 +39,7 @@ export type TrialResult = {
   /** Each model call's input and how much of it the provider served from its cache. */
   stepUsage: Array<{ input: number; cached: number; output: number; text: number; toolCalls: number }>;
   /** Every failed or rejected tool call. */
-  toolFailures: Array<{ tool: string; code: string; detail?: string }>;
+  toolFailures: Array<{ tool: string; code: string }>;
   finishReason?: string;
   reply?: string;
   error?: string;
@@ -50,7 +50,7 @@ const TRIAL_TIMEOUT_MS = 20 * 60_000;
 const SESSION = `# This session
 An evaluation machine without network access. Nobody will answer questions, so make reasonable choices yourself and finish the task.`;
 
-type Event = { event: string; data: Record<string, unknown> };
+type Event = { afterCheck: boolean; event: string; data: Record<string, unknown> };
 
 /** Reports from subagents can wake the agent this many times per turn, at most. */
 const MAX_WAKES = 8;
@@ -65,11 +65,17 @@ export async function runTrial(
 ): Promise<TrialResult> {
   const started = Date.now();
   const events: Event[] = [];
-  const logger = {
-    write: async (event: string, data: unknown) => {
-      events.push({ event, data: (data ?? {}) as Record<string, unknown> });
-    },
-  } as unknown as TraceLogger;
+  function trialLogger(mainRun: boolean) {
+    let afterCheck = false;
+    return {
+      write: async (event: string, payload: unknown) => {
+        const data = (payload ?? {}) as Record<string, unknown>;
+        if (mainRun && event === "generation.steered" && data.detail === "completion-check")
+          afterCheck = true;
+        events.push({ event, data, afterCheck });
+      },
+    } as unknown as TraceLogger;
+  }
   const machine = await startMachine();
   const result: TrialResult = {
     task: task.id,
@@ -108,7 +114,7 @@ export async function runTrial(
       const subagents = withSubagents
         ? new LocalSubagents({
             env: machine.env,
-            logger,
+            logger: trialLogger(false),
             signal,
             promptCacheKey,
             onUsage: (card) => (result.scorecard = addScorecards(result.scorecard, card)),
@@ -121,11 +127,18 @@ export async function runTrial(
           if (subagents) subagents.inbox = new Inbox();
           const outcome = await runAgent({
             env: { ...machine.env, subagents: subagents?.host },
-            messages: [...history, ...next.map((content) => ({ role: "user" as const, content }))],
+            messages: [
+              ...history,
+              ...next.map((content) => ({
+                role: "user" as const,
+                ...(wake > 0 && { origin: "report" as const }),
+                content,
+              })),
+            ],
             instructions,
             turnContext: wake === 0 ? turnContext(SESSION) : undefined,
             signal,
-            logger,
+            logger: trialLogger(true),
             features: harness,
             inbox: subagents?.inbox,
             promptCacheKey,
@@ -169,18 +182,9 @@ export async function runTrial(
       toolCalls: Number(e.data.toolCalls ?? 0),
     }));
   result.toolFailures = events.flatMap((e) => {
-    if (e.event === "tool.call_rejected")
-      return [
-        { tool: String(e.data.toolName), code: "INVALID_INPUT", detail: e.data.detail as string | undefined },
-      ];
+    if (e.event === "tool.call_rejected") return [{ tool: String(e.data.toolName), code: "INVALID_INPUT" }];
     if (e.event === "tool.execution_finished" && e.data.status === "error") {
-      return [
-        {
-          tool: String(e.data.toolName),
-          code: String(e.data.errorCode ?? "FAILED"),
-          detail: e.data.detail as string | undefined,
-        },
-      ];
+      return [{ tool: String(e.data.toolName), code: String(e.data.errorCode ?? "FAILED") }];
     }
     return [];
   });
@@ -189,23 +193,16 @@ export async function runTrial(
   result.peakInputTokens = steps.length ? Math.max(...steps) : undefined;
   result.compactions = events.filter((e) => e.event === "context.compacted").length;
   result.prunes = events.filter((e) => e.event === "context.pruned").length;
-  let checkAt = -1;
-  events.forEach((e, index) => {
+  for (const e of events) {
     if (e.event === "generation.steered") {
       result.steered.push(String(e.data.detail).split(":")[0]);
-      if (e.data.detail === "completion-check") checkAt = index;
     }
     if (e.event === "tool.execution_finished") {
       result.toolMs += Number(e.data.durationMs ?? 0);
-      if (
-        checkAt >= 0 &&
-        index > checkAt &&
-        e.data.status === "success" &&
-        FILE_CHANGE_TOOLS.has(String(e.data.toolName))
-      )
+      if (e.afterCheck && e.data.status === "success" && FILE_CHANGE_TOOLS.has(String(e.data.toolName)))
         result.changesAfterCheck += 1;
     }
-  });
+  }
   result.wallMs = Date.now() - started;
   return result;
 }

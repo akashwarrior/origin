@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { ToolOutput } from "@/ai/model/messages";
 
-export type ToolCallOptions = {
+type ToolCallOptions = {
   toolCallId: string;
   signal?: AbortSignal;
 };

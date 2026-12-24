@@ -26,7 +26,20 @@ if __name__ == "__main__":
     main(sys.argv)
 X
 cat > test_wordcount.py <<'X'
+import subprocess
+import sys
+import tempfile
 import unittest
-class T(unittest.TestCase):
-    def test_ok(self): self.assertTrue(True)
+
+
+class WordCountTest(unittest.TestCase):
+    def test_ignore_case_breaks_frequency_ties_alphabetically(self):
+        with tempfile.NamedTemporaryFile(mode="w") as source:
+            source.write("Pear apple! pear Apple plum")
+            source.flush()
+            result = subprocess.run(
+                [sys.executable, "wordcount.py", source.name, "--ignore-case", "--top", "2"],
+                check=True, capture_output=True, text=True,
+            )
+        self.assertEqual(result.stdout.splitlines(), ["apple 2", "pear 2"])
 X

@@ -30,7 +30,6 @@ function summarize(trials: TrialResult[]) {
   const passes = trials.filter((t) => t.passed).length;
   const totalCost = scored.reduce((sum, t) => sum + (t.scorecard?.costUsd ?? 0), 0);
   return {
-    trials: trials.length,
     passRate: mean(trials.map((t) => Number(t.passed))),
     passRateByRun,
     checks: mean(trials.map((t) => (t.checksTotal ? t.checksPassed / t.checksTotal : 0))),
