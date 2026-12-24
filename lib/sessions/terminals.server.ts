@@ -174,4 +174,4 @@ export const terminalOptionsSchema = terminalSizeSchema.extend({
     .regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
     .optional(),
 });
-type TerminalOptions = z.infer<typeof terminalOptionsSchema>;
+export type TerminalOptions = z.infer<typeof terminalOptionsSchema>;
