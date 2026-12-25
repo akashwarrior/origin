@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { atom, useAtom } from "jotai";
 import * as React from "react";
 import {
   ArrowUpIcon,
@@ -14,7 +15,9 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-import { useSizeMorph } from "@/lib/motion";
+import type { ReplyTo } from "@/ai/message/metadata";
+import { MAX_CHAT_ATTACHMENTS_SIZE } from "@/lib/assets";
+import { morphHeight } from "@/lib/motion";
 
 import {
   Attachment,
@@ -44,18 +47,21 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 import { haptic } from "./haptics";
 import { formatBytes, insertText, isImeEnter } from "./text";
-import { revokeFiles, usePromptFiles, type PromptFile, type PromptFileOptions } from "./use-prompt-files";
+import { usePromptFiles, type PromptFile, type PromptFileOptions } from "./use-prompt-files";
 
 type PromptStatus = "ready" | "submitted" | "streaming" | "error";
 
 type PromptMessage = {
   text: string;
   files: PromptFile[];
-  /** What the owner attached when it was submitted (see `takeExtra`), kept while it waits in the queue. */
-  extra?: unknown;
+  replyTo?: ReplyTo;
 };
 
-type QueuedMessage = PromptMessage & { id: string };
+type QueuedMessage = PromptMessage & { id: string; failed?: boolean };
+
+// A side chat can be closed and reopened while its messages are waiting.
+const queuesAtom = atom<Record<string, QueuedMessage[]>>({});
+const emptyQueue: QueuedMessage[] = [];
 
 /**
  * A `/` command. Typing `/` at the start of the message lists them; sending `/name args` runs `run`
@@ -99,7 +105,6 @@ type PromptInputContextValue = {
   setText: (value: string) => void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   groupRef: React.RefObject<HTMLDivElement | null>;
-  status: PromptStatus;
   busy: boolean;
   disabled: boolean;
   maxLength?: number;
@@ -170,21 +175,19 @@ function writeDraft(key: string, value: string) {
 
 let queued = 0;
 
-type PromptInputProps = Omit<React.ComponentProps<"form">, "onSubmit"> &
+type PromptInputProps = Omit<React.ComponentProps<"form">, "onSubmit" | "value"> &
   Omit<PromptFileOptions, "onReject"> & {
-    onSubmit: (message: PromptMessage) => void | Promise<unknown>;
+    onSubmit: (message: PromptMessage) => Promise<void>;
     icons?: typeof chatIcons;
     status?: PromptStatus;
     onStop?: () => void;
-    value?: string;
-    onValueChange?: (value: string) => void;
     maxLength?: number;
-    draftKey?: string;
+    draftKey: string;
     globalDrop?: boolean;
     disabled?: boolean;
     commands?: PromptCommand[];
-    /** Called as a message is submitted; what it returns goes out with that message. */
-    takeExtra?: () => unknown;
+    replyTo?: ReplyTo | null;
+    setReplyTo?: (reply: ReplyTo | null) => void;
   };
 
 function PromptInput({
@@ -192,14 +195,13 @@ function PromptInput({
   onSubmit,
   status = "ready",
   onStop,
-  value,
-  onValueChange,
   maxLength,
   draftKey,
   globalDrop = false,
   disabled = false,
   commands,
-  takeExtra,
+  replyTo,
+  setReplyTo,
   accept,
   maxFiles,
   maxFileSize,
@@ -208,9 +210,21 @@ function PromptInput({
   children,
   ...props
 }: PromptInputProps) {
-  const [ownText, setOwnText] = React.useState("");
-  const text = value ?? ownText;
-  const [queue, setQueue] = React.useState<QueuedMessage[]>([]);
+  const [text, setText] = React.useState("");
+  const [queues, setQueues] = useAtom(queuesAtom);
+  const queue = queues[draftKey] ?? emptyQueue;
+  const setQueue = React.useCallback(
+    (update: (list: QueuedMessage[]) => QueuedMessage[]) => {
+      setQueues((current) => {
+        const next = { ...current };
+        const list = update(current[draftKey] ?? emptyQueue);
+        if (list.length) next[draftKey] = list;
+        else delete next[draftKey];
+        return next;
+      });
+    },
+    [draftKey, setQueues],
+  );
   const [dragging, setDragging] = React.useState(false);
   const [announcement, setAnnouncement] = React.useState("");
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
@@ -224,14 +238,6 @@ function PromptInput({
     setAnnouncement((current) => (current === message ? `${message} ` : message));
   }, []);
 
-  const setText = React.useCallback(
-    (next: string) => {
-      if (value === undefined) setOwnText(next);
-      onValueChange?.(next);
-    },
-    [value, onValueChange],
-  );
-
   const files = usePromptFiles({
     accept,
     maxFiles,
@@ -242,7 +248,6 @@ function PromptInput({
 
   // The saved draft is read after hydration: the server has no localStorage.
   React.useEffect(() => {
-    if (!draftKey) return;
     const draft = readDraft(draftKey);
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (draft) setText(draft);
@@ -250,7 +255,6 @@ function PromptInput({
 
   // Saved once typing pauses, not on every keystroke (storage writes are synchronous).
   React.useEffect(() => {
-    if (!draftKey) return;
     const timer = window.setTimeout(() => writeDraft(draftKey, text), 400);
     return () => window.clearTimeout(timer);
   }, [draftKey, text]);
@@ -270,63 +274,74 @@ function PromptInput({
     [files, announce],
   );
 
-  const restore = React.useCallback(
-    (message: PromptMessage) => {
-      const current = textareaRef.current?.value ?? "";
-      setText(current ? `${message.text}\n${current}` : message.text);
-      files.restore(message.files);
-      announce("Couldn’t send. Your message is back in the box.");
-    },
-    [files, setText, announce],
-  );
+  const currentReply = React.useRef(replyTo);
+  React.useLayoutEffect(() => {
+    currentReply.current = replyTo;
+  }, [replyTo]);
 
+  const delivering = React.useRef(false);
   const deliver = React.useCallback(
-    (message: PromptMessage) => {
+    async (message: PromptMessage) => {
+      delivering.current = true;
+      announce("Sending message");
       try {
-        const result = onSubmit(message);
-        if (result && typeof result.then === "function") {
-          result.then(
-            () => revokeFiles(message.files),
-            () => restore(message),
-          );
-        } else {
-          revokeFiles(message.files);
-        }
+        await onSubmit(message);
+        announce("Message sent");
+        haptic("success");
       } catch {
-        restore(message);
+        // Keep edits made while this message was in flight separate from a rejected reply.
+        const field = textareaRef.current;
+        if (field && !field.value && !currentReply.current && files.restore(message.files)) {
+          setText(message.text);
+          setReplyTo?.(message.replyTo ?? null);
+          announce("Couldn’t send. Your message is back in the box.");
+        } else if (onStop) {
+          const item = { ...message, id: `queued-${++queued}`, failed: true };
+          setQueue((list) => [item, ...list]);
+          announce("Couldn’t send. Retry the message above your draft.");
+        } else {
+          writeDraft(draftKey, message.text);
+        }
+      } finally {
+        delivering.current = false;
       }
     },
-    [onSubmit, restore],
+    [announce, draftKey, files, onStop, onSubmit, setQueue, setReplyTo],
   );
 
   // Once the reply finishes, the next queued message goes out.
   React.useEffect(() => {
-    if (busy || queue.length === 0) return;
-    const [first, ...rest] = queue;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setQueue(rest);
-    deliver(first);
-  }, [busy, queue, deliver]);
+    const first = queue[0];
+    if (busy || disabled || delivering.current || !first || first.failed) return;
+    setQueue((list) => list.filter((item) => item.id !== first.id));
+    void deliver(first);
+  }, [busy, disabled, queue, setQueue, deliver]);
 
   const uploading = files.files.some((file) => file.state === "uploading");
   const failed = files.files.some((file) => file.state === "error" && file.retryable);
   const ready = files.files.filter((file) => file.state === "done");
   const over = maxLength !== undefined && text.length > maxLength;
   const empty = !text.trim() && ready.length === 0;
+  const attachmentError =
+    maxFiles !== undefined && ready.length > maxFiles
+      ? `You can attach up to ${maxFiles} files`
+      : ready.reduce((sum, entry) => sum + entry.size, 0) > MAX_CHAT_ATTACHMENTS_SIZE
+        ? `Attachments can add up to ${formatBytes(MAX_CHAT_ATTACHMENTS_SIZE)}`
+        : null;
   const blockedReason = over
     ? `Your message is over ${maxLength!.toLocaleString()} characters`
     : uploading
       ? "Waiting for files to finish uploading"
       : failed
         ? "Retry or remove the files that didn’t upload"
-        : null;
+        : attachmentError;
   const canSubmit = !disabled && !empty && !blockedReason;
 
   // A command runs whether or not the agent is busy (a side question doesn't wait).
   const runCommand = React.useCallback(
     (command: PromptCommand, args: string) => {
       setText("");
-      if (draftKey) writeDraft(draftKey, "");
+      writeDraft(draftKey, "");
       command.run?.(args);
       textareaRef.current?.focus();
     },
@@ -335,8 +350,7 @@ function PromptInput({
 
   const submit = React.useCallback(() => {
     const field = textareaRef.current;
-    if (!canSubmit) {
-      haptic("success");
+    if (!canSubmit || (!busy && delivering.current)) {
       field?.focus();
       if (blockedReason) announce(blockedReason);
       return;
@@ -350,17 +364,17 @@ function PromptInput({
     const message: PromptMessage = {
       text: invoked?.command.expand && invoked.args ? invoked.command.expand(invoked.args) : text.trim(),
       files: files.take(),
-      extra: takeExtra?.(),
+      replyTo: replyTo ?? undefined,
     };
+    setReplyTo?.(null);
     setText("");
-    if (draftKey) writeDraft(draftKey, "");
+    writeDraft(draftKey, "");
     if (busy) {
-      queued += 1;
-      setQueue((list) => [...list, { ...message, id: `queued-${queued}` }]);
+      const item = { ...message, id: `queued-${++queued}` };
+      setQueue((list) => [...list, item]);
       announce("Message queued. It sends when the reply finishes.");
     } else {
-      deliver(message);
-      announce("Message sent");
+      void deliver(message);
     }
     field?.focus();
   }, [
@@ -375,7 +389,9 @@ function PromptInput({
     setText,
     deliver,
     announce,
-    takeExtra,
+    setQueue,
+    replyTo,
+    setReplyTo,
   ]);
 
   const stop = React.useMemo(
@@ -384,7 +400,7 @@ function PromptInput({
         ? () => {
             haptic("tap");
             onStop();
-            announce("Stopped");
+            announce("Stop requested");
             textareaRef.current?.focus();
           }
         : undefined,
@@ -395,11 +411,11 @@ function PromptInput({
     (id: string) => {
       setQueue((list) => {
         const item = list.find((entry) => entry.id === id);
-        return item ? [item, ...list.filter((entry) => entry.id !== id)] : list;
+        return item ? [{ ...item, failed: false }, ...list.filter((entry) => entry.id !== id)] : list;
       });
-      onStop?.();
+      if (busy) onStop?.();
     },
-    [onStop],
+    [busy, onStop, setQueue],
   );
 
   React.useEffect(() => {
@@ -444,7 +460,6 @@ function PromptInput({
     setText,
     textareaRef,
     groupRef,
-    status,
     busy,
     disabled,
     maxLength,
@@ -454,12 +469,7 @@ function PromptInput({
     retryFile: files.retry,
     openFileDialog: () => inputRef.current?.click(),
     queue,
-    removeQueued: (id) =>
-      setQueue((list) => {
-        const removed = list.find((item) => item.id === id);
-        if (removed) revokeFiles(removed.files);
-        return list.filter((item) => item.id !== id);
-      }),
+    removeQueued: (id) => setQueue((list) => list.filter((item) => item.id !== id)),
     sendQueuedNow,
     submit,
     stop,
@@ -548,21 +558,17 @@ function PromptInput({
 
 function PromptInputBody({ className, children, onMouseDown, ...props }: React.ComponentProps<"div">) {
   const context = usePromptInput("PromptInputBody");
-  const morphRef = useSizeMorph<HTMLDivElement>({
-    axis: "height",
-    duration: 240,
-  });
   const { groupRef } = context;
   const setRef = React.useCallback(
     (node: HTMLDivElement | null) => {
       groupRef.current = node;
-      const cleanup = morphRef(node);
+      const cleanup = node ? morphHeight(node) : undefined;
       return () => {
         groupRef.current = null;
         cleanup?.();
       };
     },
-    [groupRef, morphRef],
+    [groupRef],
   );
 
   return (
@@ -692,6 +698,7 @@ function PromptInputTextarea({
         onChange={(event) => {
           context.setText(event.currentTarget.value);
           setHighlight(0);
+          setDismissed(null);
         }}
         onKeyDown={(event) => {
           if (matches.length > 0 && !isImeEnter(event.nativeEvent)) {
@@ -784,7 +791,7 @@ function PromptInputSubmit({ className }: { className?: string }) {
   const context = usePromptInput("PromptInputSubmit");
   const hasText = Boolean(context.text.trim()) || context.files.length > 0;
   const stopping = context.busy && !hasText && Boolean(context.stop);
-  const queueing = context.busy && hasText;
+  const queueing = context.busy && hasText && Boolean(context.stop);
   const label = stopping ? "Stop" : queueing ? "Queue message" : "Send message";
 
   return (
@@ -982,10 +989,11 @@ function PromptInputQueue({ className }: { className?: string }) {
         >
           <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{index + 1}</span>
           <span className="min-w-0 flex-1 truncate">
+            {item.failed && <span className="text-destructive">Not sent · </span>}
             {item.text || `${item.files.length} ${item.files.length === 1 ? "file" : "files"}`}
           </span>
           <Button size="xs" variant="ghost" onClick={() => context.sendQueuedNow(item.id)}>
-            Send now
+            {item.failed && !context.busy ? "Retry" : "Send now"}
           </Button>
           <Button
             size="icon-xs"
@@ -1012,8 +1020,5 @@ export {
   PromptInputTools,
   usePromptInput,
   type PromptCommand,
-  type PromptInputProps,
   type PromptMessage,
-  type PromptStatus,
-  type QueuedMessage,
 };

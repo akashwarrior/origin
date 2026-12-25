@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
 import {
@@ -33,12 +33,7 @@ import { SidebarOpenToggle } from "@/components/shell/sidebar-toggle";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { TooltipButton } from "@/components/common/tooltip-button";
 import { useCreateSession, useDeleteSession } from "@/hooks/use-sessions";
-import {
-  CHAT_ATTACHMENT_ACCEPT,
-  MAX_CHAT_ATTACHMENT_SIZE,
-  MAX_CHAT_ATTACHMENTS,
-  MAX_CHAT_ATTACHMENTS_SIZE,
-} from "@/lib/assets";
+import { CHAT_ATTACHMENT_ACCEPT, MAX_CHAT_ATTACHMENT_SIZE, MAX_CHAT_ATTACHMENTS } from "@/lib/assets";
 import { BRAND } from "@/lib/brand";
 import { uploadProjectAsset } from "@/lib/projects/uploads.client";
 import { leaveFirstPrompt } from "@/lib/sessions/first-prompt";
@@ -108,6 +103,8 @@ export function HomeComposer() {
   const create = useCreateSession();
   const remove = useDeleteSession();
   const [sending, setSending] = useState(false);
+  const [navigating, navigate] = useTransition();
+  const busy = sending || navigating;
   const firstName = user.name.trim().split(/\s+/)[0] || user.name;
 
   /**
@@ -117,11 +114,6 @@ export function HomeComposer() {
    */
   const submit = async ({ text: raw, files }: PromptMessage) => {
     const text = raw.trim();
-    if ((!text && !files.length) || sending) return;
-    if (files.reduce((sum, entry) => sum + entry.size, 0) > MAX_CHAT_ATTACHMENTS_SIZE) {
-      toast.error(`Attachments can add up to ${MAX_CHAT_ATTACHMENTS_SIZE / (1024 * 1024)} MB`);
-      throw new Error("Attachments too large");
-    }
     setSending(true);
     try {
       const session = await create.mutateAsync({
@@ -136,7 +128,7 @@ export function HomeComposer() {
         toast.error(errorMessage(error, "Could not upload the attachments"));
         throw error;
       }
-      router.push(`/sessions/${session.id}`);
+      navigate(() => router.push(`/sessions/${session.id}`));
     } finally {
       setSending(false);
     }
@@ -156,7 +148,8 @@ export function HomeComposer() {
           <PromptInput
             icons={homeIcons}
             onSubmit={submit}
-            status={sending ? "submitted" : "ready"}
+            disabled={busy}
+            status={busy ? "submitted" : "ready"}
             accept={CHAT_ATTACHMENT_ACCEPT}
             maxFiles={MAX_CHAT_ATTACHMENTS}
             maxFileSize={MAX_CHAT_ATTACHMENT_SIZE}

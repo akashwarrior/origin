@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { flushSync } from "react-dom";
+import { useReducedMotionConfig } from "motion/react";
 import { cn } from "@/lib/utils";
 
 import { Button } from "@/components/ui/button";
@@ -8,28 +10,20 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { Keys } from "@/components/common/tooltip-button";
 import { useHotkeys } from "@/hooks/use-hotkeys";
-import { prefersReducedMotion } from "@/lib/motion";
 
 import { usePromptInput } from "./prompt-input";
 import { haptic } from "./haptics";
 import { insertText } from "./text";
 
-function PromptInputAddMenu({
-  children,
-  label = "Add files and more",
-  fileLabel = "Add photos and files",
-}: {
-  children?: React.ReactNode;
-  label?: string;
-  fileLabel?: string;
-}) {
+function PromptInputAddMenu() {
+  const label = "Add files and more";
+  const fileLabel = "Add photos and files";
   const context = usePromptInput("PromptInputAddMenu");
 
   return (
@@ -59,12 +53,6 @@ function PromptInputAddMenu({
           <context.icons.PaperclipIcon />
           {fileLabel}
         </DropdownMenuItem>
-        {children ? (
-          <>
-            <DropdownMenuSeparator />
-            {children}
-          </>
-        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -116,6 +104,7 @@ function Waveform({
   sampledRef: React.RefObject<number>;
 }) {
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
+  const still = useReducedMotionConfig();
 
   React.useEffect(() => {
     const canvas = canvasRef.current;
@@ -125,7 +114,6 @@ function Waveform({
     const styles = getComputedStyle(canvas);
     const bar = styles.color;
     const dot = styles.borderTopColor || bar;
-    const still = prefersReducedMotion();
     let frame = 0;
 
     const draw = () => {
@@ -170,7 +158,7 @@ function Waveform({
 
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
-  }, [levelsRef, sampledRef]);
+  }, [levelsRef, sampledRef, still]);
 
   return (
     <canvas
@@ -192,8 +180,32 @@ type DictationSession = {
   pending: string;
   ended: Promise<void>;
   stopped: boolean;
-  failed: boolean;
+  finish: () => void;
 };
+
+function releaseMeter(session: DictationSession) {
+  clearInterval(session.timer);
+  session.stream?.getTracks().forEach((track) => track.stop());
+  session.stream = null;
+  void session.audio?.close().catch(() => {});
+  session.audio = null;
+}
+
+function discardSession(session: DictationSession) {
+  session.stopped = true;
+  releaseMeter(session);
+  session.finish();
+  if (session.recognition) {
+    session.recognition.onend = null;
+    session.recognition.onerror = null;
+    session.recognition.onresult = null;
+    try {
+      session.recognition.abort();
+    } catch {
+      // Recognition may never have started.
+    }
+  }
+}
 
 const DICTATION_SHORTCUT = "ctrl+shift+d";
 
@@ -215,24 +227,6 @@ function PromptInputDictation() {
   });
   const { announce, textareaRef } = context;
 
-  const insert = React.useCallback(
-    (text: string) => {
-      const field = textareaRef.current;
-      const clean = text.replace(/\s+/g, " ").trim();
-      if (!field || !clean) return false;
-      const before = field.value.slice(0, field.selectionStart);
-      insertText(field, before && !/\s$/.test(before) ? ` ${clean}` : clean);
-      return true;
-    },
-    [textareaRef],
-  );
-
-  const release = (session: DictationSession) => {
-    clearInterval(session.timer);
-    session.stream?.getTracks().forEach((track) => track.stop());
-    session.audio?.close().catch(() => {});
-  };
-
   const start = React.useCallback(async () => {
     if (sessionRef.current || !canRecord()) return;
     let finish: () => void = () => {};
@@ -248,7 +242,7 @@ function PromptInputDictation() {
       pending: "",
       ended,
       stopped: false,
-      failed: false,
+      finish,
     };
     sessionRef.current = session;
     levelsRef.current = [];
@@ -256,14 +250,20 @@ function PromptInputDictation() {
     setStatus("recording");
     haptic("tap");
 
+    const fail = (message: string) => {
+      if (sessionRef.current !== session) return;
+      sessionRef.current = null;
+      discardSession(session);
+      setStatus("idle");
+      announce(message);
+      textareaRef.current?.focus();
+    };
+
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
-      if (sessionRef.current === session) sessionRef.current = null;
-      setStatus("idle");
-      announce("Microphone access is blocked");
-      textareaRef.current?.focus();
+      fail("Microphone access is blocked");
       return;
     }
     if (session.stopped) {
@@ -271,27 +271,29 @@ function PromptInputDictation() {
       return;
     }
     session.stream = stream;
-    const audio = new AudioContext();
-    session.audio = audio;
-    const analyser = audio.createAnalyser();
-    analyser.fftSize = 1024;
-    audio.createMediaStreamSource(stream).connect(analyser);
-    const samples = new Float32Array(analyser.fftSize);
-    let smooth = 0;
-    session.timer = setInterval(() => {
-      analyser.getFloatTimeDomainData(samples);
-      let sum = 0;
-      for (const sample of samples) sum += sample * sample;
-      const level = Math.min(1, Math.sqrt(sum / samples.length) * 6);
-      smooth += (level - smooth) * (level > smooth ? 0.65 : 0.3);
-      levelsRef.current.push(smooth);
-      if (levelsRef.current.length > 400) levelsRef.current.shift();
-      sampledRef.current = performance.now();
-    }, sampleEvery);
+    try {
+      const audio = new AudioContext();
+      session.audio = audio;
+      const analyser = audio.createAnalyser();
+      analyser.fftSize = 1024;
+      audio.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Float32Array(analyser.fftSize);
+      let smooth = 0;
+      session.timer = setInterval(() => {
+        analyser.getFloatTimeDomainData(samples);
+        let sum = 0;
+        for (const sample of samples) sum += sample * sample;
+        const level = Math.min(1, Math.sqrt(sum / samples.length) * 6);
+        smooth += (level - smooth) * (level > smooth ? 0.65 : 0.3);
+        levelsRef.current.push(smooth);
+        if (levelsRef.current.length > 400) levelsRef.current.shift();
+        sampledRef.current = performance.now();
+      }, sampleEvery);
 
-    const Recognition = getRecognition();
-    if (Recognition) {
+      const Recognition = getRecognition();
+      if (!Recognition) return fail("Speech recognition is unavailable");
       const recognition = new Recognition();
+      session.recognition = recognition;
       recognition.continuous = true;
       recognition.interimResults = true;
       recognition.lang = document.documentElement.lang || navigator.language;
@@ -305,74 +307,89 @@ function PromptInputDictation() {
         session.pending = pending;
       };
       recognition.onerror = (event) => {
-        if (event.error === "no-speech" || event.error === "aborted") return;
-        session.failed = true;
-        announce(
+        if (event.error === "no-speech") return;
+        fail(
           event.error === "not-allowed" || event.error === "service-not-allowed"
             ? "Speech recognition is blocked"
             : "Speech recognition stopped",
         );
       };
       recognition.onend = () => {
-        if (!session.stopped && !session.failed) {
+        if (!session.stopped) {
           try {
             recognition.start();
             return;
-          } catch {}
+          } catch {
+            fail("Speech recognition stopped");
+          }
         }
         finish();
       };
       recognition.start();
-      session.recognition = recognition;
-    } else {
-      finish();
+      announce("Recording. Press Escape to cancel.");
+    } catch {
+      fail("Couldn’t start dictation");
     }
-    announce("Recording. Press Escape to cancel.");
   }, [announce, textareaRef]);
 
   const stop = React.useCallback(
     async (action: "insert" | "send" | "cancel") => {
       const session = sessionRef.current;
-      if (!session) return;
-      sessionRef.current = null;
+      if (!session || session.stopped) return;
       session.stopped = true;
-      release(session);
       haptic("tick");
       if (action === "cancel") {
-        session.recognition?.abort();
+        sessionRef.current = null;
+        discardSession(session);
         setStatus("idle");
         announce("Recording discarded");
         textareaRef.current?.focus();
         return;
       }
-      let text = "";
+      releaseMeter(session);
       if (session.recognition) {
         setStatus("transcribing");
-        session.recognition.stop();
-        await Promise.race([session.ended, new Promise((resolve) => setTimeout(resolve, 1500))]);
-        text = `${session.heard} ${session.pending}`;
+        const timeout = window.setTimeout(session.finish, 1500);
+        try {
+          session.recognition.stop();
+          await session.ended;
+        } catch {
+          announce("Speech recognition stopped");
+        } finally {
+          window.clearTimeout(timeout);
+        }
+        if (sessionRef.current !== session) return;
       }
+      sessionRef.current = null;
+      discardSession(session);
       setStatus("idle");
-      const added = insert(text);
-      if (!added) {
+      const field = textareaRef.current;
+      const text = `${session.heard} ${session.pending}`.replace(/\s+/g, " ").trim();
+      if (!field || !text) {
         announce("Didn’t catch anything");
         textareaRef.current?.focus();
         return;
       }
+      const before = field.value.slice(0, field.selectionStart);
+      const transcript = before && !/\s$/.test(before) ? ` ${text}` : text;
       if (action === "send") {
-        setTimeout(() => latest.current.submit(), 350);
+        // Commit the transcript and submit it in the same event, before the next edit.
+        const value = before + transcript + field.value.slice(field.selectionEnd);
+        flushSync(() => latest.current.setText(value));
+        latest.current.submit();
+      } else {
+        insertText(field, transcript);
       }
     },
-    [announce, insert, textareaRef],
+    [announce, textareaRef],
   );
 
   React.useEffect(
     () => () => {
       const session = sessionRef.current;
       if (!session) return;
-      session.stopped = true;
-      release(session);
-      session.recognition?.abort();
+      sessionRef.current = null;
+      discardSession(session);
     },
     [],
   );

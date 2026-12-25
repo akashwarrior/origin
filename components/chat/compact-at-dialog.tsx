@@ -67,6 +67,7 @@ export function CompactAtDialog({
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
+            event.stopPropagation();
             if (!valid) return;
             onSave(parsed);
             close();
@@ -90,7 +91,6 @@ export function CompactAtDialog({
               autoFocus
               value={draft}
               aria-invalid={Boolean(error) || undefined}
-              // Keeps the thousands separators as the number is typed.
               onChange={(event) => {
                 const next = event.target.value.replace(/\D/g, "").slice(0, 8);
                 setDraft(next ? grouped(Number(next)) : "");

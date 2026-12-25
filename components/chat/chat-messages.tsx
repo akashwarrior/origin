@@ -1,33 +1,27 @@
-import Link from "next/link";
 import Image from "next/image";
-import { createContext, Fragment, memo, use, useCallback, useMemo, useState } from "react";
+import { createContext, Fragment, memo, use, useMemo, useState } from "react";
 import type { FileUIPart } from "ai";
 import {
   ArrowUpRightIcon,
-  BotIcon,
   CopyIcon,
   FileIcon,
-  FilePenIcon,
-  FileTextIcon,
-  FolderSearchIcon,
-  GitPullRequestIcon,
   GlobeIcon,
-  ListChecksIcon,
   MessageCircleQuestionIcon,
-  MessageSquareIcon,
-  NotebookPenIcon,
   ReplyIcon,
-  SearchIcon,
-  SquareIcon,
-  SquareTerminalIcon,
   TriangleAlertIcon,
-  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import type { ReplyTo } from "@/ai/message/metadata";
 import { parseSubagentReport } from "@/ai/subagent-report";
 import type { UserInputResponse } from "@/ai/tools/request-user-input";
+import {
+  TOOLS,
+  getToolActivityLabel,
+  getToolFailureMessage,
+  isToolActivityPart,
+  type ToolActivityPart,
+} from "@/components/chat/tool-activity";
 import { FailedRunActivity, WorkGroup } from "@/components/chat/run-activity";
 import { ThinkingMark, WaitingDots, WorkingMark } from "@/components/common/glyphs";
 import { Button } from "@/components/ui/button";
@@ -35,13 +29,10 @@ import { TooltipButton } from "@/components/common/tooltip-button";
 import { Markdown } from "@/components/chat/markdown";
 import {
   SubagentCall,
-  type SubagentCallPart,
   SubagentFinished,
   SubagentInterrupt,
   SubagentMessageCall,
-  type MessageSubagentPart,
   SubagentStopCall,
-  type StopSubagentPart,
   useWorkingSubagents,
   WaitingOnSubagents,
 } from "@/components/chat/subagents";
@@ -56,12 +47,7 @@ import {
   AttachmentTrigger,
 } from "@/components/ui/attachment";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
-import {
-  CodeBlock,
-  CodeBlockActions,
-  CodeBlockContent,
-  CodeBlockCopyButton,
-} from "@/components/ui/code-block";
+import { CodeBlock, CodeBlockActions, CodeBlockContent } from "@/components/ui/code-block";
 import { Marker, MarkerContent } from "@/components/ui/marker";
 import { Message, MessageContent } from "@/components/ui/message";
 import {
@@ -100,11 +86,11 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { BRAND } from "@/lib/brand";
 import { BrandMark } from "@/components/common/logo";
-import { parsePullRequestInput, pullRequestPath } from "@/lib/github/pull-request-review";
+import { pullRequestPath } from "@/lib/github/pull-request-review";
 import { PublishedPull } from "@/components/chat/published-pull";
 import type { SessionPullRequest } from "@/lib/sessions/session-types";
-import { conversationSegments, type ConversationSegment } from "@/lib/project-chat/activity";
-import { getMessageFiles, getMessageText, isImageMediaType } from "@/lib/project-chat/message";
+import { conversationSegments, type ChatPart, type ConversationSegment } from "@/lib/project-chat/activity";
+import { getMessageFiles, getMessageText } from "@/lib/project-chat/message";
 import {
   BRIEF_PREFIX,
   type ProjectChatMessage as ChatMessage,
@@ -112,34 +98,9 @@ import {
 } from "@/lib/project-chat/protocol";
 import { cn, errorMessage } from "@/lib/utils";
 
-type ChatMessagePart = ChatMessage["parts"][number];
-type FilePart = Extract<ChatMessagePart, FileUIPart>;
-/** The agent's tools as a run's steps show them: an icon, and what the status line says while one runs. */
-const TOOLS = {
-  "tool-shell": { icon: SquareTerminalIcon, doing: "Running a command" },
-  "tool-readFile": { icon: FileTextIcon, doing: "Reading files" },
-  "tool-editFile": { icon: FilePenIcon, doing: "Editing files" },
-  "tool-writeFile": { icon: FilePenIcon, doing: "Writing files" },
-  "tool-searchCode": { icon: SearchIcon, doing: "Searching the code" },
-  "tool-findFiles": { icon: FolderSearchIcon, doing: "Finding files" },
-  "tool-fetchUrl": { icon: GlobeIcon, doing: "Reading a web page" },
-  "tool-subagent": { icon: BotIcon, doing: "Starting a subagent" },
-  "tool-messageSubagent": {
-    icon: MessageSquareIcon,
-    doing: "Messaging a subagent",
-  },
-  "tool-stopSubagent": { icon: SquareIcon, doing: "Stopping a subagent" },
-  "tool-remember": { icon: NotebookPenIcon, doing: "Updating memory" },
-  "tool-updatePlan": { icon: ListChecksIcon, doing: "Updating the plan" },
-  "tool-openPullRequest": {
-    icon: GitPullRequestIcon,
-    doing: "Opening a pull request",
-  },
-  "tool-webSearch": { icon: GlobeIcon, doing: "Searching the web" },
-  "tool-browser": { icon: GlobeIcon, doing: "Using the browser" },
-} satisfies Record<string, { icon: LucideIcon; doing: string }>;
-type ToolActivityPart = Extract<ChatMessagePart, { type: keyof typeof TOOLS }>;
-type UserInputPart = Extract<ChatMessagePart, { type: "tool-requestUserInput" }>;
+type FilePart = Extract<ChatPart, FileUIPart>;
+
+type UserInputPart = Extract<ChatPart, { type: "tool-requestUserInput" }>;
 type SubmitUserInput = (toolCallId: string, output: UserInputResponse) => void | PromiseLike<void>;
 
 type ChatMessagesProps = {
@@ -156,162 +117,9 @@ type ChatMessagesProps = {
   onReply?: (message: ChatMessage) => void;
 };
 
-function isToolActivityPart(part: ChatMessagePart): part is ToolActivityPart {
-  return part.type in TOOLS;
-}
-
-function shortPath(path: unknown) {
-  return typeof path === "string" ? path.replace(/^\/workspace\//, "") : "a file";
-}
-
-function getToolFailureMessage(part: ToolActivityPart) {
-  if (part.state === "output-error") return part.errorText;
-  if (part.state !== "output-available") return null;
-  const output: unknown = part.output;
-  if (typeof output !== "object" || output === null) return null;
-  if (
-    "error" in output &&
-    typeof output.error === "object" &&
-    output.error !== null &&
-    "message" in output.error &&
-    typeof output.error.message === "string"
-  ) {
-    return output.error.message.split("\n").slice(-3).join("\n");
-  }
-  if (part.type === "tool-shell" && "exitCode" in output && output.exitCode !== 0) {
-    return "timedOut" in output && output.timedOut
-      ? "Timed out"
-      : `Exited with code ${String(output.exitCode)}`;
-  }
-  return null;
-}
-
-type StepState = "loading" | "complete" | "error";
-
-/** "Reading" while it runs, "Read" once done, "Could not read" if it failed. */
-function verb(state: StepState, loading: string, complete: string, error: string) {
-  return state === "loading" ? loading : state === "complete" ? complete : error;
-}
-
-function text(value: unknown, fallback: string) {
-  return typeof value === "string" ? value : fallback;
-}
-
-function getToolActivityLabel(part: ToolActivityPart, state: StepState) {
-  const input = part.input as Record<string, unknown> | undefined;
-  if (part.state === "output-available" && (part.type === "tool-browser" || part.type === "tool-readFile")) {
-    const failure =
-      part.output && typeof part.output === "object" && "error" in part.output ? part.output.error : null;
-    if (typeof failure === "object" && failure?.code === "IMAGE_SAVE_FAILED") {
-      return part.type === "tool-browser"
-        ? "Could not save screenshot"
-        : `Could not save image ${shortPath(input?.path)}`;
-    }
-  }
-  switch (part.type) {
-    case "tool-shell": {
-      const command = text(input?.command, "a command").split("\n")[0];
-      return (
-        <>
-          {verb(state, "Running", "Ran", "Ran")}{" "}
-          <code className="font-mono text-sm">
-            {command.length > 120 ? `${command.slice(0, 120)}…` : command}
-          </code>
-        </>
-      );
-    }
-    case "tool-readFile":
-      return `${verb(state, "Reading", "Read", "Could not read")} ${shortPath(input?.path)}`;
-    case "tool-editFile":
-      return `${verb(state, "Editing", "Edited", "Could not edit")} ${shortPath(input?.path)}`;
-    case "tool-writeFile":
-      return `${verb(state, "Writing", "Wrote", "Could not write")} ${shortPath(input?.path)}`;
-    case "tool-searchCode":
-      return `${verb(state, "Searching for", "Searched for", "Search failed for")} ${typeof input?.pattern === "string" ? `“${input.pattern}”` : "code"}`;
-    case "tool-findFiles":
-      return `${verb(state, "Finding", "Found", "Could not find")} ${typeof input?.pattern === "string" ? `“${input.pattern}”` : "files"}`;
-    case "tool-fetchUrl":
-      return `${verb(state, "Reading", "Read", "Could not read")} ${typeof input?.url === "string" ? input.url.replace(/^https?:\/\//, "").slice(0, 80) : "a page"}`;
-    case "tool-subagent": {
-      const title = text(input?.title, "");
-      return `${verb(state, "Starting a subagent", "Started a subagent", "Could not start a subagent")}${title ? `: ${title}` : ""}`;
-    }
-    case "tool-messageSubagent":
-      return `${verb(state, "Messaging", "Messaged", "Could not message")} ${text(input?.id, "a subagent").replace(/^subagent-/, "Subagent ")}`;
-    case "tool-stopSubagent":
-      return `${verb(state, "Stopping", "Stopped", "Could not stop")} ${text(input?.id, "a subagent").replace(/^subagent-/, "Subagent ")}`;
-    case "tool-remember":
-      return state === "complete"
-        ? input?.action === "delete"
-          ? "Forgot a note"
-          : "Saved a note"
-        : verb(state, "Updating memory", "", "Could not update memory");
-    case "tool-updatePlan": {
-      const progress =
-        part.state === "output-available"
-          ? (part.output as { progress?: string } | undefined)?.progress
-          : undefined;
-      return state === "loading"
-        ? "Updating the plan"
-        : `Updated the plan${progress ? ` · ${progress}` : ""}`;
-    }
-    case "tool-openPullRequest": {
-      const output =
-        part.state === "output-available"
-          ? (part.output as { url?: string; number?: number; status?: string })
-          : null;
-      const pull = state === "complete" && output?.url ? parsePullRequestInput(output.url) : null;
-      if (pull) {
-        return (
-          <Link href={pullRequestPath(pull)} className="underline underline-offset-2">
-            {output?.status === "updated" ? "Updated" : "Opened"} pull request #{pull.number}
-          </Link>
-        );
-      }
-      return state === "loading" ? "Pushing and opening a pull request" : "Pull request failed";
-    }
-    case "tool-webSearch":
-      return `${verb(state, "Searching the web for", "Searched the web for", "Web search failed for")} ${text(input?.query, "the web")}`;
-    case "tool-browser": {
-      const action = text(input?.action, "browse");
-      const url = typeof input?.url === "string" ? input.url.replace(/^https?:\/\//, "").slice(0, 80) : "";
-      switch (action) {
-        case "open":
-          return `${verb(state, "Opening", "Opened", "Could not open")} ${url || "a page"}`;
-        case "preview":
-          return `${verb(state, "Opening preview for", "Ready preview:", "Preview failed for")} ${text(input?.title, url || "app")}`;
-        case "screenshot":
-          return verb(state, "Taking a screenshot", "Took a screenshot", "Screenshot failed");
-        case "snapshot":
-          return verb(state, "Inspecting the page", "Inspected the page", "Could not inspect the page");
-        case "run":
-          return verb(
-            state,
-            "Running Playwright in the browser",
-            "Ran Playwright in the browser",
-            "Playwright script failed",
-          );
-        case "console":
-          return verb(
-            state,
-            "Checking browser console",
-            "Checked browser console",
-            "Could not read browser console",
-          );
-        case "ports":
-          return verb(state, "Checking active ports", "Checked active ports", "Could not check active ports");
-        case "close":
-          return verb(state, "Closing the browser", "Closed the browser", "Could not close the browser");
-        default:
-          return `${verb(state, "Using", "Used", "Browser failed on")} browser (${action})`;
-      }
-    }
-  }
-}
-
 const MessageAttachment = memo(function MessageAttachment({ part }: { part: FilePart }) {
   const filename = part.filename || "Attachment";
-  const isImage = isImageMediaType(part.mediaType);
+  const isImage = part.mediaType.startsWith("image/");
 
   return (
     <Attachment className="max-w-40">
@@ -361,6 +169,15 @@ const SHOW_ON_MESSAGE_HOVER =
 const SHOW_ON_REPLY_HOVER =
   "group-hover/reply:pointer-events-auto group-hover/reply:opacity-100 group-focus-within/reply:pointer-events-auto group-focus-within/reply:opacity-100";
 
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast.success("Copied");
+  } catch {
+    toast.error("Couldn’t copy");
+  }
+}
+
 /**
  * A message's toolbar: on desktop hover it floats above your bubble (right) or the agent's reply
  * text (left) with timestamp, reply and copy. On touch screens (`pointer-coarse`), assistant
@@ -370,19 +187,22 @@ const SHOW_ON_REPLY_HOVER =
 function MessageActions({
   message,
   text,
-  onCopy,
   onReply,
   touchVisible = false,
 }: {
   message: ChatMessage;
   /** What Copy copies: the user's message, or one block of the reply's text. */
   text: string;
-  onCopy: (text: string) => Promise<void>;
   onReply?: (message: ChatMessage) => void;
   touchVisible?: boolean;
 }) {
   const createdAt = message.metadata?.createdAt;
   const assistant = message.role === "assistant";
+  const reply = onReply && (
+    <TooltipButton label="Reply" size="icon-xs" onClick={() => onReply(message)}>
+      <ReplyIcon />
+    </TooltipButton>
+  );
   return (
     <div
       data-slot="message-actions"
@@ -411,37 +231,15 @@ function MessageActions({
         </time>
       )}
 
-      {assistant ? (
-        <>
-          <TooltipButton label="Copy" tooltip="Copy" size="icon-xs" onClick={() => void onCopy(text)}>
-            <CopyIcon />
-          </TooltipButton>
-          {onReply && (
-            <TooltipButton label="Reply" size="icon-xs" onClick={() => onReply(message)}>
-              <ReplyIcon />
-            </TooltipButton>
-          )}
-        </>
-      ) : (
-        <>
-          {onReply && (
-            <TooltipButton label="Reply" size="icon-xs" onClick={() => onReply(message)}>
-              <ReplyIcon />
-            </TooltipButton>
-          )}
-          <TooltipButton label="Copy" tooltip="Copy" size="icon-xs" onClick={() => void onCopy(text)}>
-            <CopyIcon />
-          </TooltipButton>
-        </>
-      )}
+      {!assistant && reply}
+      <TooltipButton label="Copy" size="icon-xs" onClick={() => void copyText(text)}>
+        <CopyIcon />
+      </TooltipButton>
+      {assistant && reply}
     </div>
   );
 }
 
-/**
- * What answering the agent's questions needs, from the chat down to the question form, so the parts
- * in between don't take (and re-render on) `busy`.
- */
 /** What the chat can open in the session's side pane: a browser preview, or the Progress tab. */
 type ChatWorkspace = {
   pulls?: SessionPullRequest[];
@@ -450,27 +248,21 @@ type ChatWorkspace = {
 };
 const ChatWorkspaceContext = createContext<ChatWorkspace | null>(null);
 
-export function ChatWorkspaceProvider({
-  value,
-  children,
-}: {
-  value: ChatWorkspace;
-  children: React.ReactNode;
-}) {
-  return <ChatWorkspaceContext value={value}>{children}</ChatWorkspaceContext>;
-}
+export const ChatWorkspaceProvider = ChatWorkspaceContext.Provider;
 
 const AnswerContext = createContext<{
+  latestStep: ChatPart[];
   busy: boolean;
   onSubmit: SubmitUserInput;
 }>({
+  latestStep: [],
   busy: false,
   onSubmit: () => undefined,
 });
 
 /** The agent's questions, one at a time, with keyboard shortcuts for the choices. */
 const UserInputRequest = memo(function UserInputRequest({ part }: { part: UserInputPart }) {
-  const { busy, onSubmit } = use(AnswerContext);
+  const { busy, latestStep, onSubmit } = use(AnswerContext);
   const [submitting, setSubmitting] = useState(false);
 
   if (part.state === "output-available") {
@@ -525,6 +317,16 @@ const UserInputRequest = memo(function UserInputRequest({ part }: { part: UserIn
     );
   }
 
+  if (!latestStep.includes(part)) {
+    return (
+      <TraceLine>
+        <TraceIcon>
+          <MessageCircleQuestionIcon />
+        </TraceIcon>
+        <TraceTitle>Question no longer active</TraceTitle>
+      </TraceLine>
+    );
+  }
   const questions = part.input.questions;
   // Each question's answer: a choice (an option id), or what was typed in its box.
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -545,6 +347,7 @@ const UserInputRequest = memo(function UserInputRequest({ part }: { part: UserIn
       await onSubmit(part.toolCallId, { answers });
     } catch (error) {
       toast.error(errorMessage(error, "Failed to submit answer"));
+    } finally {
       setSubmitting(false);
     }
   };
@@ -579,6 +382,7 @@ const UserInputRequest = memo(function UserInputRequest({ part }: { part: UserIn
           )}
           {question.allowFreeText && (
             <QuestionnaireInput
+              maxLength={2000}
               placeholder={question.options ? "Or describe another choice…" : "Your answer…"}
             />
           )}
@@ -597,19 +401,28 @@ const UserInputRequest = memo(function UserInputRequest({ part }: { part: UserIn
 });
 
 /** A shell command's output, under its trace line. */
-function ShellOutput({ part }: { part: Extract<ToolActivityPart, { type: "tool-shell" }> }) {
-  const input = part.input as { command?: string } | undefined;
-  const output =
-    part.state === "output-available"
-      ? (part.output as { output?: string; exitCode?: number } | undefined)
-      : undefined;
-  const text = [input?.command ? `$ ${input.command}` : "", output?.output?.trim() ?? ""]
+function ShellOutput({
+  part,
+  error,
+}: {
+  part: Extract<ToolActivityPart, { type: "tool-shell" }>;
+  error: string | null;
+}) {
+  const input = part.input;
+  const output = part.state === "output-available" ? part.output : undefined;
+  const text = [
+    input?.command ? `$ ${input.command}` : "",
+    output && "output" in output ? output.output.trim() : "",
+    error,
+  ]
     .filter(Boolean)
     .join("\n\n");
   return (
-    <CodeBlock size="sm" variant={output?.exitCode ? "destructive" : "default"} className="max-h-72">
+    <CodeBlock size="sm" variant={error ? "destructive" : "default"} className="max-h-72">
       <CodeBlockActions>
-        <CodeBlockCopyButton value={text} />
+        <TooltipButton label="Copy shell output" size="icon-xs" onClick={() => void copyText(text)}>
+          <CopyIcon />
+        </TooltipButton>
       </CodeBlockActions>
       <CodeBlockContent wrap className="text-xs">
         {text}
@@ -692,7 +505,7 @@ function BrowserPreviewChip({ part }: { part: Extract<ToolActivityPart, { type: 
   );
 }
 
-const AssistantMessagePart = memo(function AssistantMessagePart({ part }: { part: ChatMessagePart }) {
+const AssistantMessagePart = memo(function AssistantMessagePart({ part }: { part: ChatPart }) {
   if (part.type === "text") {
     return (
       <Bubble variant="ghost">
@@ -705,17 +518,6 @@ const AssistantMessagePart = memo(function AssistantMessagePart({ part }: { part
 
   if (part.type === "reasoning") {
     const streaming = part.state === "streaming";
-    if (!part.text.trim()) {
-      if (!streaming) return null;
-      return (
-        <TraceLine status="running">
-          <TraceIcon>
-            <ThinkingMark />
-          </TraceIcon>
-          <TraceTitle>Thinking</TraceTitle>
-        </TraceLine>
-      );
-    }
     return (
       <TraceCollapsible>
         <TraceCollapsibleTrigger>
@@ -739,36 +541,23 @@ const AssistantMessagePart = memo(function AssistantMessagePart({ part }: { part
     );
   }
 
-  if (part.type === "steering-message" && part.id.startsWith("subagent:")) {
-    return (
-      <SubagentFinished
-        threadId={part.id.slice("subagent:".length)}
-        text={part.parts.map((entry) => (entry.type === "text" ? entry.text : "")).join("")}
-      />
-    );
-  }
-
   if (part.type === "tool-subagent") {
-    return <SubagentCall part={part as SubagentCallPart} />;
+    return <SubagentCall part={part} />;
   }
 
   if (part.type === "tool-messageSubagent") {
-    return <SubagentMessageCall part={part as MessageSubagentPart} />;
+    return <SubagentMessageCall part={part} />;
   }
 
   if (part.type === "tool-stopSubagent") {
-    return <SubagentStopCall part={part as StopSubagentPart} />;
-  }
-
-  if (part.type === "steering-message" && part.id.startsWith(BRIEF_PREFIX)) {
-    return (
-      <SubagentInterrupt
-        text={part.parts.map((entry) => (entry.type === "text" ? entry.text : "")).join("")}
-      />
-    );
+    return <SubagentStopCall part={part} />;
   }
 
   if (part.type === "steering-message") {
+    const text = part.parts.map((entry) => (entry.type === "text" ? entry.text : "")).join("");
+    if (part.id.startsWith("subagent:"))
+      return <SubagentFinished threadId={part.id.slice("subagent:".length)} text={text} />;
+    if (part.id.startsWith(BRIEF_PREFIX)) return <SubagentInterrupt text={text} />;
     return (
       <Marker variant="separator">
         <MarkerContent>{steeringLabel(part.id)}</MarkerContent>
@@ -799,12 +588,12 @@ const AssistantMessagePart = memo(function AssistantMessagePart({ part }: { part
       </TraceLine>
     );
     // A command opens to its output; a browser screenshot opens to its image; another failed step opens to its error.
-    if (part.type === "tool-shell" && part.state === "output-available") {
+    if (part.type === "tool-shell" && (part.state === "output-available" || part.state === "output-error")) {
       return (
         <TraceCollapsible>
           <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
           <TraceCollapsibleContent className="pl-3">
-            <ShellOutput part={part} />
+            <ShellOutput part={part} error={outputError} />
           </TraceCollapsibleContent>
         </TraceCollapsible>
       );
@@ -902,7 +691,7 @@ function PlanStep({ line }: { line: React.ReactNode }) {
 }
 
 /** A run's steps, as its disclosure shows them. */
-function renderSteps(parts: ChatMessagePart[]) {
+function renderSteps(parts: ChatPart[]) {
   return parts.map((part, index) => (
     <AssistantMessagePart
       key={"toolCallId" in part ? part.toolCallId : `${part.type}:${index}`}
@@ -934,6 +723,7 @@ function ChatStatusLine({
   idleLabel?: string;
 }) {
   const working = useWorkingSubagents(threadId);
+  const { latestStep } = use(AnswerContext);
   const last = messages.at(-1);
   if (busy) {
     const parts = last?.role === "assistant" ? last.parts : [];
@@ -964,7 +754,7 @@ function ChatStatusLine({
   // The agent's turn ended, but subagents it started are still at work: their reports will wake it.
   if (working.length) return <WaitingOnSubagents subagents={working} />;
   if (last?.role !== "assistant") return null;
-  const awaitingAnswer = last.parts.some(
+  const awaitingAnswer = latestStep.some(
     (part) => part.type === "tool-requestUserInput" && part.state === "input-available",
   );
   return (
@@ -983,7 +773,6 @@ const ChatMessageItem = memo(function ChatMessageItem({
   projectId,
   message,
   showActions,
-  onCopy,
   onReply,
   reports,
   absorbed,
@@ -991,7 +780,6 @@ const ChatMessageItem = memo(function ChatMessageItem({
   projectId: string;
   message: ChatMessage;
   showActions: boolean;
-  onCopy: (text: string) => Promise<void>;
   onReply?: (message: ChatMessage) => void;
   /** Subagent reports that woke this reply's run: shown first among its steps. */
   reports?: ChatMessage[];
@@ -1043,7 +831,6 @@ const ChatMessageItem = memo(function ChatMessageItem({
               message={message}
               segments={segments}
               showActions={showActions}
-              onCopy={onCopy}
               onReply={onReply}
               reports={reports}
             />
@@ -1051,13 +838,7 @@ const ChatMessageItem = memo(function ChatMessageItem({
         )}
       </MessageContent>
       {showActions && isUserMessage && text && (
-        <MessageActions
-          message={message}
-          text={text}
-          onCopy={onCopy}
-          onReply={onReply}
-          touchVisible={touchActionsOpen}
-        />
+        <MessageActions message={message} text={text} onReply={onReply} touchVisible={touchActionsOpen} />
       )}
     </Message>
   );
@@ -1072,7 +853,6 @@ function ReplySegments({
   message,
   segments,
   showActions,
-  onCopy,
   onReply,
   reports,
 }: {
@@ -1080,7 +860,6 @@ function ReplySegments({
   message: ChatMessage;
   segments: ConversationSegment[];
   showActions: boolean;
-  onCopy: (text: string) => Promise<void>;
   onReply?: (message: ChatMessage) => void;
   reports?: ChatMessage[];
 }) {
@@ -1130,7 +909,6 @@ function ReplySegments({
             <MessageActions
               message={message}
               text={part.text}
-              onCopy={onCopy}
               onReply={index === lastText ? onReply : undefined}
             />
           </div>
@@ -1213,7 +991,12 @@ export const ChatMessages = memo(function ChatMessages({
   onSubmitUserInput,
   onReply,
 }: ChatMessagesProps) {
-  const answers = useMemo(() => ({ busy, onSubmit: onSubmitUserInput }), [busy, onSubmitUserInput]);
+  const answers = useMemo(() => {
+    const last = messages.at(-1);
+    const parts = onReply && last?.role === "assistant" ? last.parts : [];
+    const latestStep = parts.slice(parts.findLastIndex((part) => part.type === "step-start") + 1);
+    return { latestStep, busy, onSubmit: onSubmitUserInput };
+  }, [messages, onReply, busy, onSubmitUserInput]);
   const failedByMessage = useMemo(() => {
     const byMessage = new Map<string, FailedChatRun[]>();
     for (const run of failedRuns)
@@ -1221,14 +1004,6 @@ export const ChatMessages = memo(function ChatMessages({
     return byMessage;
   }, [failedRuns]);
   const waking = useMemo(() => groupWakingReports(messages), [messages]);
-  const copyText = useCallback(async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast.success("Copied");
-    } catch {
-      toast.error("Couldn’t copy");
-    }
-  }, []);
 
   return (
     <AnswerContext value={answers}>
@@ -1248,13 +1023,11 @@ export const ChatMessages = memo(function ChatMessages({
           >
             <MessageScrollerContent className="mx-auto w-full max-w-177 gap-0 px-4 pt-4 pb-10">
               {messages.map((message, index) => (
-                // Each message the person sends anchors its turn at the top as the reply streams in.
                 <MessageScrollerItem key={message.id} messageId={message.id} data-message-id={message.id}>
                   <ChatMessageItem
                     projectId={projectId}
                     message={message}
                     showActions={!busy || index !== messages.length - 1}
-                    onCopy={copyText}
                     onReply={onReply}
                     reports={waking.byReply.get(message.id)}
                     absorbed={waking.absorbed.has(message.id)}

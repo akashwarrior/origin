@@ -25,7 +25,7 @@ import { toast } from "sonner";
 
 import type { ReplyTo } from "@/ai/message/metadata";
 import { GitHubMark } from "@/components/common/github-mark";
-import { Loading } from "@/components/common/states";
+import { Loading, Placeholder } from "@/components/common/states";
 import { TooltipButton } from "@/components/common/tooltip-button";
 import { isActive, SUBAGENT_STATUS_LABEL, SubagentChip, useSubagents } from "@/components/chat/subagents";
 import { ChatMessages } from "@/components/chat/chat-messages";
@@ -62,7 +62,7 @@ import {
 import { BRAND } from "@/lib/brand";
 import { preferencesAtom } from "@/lib/preferences";
 import { getMessageText } from "@/lib/project-chat/message";
-import { acceptFirstPrompt, readFirstPrompt, type PendingMessage } from "@/lib/sessions/first-prompt";
+import { readFirstPrompt, type PendingMessage } from "@/lib/sessions/first-prompt";
 import type { ChatThread, ProjectChatMessage } from "@/lib/project-chat/protocol";
 import { uploadProjectAsset } from "@/lib/projects/uploads.client";
 import { errorMessage } from "@/lib/utils";
@@ -184,12 +184,11 @@ export function ThreadChat({
   const main = !threadId;
   const alertCompletion = useCompletionAlert();
   const session = useSession(projectId);
-  const [knownThreadId, setKnownThreadId] = useState(threadId);
   const chat = useThreadChat({
     projectId,
     threadId,
     initialMessages,
-    latestRunId: knownThreadId ? session.data?.latestRuns[knownThreadId] : undefined,
+    latestRuns: session.data?.latestRuns,
     onFinished: main
       ? () => alertCompletion("Run finished", "Open your workspace to see the result.")
       : undefined,
@@ -221,14 +220,6 @@ export function ThreadChat({
     });
     composer.current?.querySelector("textarea")?.focus();
   }, []);
-  const takeReply = useCallback(() => {
-    const current = replyTo ?? undefined;
-    setReplyTo(null);
-    return current;
-  }, [replyTo]);
-
-  // The session's chat learns its thread id from the first load.
-  if (thread && knownThreadId !== thread.id) setKnownThreadId(thread.id);
   const announce = useEffectEvent((next: ChatThread) => onThread?.(next));
   useEffect(() => {
     if (thread) announce(thread);
@@ -263,45 +254,43 @@ export function ThreadChat({
       : []),
   ];
 
-  const send = async ({ text, files, extra }: PromptMessage) => {
-    await chat.send(
-      text,
-      files.flatMap((file) => (isFilePart(file.result) ? [file.result] : [])),
-      extra as ReplyTo | undefined,
-    );
+  const send = async ({ text, files, replyTo }: PromptMessage) => {
+    try {
+      await chat.send(
+        text,
+        files.flatMap((file) => (isFilePart(file.result) ? [file.result] : [])),
+        replyTo,
+      );
+    } catch (error) {
+      toast.error(errorMessage(error, "Could not send your message"));
+      throw error;
+    }
   };
 
   // A message waiting for this chat goes out once it has opened. Scheduled, so React's development
   // double mount (which stops the chat) can't swallow it.
+  const attempted = useRef(false);
   const sendPending = useEffectEvent(() => {
+    if (attempted.current) return;
+    attempted.current = true;
     const pending = takePendingMessage?.();
-    if (pending?.text || pending?.files?.length)
-      void chat.send(pending.text, pending.files, undefined, pending.requestId).catch((error: unknown) => {
-        const status =
-          typeof error === "object" && error !== null && "status" in error
-            ? Number((error as { status?: unknown }).status)
-            : NaN;
-        // Clear permanently rejected or already-accepted prompts so reloads don't retry them forever.
-        if (pending.requestId && (status === 400 || status === 409 || status === 429)) {
-          acceptFirstPrompt(projectId, pending.requestId);
-        }
-        if (status === 409) return;
+    if (!pending?.text && !pending?.files?.length) return;
+    const attempt = async () => {
+      try {
+        await chat.send(pending.text, pending.files, undefined, pending.requestId);
+      } catch (error) {
         toast.error(errorMessage(error, "Could not send your message"), {
-          action: {
-            label: "Retry",
-            onClick: () =>
-              void chat
-                .send(pending.text, pending.files, undefined, pending.requestId)
-                .catch(() => undefined),
-          },
+          action: { label: "Retry", onClick: () => void attempt() },
         });
-      });
+      }
+    };
+    void attempt();
   });
   useEffect(() => {
-    if (!chat.loaded) return;
+    if (!chat.loaded || busy) return;
     const timer = window.setTimeout(sendPending, 0);
     return () => window.clearTimeout(timer);
-  }, [chat.loaded]);
+  }, [chat.loaded, busy]);
 
   // A subagent's thread says what became of it once it is idle.
   const subagents = useSubagents();
@@ -309,6 +298,14 @@ export function ThreadChat({
   const idleLabel =
     summary && !isActive(summary) ? SUBAGENT_STATUS_LABEL[summary.status] : summary ? "Waiting" : undefined;
 
+  if (!chat.loaded && chat.loadError)
+    return (
+      <Placeholder description="Couldn’t load the conversation.">
+        <Button variant="outline" onClick={chat.retryLoad}>
+          Retry
+        </Button>
+      </Placeholder>
+    );
   if (!chat.loaded) return <Loading description="Loading the conversation…" />;
 
   return (
@@ -366,7 +363,8 @@ export function ThreadChat({
                 onSubmit={send}
                 onStop={() => void chat.stop()}
                 commands={commands}
-                takeExtra={takeReply}
+                replyTo={replyTo}
+                setReplyTo={setReplyTo}
               />
             </div>
           </>
@@ -404,7 +402,8 @@ function Composer({
   onSubmit,
   onStop,
   commands,
-  takeExtra,
+  replyTo,
+  setReplyTo,
 }: {
   projectId: string;
   draftKey: string;
@@ -416,7 +415,8 @@ function Composer({
   onSubmit: (message: PromptMessage) => Promise<void>;
   onStop: () => void;
   commands?: PromptCommand[];
-  takeExtra?: () => unknown;
+  replyTo: ReplyTo | null;
+  setReplyTo: (reply: ReplyTo | null) => void;
 }) {
   const session = useSession(projectId);
   // The session's chat shows where its agent works; side chats leave that to it.
@@ -473,7 +473,8 @@ function Composer({
         maxLength={8000}
         draftKey={draftKey}
         commands={commands}
-        takeExtra={takeExtra}
+        replyTo={replyTo}
+        setReplyTo={setReplyTo}
       >
         <PromptInputQueue />
         <PromptInputBody className="rounded-3xl p-3 shadow-md transition-[border-color,box-shadow] focus-within:border-ring/50 focus-within:ring-3 focus-within:ring-ring/10">

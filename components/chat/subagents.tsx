@@ -37,6 +37,8 @@ import {
   TraceTitle,
 } from "@/components/ui/trace";
 import type { SubagentDelivery } from "@/ai/environment";
+import type { toolFailure } from "@/ai/tools/failure";
+import type { ChatPart } from "@/lib/project-chat/activity";
 import { sendJson } from "@/lib/queries";
 import type { SubagentSummary } from "@/lib/sessions/session-types";
 import { cn, errorMessage } from "@/lib/utils";
@@ -146,18 +148,14 @@ function SubagentLink({ threadId, name }: { threadId?: string; name: string }) {
   );
 }
 
-export type SubagentCallPart = {
-  toolCallId: string;
-  state: string;
-  input?: { type?: string; title?: string };
-  output?: {
-    name?: string;
-    threadId?: string;
-    status?: string;
-    error?: { message?: string };
-  };
-  errorText?: string;
-};
+type SubagentCallPart = Extract<ChatPart, { type: "tool-subagent" }>;
+type MessageSubagentPart = Extract<ChatPart, { type: "tool-messageSubagent" }>;
+type StopSubagentPart = Extract<ChatPart, { type: "tool-stopSubagent" }>;
+
+function subagentResult<T extends { name: string }>(output: T | ReturnType<typeof toolFailure> | undefined) {
+  if (output && "error" in output) return { error: output.error.message };
+  return { output };
+}
 
 /**
  * Where the agent started a subagent: a step like any tool call, naming the subagent with a link to
@@ -165,14 +163,14 @@ export type SubagentCallPart = {
  */
 export function SubagentCall({ part }: { part: SubagentCallPart }) {
   const context = useSubagents();
-  const output = part.output;
+  const { output, error } = subagentResult(part.output);
   const summary =
     (output?.threadId && context?.byThread.get(output.threadId)) || context?.byToolCall.get(part.toolCallId);
-  const failed = part.state === "output-error" || Boolean(output?.error);
+  const failure = error ?? part.errorText;
   const name = summary?.name ?? output?.name ?? "a subagent";
-  const title = summary?.title ?? part.input?.title ?? "";
+  const title = summary?.title ?? (typeof part.input?.title === "string" ? part.input.title : "");
   const started = part.state === "output-available";
-  if (failed) {
+  if (failure || part.state === "output-error" || part.state === "output-denied") {
     return (
       <TraceLine status="error">
         <TraceIcon>
@@ -180,7 +178,7 @@ export function SubagentCall({ part }: { part: SubagentCallPart }) {
         </TraceIcon>
         <TraceTitle>
           Could not start a subagent
-          {output?.error?.message ? `: ${output.error.message}` : part.errorText ? `: ${part.errorText}` : ""}
+          {failure && `: ${failure}`}
         </TraceTitle>
       </TraceLine>
     );
@@ -197,18 +195,6 @@ export function SubagentCall({ part }: { part: SubagentCallPart }) {
   );
 }
 
-export type MessageSubagentPart = {
-  state: string;
-  input?: { id?: string; message?: string; interrupt?: boolean };
-  output?: {
-    name?: string;
-    threadId?: string;
-    delivery?: SubagentDelivery;
-    error?: { message?: string };
-  };
-  errorText?: string;
-};
-
 const DELIVERED: Record<SubagentDelivery, string> = {
   now: "Interrupted",
   "after-turn": "Queued a message for",
@@ -217,10 +203,11 @@ const DELIVERED: Record<SubagentDelivery, string> = {
 };
 
 /** A subagent found by the id the agent used ("subagent-2"), for steps saved without its thread. */
-function useSubagentById(id: string | undefined) {
+function useSubagentById(id: unknown) {
   const context = useSubagents();
-  const name = id?.replace(/^subagent-/, "Subagent ");
-  return [...(context?.byThread.values() ?? [])].find((subagent) => subagent.name === name);
+  const name = typeof id === "string" ? id.replace(/^subagent-/, "Subagent ") : "a subagent";
+  const known = [...(context?.byThread.values() ?? [])].find((subagent) => subagent.name === name);
+  return { name, threadId: known?.threadId };
 }
 
 /**
@@ -229,31 +216,35 @@ function useSubagentById(id: string | undefined) {
  */
 export function SubagentMessageCall({ part }: { part: MessageSubagentPart }) {
   const known = useSubagentById(part.input?.id);
-  const name =
-    part.output?.name ?? known?.name ?? part.input?.id?.replace(/^subagent-/, "Subagent ") ?? "a subagent";
-  const threadId = part.output?.threadId ?? known?.threadId;
-  const failed = part.state === "output-error" || Boolean(part.output?.error);
-  const done = part.state === "output-available" && !failed;
-  const verb = failed
-    ? "Could not message"
-    : done && part.output?.delivery
-      ? DELIVERED[part.output.delivery]
-      : "Messaging";
-  const line = (
-    <TraceLine status={failed ? "error" : done ? undefined : "running"}>
+  const { output, error } = subagentResult(part.output);
+  const name = output?.name ?? known.name;
+  const threadId = output?.threadId ?? known.threadId;
+  const failed = part.state === "output-error" || part.state === "output-denied" || Boolean(error);
+  const verb = failed ? "Could not message" : output ? DELIVERED[output.delivery] : "Messaging";
+  const label = (
+    <TraceLine status={failed ? "error" : output ? undefined : "running"}>
       <TraceIcon>{threadId ? <SubagentDots seed={orbSeed(threadId)} /> : <MessageSquareIcon />}</TraceIcon>
-      <TraceTitle>
-        {verb} <SubagentLink threadId={threadId} name={name} />
-      </TraceTitle>
+      <TraceTitle>{verb}</TraceTitle>
     </TraceLine>
   );
   const message = part.input?.message;
-  if (!message) return line;
+  const details = typeof message === "string" && message;
+  const line = (
+    <div className="flex items-center gap-1">
+      {details ? (
+        <TraceCollapsibleTrigger aria-label={`${verb} ${name}`}>{label}</TraceCollapsibleTrigger>
+      ) : (
+        label
+      )}
+      <SubagentLink threadId={threadId} name={name} />
+    </div>
+  );
+  if (!details) return line;
   return (
     <TraceCollapsible>
-      <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
+      {line}
       <TraceCollapsibleContent className="pl-6">
-        <Markdown mode="static">{message}</Markdown>
+        <Markdown mode="static">{details}</Markdown>
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );
@@ -278,20 +269,14 @@ export function SubagentInterrupt({ text }: { text: string }) {
   );
 }
 
-export type StopSubagentPart = {
-  state: string;
-  input?: { id?: string };
-  output?: { name?: string; threadId?: string; error?: { message?: string } };
-  errorText?: string;
-};
-
 /** Where the agent stopped a subagent: the step, naming it with a link to its conversation. */
 export function SubagentStopCall({ part }: { part: StopSubagentPart }) {
   const known = useSubagentById(part.input?.id);
-  const name = part.output?.name ?? part.input?.id?.replace(/^subagent-/, "Subagent ") ?? "a subagent";
-  const threadId = part.output?.threadId ?? known?.threadId;
-  const failed = part.state === "output-error" || Boolean(part.output?.error);
-  const done = part.state === "output-available" && !failed;
+  const { output, error } = subagentResult(part.output);
+  const name = output?.name ?? known.name;
+  const threadId = output?.threadId ?? known.threadId;
+  const failed = part.state === "output-error" || part.state === "output-denied" || Boolean(error);
+  const done = Boolean(output);
   return (
     <TraceLine status={failed ? "error" : done ? undefined : "running"}>
       <TraceIcon>

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { randomUuid } from "@/lib/utils";
 import type { ChatFilePart } from "@/lib/assets";
 
@@ -20,10 +21,8 @@ export function readFirstPrompt(sessionId: string): PendingMessage | undefined {
     const stored = sessionStorage.getItem(key);
     if (!stored) return undefined;
     const pending = JSON.parse(stored) as PendingMessage;
-    if (!pending.requestId) {
-      pending.requestId = randomUuid();
-      sessionStorage.setItem(key, JSON.stringify(pending));
-    }
+    if (typeof pending.text !== "string" || !z.uuid().safeParse(pending.requestId).success) return;
+    if (pending.files !== undefined && !Array.isArray(pending.files)) return;
     return pending;
   } catch {
     return undefined;

@@ -1,5 +1,6 @@
 "use client";
 
+import { useReducedMotionConfig } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -20,13 +21,14 @@ import { fetchJson, keys } from "@/lib/queries";
 
 /** "12s" or "3m 4s", with each number rolling as it changes. */
 function Elapsed({ milliseconds }: { milliseconds: number }) {
+  const reduceMotion = useReducedMotionConfig();
   const total = Math.max(0, Math.floor(milliseconds / 1000));
   const minutes = Math.floor(total / 60);
 
   return (
     <span className="inline-flex tabular-nums">
-      {minutes > 0 && <NumberFlow value={minutes} suffix="m" className="mr-1" />}
-      <NumberFlow value={total % 60} suffix="s" />
+      {minutes > 0 && <NumberFlow animated={!reduceMotion} value={minutes} suffix="m" className="mr-1" />}
+      <NumberFlow animated={!reduceMotion} value={total % 60} suffix="s" />
     </span>
   );
 }
