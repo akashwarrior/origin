@@ -29,7 +29,10 @@ export function parsePaneState(value: string | undefined): PaneState {
       ? parsed.tabs.filter((tab): tab is string => typeof tab === "string").slice(0, MAX_TABS)
       : [];
     const active =
-      typeof parsed.active === "number" && parsed.active >= 0 && parsed.active < tabs.length
+      typeof parsed.active === "number" &&
+      Number.isInteger(parsed.active) &&
+      parsed.active >= 0 &&
+      parsed.active < tabs.length
         ? parsed.active
         : 0;
     return { open: parsed.open === true && tabs.length > 0, tabs, active };
@@ -43,9 +46,16 @@ function writeCookie(name: string, value: string, path: string) {
 }
 
 export function savePaneState(sessionId: string, state: PaneState) {
+  const start = Math.max(0, state.active + 1 - MAX_TABS);
   writeCookie(
     paneCookieName(sessionId),
-    encodeURIComponent(JSON.stringify({ ...state, tabs: state.tabs.slice(0, MAX_TABS) })),
+    encodeURIComponent(
+      JSON.stringify({
+        ...state,
+        tabs: state.tabs.slice(start, start + MAX_TABS),
+        active: state.active - start,
+      }),
+    ),
     `/sessions/${encodeURIComponent(sessionId)}`,
   );
 }

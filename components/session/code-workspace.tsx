@@ -21,6 +21,7 @@ import {
 
 import { Keys, Shortcut, TooltipButton } from "@/components/common/tooltip-button";
 import { LoadingLines, Placeholder } from "@/components/common/states";
+import { useFileDraft } from "@/components/session/file-drafts";
 import { MachineUnavailable } from "@/components/session/workspace-panel";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -39,7 +40,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
-  type SessionFile,
   useFileSearch,
   useSaveFile,
   useSessionDiff,
@@ -57,7 +57,7 @@ type ExplorerState = {
   mode: "files" | "search";
   setMode: (mode: "files" | "search") => void;
   expanded: Set<string>;
-  toggleFolder: (path: string, open?: boolean) => void;
+  toggleFolder: (path: string, open: boolean) => void;
   query: string;
   setQuery: (query: string) => void;
 };
@@ -81,7 +81,7 @@ export function ExplorerProvider({ children }: { children: React.ReactNode }) {
       toggleFolder: (path, open) =>
         setExpanded((current) => {
           const next = new Set(current);
-          if (open ?? !next.has(path)) next.add(path);
+          if (open) next.add(path);
           else next.delete(path);
           return next;
         }),
@@ -234,6 +234,25 @@ function TreeRow({
   );
 }
 
+function QueryFailure({
+  error,
+  refetch,
+  isFetching,
+}: {
+  error: Error;
+  refetch: () => void;
+  isFetching: boolean;
+}) {
+  return (
+    <Placeholder className="h-auto" description={error.message}>
+      <Button size="sm" variant="outline" disabled={isFetching} onClick={() => refetch()}>
+        {isFetching && <Spinner />}
+        Try again
+      </Button>
+    </Placeholder>
+  );
+}
+
 function FileTree({
   session,
   active,
@@ -258,6 +277,7 @@ function FileTree({
   }, [status]);
 
   if (files.isLoading) return <LoadingLines className="p-3" />;
+  if (files.isError) return <QueryFailure {...files} />;
   if (!files.data?.files.length) {
     return (
       <Placeholder
@@ -296,17 +316,21 @@ function FileTree({
 
 function SearchPanel({
   session,
+  active,
   onOpen,
 }: {
   session: SessionDetails;
+  active: boolean;
   onOpen: (path: string, line?: number) => void;
 }) {
   const { query, setQuery } = useExplorer();
-  const results = useFileSearch(session.id, query);
+  const results = useFileSearch(session.id, query, active);
   const grouped = useMemo(() => {
     const groups = new Map<string, Array<{ line: number; text: string }>>();
     for (const match of results.data?.matches ?? []) {
-      groups.set(match.path, [...(groups.get(match.path) ?? []), { line: match.line, text: match.text }]);
+      const group = groups.get(match.path);
+      if (group) group.push(match);
+      else groups.set(match.path, [match]);
     }
     return [...groups];
   }, [results.data]);
@@ -316,7 +340,8 @@ function SearchPanel({
       <div className="px-2 pt-1">
         <InputGroup className="h-8">
           <InputGroupInput
-            autoFocus
+            autoFocus={active}
+            maxLength={200}
             placeholder="Search in files"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -326,6 +351,7 @@ function SearchPanel({
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col pb-3 text-sm">
+          {active && results.isError && <QueryFailure {...results} />}
           {query.trim().length >= 2 && results.isSuccess && !grouped.length && (
             <Placeholder description={`No results for “${query.trim()}”.`} className="h-auto py-8" />
           )}
@@ -348,7 +374,7 @@ function SearchPanel({
                 </Badge>
               </CollapsibleTrigger>
               <CollapsibleContent>
-                {lines.slice(0, 20).map((match) => (
+                {lines.map((match) => (
                   <Button
                     key={match.line}
                     variant="ghost"
@@ -416,7 +442,7 @@ function ExplorerSidebar({
       {mode === "files" ? (
         <FileTree session={session} active={active} selected={selected} onOpen={onOpen} />
       ) : (
-        <SearchPanel session={session} onOpen={onOpen} />
+        <SearchPanel session={session} active={active} onOpen={onOpen} />
       )}
     </div>
   );
@@ -440,14 +466,13 @@ function Welcome({
         repo.files.map((file) => ({
           ...file,
           path: repo.repo === "." ? file.path : `${repo.repo}/${file.path}`,
-          repo: repo.repo,
         })),
       ),
     [diff.data],
   );
   const shortcuts = [
-    { label: "Go to file", hotkey: "mod+p" },
-    { label: "Toggle terminal", hotkey: "ctrl+j" },
+    { label: "Files", hotkey: "mod+p" },
+    { label: "Open terminal", hotkey: "ctrl+j" },
     { label: "Toggle explorer", hotkey: "mod+shift+\\" },
     { label: "Save", hotkey: "mod+s" },
   ];
@@ -456,7 +481,9 @@ function Welcome({
       <div className="mx-auto flex max-w-lg flex-col gap-8 px-6 py-12">
         <section className="flex flex-col gap-2">
           <h3 className="px-3 text-sm font-medium text-muted-foreground">Recent changes</h3>
-          {recent.length ? (
+          {diff.isError ? (
+            <QueryFailure {...diff} />
+          ) : recent.length ? (
             <ItemGroup className="gap-0.5">
               {recent.slice(0, 12).map((file) => (
                 <Item
@@ -508,28 +535,23 @@ const CodeEditor = dynamic(() => import("./code-editor").then((module) => module
   loading: () => <LoadingLines count={5} />,
 });
 
-type Draft = { base: SessionFile; content: string };
-
-/** Only the exact text acknowledged by the machine is clean. */
-function draftAfterSave(current: Draft | null, saved: SessionFile): Draft | null {
-  return current && current.content !== saved.content ? { ...current, base: saved } : null;
-}
-
 function OpenFile({
   session,
+  active,
   path,
-  line,
+  reveal,
   onDirtyChange,
 }: {
   session: SessionDetails;
   path: string;
-  line?: number;
+  active: boolean;
+  reveal?: { line: number };
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const isImage = IMAGE.test(path);
   const running = session.machineState === "RUNNING";
-  const file = useSessionFile(session.id, isImage || !running ? null : path);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const file = useSessionFile(session.id, path, active && running && !isImage);
+  const [draft, setDraft] = useFileDraft(session.id, path);
   const base = draft?.base ?? file.data;
   const save = useSaveFile(session.id);
   const crumbs = path.split("/");
@@ -587,20 +609,24 @@ function OpenFile({
           />
         ) : (
           <CodeEditor
-            key={path}
             path={path}
-            line={line}
+            reveal={reveal}
             value={draft?.content ?? base.content}
+            lineBreak={base.content.match(/\r\n?|\n/)?.[0] ?? "\n"}
             onChange={(content) => {
               setDraft(!save.isPending && content === base.content ? null : { base, content });
             }}
             onSave={(content) => {
-              if (save.isPending || content === base.content) return;
-              save.mutate(
-                { ...base, content },
-                {
-                  onSuccess: (saved) => setDraft((current) => draftAfterSave(current, saved)),
+              if (!draft || save.isPending || content === base.content) return;
+              // Keep newer edits against the revision acknowledged by the machine, even after navigation.
+              void save.mutateAsync({ ...base, content }).then(
+                (saved) => {
+                  setDraft((current) => {
+                    if (!current || current.base.revision !== base.revision) return current ?? null;
+                    return current.content === saved.content ? null : { ...current, base: saved };
+                  });
                 },
+                () => undefined,
               );
             }}
           />
@@ -610,13 +636,11 @@ function OpenFile({
   );
 }
 
-/* The whole thing */
-
 export function CodeWorkspace({
   session,
   active,
   path,
-  line,
+  reveal,
   onOpenFile,
   onOpenChanges,
   onDirtyChange,
@@ -624,7 +648,7 @@ export function CodeWorkspace({
   session: SessionDetails;
   active: boolean;
   path?: string;
-  line?: number;
+  reveal?: { line: number };
   onOpenFile: (path: string, line?: number) => void;
   onOpenChanges: () => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -653,7 +677,14 @@ export function CodeWorkspace({
       )}
       <div className="min-w-0 flex-1">
         {path ? (
-          <OpenFile key={path} session={session} path={path} line={line} onDirtyChange={onDirtyChange} />
+          <OpenFile
+            key={path}
+            active={active}
+            session={session}
+            path={path}
+            reveal={reveal}
+            onDirtyChange={onDirtyChange}
+          />
         ) : (
           <Welcome session={session} active={active} onOpen={onOpenFile} />
         )}

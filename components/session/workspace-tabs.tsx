@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { useState } from "react";
 import { GitBranchIcon, MessageCircleIcon, type LucideIcon } from "lucide-react";
 import {
@@ -28,7 +29,8 @@ import {
 } from "@/components/session/code-workspace";
 import { Loading, Placeholder } from "@/components/common/states";
 import { BrowserView } from "@/components/session/browser-view";
-import { TerminalView } from "@/components/session/terminal-view";
+import { discardDrafts } from "@/components/session/file-drafts";
+import { listTerminals, TerminalView } from "@/components/session/terminal-view";
 import { ThreadChat } from "@/components/chat/thread-chat";
 import { Keys, Shortcut, TooltipButton } from "@/components/common/tooltip-button";
 import { Button } from "@/components/ui/button";
@@ -53,9 +55,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useBackgroundProcesses, useSideChats, useTerminals } from "@/hooks/use-sessions";
 import type { TabKind, WorkspaceTab, WorkspaceTabs } from "@/hooks/use-workspace-tabs";
 import type { SessionDetails } from "@/lib/sessions/session-types";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { BRAND } from "@/lib/brand";
-import { keys } from "@/lib/queries";
+import { keys, sendJson } from "@/lib/queries";
 import { SIDE_CHAT_TITLE } from "@/lib/project-chat/protocol";
 import { shortTimeAgo } from "@/lib/sessions/time";
 
@@ -150,6 +152,63 @@ function CloseItemButton({ label, onClose }: { label: string; onClose: () => voi
   );
 }
 
+async function deleteTarget(url: string, fallback: string) {
+  try {
+    await sendJson(url, "DELETE", undefined, fallback);
+  } catch (error) {
+    if (!(error instanceof Error && "status" in error && error.status === 404)) throw error;
+  }
+}
+
+/** Closing a process tab ends just its log viewer. Only the launcher stops the process itself. */
+function useCloseTerminal(projectId: string, workspace: WorkspaceTabs) {
+  const client = useQueryClient();
+  const base = `/api/projects/${projectId}`;
+  const close = async (
+    target: { terminalId: string } | { process: string } | WorkspaceTab,
+    stopped = false,
+  ) => {
+    const tab = "kind" in target ? target : undefined;
+    const process = "process" in target ? target.process : undefined;
+    const terminalId = "terminalId" in target ? target.terminalId : undefined;
+    const matches = tab
+      ? [tab]
+      : workspace.tabs.filter((item) =>
+          process ? item.process === process : item.terminalId === terminalId,
+        );
+    const remove = (id: string) =>
+      deleteTarget(`${base}/terminals/${encodeURIComponent(id)}`, "Could not close terminal");
+    try {
+      if (process) {
+        if (!tab && !stopped) {
+          await deleteTarget(
+            `${base}/processes?name=${encodeURIComponent(process)}`,
+            "Could not stop process",
+          );
+          stopped = true;
+        }
+        await Promise.allSettled(matches.map((item) => item.opening));
+        const { terminals } = await listTerminals(projectId);
+        await Promise.all(
+          terminals.filter((entry) => entry.follow === process).map((entry) => remove(entry.id)),
+        );
+      } else {
+        const id = (await tab?.opening?.catch(() => undefined)) ?? terminalId;
+        if (id) await remove(id);
+      }
+      for (const match of matches) workspace.close(match.id);
+    } catch (error) {
+      toast.error(errorMessage(error, "Could not close terminal"), {
+        action: { label: "Retry", onClick: () => void close(target, stopped) },
+      });
+    } finally {
+      void client.invalidateQueries({ queryKey: keys.session(projectId, "terminals") });
+      if (process && !tab) void client.invalidateQueries({ queryKey: keys.session(projectId, "processes") });
+    }
+  };
+  return close;
+}
+
 /**
  * A new tab, keyboard first: the tools, and everything the session already has open elsewhere, so
  * it can be reopened (subagents, side chats, terminals, the agent's processes, pull requests).
@@ -166,22 +225,7 @@ function Launcher({
   active: boolean;
 }) {
   const onOpenTab = workspace.open;
-  const client = useQueryClient();
-  /** Closes a shell, or stops one of the agent's processes, and any tab showing it. */
-  const closeTerminal = async (target: { terminalId: string } | { process: string }) => {
-    const url =
-      "terminalId" in target
-        ? `/api/projects/${session.id}/terminals/${target.terminalId}`
-        : `/api/projects/${session.id}/processes?name=${encodeURIComponent(target.process)}`;
-    await fetch(url, { method: "DELETE" }).catch(() => undefined);
-    for (const tab of workspace.tabs) {
-      if ("terminalId" in target ? tab.terminalId === target.terminalId : tab.process === target.process)
-        workspace.close(tab.id);
-    }
-    await client.invalidateQueries({
-      queryKey: keys.session(session.id, "terminalId" in target ? "terminals" : "processes"),
-    });
-  };
+  const closeTerminal = useCloseTerminal(session.id, workspace);
   const router = useRouter();
   const [query, setQuery] = useState("");
   const sideChats = useSideChats(session.id, active).data ?? [];
@@ -196,7 +240,6 @@ function Launcher({
         <Command className="rounded-xl border bg-background p-1" loop>
           <CommandInput
             autoFocus={active}
-            data-launcher-search
             placeholder="Search tools, chats, terminals and pull requests"
             value={query}
             onValueChange={setQuery}
@@ -339,7 +382,7 @@ function TabBody({
   active: boolean;
   workspace: WorkspaceTabs;
   onOpenTool: (kind: TabKind) => void;
-  onSendChat?: (text: string) => void;
+  onSendChat: (text: string) => Promise<void>;
 }) {
   switch (tab.kind) {
     case "launcher":
@@ -353,7 +396,7 @@ function TabBody({
           session={session}
           active={active}
           path={tab.path}
-          line={tab.line}
+          reveal={tab.reveal}
           onOpenFile={workspace.openFile}
           onOpenChanges={() => onOpenTool("changes")}
           onDirtyChange={(dirty) => tab.dirty !== dirty && workspace.update(tab.id, { dirty })}
@@ -362,30 +405,25 @@ function TabBody({
     case "changes":
       return <ChangesTab session={session} active={active} />;
     case "terminal":
+    case "process":
+      if (tab.kind === "process" && !tab.process) return null;
       return (
         <TerminalView
           projectId={session.id}
           terminalId={tab.terminalId}
+          follow={tab.kind === "process" ? tab.process : undefined}
           active={active}
-          onTerminalId={(terminalId) => workspace.update(tab.id, { terminalId })}
+          onOpening={(opening) => workspace.update(tab.id, { opening })}
+          onTerminalId={(terminalId) => workspace.update(tab.id, { terminalId, opening: undefined })}
         />
       );
-    case "process":
-      return tab.process ? (
-        <TerminalView
-          projectId={session.id}
-          terminalId={tab.terminalId}
-          follow={tab.process}
-          active={active}
-          onTerminalId={(terminalId) => workspace.update(tab.id, { terminalId })}
-        />
-      ) : null;
     case "browser":
       return (
         <BrowserView
           projectId={session.id}
           active={active}
-          onTitleChange={(title) => title && tab.title !== title && workspace.update(tab.id, { title })}
+          preview={tab.preview}
+          onTitleChange={(title) => tab.title !== title && workspace.update(tab.id, { title })}
           onSendChat={onSendChat}
         />
       );
@@ -448,9 +486,11 @@ function Pane({
   onToggleExpand: () => void;
   onClose: () => void;
   onOpenTool: (kind: TabKind) => void;
-  onSendChat?: (text: string) => void;
+  onSendChat: (text: string) => Promise<void>;
 }) {
   const explorer = useExplorer();
+  const client = useQueryClient();
+  const closeTerminal = useCloseTerminal(session.id, workspace);
   useHotkeys(
     { "mod+shift+\\": () => explorer.setVisible(!explorer.visible) },
     { enabled: visible, capture: true },
@@ -481,13 +521,8 @@ function Pane({
                     tab.dirty
                       ? undefined
                       : () => {
-                          if ((tab.kind === "terminal" || tab.kind === "process") && tab.terminalId) {
-                            void fetch(`/api/projects/${session.id}/terminals/${tab.terminalId}`, {
-                              method: "DELETE",
-                              keepalive: true,
-                            }).catch(() => undefined);
-                          }
-                          workspace.close(tab.id);
+                          if (tab.kind === "terminal" || tab.kind === "process") void closeTerminal(tab);
+                          else workspace.close(tab.id);
                         }
                   }
                   className={cn(
@@ -499,7 +534,6 @@ function Pane({
                 </Button>
               );
               return (
-                // A tab is its button and its close button, joined.
                 <ButtonGroup key={tab.id} className="group/tab max-w-52 shrink-0">
                   <TabsTrigger
                     value={tab.id}
@@ -525,7 +559,10 @@ function Pane({
                   {tab.dirty ? (
                     <DiscardChangesDialog
                       path={tab.path ?? tabLabel(tab)}
-                      onDiscard={() => workspace.close(tab.id)}
+                      onDiscard={() => {
+                        if (tab.path) discardDrafts(client, session.id, tab.path);
+                        workspace.close(tab.id);
+                      }}
                     >
                       {closeButton}
                     </DiscardChangesDialog>
@@ -544,7 +581,11 @@ function Pane({
             </TooltipButton>
           </TabsList>
         </ScrollArea>
-        <TooltipButton label={expanded ? "Show the chat" : "Expand"} onClick={onToggleExpand}>
+        <TooltipButton
+          label={expanded ? "Show the chat" : "Expand"}
+          className="@max-[780px]/split:hidden"
+          onClick={onToggleExpand}
+        >
           {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
         </TooltipButton>
         <TooltipButton label="Close panel" onClick={onClose}>

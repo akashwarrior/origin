@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import {
   ArrowUpIcon,
   BoxSelectIcon,
@@ -12,6 +12,7 @@ import {
   Trash2Icon,
 } from "@/components/common/contour";
 
+import { cssColorBytes } from "@/components/session/css-color";
 import { TooltipButton } from "@/components/common/tooltip-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,30 +36,10 @@ const OBJECT_FIT_OPTIONS = [
   { value: "scale-down", label: "Scale down" },
 ];
 
-/** Converts CSS rgb/rgba strings into `#rrggbb` + alpha percentage for the color swatches. */
-function parseCssColor(raw: string): { hex: string; alpha: number } {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith("#")) {
-    const clean = trimmed.slice(1);
-    if (clean.length === 3) {
-      return {
-        hex: `#${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}`,
-        alpha: 100,
-      };
-    }
-    if (clean.length >= 6) return { hex: `#${clean.slice(0, 6)}`, alpha: 100 };
-  }
-  const match = trimmed.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
-  if (!match) return { hex: "#000000", alpha: 0 };
-  const hex = `#${[match[1], match[2], match[3]]
-    .map((n) =>
-      Math.max(0, Math.min(255, Number(n)))
-        .toString(16)
-        .padStart(2, "0"),
-    )
-    .join("")}`;
-  const alpha = match[4] !== undefined ? Math.round(Math.max(0, Math.min(1, Number(match[4]))) * 100) : 100;
-  return { hex, alpha };
+function parseCssColor(raw: string) {
+  const [r, g, b, a] = cssColorBytes(raw) ?? [0, 0, 0, 0];
+  const hex = `#${[r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
+  return { hex, alpha: Math.round((a / 255) * 100) };
 }
 
 function clampPopoverPosition(
@@ -79,12 +60,8 @@ function clampPopoverPosition(
   return { left, top };
 }
 
-/**
- * Visual selection overlay with alignment guides,
- * selection box, region box, freehand sketch overlay, floating draggable
- * "Describe a change..." / Style Inspector card, and the centered bottom dock.
- */
 export function BrowserInspectorOverlay({
+  visible,
   viewportWidth,
   viewportHeight,
   scaleX,
@@ -99,8 +76,10 @@ export function BrowserInspectorOverlay({
   onStyleChange,
   onResetStyles,
   onClear,
+  sending,
   onSubmitPrompt,
 }: {
+  visible: boolean;
   viewportWidth: number;
   viewportHeight: number;
   scaleX: number;
@@ -115,12 +94,12 @@ export function BrowserInspectorOverlay({
   onStyleChange: (cssProp: string, value: string) => void;
   onResetStyles: () => void;
   onClear: () => void;
-  onSubmitPrompt: (description: string) => void;
+  sending: boolean;
+  onSubmitPrompt: (description: string) => Promise<void>;
 }) {
   const [prompt, setPrompt] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number } | null>(null);
-  const dragStartRef = useRef<{ mx: number; my: number; ox: number; oy: number } | null>(null);
 
   const activeBox = selected?.rect ?? hovered?.rect ?? null;
   const scaled = (rect: ElementRect): ElementRect => ({
@@ -168,16 +147,14 @@ export function BrowserInspectorOverlay({
     event.stopPropagation();
     const ox = dragOffset?.x ?? 0;
     const oy = dragOffset?.y ?? 0;
-    dragStartRef.current = { mx: event.clientX, my: event.clientY, ox, oy };
+    const { clientX, clientY } = event;
     const onMove = (e: MouseEvent) => {
-      if (!dragStartRef.current) return;
       setDragOffset({
-        x: dragStartRef.current.ox + (e.clientX - dragStartRef.current.mx),
-        y: dragStartRef.current.oy + (e.clientY - dragStartRef.current.my),
+        x: ox + e.clientX - clientX,
+        y: oy + e.clientY - clientY,
       });
     };
     const onUp = () => {
-      dragStartRef.current = null;
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
@@ -185,21 +162,10 @@ export function BrowserInspectorOverlay({
     window.addEventListener("mouseup", onUp);
   };
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const hasEdits = Object.keys(styleEdits).length > 0;
-    if (!prompt.trim() && !hasEdits) return;
-    onSubmitPrompt(prompt.trim());
-    setPrompt("");
-    setExpanded(false);
-    setDragOffset(null);
-  };
-
-  const handleClear = () => {
-    setPrompt("");
-    setExpanded(false);
-    setDragOffset(null);
-    onClear();
+    if (sending || (!prompt.trim() && !Object.keys(styleEdits).length)) return;
+    await onSubmitPrompt(prompt.trim());
   };
 
   const currentVal = (cssProp: string, fallback: string) => styleEdits[cssProp] ?? fallback;
@@ -215,8 +181,7 @@ export function BrowserInspectorOverlay({
       : FONT_OPTIONS;
 
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden">
-      {/* Blue dashed guide lines + element outline */}
+    <div hidden={!visible} inert={sending} className="pointer-events-none absolute inset-0 overflow-hidden">
       {guideBox ? (
         <svg className="absolute inset-0 size-full">
           <line
@@ -271,7 +236,6 @@ export function BrowserInspectorOverlay({
         </svg>
       ) : null}
 
-      {/* Region selection rectangle */}
       {regionBox ? (
         <div
           className="absolute border border-dashed border-blue-500 bg-blue-500/10"
@@ -284,7 +248,6 @@ export function BrowserInspectorOverlay({
         />
       ) : null}
 
-      {/* Freehand sketch annotations */}
       {strokes.length > 0 ? (
         <svg className="absolute inset-0 size-full">
           {strokes.map((pts, index) => (
@@ -301,7 +264,6 @@ export function BrowserInspectorOverlay({
         </svg>
       ) : null}
 
-      {/* Draggable style inspector */}
       {cardPos && (selected || region || strokes.length > 0) ? (
         <div
           className="pointer-events-auto absolute z-20 rounded-xl border bg-popover/95 text-popover-foreground shadow-2xl backdrop-blur-md"
@@ -341,7 +303,7 @@ export function BrowserInspectorOverlay({
               type="submit"
               variant="default"
               size="icon-xs"
-              disabled={!prompt.trim() && Object.keys(styleEdits).length === 0}
+              disabled={sending || (!prompt.trim() && Object.keys(styleEdits).length === 0)}
               label="Send change to Origin"
               className="rounded-full"
             >
@@ -422,11 +384,11 @@ export function BrowserInspectorOverlay({
                   <TooltipButton size="icon-xs" label="Reset style tweaks" onClick={onResetStyles}>
                     <RotateCcwIcon className="size-3.5" />
                   </TooltipButton>
-                  <TooltipButton size="icon-xs" label="Clear selection" onClick={handleClear}>
+                  <TooltipButton size="icon-xs" label="Clear selection" onClick={onClear}>
                     <Trash2Icon className="size-3.5" />
                   </TooltipButton>
                 </div>
-                <Button variant="ghost" size="xs" onClick={handleClear}>
+                <Button variant="ghost" size="xs" onClick={onClear}>
                   Cancel
                 </Button>
               </div>
@@ -463,7 +425,7 @@ export function BrowserInspectorOverlay({
         <TooltipButton
           label="Clear selection and annotations"
           disabled={!selected && !region && strokes.length === 0}
-          onClick={handleClear}
+          onClick={onClear}
         >
           <Trash2Icon />
         </TooltipButton>
@@ -554,7 +516,7 @@ function ColorField({
       <InputGroupAddon>
         <label
           className="relative size-4 cursor-pointer overflow-hidden rounded border bg-muted focus-within:ring-2 focus-within:ring-ring"
-          style={{ backgroundColor: alpha ? hex : undefined }}
+          style={{ backgroundColor: `color-mix(in srgb, ${hex} ${alpha}%, transparent)` }}
         >
           <input
             aria-label={`Pick ${label.toLowerCase()}`}

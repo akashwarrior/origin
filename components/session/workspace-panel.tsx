@@ -40,7 +40,6 @@ import { describeMachine } from "@/lib/sessions/machines";
 import type { PlanItem, RepoDiff, SessionDetails } from "@/lib/sessions/session-types";
 import { cn } from "@/lib/utils";
 
-/** What a tab that needs the machine shows while it is not running. */
 export function MachineUnavailable({ session, icon }: { session: SessionDetails; icon: LucideIcon }) {
   const machine = useMachineAction(session.id);
   if (session.machineState === "BOOTING") {
@@ -57,11 +56,18 @@ export function MachineUnavailable({ session, icon }: { session: SessionDetails;
       <Placeholder icon={icon} title="No machine yet" description="The machine starts with the first task." />
     );
   }
+  const failed = session.machineState === "FAILED";
   return (
     <Placeholder
-      icon={MoonIcon}
-      title="The machine is asleep"
-      description="Everything in /workspace is kept. Resume to pick up where it left off."
+      icon={failed ? icon : MoonIcon}
+      title={failed ? "Machine failed to start" : "The machine is asleep"}
+      description={
+        failed ? (
+          <span className="wrap-anywhere">{session.machineError || "Try starting the machine again."}</span>
+        ) : (
+          "Everything in /workspace is kept. Resume to pick up where it left off."
+        )
+      }
     >
       <Button
         size="sm"
@@ -70,7 +76,7 @@ export function MachineUnavailable({ session, icon }: { session: SessionDetails;
         onClick={() => machine.mutate("resume")}
       >
         {machine.isPending && <Spinner />}
-        Resume
+        {failed ? "Try again" : "Resume"}
       </Button>
     </Placeholder>
   );
@@ -81,14 +87,16 @@ function FileChanges({
   repo,
   file,
   expanded,
+  enabled,
 }: {
   id: string;
   repo: string;
   file: RepoDiff["files"][number];
   expanded: boolean;
+  enabled: boolean;
 }) {
   const [open, setOpen] = useState(expanded);
-  const diff = useFileDiff(id, repo, file.path, open);
+  const diff = useFileDiff(id, repo, file.path, enabled && open);
   return (
     <FilePatch file={file} open={open} onOpenChange={setOpen}>
       {diff.isError ? (
@@ -105,7 +113,7 @@ function FileChanges({
   );
 }
 
-function RepoChanges({ id, repo }: { id: string; repo: RepoDiff }) {
+function RepoChanges({ id, repo, enabled }: { id: string; repo: RepoDiff; enabled: boolean }) {
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center gap-2 text-sm">
@@ -118,14 +126,21 @@ function RepoChanges({ id, repo }: { id: string; repo: RepoDiff }) {
       </div>
       <div className="overflow-hidden rounded-lg border">
         {repo.files.map((file, index) => (
-          <FileChanges key={file.path} id={id} repo={repo.repo} file={file} expanded={index < 3} />
+          <FileChanges
+            key={file.path}
+            id={id}
+            repo={repo.repo}
+            file={file}
+            expanded={index < 3}
+            enabled={enabled}
+          />
         ))}
       </div>
     </section>
   );
 }
 
-function ChangesView({ session, enabled }: { session: SessionDetails; enabled: boolean }) {
+export function ChangesTab({ session, active: enabled }: { session: SessionDetails; active: boolean }) {
   const running = session.machineState === "RUNNING";
   const diff = useSessionDiff(session.id, running && enabled);
   if (!running) return <MachineUnavailable session={session} icon={FileDiffIcon} />;
@@ -152,7 +167,7 @@ function ChangesView({ session, enabled }: { session: SessionDetails; enabled: b
     <ScrollArea className="h-full">
       <div className="flex flex-col gap-6 p-4">
         {diff.data.repos.map((repo) => (
-          <RepoChanges id={session.id} key={repo.repo} repo={repo} />
+          <RepoChanges id={session.id} key={repo.repo} repo={repo} enabled={enabled} />
         ))}
         {diff.data.truncated && (
           <p className="text-xs text-muted-foreground">The diff is too large to show in full.</p>
@@ -184,7 +199,6 @@ function Section({
   );
 }
 
-/** A row that opens something in the pane. */
 const openRow = "cursor-pointer text-left hover:bg-muted";
 
 function PlanList({ plan }: { plan: PlanItem[] }) {
@@ -401,8 +415,4 @@ export function ProgressView({
       </div>
     </ScrollArea>
   );
-}
-
-export function ChangesTab({ session, active }: { session: SessionDetails; active: boolean }) {
-  return <ChangesView session={session} enabled={active} />;
 }

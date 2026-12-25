@@ -170,7 +170,9 @@ export const useBackgroundProcesses = (id: string, enabled: boolean) =>
         "Failed to load processes",
         signal,
       ),
-    select: (data) => data.processes,
+    select: (data) => (enabled ? data.processes : []),
+    refetchOnWindowFocus: true,
+    refetchInterval: 10_000,
     enabled,
     staleTime: 0,
   });
@@ -218,16 +220,16 @@ export function useSessionFiles(id: string, enabled: boolean) {
 
 export type SessionFile = { path: string; content: string; revision: string };
 
-export function useSessionFile(id: string, path: string | null) {
+export function useSessionFile(id: string, path: string, enabled: boolean) {
   return useQuery({
-    queryKey: keys.session(id, "file", path ?? ""),
+    queryKey: keys.session(id, "file", path),
     queryFn: ({ signal }) =>
       fetchJson<SessionFile>(
-        `/api/projects/${id}/files?path=${encodeURIComponent(path!)}`,
+        `/api/projects/${id}/files?path=${encodeURIComponent(path)}`,
         "Failed to open the file",
         signal,
       ),
-    enabled: Boolean(path),
+    enabled,
   });
 }
 
@@ -255,7 +257,7 @@ export function useSaveFile(id: string) {
   });
 }
 
-export function useFileSearch(id: string, query: string) {
+export function useFileSearch(id: string, query: string, enabled: boolean) {
   return useQuery({
     queryKey: keys.session(id, "search", query),
     queryFn: ({ signal }) =>
@@ -264,7 +266,7 @@ export function useFileSearch(id: string, query: string) {
         "Search failed",
         signal,
       ),
-    enabled: query.trim().length >= 2,
+    enabled: enabled && query.trim().length >= 2,
     staleTime: 10_000,
   });
 }

@@ -18,6 +18,7 @@ export function RightPane({
   expanded,
   initialWidth,
   animate = true,
+  persistWidth = true,
   children,
 }: {
   open: boolean;
@@ -26,12 +27,13 @@ export function RightPane({
   initialWidth: number | null;
   /** Set false on diff-heavy pages to avoid 60fps Shadow DOM ResizeObserver thrashing. */
   animate?: boolean;
+  persistWidth?: boolean;
   children: React.ReactNode;
 }) {
-  // The same on the server and in the browser, so the pane renders at its width from the start.
   const [width, setWidth] = useState(initialWidth ?? 560);
   const [dragging, setDragging] = useState(false);
   const latestWidth = useRef(width);
+  const pane = useRef<HTMLElement>(null);
 
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -40,12 +42,10 @@ export function RightPane({
   };
 
   const resize = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
+    const bounds = pane.current?.parentElement?.getBoundingClientRect();
+    if (!dragging || !bounds || bounds.width < MIN_WIDTH + MAIN_MIN_WIDTH) return;
     const next = Math.round(
-      Math.min(
-        Math.max(window.innerWidth - event.clientX - 8, MIN_WIDTH),
-        window.innerWidth - MAIN_MIN_WIDTH,
-      ),
+      Math.min(Math.max(bounds.right - event.clientX, MIN_WIDTH), bounds.width - MAIN_MIN_WIDTH),
     );
     latestWidth.current = next;
     setWidth(next);
@@ -54,21 +54,26 @@ export function RightPane({
   const endResize = () => {
     if (!dragging) return;
     setDragging(false);
-    savePaneWidth(latestWidth.current);
+    if (persistWidth) savePaneWidth(latestWidth.current);
   };
 
   return (
     <aside
+      ref={pane}
       aria-label="Workspace"
       inert={!open}
       className={cn(
         "relative flex shrink-0 justify-start overflow-hidden",
         animate && !dragging && "transition-[width] duration-300 ease-out motion-reduce:transition-none",
         expanded && open && "min-w-0 flex-1",
-        "max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full! max-md:bg-background",
-        !open && "max-md:hidden",
+        "@max-[780px]/split:absolute @max-[780px]/split:inset-0 @max-[780px]/split:z-40 @max-[780px]/split:w-full! @max-[780px]/split:max-w-full! @max-[780px]/split:bg-background",
+        !open && "@max-[780px]/split:hidden",
       )}
-      style={expanded && open ? undefined : { width: open ? width : 0 }}
+      style={
+        expanded && open
+          ? undefined
+          : { width: open ? width : 0, maxWidth: `calc(100% - ${MAIN_MIN_WIDTH}px)` }
+      }
     >
       {!expanded && (
         <div
@@ -80,15 +85,12 @@ export function RightPane({
           onPointerUp={endResize}
           onPointerCancel={endResize}
           className={cn(
-            "absolute inset-y-4 left-0 z-10 w-1.5 cursor-col-resize rounded-full transition-colors hover:bg-primary/40 max-md:hidden",
+            "absolute inset-y-4 left-0 z-10 w-1.5 cursor-col-resize rounded-full transition-colors hover:bg-primary/40 @max-[780px]/split:hidden",
             dragging && "bg-primary/60",
           )}
         />
       )}
-      <div
-        className="flex min-w-0 shrink-0 flex-col overflow-hidden border-l bg-background max-md:w-full! max-md:border-0"
-        style={expanded && open ? { flex: 1 } : { width }}
-      >
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden border-l bg-background @max-[780px]/split:border-0">
         {children}
       </div>
     </aside>

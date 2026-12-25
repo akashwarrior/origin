@@ -63,27 +63,32 @@ const externalChange = Annotation.define<boolean>();
 export function CodeEditor({
   path,
   value,
-  line,
+  lineBreak,
+  reveal,
   onChange,
   onSave,
 }: {
   path: string;
   value: string;
+  lineBreak: string;
   /** Scroll to and select this line once loaded. */
-  line?: number;
+  reveal?: { line: number };
   onChange: (value: string) => void;
   onSave: (value: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const editorRef = useRef<EditorView | null>(null);
-  const callbacks = useRef({ onChange, onSave });
+  // CodeMirror stores lines without their separators. Serialize edits using the file's convention.
+  const callbacks = useRef({ onChange, onSave, lineBreak });
   useEffect(() => {
-    callbacks.current = { onChange, onSave };
+    callbacks.current = { onChange, onSave, lineBreak };
   });
 
   useEffect(() => {
     let disposed = false;
     const language = new Compartment();
+    const serialize = (state: EditorState) =>
+      state.doc.sliceString(0, undefined, callbacks.current.lineBreak);
     const editor = new EditorView({
       parent: host.current!,
       state: EditorState.create({
@@ -95,7 +100,7 @@ export function CodeEditor({
             {
               key: "Mod-s",
               preventDefault: true,
-              run: (target) => (callbacks.current.onSave(target.state.doc.toString()), true),
+              run: (target) => (callbacks.current.onSave(serialize(target.state)), true),
             },
           ]),
           language.of([]),
@@ -103,7 +108,7 @@ export function CodeEditor({
           theme,
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((tr) => tr.annotation(externalChange)))
-              callbacks.current.onChange(update.state.doc.toString());
+              callbacks.current.onChange(serialize(update.state));
           }),
         ],
       }),
@@ -124,7 +129,7 @@ export function CodeEditor({
 
   useEffect(() => {
     const editor = editorRef.current;
-    if (!editor || editor.state.doc.toString() === value) return;
+    if (!editor || editor.state.doc.toString() === value.replace(/\r\n?/g, "\n")) return;
     editor.dispatch({
       changes: { from: 0, to: editor.state.doc.length, insert: value },
       annotations: [externalChange.of(true), Transaction.addToHistory.of(false)],
@@ -133,13 +138,14 @@ export function CodeEditor({
 
   useEffect(() => {
     const editor = editorRef.current;
+    const line = reveal?.line;
     if (!editor || !line || line < 1 || line > editor.state.doc.lines) return;
     const target = editor.state.doc.line(line);
     editor.dispatch({
       selection: { anchor: target.from, head: target.to },
       effects: EditorView.scrollIntoView(target.from, { y: "center" }),
     });
-  }, [path, line]);
+  }, [path, reveal]);
 
   return <div ref={host} className="h-full min-h-0 overflow-hidden" />;
 }

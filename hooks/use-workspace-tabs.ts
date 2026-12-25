@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
 
+import { draftPaths } from "@/components/session/file-drafts";
 import { randomUuid } from "@/lib/utils";
 
 export type TabKind =
@@ -20,6 +22,7 @@ export type WorkspaceTab = {
   id: string;
   kind: TabKind;
   terminalId?: string;
+  opening?: Promise<string>;
   /** For process tabs: the agent's background process whose log it follows. */
   process?: string;
   sideChatId?: string;
@@ -30,7 +33,8 @@ export type WorkspaceTab = {
   pendingQuestion?: string;
   /** For file tabs: the /workspace-relative path, a line to reveal, and unsaved edits. */
   path?: string;
-  line?: number;
+  reveal?: { line: number };
+  preview?: { url: string };
   dirty?: boolean;
 };
 
@@ -40,8 +44,7 @@ type State = { tabs: WorkspaceTab[]; activeId: string | null };
 const SINGLETONS = new Set<TabKind>(["progress", "files", "changes", "browser"]);
 
 /** A tab as it is saved: `kind` or `kind:ref`. */
-export function tabParam(tab: WorkspaceTab | undefined) {
-  if (!tab) return null;
+export function tabParam(tab: WorkspaceTab) {
   if (tab.kind === "terminal") return tab.terminalId ? `terminal:${tab.terminalId}` : "terminal";
   if (tab.kind === "process") return tab.process ? `process:${tab.process}` : null;
   if (tab.kind === "side-chat") return tab.sideChatId ? `side-chat:${tab.sideChatId}` : null;
@@ -50,7 +53,7 @@ export function tabParam(tab: WorkspaceTab | undefined) {
   return tab.kind === "launcher" ? "new" : tab.kind;
 }
 
-function tabFromParam(param: string | null, id: string = randomUuid()): WorkspaceTab | null {
+function tabFromParam(param: string, id: string): WorkspaceTab | null {
   if (!param) return null;
   const separator = param.indexOf(":");
   const kind = separator < 0 ? param : param.slice(0, separator);
@@ -90,25 +93,22 @@ function place({ tabs }: State, index: number, next: WorkspaceTab): State {
  * Browser-style tabs for the session's side pane, starting from the ones saved for the session
  * (`lib/workspace-pane.ts`).
  */
-export function useWorkspaceTabs(saved: string[] = [], savedActive = 0) {
+export function useWorkspaceTabs(sessionId: string, saved: string[], savedActive: number) {
+  const client = useQueryClient();
   const [state, setState] = useState<State>(() => {
     // Fixed ids, so the server's render and the browser's agree.
     const tabs = saved.flatMap((param, index) => tabFromParam(param, `saved-${index}`) ?? []);
-    return { tabs, activeId: tabs[Math.min(savedActive, tabs.length - 1)]?.id ?? null };
+    for (const path of draftPaths(client, sessionId)) {
+      const existing = tabs.find((tab) => tab.path === path);
+      if (existing) existing.dirty = true;
+      else tabs.push({ id: `draft-${tabs.length}`, kind: "file", path, dirty: true });
+    }
+    return {
+      tabs,
+      activeId: tabs.find((tab) => tab.id === `saved-${savedActive}`)?.id ?? tabs[0]?.id ?? null,
+    };
   });
   const { tabs, activeId } = state;
-  const activeTab = tabs.find((tab) => tab.id === activeId);
-  const hasEdits = tabs.some((tab) => tab.dirty);
-  useEffect(() => {
-    if (!hasEdits) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = true;
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [hasEdits]);
-
   const open = useCallback((kind: TabKind, extra: Partial<WorkspaceTab> = {}) => {
     const next: WorkspaceTab = { id: randomUuid(), kind, ...extra };
     setState((current) => {
@@ -120,7 +120,13 @@ export function useWorkspaceTabs(saved: string[] = [], savedActive = 0) {
           (extra.process && tab.process === extra.process) ||
           (extra.threadId && tab.threadId === extra.threadId),
       );
-      if (existing) return { ...current, activeId: existing.id };
+      if (existing)
+        return {
+          tabs: extra.preview
+            ? current.tabs.map((tab) => (tab.id === existing.id ? { ...tab, ...extra } : tab))
+            : current.tabs,
+          activeId: existing.id,
+        };
       const launcher =
         kind === "launcher"
           ? -1
@@ -135,12 +141,13 @@ export function useWorkspaceTabs(saved: string[] = [], savedActive = 0) {
    * tab, unless that tab holds unsaved edits, in which case it gets a new tab.
    */
   const openFile = useCallback((path: string, line?: number) => {
+    const reveal = line ? { line } : undefined;
     setState((current) => {
       const existing = current.tabs.find((tab) => tab.kind === "file" && tab.path === path);
       if (existing) {
         return {
-          tabs: line
-            ? current.tabs.map((tab) => (tab.id === existing.id ? { ...tab, line } : tab))
+          tabs: reveal
+            ? current.tabs.map((tab) => (tab.id === existing.id ? { ...tab, reveal } : tab))
             : current.tabs,
           activeId: existing.id,
         };
@@ -150,7 +157,7 @@ export function useWorkspaceTabs(saved: string[] = [], savedActive = 0) {
           tab.id === current.activeId &&
           (tab.kind === "files" || tab.kind === "launcher" || (tab.kind === "file" && !tab.dirty)),
       );
-      return place(current, reusable, { id: randomUuid(), kind: "file", path, line });
+      return place(current, reusable, { id: randomUuid(), kind: "file", path, reveal });
     });
   }, []);
 
@@ -178,7 +185,7 @@ export function useWorkspaceTabs(saved: string[] = [], savedActive = 0) {
 
   const activate = useCallback((id: string) => setState((current) => ({ ...current, activeId: id })), []);
 
-  return { tabs, activeId, activeTab, open, openFile, close, update, activate };
+  return { tabs, activeId, open, openFile, close, update, activate };
 }
 
 export type WorkspaceTabs = ReturnType<typeof useWorkspaceTabs>;

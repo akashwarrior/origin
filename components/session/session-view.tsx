@@ -40,10 +40,9 @@ import { useReadReceipt, useSession } from "@/hooks/use-sessions";
 import { tabParam, useWorkspaceTabs, type TabKind } from "@/hooks/use-workspace-tabs";
 import { SIDE_CHAT_TITLE, type ProjectChatMessage } from "@/lib/project-chat/protocol";
 import type { SessionDetails, SubagentSummary } from "@/lib/sessions/session-types";
-import { errorMessage } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { savePaneState, type PaneState } from "@/lib/workspace-pane";
 
-/** The session's title and where it works, opening its menu: rename, browse files, stop or resume, delete. */
 function SessionTitle({
   session,
   onOpenTool,
@@ -155,21 +154,22 @@ export function SessionView({
 }) {
   const session = useSession(sessionId);
   useReadReceipt(session.data);
-  const workspace = useWorkspaceTabs(pane.tabs, pane.active);
+  const workspace = useWorkspaceTabs(sessionId, pane.tabs, pane.active);
   const { tabs, open: openTab, update: updateTab, close: closeTab } = workspace;
   const [panelOpen, setPanelOpen] = useState(pane.open);
 
-  // Remember the pane for this session, as the left sidebar remembers itself.
-  const activeIndex = tabs.findIndex((tab) => tab.id === workspace.activeId);
-  const savedTabs = tabs.flatMap((tab) => tabParam(tab) ?? []).join("\n");
-
+  const { activeId } = workspace;
   useEffect(() => {
-    savePaneState(sessionId, {
-      open: panelOpen,
-      tabs: savedTabs ? savedTabs.split("\n") : [],
-      active: Math.max(0, activeIndex),
-    });
-  }, [sessionId, panelOpen, savedTabs, activeIndex]);
+    const saved: string[] = [];
+    let active = 0;
+    for (const tab of tabs) {
+      const value = tabParam(tab);
+      if (value === null) continue;
+      if (tab.id === activeId) active = saved.length;
+      saved.push(value);
+    }
+    savePaneState(sessionId, { open: panelOpen, tabs: saved, active });
+  }, [sessionId, panelOpen, tabs, activeId]);
 
   const [expanded, setExpanded] = useState(false);
 
@@ -252,21 +252,17 @@ export function SessionView({
   );
 
   const chatRef = useRef<ThreadChatHandle | null>(null);
-  const sendChatMessage = useCallback((text: string) => {
-    void chatRef.current?.send(text);
+  const sendChatMessage = useCallback(async (text: string) => {
+    if (!chatRef.current) throw new Error("Chat is unavailable. Try again once it loads.");
+    await chatRef.current.send(text);
   }, []);
 
   const openPreview = useCallback(
     (url: string, title?: string) => {
       showPanel();
-      openTab("browser", title ? { title } : undefined);
-      void fetch(`/api/projects/${sessionId}/browser`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "navigate", url }),
-      }).catch(() => undefined);
+      openTab("browser", { preview: { url }, ...(title && { title }) });
     },
-    [openTab, sessionId, showPanel],
+    [openTab, showPanel],
   );
   const chatWorkspace = useMemo(
     () => ({ openPreview, openProgress: () => void openTool("progress"), pulls: session.data?.pullRequests }),
@@ -276,8 +272,13 @@ export function SessionView({
   return (
     <SubagentsProvider value={subagents}>
       <ChatWorkspaceProvider value={chatWorkspace}>
-        <div className="flex h-full min-h-0">
-          <div className="flex min-w-0 flex-1 flex-col">
+        <div className="@container/split relative flex h-full min-h-0">
+          <div
+            className={cn(
+              "flex min-w-0 flex-1 flex-col",
+              panelOpen && (expanded ? "hidden" : "@max-[780px]/split:hidden"),
+            )}
+          >
             {session.data ? (
               <SessionHeader
                 session={session.data}
@@ -305,7 +306,6 @@ export function SessionView({
             </div>
           </div>
 
-          {/* Rendered on the server at its saved width, so it is there from the first paint. */}
           <RightPane open={panelOpen} expanded={expanded} initialWidth={paneWidth}>
             {session.data ? (
               <WorkspacePane

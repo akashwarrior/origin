@@ -2,6 +2,7 @@
 
 import { createContext, useContext, type CSSProperties } from "react";
 
+import { useDraftWarning } from "@/components/session/file-drafts";
 import { AppSidebar } from "@/components/shell/app-sidebar";
 import { SidebarOpenToggle } from "@/components/shell/sidebar-toggle";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
@@ -32,6 +33,7 @@ export function AppShell({
   sidebarOpen: boolean;
   children: React.ReactNode;
 }) {
+  useDraftWarning();
   return (
     <UserContext value={user}>
       <SidebarProvider defaultOpen={sidebarOpen} style={{ "--sidebar-width": "18rem" } as CSSProperties}>

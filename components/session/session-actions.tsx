@@ -1,9 +1,11 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
 import { toast } from "sonner";
 
+import { discardDrafts } from "@/components/session/file-drafts";
 import { CheckIcon, PlayIcon, PowerIcon, XIcon } from "@/components/common/contour";
 import {
   AlertDialog,
@@ -26,12 +28,15 @@ import { cn } from "@/lib/utils";
  */
 export function useSessionPower(session: Pick<SessionSummary, "id" | "status" | "machineState">) {
   const machine = useMachineAction(session.id);
-  const run = (action: "stop" | "resume") =>
-    toast.promise(machine.mutateAsync(action), {
-      loading: action === "stop" ? "Stopping the session…" : "Starting the machine…",
-      success: action === "stop" ? "Session stopped" : "Session resumed",
-      error: (error: Error) => error.message,
-    });
+  const run = async (action: "stop" | "resume") => {
+    const id = toast.loading(action === "stop" ? "Stopping the session…" : "Starting the machine…");
+    try {
+      await machine.mutateAsync(action);
+      toast.success(action === "stop" ? "Session stopped" : "Session resumed", { id });
+    } catch {
+      toast.dismiss(id);
+    }
+  };
   if (
     session.status === "working" ||
     session.status === "queued" ||
@@ -107,7 +112,6 @@ export function SessionTitleInput({
   );
 }
 
-/** Confirms deleting a session, its conversation and its machine. */
 export function DeleteSessionDialog({
   sessionId,
   open,
@@ -120,6 +124,7 @@ export function DeleteSessionDialog({
   onDeleted?: () => void;
 }) {
   const remove = useDeleteSession();
+  const client = useQueryClient();
   return (
     <AlertDialog open={open} onOpenChange={(next) => !remove.isPending && onOpenChange(next)}>
       <AlertDialogContent>
@@ -141,6 +146,7 @@ export function DeleteSessionDialog({
               // A failure is shown by the query client.
               await remove.mutateAsync(sessionId).then(
                 () => {
+                  discardDrafts(client, sessionId);
                   onOpenChange(false);
                   onDeleted?.();
                 },

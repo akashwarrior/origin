@@ -7,21 +7,19 @@ import { useEffect, useRef, useState } from "react";
 import { SquareTerminalIcon } from "@/components/common/contour";
 import type { Terminal as XTerm } from "@xterm/xterm";
 
+import { cssColorBytes } from "@/components/session/css-color";
 import { Loading, Placeholder } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
+import { fetchJson, sendJson } from "@/lib/queries";
+import type { TerminalSummary } from "@/lib/sessions/session-types";
 import { errorMessage } from "@/lib/utils";
 
 /** Resolves a CSS color token (any syntax the browser knows, e.g. oklch) to rgb() for canvas and WebGL consumers. */
 function resolveColorToken(token: string, element: Element = document.documentElement) {
   const value = getComputedStyle(element).getPropertyValue(token).trim();
-  if (!value) return null;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 1;
-  const context = canvas.getContext("2d");
-  if (!context) return null;
-  context.fillStyle = value;
-  context.fillRect(0, 0, 1, 1);
-  const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+  const bytes = value && cssColorBytes(value);
+  if (!bytes) return null;
+  const [r, g, b, a] = bytes;
   return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
 }
 
@@ -43,14 +41,44 @@ function decode(base64: string) {
   return bytes;
 }
 
+export function listTerminals(projectId: string) {
+  return fetchJson<{ terminals: TerminalSummary[] }>(
+    `/api/projects/${projectId}/terminals`,
+    "Could not list terminals",
+  );
+}
+
+async function openTerminal(
+  projectId: string,
+  id: string | undefined,
+  follow: string | undefined,
+  { cols, rows }: XTerm,
+) {
+  if (id || follow) {
+    const { terminals } = await listTerminals(projectId);
+    const existing = terminals.find((entry) =>
+      follow ? entry.follow === follow : entry.id === id && !entry.follow,
+    );
+    if (existing) return existing.id;
+  }
+  const created = await sendJson<{ id: string }>(
+    `/api/projects/${projectId}/terminals`,
+    "POST",
+    { cols, rows, follow },
+    "Could not open a terminal",
+  );
+  return created.id;
+}
+
 /**
- * An interactive shell on the session's machine. The shell lives on the server, so closing this view
+ * An interactive shell on the session's machine. The shell lives in the workspace, so closing this view
  * (or reloading) keeps it running; reopening replays its scrollback.
  */
 export function TerminalView({
   projectId,
   terminalId,
   follow,
+  onOpening,
   onTerminalId,
   active,
 }: {
@@ -58,6 +86,7 @@ export function TerminalView({
   terminalId?: string;
   /** Follow this background process's log instead of opening a shell. */
   follow?: string;
+  onOpening: (opening: Promise<string>) => void;
   onTerminalId: (id: string) => void;
   active: boolean;
 }) {
@@ -70,8 +99,12 @@ export function TerminalView({
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const idRef = useRef(terminalId);
+  // keepMounted retains an opened shell when switching tabs. A saved tab waits for its first visit.
+  const [started, setStarted] = useState(active);
+  if (active && !started) setStarted(true);
 
   useEffect(() => {
+    if (!started) return;
     let disposed = false;
     let events: EventSource | null = null;
     let observer: ResizeObserver | null = null;
@@ -100,28 +133,12 @@ export function TerminalView({
       fitRef.current = fit;
 
       const base = `/api/projects/${projectId}/terminals`;
-      let id = idRef.current;
-      if (id) {
-        const listed = await fetch(base)
-          .then((response) => response.json() as Promise<{ terminals: Array<{ id: string }> }>)
-          .catch(() => null);
-        if (!listed?.terminals.some((entry) => entry.id === id)) id = undefined;
-      }
-      if (!id) {
-        const response = await fetch(base, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ cols: term.cols, rows: term.rows, ...(follow && { follow }) }),
-        });
-        if (!response.ok) {
-          const body = (await response.json().catch(() => null)) as { error?: string } | null;
-          throw new Error(body?.error ?? "Could not open a terminal");
-        }
-        id = ((await response.json()) as { id: string }).id;
-        idRef.current = id;
-        onTerminalId(id);
-      }
+      const opening = openTerminal(projectId, idRef.current, follow, term);
+      onOpening(opening);
+      const id = await opening;
       if (disposed) return;
+      idRef.current = id;
+      onTerminalId(id);
 
       const post = (body: unknown) => {
         input = input
@@ -172,6 +189,7 @@ export function TerminalView({
     return () => {
       disposed = true;
       postResizeRef.current = null;
+      fitRef.current = null;
       clearTimeout(resizeTimer);
       observer?.disconnect();
       events?.close();
@@ -180,7 +198,7 @@ export function TerminalView({
     };
     // The shell is created once per mount; a retry remounts through `attempt`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, attempt]);
+  }, [projectId, started, attempt]);
 
   useEffect(() => {
     if (terminal.current) terminal.current.options.theme = terminalTheme();
@@ -207,7 +225,6 @@ export function TerminalView({
           size="sm"
           variant="outline"
           onClick={() => {
-            idRef.current = undefined;
             setState("connecting");
             setAttempt((value) => value + 1);
           }}
