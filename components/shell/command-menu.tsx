@@ -46,17 +46,18 @@ export function CommandMenu({
     <CommandDialog
       open={open}
       onOpenChange={onOpenChange}
+      className="top-[clamp(1rem,calc(100dvh-23rem),33dvh)] max-h-[calc(100dvh-2rem)]"
       title="Search"
       description="Find a session or run an action"
     >
-      <Command>
+      <Command className="min-h-0">
         <CommandInput
           value={search}
           onValueChange={setSearch}
           maxLength={120}
           placeholder="Search sessions and actions…"
         />
-        <CommandList>
+        <CommandList className="min-h-0 max-h-[min(18rem,calc(100dvh-6rem))]">
           <CommandEmpty>
             {sessions.isLoading || query !== search.trim() ? "Searching…" : "Nothing found."}
           </CommandEmpty>

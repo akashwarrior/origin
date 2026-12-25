@@ -1,13 +1,9 @@
 "use client";
 
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotionConfig } from "motion/react";
 import { useId, type SVGProps } from "react";
 
 import { cn } from "@/lib/utils";
-
-/**
- * Session and subagent glyphs default to 16px, inherit currentColor and respect reduced motion.
- */
 
 /** Extra SVG attributes (`data-icon`, `aria-*`) pass through, so a glyph sits where an icon would. */
 type GlyphProps = Omit<SVGProps<SVGSVGElement>, "children" | "viewBox" | "seed">;
@@ -52,8 +48,6 @@ export function ThinkingMark(props: GlyphProps) {
     </Mark>
   );
 }
-
-/* Dithered orbs: a subagent as a sphere shaded with a dot dither, its light slowly orbiting */
 
 /** Its two colours, picked by `seed` so each subagent keeps one: the lit dots and the shadow. */
 const DITHER = [
@@ -144,7 +138,7 @@ function Dots({
   motion?: "pulse" | "breathe";
   dim?: boolean;
 }) {
-  const reduce = useReducedMotion();
+  const reduce = useReducedMotionConfig();
   const r = dots.length > 6 ? 1.45 : 1.75;
   return (
     <svg
@@ -187,7 +181,7 @@ const MATRIX_CENTRE = [5, 6, 9, 10];
  * holds (after transitions.dev's matrix loader). Still under reduced motion.
  */
 export function WorkingDots({ className, ...props }: GlyphProps) {
-  const reduce = useReducedMotion();
+  const reduce = useReducedMotionConfig();
   const cycle = 1.2;
   return (
     <svg
@@ -280,8 +274,6 @@ export function FailedDots(props: GlyphProps) {
   return <Dots dots={FAILED_DOTS} {...props} />;
 }
 
-/* A subagent's mark: its own dot shape and tint (from its id), so it reads as itself everywhere */
-
 const SUBAGENT_SHAPES: Point[][] = [
   [
     [10, 4.5],
@@ -339,7 +331,7 @@ export function SubagentDots({
  * transitions.dev's matrix pulse). Still under reduced motion.
  */
 export function PulsingDots({ className, ...props }: GlyphProps) {
-  const reduce = useReducedMotion();
+  const reduce = useReducedMotionConfig();
   return (
     <svg
       viewBox="0 0 20 20"

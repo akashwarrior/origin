@@ -134,9 +134,6 @@
     @apply bg-background text-foreground antialiased;
     letter-spacing: -0.02em;
   }
-  html {
-    @apply font-sans;
-  }
 
   button:not(:disabled),
   [role="button"]:not(:disabled) {

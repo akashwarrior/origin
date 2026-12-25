@@ -13,7 +13,7 @@ function startOfMonth(now = new Date()) {
 }
 
 function budget(key: string, standard: number) {
-  const value = Number(process.env[key] ?? standard);
+  const value = Number(process.env[key] || standard);
   if (!Number.isFinite(value) || value <= 0) throw new Error(`Invalid ${key}. Set a positive USD amount.`);
   return value;
 }

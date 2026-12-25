@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { PinIcon, PinOffIcon } from "lucide-react";
 import { useParams, usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowLeftIcon,
   BotIcon,
@@ -334,6 +334,7 @@ function SettingsNavigation() {
 export function AppSidebar({ user }: { user: SignedInUser }) {
   const pathname = usePathname();
   const { setOpenMobile } = useSidebar();
+  useEffect(() => setOpenMobile(false), [pathname, setOpenMobile]);
   const client = useQueryClient();
   const warmReview = () => {
     if (pathname !== "/review") void prefetchReview(client);

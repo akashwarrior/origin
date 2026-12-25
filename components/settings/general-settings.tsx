@@ -15,7 +15,7 @@ import {
   SettingsSwitch,
 } from "@/components/settings/settings-section";
 import { useUser } from "@/components/shell/app-shell";
-import { UserAvatar } from "@/components/shell/nav-user";
+import { THEMES, UserAvatar } from "@/components/shell/nav-user";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -24,12 +24,6 @@ import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth-client";
 import { preferencesAtom, type Preferences } from "@/lib/preferences";
 import { cn, errorMessage } from "@/lib/utils";
-
-const THEMES = [
-  { value: "system", label: "System" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-] as const;
 
 const PREFERENCES: { key: keyof Preferences; title: string; description: string }[] = [
   {
@@ -75,7 +69,7 @@ function Profile() {
     return (
       <form
         onSubmit={save}
-        onKeyDown={(event) => event.key === "Escape" && setName(null)}
+        onKeyDown={(event) => !saving && event.key === "Escape" && setName(null)}
         className="flex items-center gap-2 border-b pb-6"
       >
         <UserAvatar user={user} className="size-12" />
@@ -86,10 +80,11 @@ function Profile() {
           required
           maxLength={80}
           value={name}
+          disabled={saving}
           onChange={(event) => setName(event.target.value)}
           className="flex-1"
         />
-        <Button type="button" variant="ghost" onClick={() => setName(null)}>
+        <Button type="button" variant="ghost" disabled={saving} onClick={() => setName(null)}>
           Cancel
         </Button>
         <Button type="submit" disabled={!trimmed || trimmed === user.name || saving}>
@@ -200,7 +195,6 @@ function PreferenceSwitches() {
   );
 }
 
-/** Who you are, how the app looks, and how it behaves in this browser. */
 export function GeneralSettings() {
   return (
     <SettingsPage title="General">

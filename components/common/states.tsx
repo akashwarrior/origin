@@ -12,7 +12,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
-/** What a view shows when there is nothing in it yet, with an action if one helps. */
 export function Placeholder({
   icon: Icon,
   title,
@@ -42,7 +41,6 @@ export function Placeholder({
   );
 }
 
-/** A view that is on its way: a spinner and what it is waiting for. */
 export function Loading({ description, className }: { description: string; className?: string }) {
   return (
     <Empty className={cn("h-full", className)}>
@@ -56,7 +54,6 @@ export function Loading({ description, className }: { description: string; class
   );
 }
 
-/** Text that is on its way: a few lines of decreasing length. */
 export function LoadingLines({ count = 4, className }: { count?: number; className?: string }) {
   return (
     <div className={cn("flex flex-col gap-2 p-4", className)}>

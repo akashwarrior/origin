@@ -4,64 +4,21 @@ type Modifier = "mod" | "ctrl" | "meta" | "alt" | "shift";
 
 const MODIFIERS = new Set(["mod", "ctrl", "meta", "alt", "shift"]);
 
-const ALIASES: Record<string, string> = {
-  cmd: "meta",
-  command: "meta",
-  control: "ctrl",
-  option: "alt",
-  opt: "alt",
-  return: "enter",
-  esc: "escape",
-  up: "arrowup",
-  down: "arrowdown",
-  left: "arrowleft",
-  right: "arrowright",
-  " ": "space",
-};
-
-/** Physical keys whose character changes under Shift or Alt, by `KeyboardEvent.code`. */
-const CODE_KEYS: Record<string, string> = {
-  Backquote: "`",
-  Minus: "-",
-  Equal: "=",
-  BracketLeft: "[",
-  BracketRight: "]",
-  Backslash: "\\",
-  Semicolon: ";",
-  Quote: "'",
-  Comma: ",",
-  Period: ".",
-  Slash: "/",
-  Space: "space",
-};
-
-const SHARED_LABELS: Record<string, string> = {
-  space: "Space",
-  tab: "Tab",
-  delete: "Del",
-  escape: "Esc",
-  arrowup: "↑",
-  arrowdown: "↓",
-  arrowleft: "←",
-  arrowright: "→",
-};
 const APPLE_LABELS: Record<string, string> = {
-  ...SHARED_LABELS,
+  escape: "Esc",
   meta: "⌘",
   ctrl: "⌃",
   alt: "⌥",
   shift: "⇧",
   enter: "↵",
-  backspace: "⌫",
 };
 const OTHER_LABELS: Record<string, string> = {
-  ...SHARED_LABELS,
+  escape: "Esc",
   meta: "Win",
   ctrl: "Ctrl",
   alt: "Alt",
   shift: "Shift",
   enter: "Enter",
-  backspace: "Backspace",
 };
 
 export function isApplePlatform() {
@@ -72,7 +29,7 @@ export function isApplePlatform() {
 
 function normalize(key: string) {
   const lower = key.toLowerCase();
-  return ALIASES[lower] ?? lower;
+  return lower === "esc" ? "escape" : lower;
 }
 
 /** A trailing "+" is the plus key ("mod++"). Null for a hotkey without exactly one key. */
@@ -90,7 +47,8 @@ function parseHotkey(hotkey: string): Hotkey | null {
 }
 
 function physicalKey(code: string) {
-  return /^(?:Key|Digit)(.)$/.exec(code)?.[1].toLowerCase() ?? CODE_KEYS[code];
+  if (code === "Backslash") return "\\";
+  return /^(?:Key|Digit)(.)$/.exec(code)?.[1].toLowerCase();
 }
 
 /** Whether `event` is `hotkey`, with exactly its modifiers held. */

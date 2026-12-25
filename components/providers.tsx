@@ -11,7 +11,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { preferencesAtom } from "@/lib/preferences";
 import { getQueryClient } from "@/lib/queries";
 
-/** The app's client context: queries, theme, the motion preference, tooltips and toasts. */
 export function Providers({ children }: { children: React.ReactNode }) {
   const { reduceMotion } = useAtomValue(preferencesAtom);
 

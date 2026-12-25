@@ -1,12 +1,12 @@
 "use client";
 
 import type { ReactNode } from "react";
+import type { UseQueryResult } from "@tanstack/react-query";
 
+import { Button } from "@/components/ui/button";
 import { Field, FieldContent, FieldDescription, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
-import { cn } from "@/lib/utils";
 
-/** A Settings page: its title and its groups. */
 export function SettingsPage({ title, children }: { title: string; children: ReactNode }) {
   return (
     <article className="flex flex-col gap-8">
@@ -16,31 +16,37 @@ export function SettingsPage({ title, children }: { title: string; children: Rea
   );
 }
 
-/** Related settings under a heading, divided by hairlines. */
+export function SettingsLoadError({
+  title,
+  query,
+}: {
+  title: string;
+  query: Pick<UseQueryResult, "isFetching" | "refetch">;
+}) {
+  return (
+    <SettingsRow title={title}>
+      <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>
+        Retry
+      </Button>
+    </SettingsRow>
+  );
+}
+
 export function SettingsGroup({
   title,
   description,
-  action,
-  className,
   children,
 }: {
-  title?: string;
+  title: string;
   description?: ReactNode;
-  action?: ReactNode;
-  className?: string;
-  children?: ReactNode;
+  children: ReactNode;
 }) {
   return (
-    <section className={cn("flex flex-col", className)}>
-      {(title || description || action) && (
-        <div className="mb-2 flex items-start justify-between gap-4">
-          <div className="flex flex-col gap-1">
-            {title && <h2 className="font-semibold tracking-tight">{title}</h2>}
-            {description && <p className="text-sm text-pretty text-muted-foreground">{description}</p>}
-          </div>
-          {action}
-        </div>
-      )}
+    <section className="flex flex-col">
+      <div className="mb-2 flex flex-col gap-1">
+        <h2 className="font-semibold tracking-tight">{title}</h2>
+        {description && <p className="text-sm text-pretty text-muted-foreground">{description}</p>}
+      </div>
       <div className="flex flex-col divide-y">{children}</div>
     </section>
   );
@@ -76,30 +82,26 @@ export function SettingsRow({
   );
 }
 
-/** An on/off setting; its title labels the switch. */
 export function SettingsSwitch({
   id,
   title,
   description,
   checked,
   onCheckedChange,
-  disabled,
 }: {
   id: string;
   title: string;
   description?: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
-  disabled?: boolean;
 }) {
   return (
     <SettingsRow title={title} description={description} htmlFor={id}>
-      <Switch id={id} checked={checked} onCheckedChange={onCheckedChange} disabled={disabled} />
+      <Switch id={id} checked={checked} onCheckedChange={onCheckedChange} />
     </SettingsRow>
   );
 }
 
-/** The person or account a page is about: avatar, name and detail, and an action. */
 export function SettingsProfile({
   media,
   title,

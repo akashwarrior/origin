@@ -26,7 +26,7 @@ import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui
 import { authClient } from "@/lib/auth-client";
 import { errorMessage } from "@/lib/utils";
 
-const THEMES = [
+export const THEMES = [
   { value: "system", label: "System", icon: MonitorIcon },
   { value: "light", label: "Light", icon: SunIcon },
   { value: "dark", label: "Dark", icon: MoonIcon },
@@ -74,7 +74,6 @@ export function UserAvatar({ user, className }: { user: SignedInUser; className?
   );
 }
 
-/** The account menu at the foot of the sidebar: settings, theme and signing out. */
 export function NavUser({ user }: { user: SignedInUser }) {
   const { signOut, pending } = useSignOut();
   const { theme, setTheme } = useTheme();

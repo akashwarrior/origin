@@ -19,7 +19,6 @@ export function Keys({ hotkey }: { hotkey: string }) {
   );
 }
 
-/** A tooltip's label with its keyboard shortcut: "New tab Alt T". */
 export function Shortcut({ label, hotkey }: { label: string; hotkey: string }) {
   return (
     <>
@@ -30,7 +29,6 @@ export function Shortcut({ label, hotkey }: { label: string; hotkey: string }) {
 
 /**
  * An icon button whose label is its accessible name and its tooltip (which may add a shortcut).
- * The icon goes in `children`.
  */
 export function TooltipButton({
   label,

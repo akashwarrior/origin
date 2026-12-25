@@ -15,16 +15,16 @@ export function timeAgo(iso: string) {
       });
 }
 
-const DAY = 86_400_000;
-
 /** The heading a moment is listed under, newest first: "Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older". */
 export function recencyGroup(iso: string) {
   const now = new Date();
-  const age = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(iso).getTime();
-  if (age <= 0) return "Today";
-  if (age <= DAY) return "Yesterday";
-  if (age <= 7 * DAY) return "Previous 7 days";
-  return age <= 30 * DAY ? "Previous 30 days" : "Older";
+  const time = new Date(iso).getTime();
+  const midnight = (daysAgo: number) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo).getTime();
+  if (time >= midnight(0)) return "Today";
+  if (time >= midnight(1)) return "Yesterday";
+  if (time >= midnight(7)) return "Previous 7 days";
+  return time >= midnight(30) ? "Previous 30 days" : "Older";
 }
 
 /** "now", "5m", "3h", "2d", "4w": the compact age shown beside a session in the sidebar. */

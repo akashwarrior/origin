@@ -134,7 +134,6 @@ export const SunIcon = contour(
 export const ChevronDownIcon = contour("ChevronDown", <path d="m5 7.5 5 5 5-5" strokeWidth="2" />);
 export const CheckIcon = contour("Check", <path d="m3 10 4.6 4.6L17 5.2" strokeWidth="2" />);
 export const XIcon = contour("X", <path d="M5 5l10 10M5 15 15 5" />);
-export const CornerDownLeftIcon = contour("CornerDownLeft", <path d="M17 4v6a2 2 0 0 1-2 2H3m4-4-4 4 4 4" />);
 export const FolderIcon = contour(
   "Folder",
   <path d="M2 6c0-2 .5-3 3-3h2l2.5 2.5H15c2 0 3 1 3 3V14q0 3-3 3H5q-3 0-3-3Z" />,
@@ -142,24 +141,6 @@ export const FolderIcon = contour(
 export const FileTextIcon = contour(
   "FileText",
   <path d="M4 4q0-2 2-2h5l5 5v9q0 2-2 2H6q-2 0-2-2ZM11 2v5h5M7 10h6m-6 3h4" />,
-);
-export const BugIcon = contour(
-  "Bug",
-  <>
-    <rect x="5" y="5" width="10" height="12" rx="5" />
-    <path d="m6 2 2 3m6-3-2 3M2 10h3m10 0h3M2 5l3 2m10 0 3-2M2 16l3-2m10 0 3 2M10 9v4" />
-  </>,
-);
-export const CompassIcon = contour(
-  "Compass",
-  <>
-    <circle cx="10" cy="10" r="8" />
-    <path d="m6 14 2-6 6-2-2 6Z" />
-  </>,
-);
-export const FlaskConicalIcon = contour(
-  "FlaskConical",
-  <path d="M6 2h8M8 2v6l-5 7q-1 2 1 2h12q2 0 1-2l-5-7V2M6 11h8" />,
 );
 
 // Navigation and actions
@@ -172,7 +153,6 @@ export const ArrowUpRightIcon = contour(
 );
 export const ChevronUpIcon = contour("ChevronUp", <path d="m5 12.5 5-5 5 5" strokeWidth="2" />);
 export const ChevronRightIcon = contour("ChevronRight", <path d="m7.5 5 5 5-5 5" strokeWidth="2" />);
-export const ChevronLeftIcon = contour("ChevronLeft", <path d="m12.5 5-5 5 5 5" strokeWidth="2" />);
 export const ChevronsUpDownIcon = contour(
   "ChevronsUpDown",
   <path d="m6.3 6.8 3.7-3.7 3.7 3.7m-7.4 6.4 3.7 3.7 3.7-3.7" />,
@@ -217,10 +197,6 @@ export const PencilIcon = contour(
 export const Trash2Icon = contour(
   "Trash2",
   <path d="M2.4 5.1h15.2M7 5V3.8Q7 2 9 2h2q2 0 2 1.8V5M4.1 5.3 4.8 15q.2 2.9 3.2 2.9h4q3 0 3.2-2.9l.7-9.7M8 9l.25 5M12 9l-.25 5" />,
-);
-export const Undo2Icon = contour(
-  "Undo2",
-  <path d="M6.2 3.4 2.4 7.2 6.2 11M2.5 7.2h10.4a4.5 4.5 0 0 1 0 9H9" />,
 );
 export const RotateCcwIcon = contour("RotateCcw", <path d="M2.5 3.5v5h5M2.8 8.2A7.3 7.3 0 1 1 4 14.3" />);
 export const RotateCwIcon = contour("RotateCw", <path d="M17.5 3.5v5h-5m4.7-.3A7.3 7.3 0 1 0 16 14.3" />);
@@ -460,13 +436,6 @@ export const EyeOffIcon = contour(
   "EyeOff",
   <path d="M3 3l14 14M6 5.2Q3.5 6.5 1.5 10 5 16 10 16q2 0 3.8-1.1M9.3 4Q15 3.6 18.5 10q-.9 1.6-2 2.7M8 8a2.8 2.8 0 0 0 4 4" />,
 );
-export const MailIcon = contour(
-  "Mail",
-  <>
-    {panel}
-    <path d="m2.5 5 5.8 5q1.7 1.4 3.4 0l5.8-5" />
-  </>,
-);
 export const MicIcon = contour(
   "Mic",
   <>
@@ -531,62 +500,8 @@ export const CircleDashedIcon = contour(
 );
 export const Loader2Icon = contour("Loader2", <path d="M10 2a8 8 0 1 1-8 8" />);
 
-export const SquareSlashIcon = contour(
-  "SquareSlash",
-  <>
-    <rect x="2.3" y="2.3" width="15.4" height="15.4" rx="4" />
-    <path d="m8 14 4-8" />
-  </>,
-);
-export const GitCompareIcon = contour(
-  "GitCompare",
-  <>
-    <circle cx="4.2" cy="4.1" r="2" />
-    <circle cx="15.8" cy="15.9" r="2" />
-    <path d="M4.2 6.1v6.4q0 3.4 3.4 3.4H10m-2.1-2.2 2.2 2.2-2.2 2.2M15.8 13.9V7.5q0-3.4-3.4-3.4H10m2.1 2.2L9.9 4.1l2.2-2.2" />
-  </>,
-);
-export const GitForkIcon = contour(
-  "GitFork",
-  <>
-    <circle cx="4" cy="4" r="2.1" />
-    <circle cx="16" cy="4" r="2.1" />
-    <circle cx="10" cy="16" r="2.1" />
-    <path d="M4 6q0 4 4 4h4q4 0 4-4m-6 4v4" />
-  </>,
-);
 export const CodeXmlIcon = contour("CodeXml", <path d="M5.3 6 1.6 10l3.7 4m9.4-8 3.7 4-3.7 4M12 3 8 17" />);
-export const FileSearchIcon = contour(
-  "FileSearch",
-  <>
-    <path d="M8 18H6q-2 0-2-2V4q0-2 2-2h5l5 5v1.5M11 2v5h5M15 15l3 3" />
-    <circle cx="12.5" cy="12.5" r="3.4" />
-  </>,
-);
 export const BoxIcon = contour(
   "Box",
   <path d="M8.5 2.3q1.5-.8 3 0l5 2.7Q18 5.8 18 7.5v5Q18 14.2 16.5 15l-5 2.7q-1.5.8-3 0l-5-2.7Q2 14.2 2 12.5v-5Q2 5.8 3.5 5ZM2.7 5.9l7.3 4 7.3-4M10 10v8" />,
-);
-export const WebhookIcon = contour(
-  "Webhook",
-  <path d="m5.5 13.8 3-5.3a3.6 3.6 0 1 1 5-3M14.6 13.8H9a3.55 3.55 0 1 1-5.6-3M10 5.6l3 5a3.6 3.6 0 1 1-1.6 5.2" />,
-);
-export const CalendarDaysIcon = contour(
-  "CalendarDays",
-  <>
-    <rect x="2.3" y="3.8" width="15.4" height="14" rx="3.4" />
-    <path d="M6.4 2v3.6M13.6 2v3.6M2.5 8.1h15M6.7 11.5h.01m3.3 0h.01m3.3 0h.01m-6.6 3h.01m3.3 0h.01" />
-  </>,
-);
-
-export const UploadIcon = contour(
-  "Upload",
-  <path d="M10 12V2.5m-4 4 4-4 4 4M2.5 12v2q0 3.5 3.5 3.5h8q3.5 0 3.5-3.5v-2" />,
-);
-export const ImagePlusIcon = contour(
-  "ImagePlus",
-  <>
-    <path d="M10.5 3H5.3q-3.5 0-3.5 3.5v7q0 3.5 3.5 3.5h9.4q3.5 0 3.5-3.5V10M3 15.6l3-3q1.4-1.4 2.9.1l1.1 1.1 3.6-3.6q1.3-1.3 2.7 0l1.9 1.9M13 5h5m-2.5-2.5v5" />
-    <circle cx="6.8" cy="7.4" r="1.4" />
-  </>,
 );

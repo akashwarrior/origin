@@ -123,8 +123,8 @@ export type UsageSummary = {
   cachedInputTokens: number;
   outputTokens: number;
   costUsd: number;
-  /** The monthly spending cap, if one is set (MONTHLY_USAGE_LIMIT_USD). */
-  limitUsd: number | null;
+  /** The monthly spending cap (MONTHLY_USAGE_LIMIT_USD). */
+  limitUsd: number;
 };
 
 /** A subagent of the session, for the chat's links and status (its conversation opens in a tab). */
