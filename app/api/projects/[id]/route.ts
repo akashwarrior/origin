@@ -28,10 +28,10 @@ export const PATCH = route(async (request, { params }: RouteContext<"/api/projec
   await prisma.project.update({
     where: { id: project.id },
     data: {
-      ...(title !== undefined && { title }),
-      ...(compactAt !== undefined && { compactAt }),
-      // Pinning isn't activity: the session keeps its place among recent sessions when unpinned.
-      ...(pinned !== undefined && { pinnedAt: pinned ? new Date() : null, updatedAt: project.updatedAt }),
+      title,
+      compactAt,
+      ...(pinned !== undefined && { pinnedAt: pinned ? new Date() : null }),
+      ...(title !== undefined || compactAt !== undefined ? { updatedAt: new Date() } : {}),
     },
   });
   return Response.json(await getSessionDetails(project.id));

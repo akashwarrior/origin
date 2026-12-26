@@ -1,0 +1,3 @@
+-- AlterTable
+ALTER TABLE "Project" ADD COLUMN     "bootStartedAt" TIMESTAMP(3),
+ALTER COLUMN "updatedAt" SET DEFAULT CURRENT_TIMESTAMP;

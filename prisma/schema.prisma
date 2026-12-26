@@ -89,6 +89,7 @@ model Project {
   memoryGb      Int          @default(2)
   machineState  MachineState @default(NONE)
   machineError  String?
+  bootStartedAt DateTime?
   /// The repository ("owner/name") and branch chosen for this session, cloned into /workspace when its
   /// machine is created; null when it started without one.
   repository    String?
@@ -100,7 +101,8 @@ model Project {
   /// When the user pinned this session to the top of their list; null when it isn't pinned.
   pinnedAt      DateTime?
   createdAt     DateTime     @default(now())
-  updatedAt     DateTime     @updatedAt
+  /// Session activity. Pinning and machine lifecycle events leave it unchanged.
+  updatedAt     DateTime     @default(now())
 
   user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   threads      Thread[]
@@ -329,9 +331,6 @@ model SessionPullRequest {
   @@index([nextSyncAt])
 }
 
-
-/// A shell command run on a session machine, kept for the Shell view.
-
 enum AssetStatus {
   PENDING
   READY
@@ -380,4 +379,13 @@ model UsageRecord {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
+}
+
+/// Outlives a deleted project until both its machine and its stored files are gone.
+model WorkspaceCleanup {
+  projectId  String   @id
+  objectKeys String[]
+  retryAt    DateTime
+
+  @@index([retryAt])
 }

@@ -46,7 +46,7 @@ export function sessionEnvironment(
     async savePlan(items) {
       await prisma.project.update({
         where: { id: projectId },
-        data: { plan: items },
+        data: { plan: items, updatedAt: new Date() },
       });
     },
 

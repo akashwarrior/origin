@@ -485,6 +485,9 @@ async function startRun({
         where: { id: thread.id },
         data: { status: "RUNNING", finishedAt: null },
       });
+      if (trigger.kind === "user") {
+        await tx.project.update({ where: { id: thread.projectId }, data: { updatedAt: new Date() } });
+      }
       return tx.chatRun.create({
         data: {
           id: runId,

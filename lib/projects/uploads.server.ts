@@ -17,6 +17,7 @@ import {
   deleteStoredObjects,
   putAssetObject,
   validateStoredAttachment,
+  UPLOAD_RECHECK_MS,
 } from "@/lib/storage";
 
 const staleAfterMs = 24 * 60 * 60 * 1_000;
@@ -34,18 +35,11 @@ export async function discardProjectUpload(
     data: { status: AssetStatus.DELETING },
   });
   if (!reserved.count) return false;
-  try {
-    await deleteStoredObjects([asset.objectKey]);
-  } catch (error) {
-    await prisma.asset
-      .updateMany({
-        where: { ...where, status: AssetStatus.DELETING },
-        data: { status: AssetStatus.FAILED },
-      })
-      .catch(() => undefined);
-    throw error;
+  await deleteStoredObjects([asset.objectKey]);
+  // Keep the key until any upload still in flight has had time to finish.
+  if (Date.now() - asset.updatedAt.getTime() >= UPLOAD_RECHECK_MS) {
+    await prisma.asset.deleteMany({ where: { ...where, status: AssetStatus.DELETING } });
   }
-  await prisma.asset.deleteMany({ where: { ...where, status: AssetStatus.DELETING } });
   return true;
 }
 
@@ -54,7 +48,10 @@ export async function expireProjectUploads(projectId?: string) {
     where: {
       projectId,
       claimedAt: null,
-      updatedAt: { lt: new Date(Date.now() - staleAfterMs) },
+      OR: [
+        { status: AssetStatus.DELETING, updatedAt: { lt: new Date(Date.now() - UPLOAD_RECHECK_MS) } },
+        { updatedAt: { lt: new Date(Date.now() - staleAfterMs) } },
+      ],
     },
     orderBy: { updatedAt: "asc" },
     take: projectId ? 8 : 64,
@@ -153,11 +150,7 @@ export async function finalizeProjectUploads(projectId: string, assetIds: string
       ({ asset, stored }) => !stored || stored.size > MAX_CHAT_ATTACHMENT_SIZE || stored.size !== asset.size,
     )
     .map(({ asset }) => asset.id);
-  const totalSize =
-    assets
-      .filter((asset) => asset.status === AssetStatus.READY)
-      .reduce((total, asset) => total + asset.size, 0) +
-    pending.reduce((total, { stored }) => total + (stored?.size ?? 0), 0);
+  const totalSize = assets.reduce((total, asset) => total + asset.size, 0);
 
   if (failedIds.length || totalSize > MAX_CHAT_ATTACHMENTS_SIZE) {
     if (failedIds.length) {
@@ -170,15 +163,16 @@ export async function finalizeProjectUploads(projectId: string, assetIds: string
   }
 
   if (pending.length) {
-    const updated = await prisma.$transaction(
-      pending.map(({ asset, stored }) =>
-        prisma.asset.updateMany({
-          where: { id: asset.id, projectId, status: AssetStatus.PENDING, claimedAt: null },
-          data: { size: stored!.size, status: AssetStatus.READY },
-        }),
-      ),
-    );
-    if (updated.some((result) => result.count !== 1)) return null;
+    const { count } = await prisma.asset.updateMany({
+      where: {
+        id: { in: pending.map(({ asset }) => asset.id) },
+        projectId,
+        status: AssetStatus.PENDING,
+        claimedAt: null,
+      },
+      data: { status: AssetStatus.READY },
+    });
+    if (count !== pending.length) return null;
   }
 
   const byId = new Map(assets.map((asset) => [asset.id, asset]));

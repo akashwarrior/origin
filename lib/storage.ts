@@ -14,6 +14,8 @@ import type { SupportedChatAttachmentType } from "@/lib/assets";
 /** Chat attachments in S3-compatible object storage (MinIO locally). */
 
 const UPLOAD_URL_TTL_SECONDS = 5 * 60;
+// A PUT started before its URL expired can finish after cancellation.
+export const UPLOAD_RECHECK_MS = (UPLOAD_URL_TTL_SECONDS + 60) * 1000;
 const DOWNLOAD_URL_TTL_SECONDS = 24 * 60 * 60;
 
 const FILE_EXTENSIONS: Record<SupportedChatAttachmentType, string> = {
@@ -30,9 +32,9 @@ const local = globalThis as typeof globalThis & { storage?: { client: S3Client; 
 function storage() {
   if (local.storage) return local.storage;
   const config = {
-    bucket: process.env.S3_BUCKET ?? "project-assets",
+    bucket: process.env.S3_BUCKET || "project-assets",
     endpoint: process.env.S3_ENDPOINT,
-    region: process.env.S3_REGION ?? "us-east-1",
+    region: process.env.S3_REGION || "us-east-1",
     accessKeyId: process.env.S3_ACCESS_KEY_ID,
     secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
   };

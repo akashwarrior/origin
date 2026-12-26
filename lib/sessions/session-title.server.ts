@@ -32,7 +32,10 @@ export async function titleSessionFromMessage(projectId: string, message: string
     });
     const title = clean(raw);
     if (!title) return;
-    await prisma.project.updateMany({ where: { id: projectId, title: UNTITLED_SESSION }, data: { title } });
+    await prisma.project.updateMany({
+      where: { id: projectId, title: UNTITLED_SESSION },
+      data: { title, updatedAt: new Date() },
+    });
   } catch (error) {
     console.warn(
       "[session-title] Could not title session",

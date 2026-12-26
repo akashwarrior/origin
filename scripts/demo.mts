@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
-import type { Prisma, PrismaClient } from "../generated/prisma/client.ts";
+import type { Prisma } from "../generated/prisma/client.ts";
 import type { PullState } from "../generated/prisma/enums.ts";
 import type { PullRequestListItem } from "../lib/github/pull-request-review.ts";
 
@@ -25,7 +25,6 @@ type Example = {
   pulls?: Pull[];
   question?: boolean;
   interrupted?: "STOPPED" | "FAILED";
-  sleeping?: boolean;
 };
 
 const examples: Example[] = [
@@ -166,12 +165,13 @@ const examples: Example[] = [
     prompt: "Rename events-core across the monorepo.",
     interrupted: "STOPPED",
   },
-  { key: "sleep", title: "Explore the mobile navigation", minutes: 3300, sleeping: true },
+  { key: "sleep", title: "Explore the mobile navigation", minutes: 3300 },
   { key: "new", title: "Plan the next release", minutes: 4800 },
 ];
 
 // Snapshots only. No GitHub sync, machine provisioning, billable usage or recoverable background work.
 const repoFullName = "origin-demo/workspace";
+const turnDuration = 83_000;
 const question = {
   questions: [
     {
@@ -216,7 +216,7 @@ function snapshot(pull: Pull, at: Date) {
 
 async function addExample(tx: Prisma.TransactionClient, userId: string, id: string, item: Example) {
   const end = new Date(Date.now() - item.minutes * 60_000);
-  const start = new Date(end.getTime() - (item.followUp ? 240_000 : 83_000));
+  const start = new Date(end.getTime() - (item.followUp ? 240_000 : turnDuration));
   const pulls = item.pulls?.map((p) => snapshot(p, end)) ?? [];
   const threadId = randomUUID();
   await tx.project.create({
@@ -227,7 +227,6 @@ async function addExample(tx: Prisma.TransactionClient, userId: string, id: stri
       createdAt: start,
       updatedAt: end,
       pinnedAt: item.pinned ? end : null,
-      machineState: item.sleeping ? "SLEEPING" : "NONE",
       plan: item.test
         ? ["Reproduce the issue", "Implement the change", "Run regression tests", "Publish for review"].map(
             (title) => ({ title, status: "done" }),
@@ -239,7 +238,7 @@ async function addExample(tx: Prisma.TransactionClient, userId: string, id: stri
   });
   if (item.prompt) {
     const first = { ...item, prompt: item.prompt, unread: !item.followUp && item.unread };
-    await addTurn(tx, threadId, first, pulls, new Date(+start + 83_000), "opened");
+    await addTurn(tx, threadId, first, pulls, new Date(+start + turnDuration), "opened");
   }
   if (item.followUp)
     await addTurn(tx, threadId, { ...item.followUp, unread: item.unread }, pulls, end, "updated");
@@ -255,7 +254,7 @@ async function addTurn(
   end: Date,
   action: "opened" | "updated",
 ) {
-  const start = new Date(+end - 83_000);
+  const start = new Date(+end - turnDuration);
   const target = await tx.chatMessage.create({
     data: {
       threadId,
@@ -344,7 +343,18 @@ async function addTurn(
   });
 }
 
-export async function seedDemo(db: PrismaClient, email?: string, clear = false) {
+const {
+  values: { email, clear },
+} = parseArgs({
+  options: { email: { type: "string" }, clear: { type: "boolean" } },
+});
+const database = URL.parse(process.env.DATABASE_URL ?? "");
+if (!database || !["localhost", "127.0.0.1", "[::1]"].includes(database.hostname))
+  throw new Error("Set DATABASE_URL to a local PostgreSQL database before running pnpm demo.");
+
+const { default: db } = await import("../lib/prisma.ts");
+
+async function seedDemo() {
   const users = await db.user.findMany({
     where: email ? { email: { equals: email, mode: "insensitive" } } : {},
     select: { id: true },
@@ -372,7 +382,7 @@ export async function seedDemo(db: PrismaClient, email?: string, clear = false) 
         const result = await tx.project.deleteMany({
           where: {
             ...where,
-            machineState: { in: ["NONE", "SLEEPING"] },
+            machineState: "NONE",
             assets: { none: {} },
             threads: { every: { kind: "MAIN", runs: { every: { requestId: { startsWith: "demo-" } } } } },
           },
@@ -380,7 +390,13 @@ export async function seedDemo(db: PrismaClient, email?: string, clear = false) 
         return result.count;
       }
       const existing = await tx.project.findMany({ where, select: { id: true } });
-      const missing = entries.filter((entry) => !existing.some((row) => row.id === entry.id));
+      // A deleted sample reuses its id, so wait for any outstanding teardown before recreating it.
+      const pending = await tx.workspaceCleanup.findMany({
+        where: { projectId: where.id },
+        select: { projectId: true },
+      });
+      const reserved = new Set([...existing.map((row) => row.id), ...pending.map((row) => row.projectId)]);
+      const missing = entries.filter((entry) => !reserved.has(entry.id));
       for (const { item, id } of missing) await addExample(tx, userId, id, item);
       return missing.length;
     },
@@ -388,25 +404,12 @@ export async function seedDemo(db: PrismaClient, email?: string, clear = false) 
   );
 }
 
-if (process.argv[1] === import.meta.filename) {
-  const { values } = parseArgs({ options: { email: { type: "string" }, clear: { type: "boolean" } } });
-  if (!process.env.DATABASE_URL) throw new Error("Set DATABASE_URL in .env.local first.");
-  const url = new URL(process.env.DATABASE_URL);
-  if (!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
-    throw new Error("Demo data is for local PostgreSQL only.");
-  const { default: prisma } = await import("../lib/prisma.ts");
-  try {
-    const count = await seedDemo(prisma, values.email, values.clear);
-    console.log(`${values.clear ? "Removed" : "Added"} ${count} demo sessions. Refresh Origin.`);
-  } catch (error) {
-    const code = error instanceof Error && "code" in error ? String(error.code) : "";
-    if (["P2021", "P2022"].includes(code))
-      console.error("Apply the schema with pnpm exec prisma migrate deploy, then try again.");
-    else if (["P1001", "EPERM", "ECONNREFUSED"].includes(code))
-      console.error(`Cannot connect to local PostgreSQL (${code}).`);
-    else console.error(error instanceof Error ? error.message : "Could not seed demo sessions.");
-    process.exitCode = 1;
-  } finally {
-    await prisma.$disconnect();
-  }
+try {
+  const count = await seedDemo();
+  console.log(`${clear ? "Removed" : "Added"} ${count} demo sessions. Refresh Origin.`);
+} catch (error) {
+  console.error(error instanceof Error ? error.message : "Could not seed demo sessions.");
+  process.exitCode = 1;
+} finally {
+  await db.$disconnect();
 }

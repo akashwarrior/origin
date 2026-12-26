@@ -30,7 +30,8 @@ const mocks = vi.hoisted(() => ({
   saveMessage: vi.fn(),
   runAgent: vi.fn(),
   chatStreams: vi.fn(),
-  redis: { zAdd: vi.fn(), zRem: vi.fn(), zRangeByScore: vi.fn() },
+  assets: vi.fn(),
+  cleanup: { create: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession: async () => ({ user: { id: "user" } }) } } }));
@@ -54,7 +55,8 @@ vi.mock("@/lib/prisma", () => {
       updateMany: mocks.updateThreads,
       update: mocks.updateThread,
     },
-    asset: { findMany: async () => [{ objectKey: "project/image.jpg", createdAt: new Date(0) }] },
+    asset: { findMany: mocks.assets },
+    workspaceCleanup: mocks.cleanup,
     chatRun: {
       updateManyAndReturn: mocks.updateRuns,
       count: mocks.count,
@@ -95,8 +97,7 @@ vi.mock("@/ai/trace-logger", () => ({
     flush() {}
   },
 }));
-vi.mock("@/lib/sessions/terminals.server", () => ({ closeProjectTerminals: vi.fn() }));
-vi.mock("@/lib/storage", () => ({ deleteStoredObjects: mocks.deleteObjects }));
+vi.mock("@/lib/storage", () => ({ deleteStoredObjects: mocks.deleteObjects, UPLOAD_RECHECK_MS: 360_000 }));
 vi.mock("./streams.server", () => ({ chatStreams: mocks.chatStreams }));
 
 const params = Promise.resolve({ id: "project" });
@@ -108,8 +109,7 @@ beforeEach(() => {
   mocks.lock.mockResolvedValue([{ id: "project" }]);
   mocks.updateThread.mockResolvedValue({ id: "main", kind: "MAIN" });
   mocks.findThreads.mockResolvedValue([]);
-  mocks.chatStreams.mockResolvedValue({ redis: mocks.redis });
-  mocks.redis.zAdd.mockResolvedValue(1);
+  mocks.assets.mockResolvedValue([{ objectKey: "project/image.jpg", createdAt: new Date(0) }]);
 });
 afterEach(() => {
   vi.resetAllMocks();
@@ -276,27 +276,27 @@ it("holds the project lock when checking whether deletion is safe", async () => 
   expect(mocks.removeMachine).not.toHaveBeenCalled();
 });
 
-it.each(["connect", "enqueue"])("still deletes a session when Redis fails to %s", async (step) => {
-  const operation = step === "connect" ? mocks.chatStreams : mocks.redis.zAdd;
-  operation.mockRejectedValueOnce(new Error("Redis offline"));
+it("rechecks recent uploads after a successful deletion in case a signed PUT arrives late", async () => {
+  mocks.assets.mockResolvedValue([{ objectKey: "project/image.jpg", createdAt: new Date() }]);
   const response = await remove(request("DELETE"), { params });
   expect(response.status).toBe(204);
-  expect(mocks.removeProject).toHaveBeenCalledTimes(1);
-  expect(mocks.removeMachine).toHaveBeenCalledTimes(1);
   expect(mocks.deleteObjects).toHaveBeenCalledWith(["project/image.jpg"]);
+  expect(mocks.cleanup.create.mock.calls[0][0].data.retryAt.getTime()).toBeGreaterThan(Date.now() + 300_000);
+  expect(mocks.cleanup.deleteMany).not.toHaveBeenCalled();
 });
 
-it("keeps the cleanup job until a failed deletion succeeds on a retry", async () => {
+it("keeps a failed cleanup until one worker claims it and succeeds", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   mocks.deleteObjects.mockRejectedValueOnce(new Error("storage unavailable"));
   const response = await remove(request("DELETE"), { params });
   expect(response.status).toBe(202);
-  expect(mocks.redis.zAdd).toHaveBeenCalledBefore(mocks.removeProject);
-  expect(mocks.redis.zRem).not.toHaveBeenCalled();
-  const [queue, job] = mocks.redis.zAdd.mock.calls[0];
-  mocks.redis.zRangeByScore.mockResolvedValue([job.value]);
-  await retryWorkspaceCleanup();
+  expect(mocks.cleanup.create).toHaveBeenCalledBefore(mocks.removeProject);
+  expect(mocks.cleanup.deleteMany).not.toHaveBeenCalled();
+  const job = mocks.cleanup.create.mock.calls[0][0].data;
+  mocks.cleanup.findMany.mockResolvedValue([job]);
+  mocks.cleanup.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+  await Promise.all([retryWorkspaceCleanup(), retryWorkspaceCleanup()]);
   expect(mocks.deleteObjects).toHaveBeenCalledTimes(2);
   expect(mocks.deleteObjects).toHaveBeenLastCalledWith(["project/image.jpg"]);
-  expect(mocks.redis.zRem).toHaveBeenCalledWith(queue, job.value);
+  expect(mocks.cleanup.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { projectId: "project" } });
 });
