@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { REVIEW_REPO_LIMIT, type PullRequestListItem } from "@/lib/github/pull-request-review";
+import { REVIEW_REPO_LIMIT, type PullRequestListPage } from "@/lib/github/pull-request-review";
 import { errorMessage } from "@/lib/utils";
 import type { ChatPart } from "@/lib/project-chat/activity";
 
@@ -150,16 +150,19 @@ export function reviewScope(repositories: GitHubRepository[]) {
 }
 
 export const pullsQuery = (repos: string[], state: "open" | "closed") =>
-  queryOptions({
+  infiniteQueryOptions({
     queryKey: keys.pulls(repos, state),
-    queryFn: ({ signal }) => {
+    initialPageParam: null as string | null,
+    queryFn: ({ signal, pageParam }) => {
       const params = new URLSearchParams({ state, repos: repos.join(",") });
-      return fetchJson<{ pulls: PullRequestListItem[] }>(
+      if (pageParam) params.set("cursor", pageParam);
+      return fetchJson<PullRequestListPage>(
         `/api/github/pulls?${params}`,
         "Failed to load pull requests",
         signal,
-      ).then((data) => data.pulls);
+      );
     },
+    getNextPageParam: (page) => page.nextCursor,
     staleTime: 30_000,
     retry: false,
   });
@@ -168,7 +171,7 @@ export async function prefetchReview(client: QueryClient) {
   void client.prefetchQuery(githubQuery());
   const page = await client.ensureQueryData(repositoriesQuery()).catch(() => null);
   if (page?.repositories.length) {
-    await client.prefetchQuery(pullsQuery(reviewScope(page.repositories), "open"));
+    await client.prefetchInfiniteQuery(pullsQuery(reviewScope(page.repositories), "open"));
   }
 }
 

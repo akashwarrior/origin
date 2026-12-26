@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { GitHubMark } from "@/components/common/github-mark";
 import {
   SettingsGroup,
+  SettingsLoadError,
   SettingsPage,
   SettingsProfile,
   SettingsRow,
@@ -19,7 +20,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useGitHubAccount } from "@/hooks/use-sessions";
 import { authClient } from "@/lib/auth-client";
 import { BRAND } from "@/lib/brand";
-import { connectGitHub } from "@/lib/github/connect.client";
+import { useConnectGitHub } from "@/lib/github/connect.client";
 import { keys } from "@/lib/queries";
 import type { GitHubAccount } from "@/lib/sessions/session-types";
 import { errorMessage } from "@/lib/utils";
@@ -34,36 +35,54 @@ const installationUrl = (installation: Installation) =>
 
 const external = (href: string) => <a href={href} target="_blank" rel="noopener noreferrer" />;
 
-export function GitHubSettings() {
+export function GitHubSettings({ linkError }: { linkError: string | null }) {
   const client = useQueryClient();
   const account = useGitHubAccount();
-  const [pending, setPending] = useState<"connect" | "disconnect" | null>(null);
-
-  const connect = () => {
-    setPending("connect");
-    connectGitHub().catch((error) => {
-      toast.error(errorMessage(error, "Couldn't reach GitHub"));
-      setPending(null);
-    });
-  };
+  const { connect, connecting } = useConnectGitHub();
+  const [disconnecting, setDisconnecting] = useState(false);
+  const pending = connecting || disconnecting;
 
   const disconnect = async () => {
-    setPending("disconnect");
-    const accounts = await authClient.listAccounts();
-    const github = accounts.data?.find((linked) => linked.providerId === "github");
-    const { error } = github ? await authClient.unlinkAccount({ accountId: github.id }) : { error: null };
-    setPending(null);
-    // better-auth refuses when GitHub is the only way to sign in to this account.
-    if (error) return void toast.error(error.message || "Couldn't disconnect GitHub");
-    toast.success("GitHub disconnected");
-    void client.invalidateQueries({ queryKey: keys.github });
-    void client.invalidateQueries({ queryKey: keys.repositories });
+    if (pending) return;
+    setDisconnecting(true);
+    try {
+      const accounts = await authClient.listAccounts();
+      if (accounts.error) throw new Error(accounts.error.message || "Couldn’t verify your linked accounts");
+      const github = accounts.data.find((linked) => linked.providerId === "github");
+      if (github) {
+        // Better Auth refuses when GitHub is the only way to sign in to this account.
+        const { error } = await authClient.unlinkAccount({ accountId: github.id });
+        if (error) throw new Error(error.message || "Couldn’t disconnect GitHub");
+        toast.success("GitHub disconnected");
+      } else {
+        toast.info("GitHub was already disconnected");
+      }
+      await client.cancelQueries({ queryKey: keys.github, exact: true });
+      client.setQueryData(keys.github, null);
+      client.removeQueries({ queryKey: keys.repositories });
+      client.removeQueries({
+        queryKey: keys.github,
+        predicate: ({ queryKey }) => queryKey.length > keys.github.length,
+      });
+      void client.invalidateQueries({ queryKey: keys.github, exact: true });
+    } catch (error) {
+      toast.error(errorMessage(error, "Couldn’t disconnect GitHub"));
+    } finally {
+      setDisconnecting(false);
+    }
   };
 
   return (
     <SettingsPage title="GitHub">
+      {linkError && (
+        <p role="alert" className="text-sm text-destructive">
+          {linkError}
+        </p>
+      )}
       {account.isPending ? (
         <Skeleton className="h-16 w-full rounded-xl" />
+      ) : account.isError && !account.data ? (
+        <SettingsLoadError title="Couldn’t load your GitHub account" query={account} />
       ) : (
         <SettingsProfile
           media={
@@ -80,13 +99,13 @@ export function GitHubSettings() {
           description={account.data ? "git, gh and pull requests use this account." : "No connected account"}
         >
           {account.data ? (
-            <Button variant="outline" onClick={() => void disconnect()} disabled={pending !== null}>
-              {pending === "disconnect" && <Spinner />}
+            <Button variant="outline" onClick={() => void disconnect()} disabled={pending}>
+              {disconnecting && <Spinner />}
               Disconnect
             </Button>
           ) : (
-            <Button onClick={connect} disabled={pending !== null}>
-              {pending === "connect" ? <Spinner /> : <GitHubMark />}
+            <Button onClick={connect} disabled={pending}>
+              {connecting ? <Spinner /> : <GitHubMark />}
               Connect
             </Button>
           )}
@@ -140,7 +159,7 @@ export function GitHubSettings() {
           </SettingsRow>
         </SettingsGroup>
       ) : (
-        !account.isPending && (
+        account.isSuccess && (
           <p className="text-sm text-muted-foreground">
             Without GitHub, the agent can only clone public repositories. Connect it to work on private
             repositories, push branches and open pull requests.

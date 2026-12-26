@@ -137,8 +137,10 @@ export function userToken(userId: string): Promise<string> {
     const expiresAt = account.accessTokenExpiresAt?.getTime() ?? Infinity;
     if (expiresAt - Date.now() > USER_TOKEN_MARGIN_MS) return account.accessToken;
     if (!account.refreshToken) throw new HttpError(409, RECONNECT);
-    const result = await auth.api.refreshToken({ body: { accountId: account.id, userId } }).catch(() => null);
-    if (!result?.accessToken) throw new HttpError(409, RECONNECT);
+    const result = await auth.api.refreshToken({ body: { accountId: account.id, userId } }).catch(() => {
+      throw new HttpError(502, "Could not refresh GitHub access. Retry or reconnect GitHub in Settings.");
+    });
+    if (!result?.accessToken) throw new HttpError(502, "GitHub did not return a refreshed access token.");
     return result.accessToken;
   })().finally(() => userTokens.delete(userId));
   userTokens.set(userId, next);
@@ -169,27 +171,27 @@ export async function listInstallations(userId: string) {
   return fetchInstallations(await userToken(userId));
 }
 
-/**
- * The person's GitHub connection for Settings and the composer: null when GitHub isn't connected (or
- * no longer accepts its token, which connecting again fixes); else their login and the app's
- * installations they can use, read again from GitHub.
- */
+/** Only a missing connection or a rejected user token should prompt the user to connect. */
 export async function getGitHubAccount(userId: string): Promise<GitHubAccount | null> {
-  const token = await userToken(userId).catch(() => null);
+  const token = await userToken(userId).catch((error) => {
+    if (error instanceof HttpError && error.status === 409) return null;
+    throw error;
+  });
   if (!token) return null;
-  const [user, installations, url] = await Promise.all([
-    github<{ login: string; avatar_url: string }>(token, "/user").then(
-      ({ data }) => data,
-      () => null,
-    ),
-    fetchInstallations(token).catch((error: unknown) => error as Error),
-    installUrl().catch((error: unknown) => error as Error),
+  const [user, installations, url] = await Promise.allSettled([
+    github<{ login: string; avatar_url: string }>(token, "/user"),
+    fetchInstallations(token),
+    installUrl(),
   ]);
-  if (!user) return null;
-  if (installations instanceof Error) throw installations;
-  if (url instanceof Error) throw url;
-  installations.sort((a, b) => a.accountLogin.localeCompare(b.accountLogin));
-  return { login: user.login, avatarUrl: user.avatar_url, installations, installUrl: url };
+  if (user.status === "rejected") {
+    if (user.reason instanceof HttpError && user.reason.status === 401) return null;
+    throw user.reason;
+  }
+  if (installations.status === "rejected") throw installations.reason;
+  if (url.status === "rejected") throw url.reason;
+  installations.value.sort((a, b) => a.accountLogin.localeCompare(b.accountLogin));
+  const { login, avatar_url } = user.value.data;
+  return { login, avatarUrl: avatar_url, installations: installations.value, installUrl: url.value };
 }
 
 /** Check the human's current access before granting the machine read access to a single installation repo. */

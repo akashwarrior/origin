@@ -20,6 +20,7 @@ import type {
   PullRequestFile,
   PullRequestFilesPayload,
   PullRequestListItem,
+  PullRequestListPage,
   PullRequestRef,
   PullRequestSummary,
   ReviewEvent,
@@ -46,8 +47,10 @@ function encodeFilePath(path: string) {
 }
 
 const SEARCH_PULLS_QUERY = `
-query($q: String!, $first: Int!) {
-  search(query: $q, type: ISSUE, first: $first) {
+query($q: String!, $after: String) {
+  search(query: $q, type: ISSUE, first: 40, after: $after) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
     nodes {
       __typename
       ... on PullRequest {
@@ -97,18 +100,15 @@ export async function listPullRequests(
   userId: string,
   repos: string[],
   state: "open" | "closed",
-  signal?: AbortSignal,
-): Promise<PullRequestListItem[]> {
-  if (!repos.length) return [];
+  cursor: string | undefined,
+  signal: AbortSignal,
+): Promise<PullRequestListPage> {
   const terms = ["is:pr", `is:${state}`, ...repos.map((repo) => `repo:${repo}`)];
-  const data = await githubGraphql<{ search: { nodes: Array<RawSearchNode | Record<string, never>> } }>(
-    await userToken(userId),
-    SEARCH_PULLS_QUERY,
-    { q: terms.join(" "), first: 40 },
-    signal,
-  );
+  const data = await githubGraphql<{
+    search: { nodes: Array<RawSearchNode | Record<string, never>>; issueCount: number; pageInfo: PageInfo };
+  }>(await userToken(userId), SEARCH_PULLS_QUERY, { q: terms.join(" "), after: cursor }, signal);
 
-  return data.search.nodes
+  const pulls = data.search.nodes
     .filter((node): node is RawSearchNode => node.__typename === "PullRequest")
     .map((node) => ({
       owner: node.repository.owner.login,
@@ -124,6 +124,8 @@ export async function listPullRequests(
       checkState: node.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null,
       updatedAt: node.updatedAt,
     }));
+  const { issueCount, pageInfo } = data.search;
+  return { pulls, total: issueCount, nextCursor: pageInfo.hasNextPage ? pageInfo.endCursor : null };
 }
 
 type RawRestPull = {

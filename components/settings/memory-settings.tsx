@@ -4,9 +4,10 @@ import { useState } from "react";
 import Link from "next/link";
 import { FolderGit2Icon, PencilIcon, PlusIcon, Trash2Icon } from "@/components/common/contour";
 
+import { useRepositoryPages } from "@/components/common/repository-command";
 import { Placeholder } from "@/components/common/states";
 import { TooltipButton } from "@/components/common/tooltip-button";
-import { SettingsPage } from "@/components/settings/settings-section";
+import { SettingsLoadError, SettingsPage } from "@/components/settings/settings-section";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
@@ -22,22 +23,25 @@ const EVERYWHERE = "__all__";
 
 function NoteForm({ note, scopes, onDone }: { note?: MemoryNoteView; scopes: string[]; onDone: () => void }) {
   const { add, update } = useMemoryMutations();
+  const repositories = useRepositories();
+  const { repos, more, isFetching, isError, loadMore } = useRepositoryPages(repositories.data);
+  const names = [...new Set([...scopes, ...repos.keys()])].sort();
   const [content, setContent] = useState(note?.content ?? "");
   const [scope, setScope] = useState(note?.repository ?? EVERYWHERE);
   const text = content.trim();
   const saving = add.isPending || update.isPending;
   const items = [
     { value: EVERYWHERE, label: "All sessions" },
-    ...scopes.map((name) => ({ value: name, label: name })),
+    ...names.map((name) => ({ value: name, label: name })),
   ];
 
   return (
     <form
       className="flex flex-col gap-3 rounded-xl bg-muted p-4"
-      onKeyDown={(event) => event.key === "Escape" && onDone()}
+      onKeyDown={(event) => !saving && event.key === "Escape" && onDone()}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!text) return;
+        if (!text || saving) return;
         const repository = scope === EVERYWHERE ? null : scope;
         if (note) update.mutate({ id: note.id, repository, content: text }, { onSuccess: onDone });
         else add.mutate({ repository, content: text }, { onSuccess: onDone });
@@ -45,7 +49,12 @@ function NoteForm({ note, scopes, onDone }: { note?: MemoryNoteView; scopes: str
     >
       <Field>
         <FieldLabel htmlFor="note-scope">Applies to</FieldLabel>
-        <Select items={items} value={scope} onValueChange={(value) => value && setScope(value)}>
+        <Select
+          disabled={saving}
+          items={items}
+          value={scope}
+          onValueChange={(value) => value && setScope(value)}
+        >
           <SelectTrigger id="note-scope" className="bg-background">
             <SelectValue />
           </SelectTrigger>
@@ -57,6 +66,17 @@ function NoteForm({ note, scopes, onDone }: { note?: MemoryNoteView; scopes: str
             ))}
           </SelectContent>
         </Select>
+        {repositories.isError || isError || more ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={saving || repositories.isFetching || isFetching}
+            onClick={repositories.isError ? () => void repositories.refetch() : loadMore}
+          >
+            {repositories.isError || isError ? "Couldn’t load repositories. Retry" : "Load more repositories"}
+          </Button>
+        ) : null}
       </Field>
       <Textarea
         aria-label="Note"
@@ -64,6 +84,7 @@ function NoteForm({ note, scopes, onDone }: { note?: MemoryNoteView; scopes: str
         required
         maxLength={MAX}
         rows={3}
+        disabled={saving}
         value={content}
         placeholder="What should the agent remember?"
         onChange={(event) => setContent(event.target.value)}
@@ -73,7 +94,7 @@ function NoteForm({ note, scopes, onDone }: { note?: MemoryNoteView; scopes: str
         <span className="mr-auto text-xs text-muted-foreground tabular-nums">
           {content.length}/{MAX}
         </span>
-        <Button type="button" variant="ghost" onClick={onDone}>
+        <Button type="button" variant="ghost" disabled={saving} onClick={onDone}>
           Cancel
         </Button>
         <Button
@@ -100,7 +121,8 @@ function NoteItem({
 }) {
   const { remove } = useMemoryMutations();
   const [confirming, setConfirming] = useState(false);
-  const saved = new Date(note.updatedAt).toLocaleDateString(undefined, {
+  const saved = new Date(note.updatedAt).toLocaleDateString("en-US", {
+    timeZone: "UTC",
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -156,17 +178,10 @@ function NoteItem({
   );
 }
 
-/** What the agent remembers between sessions: everywhere, or about one repository. */
 export function MemorySettings() {
   const notes = useMemoryNotes();
-  const repositories = useRepositories();
   const [editing, setEditing] = useState<string | null>(null);
-  const scopes = [
-    ...new Set([
-      ...(repositories.data ?? []).map((repo) => repo.fullName),
-      ...(notes.data ?? []).flatMap((note) => (note.repository ? [note.repository] : [])),
-    ]),
-  ].sort();
+  const scopes = notes.data?.flatMap((note) => (note.repository ? [note.repository] : [])) ?? [];
 
   return (
     <SettingsPage title="Memory">
@@ -175,7 +190,11 @@ export function MemorySettings() {
           The agent reads these notes at the start of each session, and checks notes about code before relying
           on them. Scope a note to one repository or use it everywhere.
         </p>
-        <Button variant="outline" disabled={editing !== null} onClick={() => setEditing("new")}>
+        <Button
+          variant="outline"
+          disabled={!notes.data || editing !== null}
+          onClick={() => setEditing("new")}
+        >
           <PlusIcon />
           Add note
         </Button>
@@ -185,7 +204,9 @@ export function MemorySettings() {
 
       {notes.isPending ? (
         <Skeleton className="h-24 w-full rounded-xl" />
-      ) : notes.data?.length ? (
+      ) : !notes.data ? (
+        <SettingsLoadError title="Couldn’t load memory notes" query={notes} />
+      ) : notes.data.length ? (
         <ItemGroup className="gap-3">
           {notes.data.map((note) =>
             editing === note.id ? (

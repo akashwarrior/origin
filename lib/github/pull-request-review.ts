@@ -14,6 +14,12 @@ export type GitHubActor = {
 
 export const REVIEW_REPO_LIMIT = 25;
 
+export type PullRequestListPage = {
+  pulls: PullRequestListItem[];
+  total: number;
+  nextCursor: string | null;
+};
+
 export type PullRequestListItem = {
   owner: string;
   repo: string;

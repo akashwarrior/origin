@@ -7,6 +7,10 @@ import { repoInstallationToken, userToken } from "./app.server";
 import { github } from "./client.server";
 import { restPullState } from "./pull-state";
 
+function nextPage(headers: Headers, page: number) {
+  return headers.get("link")?.includes('rel="next"') ? page + 1 : null;
+}
+
 type RawRepo = {
   full_name: string;
   default_branch: string;
@@ -34,18 +38,21 @@ export async function listRepositories(userId: string, page = 1) {
     description: repo.description,
     pushedAt: repo.pushed_at,
   }));
-  return { repositories, nextPage: headers.get("link")?.includes('rel="next"') ? page + 1 : null };
+  return { repositories, nextPage: nextPage(headers, page) };
 }
 
-/** A repository's branches (the first 100), its default branch first. */
-export async function listBranches(userId: string, fullName: string) {
+/** Include the default branch on page one even if GitHub lists it on a later page. */
+export async function listBranches(userId: string, fullName: string, page: number) {
   const token = await userToken(userId);
-  const [{ data: repo }, { data: branches }] = await Promise.all([
-    github<RawRepo>(token, `/repos/${fullName}`),
-    github<Array<{ name: string }>>(token, `/repos/${fullName}/branches?per_page=100`),
+  const [repo, { data, headers }] = await Promise.all([
+    page === 1 ? github<RawRepo>(token, `/repos/${fullName}`) : undefined,
+    github<Array<{ name: string }>>(token, `/repos/${fullName}/branches?per_page=100&page=${page}`),
   ]);
-  const names = branches.map((branch) => branch.name).filter((name) => name !== repo.default_branch);
-  return [repo.default_branch, ...names];
+  const names = data.map((branch) => branch.name);
+  const branches = repo
+    ? [repo.data.default_branch, ...names.filter((name) => name !== repo.data.default_branch)]
+    : names;
+  return { branches, nextPage: nextPage(headers, page) };
 }
 
 /** Throws unless the person can push to `fullName` through the app (so the app may open a pull request there for them). */

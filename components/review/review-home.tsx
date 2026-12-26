@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -34,27 +34,27 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useGitHubAccount } from "@/hooks/use-sessions";
+import { useGitHubAccount, useRepositories } from "@/hooks/use-sessions";
 import { BRAND } from "@/lib/brand";
-import { connectGitHub } from "@/lib/github/connect.client";
+import { useConnectGitHub } from "@/lib/github/connect.client";
 import {
   parsePullRequestInput,
   pullRequestPath,
   type PullRequestListItem,
 } from "@/lib/github/pull-request-review";
 import { isOpenPull } from "@/lib/github/pull-state";
-import { pullsQuery, repositoriesQuery, reviewScope } from "@/lib/queries";
+import { pullsQuery, reviewScope } from "@/lib/queries";
 import { shortTimeAgo } from "@/lib/sessions/time";
 import { cn, errorMessage } from "@/lib/utils";
 
 const STATES = ["open", "closed", "all"] as const;
 type StateFilter = (typeof STATES)[number];
 
-const GROUPS = ["Needs your review", "Open requests", "Closed"] as const;
+const GROUPS = ["Review required", "Open requests", "Closed"] as const;
 
 function groupOf(pull: PullRequestListItem): (typeof GROUPS)[number] {
   if (!isOpenPull(pull.state)) return "Closed";
-  return pull.reviewDecision === "REVIEW_REQUIRED" ? "Needs your review" : "Open requests";
+  return pull.reviewDecision === "REVIEW_REQUIRED" ? "Review required" : "Open requests";
 }
 
 function Decision({ pull }: { pull: PullRequestListItem }) {
@@ -71,7 +71,7 @@ function Decision({ pull }: { pull: PullRequestListItem }) {
   if (pull.reviewDecision === "REVIEW_REQUIRED")
     return (
       <Badge variant="secondary" className="bg-primary/10 text-primary">
-        Review requested
+        Review required
       </Badge>
     );
   return null;
@@ -107,42 +107,51 @@ function PullRow({ pull }: { pull: PullRequestListItem }) {
   );
 }
 
-/** The review queue: pull requests across connected repositories, grouped by what they need from you. */
+/** The review queue: pull requests across connected repositories, grouped by review requirements. */
 export function ReviewHome() {
   const router = useRouter();
   const account = useGitHubAccount();
   const connected = Boolean(account.data);
   const installed = Boolean(account.data?.installations.length);
-  const repositories = useQuery({ ...repositoriesQuery(), enabled: account.isPending || installed });
+  const repositories = useRepositories(account.isPending || installed);
   const [repo, setRepo] = useState<string | null>(null);
   const [state, setState] = useState<StateFilter>("open");
   const [query, setQuery] = useState("");
-  const [connecting, setConnecting] = useState(false);
+  const { connect, connecting } = useConnectGitHub();
 
   const scope = repo ? [repo] : reviewScope(repositories.data?.repositories ?? []);
   const enabled = scope.length > 0 && (account.isPending || installed);
-  const open = useQuery({ ...pullsQuery(scope, "open"), enabled });
-  const closed = useQuery({
+  const open = useInfiniteQuery({ ...pullsQuery(scope, "open"), enabled });
+  const closed = useInfiniteQuery({
     ...pullsQuery(scope, "closed"),
     enabled: enabled && (state !== "open" || !open.isPending),
   });
-  const lists = { open: open.data ?? [], closed: closed.data ?? [] };
+  const lists = {
+    open: open.data?.pages.flatMap((page) => page.pulls) ?? [],
+    closed: closed.data?.pages.flatMap((page) => page.pulls) ?? [],
+  };
   const byState = {
     ...lists,
     all: [...lists.open, ...lists.closed].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
   };
+  const openCount = open.data?.pages[0].total;
+  const closedCount = closed.data?.pages[0].total;
   const counts = {
-    open: open.data?.length,
-    closed: closed.data?.length,
-    all: open.data && closed.data ? byState.all.length : undefined,
+    open: openCount,
+    closed: closedCount,
+    all: openCount != null && closedCount != null ? openCount + closedCount : undefined,
   };
   const visible = state === "all" ? [open, closed] : [state === "open" ? open : closed];
+  const hasMore = visible.some((list) => list.hasNextPage);
+  const total = counts[state];
+  const loaded = byState[state].length;
+  const partial = hasMore || (total !== undefined && loaded < total);
   const waitingForRepos = !repo && repositories.isPending;
   const loading =
     waitingForRepos ||
     (account.isPending && !scope.length) ||
     (enabled && visible.some((list) => list.isPending));
-  const fetching = repositories.isFetching || visible.some((list) => list.isFetching);
+  const fetching = account.isFetching || repositories.isFetching || visible.some((list) => list.isFetching);
   const failure =
     account.error ?? (repo ? null : repositories.error) ?? visible.find((list) => list.isError)?.error;
   const refresh = () => {
@@ -171,17 +180,11 @@ export function ReviewHome() {
     label,
     pulls: items.filter((pull) => groupOf(pull) === label),
   })).filter((group) => group.pulls.length);
-  const connect = () => {
-    setConnecting(true);
-    connectGitHub().catch((error) => {
-      toast.error(errorMessage(error, "Couldn't reach GitHub"));
-      setConnecting(false);
-    });
-  };
 
   const submit = () => {
     if (link) return router.push(pullRequestPath(link));
-    if (items[0]) return router.push(pullRequestPath(items[0]));
+    const first = groups[0]?.pulls[0];
+    if (first) return router.push(pullRequestPath(first));
     if (query.includes("github.com/"))
       toast.error("Paste a GitHub pull request URL like https://github.com/owner/repo/pull/123");
   };
@@ -227,7 +230,11 @@ export function ReviewHome() {
             <div className="flex items-center justify-between gap-3">
               <h1 className="text-2xl font-semibold tracking-tight">Pull requests</h1>
               <div className="flex min-w-0 items-center gap-1">
-                <RepositoryFilter page={repositories.data} value={repo} onChange={setRepo} />
+                <RepositoryFilter
+                  page={installed ? repositories.data : undefined}
+                  value={repo}
+                  onChange={setRepo}
+                />
                 <TooltipButton label="Refresh pull requests" disabled={fetching} onClick={refresh}>
                   <RefreshCwIcon className={cn(fetching && "animate-spin")} />
                 </TooltipButton>
@@ -294,6 +301,13 @@ export function ReviewHome() {
               </AlertAction>
             </Alert>
           )}
+          {!link && partial && (
+            <p className="text-sm text-muted-foreground">
+              {term ? `Searching ${loaded} loaded pull requests` : `Showing ${loaded} pull requests`}
+              {total != null && ` of ${total}`}.
+              {!hasMore && " GitHub limited these results. Choose a repository or paste a PR link."}
+            </p>
+          )}
           {groups.length ? (
             groups.map((group) => (
               <section key={group.label} className="flex flex-col">
@@ -316,7 +330,13 @@ export function ReviewHome() {
                 <EmptyMedia variant="icon">
                   <GitPullRequestIcon />
                 </EmptyMedia>
-                <EmptyTitle>{link ? "Open this pull request" : "No matching pull requests"}</EmptyTitle>
+                <EmptyTitle>
+                  {link
+                    ? "Open this pull request"
+                    : partial
+                      ? "No matches in loaded pull requests"
+                      : "No matching pull requests"}
+                </EmptyTitle>
                 <EmptyDescription>
                   {link
                     ? `${link.owner}/${link.repo}#${link.number}`
@@ -343,6 +363,18 @@ export function ReviewHome() {
                 )}
               </EmptyContent>
             </Empty>
+          )}
+          {!link && hasMore && (
+            <Button
+              variant="outline"
+              disabled={fetching}
+              onClick={() => {
+                for (const list of visible) if (list.hasNextPage) void list.fetchNextPage();
+              }}
+            >
+              {fetching && <Spinner />}
+              Load more pull requests
+            </Button>
           )}
         </div>
       </ScrollArea>

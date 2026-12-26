@@ -18,35 +18,19 @@ import type { GitHubRepository } from "@/lib/sessions/session-types";
 
 export type RepositoryPage = Awaited<ReturnType<typeof repositoryPage>>;
 
-export function RepositoryCommand({
-  page,
-  loading,
-  value,
-  onSelect,
-  heading,
-  children,
-  footer,
-}: {
-  page?: RepositoryPage;
-  loading?: boolean;
-  value?: string | null;
-  onSelect: (repo: GitHubRepository) => void;
-  heading?: string;
-  children: ReactNode;
-  footer?: ReactNode;
-}) {
-  const [search, setSearch] = useState("");
+export function useRepositoryPages(page: RepositoryPage | undefined, searching = false) {
   const first = page?.repositories ?? [];
-  const searching = !!page?.nextPage && !!search.trim();
-  const { data, fetchNextPage, hasNextPage, isFetching, isError, refetch } = useInfiniteQuery({
-    queryKey: [...keys.repositories, "more", first.at(-1)?.fullName],
-    initialPageParam: page?.nextPage ?? 2,
-    queryFn: ({ pageParam, signal }) => repositoryPage(pageParam, signal),
-    getNextPageParam: (last) => last.nextPage,
-    staleTime: 60_000,
-    retry: 1,
-    enabled: searching,
-  });
+  const { data, fetchNextPage, hasNextPage, isFetching, isError, isRefetchError, refetch } = useInfiniteQuery(
+    {
+      queryKey: [...keys.repositories, "more", first.at(-1)?.fullName],
+      initialPageParam: page?.nextPage ?? 2,
+      queryFn: ({ pageParam, signal }) => repositoryPage(pageParam, signal),
+      getNextPageParam: (last) => last.nextPage,
+      staleTime: 60_000,
+      retry: 1,
+      enabled: searching,
+    },
+  );
 
   // Command ranks the loaded items. Keep fetching while a search spans GitHub pages.
   const more = !!page?.nextPage && (!data || hasNextPage);
@@ -56,9 +40,37 @@ export function RepositoryCommand({
 
   // A push can move the same repository across page boundaries.
   const repos = new Map(first.map((repo) => [repo.fullName, repo]));
-  for (const next of data?.pages ?? []) {
+  const pages = page?.nextPage ? data?.pages : undefined;
+  for (const next of pages ?? []) {
     for (const repo of next.repositories) repos.set(repo.fullName, repo);
   }
+
+  const loadMore = () => void (data && !isRefetchError ? fetchNextPage() : refetch());
+  return { repos, more, isFetching, isError: !!page?.nextPage && isError, loadMore };
+}
+
+export function RepositoryCommand({
+  page,
+  loading,
+  failure,
+  value,
+  onSelect,
+  heading,
+  children,
+  footer,
+}: {
+  page?: RepositoryPage;
+  loading?: boolean;
+  failure?: { label: string; retry: () => void };
+  value?: string | null;
+  onSelect: (repo: GitHubRepository) => void;
+  heading?: string;
+  children: ReactNode;
+  footer?: ReactNode;
+}) {
+  const [search, setSearch] = useState("");
+  const searching = !!page?.nextPage && !!search.trim();
+  const { repos, more, isFetching, isError, loadMore } = useRepositoryPages(page, searching);
 
   return (
     <Command loop label="Repositories">
@@ -72,11 +84,13 @@ export function RepositoryCommand({
             !isError &&
             list.scrollTop + list.clientHeight >= list.scrollHeight - 96
           ) {
-            void fetchNextPage();
+            loadMore();
           }
         }}
       >
-        {!loading && !isError && !(searching && more) && <CommandEmpty>No repositories found.</CommandEmpty>}
+        {!loading && !failure && !isError && !(searching && more) && (
+          <CommandEmpty>No repositories found.</CommandEmpty>
+        )}
         <CommandGroup heading={heading}>
           {children}
           {Array.from(repos.values(), (repo) => (
@@ -91,14 +105,19 @@ export function RepositoryCommand({
             </CommandItem>
           ))}
           {more && !searching && !isError && !isFetching && (
-            <CommandItem value="more" onSelect={() => void fetchNextPage()}>
+            <CommandItem value="more" onSelect={loadMore}>
               Show more repositories
             </CommandItem>
           )}
         </CommandGroup>
-        {isError ? (
-          <CommandItem forceMount value="retry" onSelect={() => void (data ? fetchNextPage() : refetch())}>
-            Couldn’t load repositories. Retry
+        {failure || isError ? (
+          <CommandItem
+            forceMount
+            value="retry"
+            disabled={loading || isFetching}
+            onSelect={failure?.retry ?? loadMore}
+          >
+            {failure?.label ?? "Couldn’t load repositories."} Retry
           </CommandItem>
         ) : loading || isFetching || (searching && more) ? (
           <div

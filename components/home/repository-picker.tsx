@@ -1,10 +1,8 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDownIcon, FolderIcon, GitBranchIcon, SettingsIcon } from "@/components/common/contour";
-import { toast } from "sonner";
 
 import { CommandPopoverContent } from "@/components/common/command-popover";
 import { RepositoryCommand } from "@/components/common/repository-command";
@@ -21,10 +19,8 @@ import {
 } from "@/components/ui/command";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
-import { useBranches, useGitHubAccount } from "@/hooks/use-sessions";
-import { connectGitHub } from "@/lib/github/connect.client";
-import { repositoriesQuery } from "@/lib/queries";
-import { errorMessage } from "@/lib/utils";
+import { useBranches, useGitHubAccount, useRepositories } from "@/hooks/use-sessions";
+import { useConnectGitHub } from "@/lib/github/connect.client";
 
 export type RepositoryChoice = { fullName: string; branch: string } | null;
 
@@ -66,18 +62,15 @@ function RepositoryMenu({
 }) {
   const router = useRouter();
   const account = useGitHubAccount();
-  const connected = Boolean(account.data);
   const installed = Boolean(account.data?.installations.length);
-  const repositories = useQuery({ ...repositoriesQuery(), enabled: installed });
+  const repositories = useRepositories(installed);
   const [open, setOpen] = useState(false);
-  const [connecting, setConnecting] = useState(false);
-  const connect = () => {
-    setConnecting(true);
-    connectGitHub().catch((error) => {
-      toast.error(errorMessage(error, "Couldn't reach GitHub"));
-      setConnecting(false);
-    });
-  };
+  const { connect, connecting } = useConnectGitHub();
+  const failure = account.isError
+    ? { label: "Couldn’t load your GitHub account.", retry: () => void account.refetch() }
+    : installed && repositories.isError
+      ? { label: "Couldn’t load repositories.", retry: () => void repositories.refetch() }
+      : undefined;
   const choose = (next: RepositoryChoice) => {
     onChange(next);
     setOpen(false);
@@ -92,8 +85,9 @@ function RepositoryMenu({
       </PopoverTrigger>
       <CommandPopoverContent align="start">
         <RepositoryCommand
-          page={repositories.data}
-          loading={installed && repositories.isPending}
+          page={installed ? repositories.data : undefined}
+          loading={account.isPending || (installed && repositories.isPending)}
+          failure={failure}
           value={value?.fullName}
           onSelect={(repo) => choose({ fullName: repo.fullName, branch: repo.defaultBranch })}
           heading="Start from"
@@ -101,7 +95,7 @@ function RepositoryMenu({
             <>
               <CommandSeparator />
               <CommandGroup>
-                {account.isPending ? null : !connected ? (
+                {account.isPending || account.isError ? null : !account.data ? (
                   <CommandItem value="connect github" disabled={connecting} onSelect={connect}>
                     {connecting ? <Spinner /> : <GitHubMark />}
                     Connect GitHub to use your repositories
@@ -154,10 +148,23 @@ function BranchMenu({
   onChange: (branch: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
   const branches = useBranches(repository, open);
+  const { hasNextPage, fetchNextPage, isFetching, isError } = branches;
+  const searching = open && !!search.trim() && hasNextPage;
+
+  useEffect(() => {
+    if (searching && !isFetching && !isError) void fetchNextPage();
+  }, [searching, isFetching, isError, fetchNextPage]);
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setSearch("");
+        setOpen(next);
+      }}
+    >
       <PopoverTrigger render={triggerButton("max-w-48 text-muted-foreground")}>
         <GitBranchIcon />
         <span className="truncate">{branch}</span>
@@ -165,17 +172,9 @@ function BranchMenu({
       </PopoverTrigger>
       <CommandPopoverContent align="start">
         <Command loop>
-          <CommandInput placeholder="Search branches" />
+          <CommandInput placeholder="Search branches" value={search} onValueChange={setSearch} />
           <CommandList>
-            {branches.isPending ? (
-              <div className="flex justify-center p-4">
-                <Spinner />
-              </div>
-            ) : branches.isError ? (
-              <p className="p-3 text-sm text-destructive">{branches.error.message}</p>
-            ) : (
-              <CommandEmpty>No branches found.</CommandEmpty>
-            )}
+            {!isFetching && !isError && !searching && <CommandEmpty>No branches found.</CommandEmpty>}
             <CommandGroup>
               {branches.data?.map((name) => (
                 <CommandItem
@@ -184,13 +183,36 @@ function BranchMenu({
                   data-checked={name === branch}
                   onSelect={() => {
                     onChange(name);
+                    setSearch("");
                     setOpen(false);
                   }}
                 >
                   <span className="truncate">{name}</span>
                 </CommandItem>
               ))}
+              {hasNextPage && !isFetching && !searching && !isError && (
+                <CommandItem value="more branches" onSelect={() => void fetchNextPage()}>
+                  Show more branches
+                </CommandItem>
+              )}
             </CommandGroup>
+            {isError ? (
+              <CommandItem
+                forceMount
+                value="retry branches"
+                disabled={isFetching}
+                onSelect={() => void (branches.isFetchNextPageError ? fetchNextPage() : branches.refetch())}
+              >
+                Couldn’t load branches. Retry
+              </CommandItem>
+            ) : isFetching || searching ? (
+              <div
+                role="status"
+                className="flex items-center justify-center gap-2 p-3 text-xs text-muted-foreground"
+              >
+                <Spinner /> {searching ? "Searching branches…" : "Loading branches…"}
+              </div>
+            ) : null}
           </CommandList>
         </Command>
       </CommandPopoverContent>

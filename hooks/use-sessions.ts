@@ -274,19 +274,21 @@ export function useFileSearch(id: string, query: string, enabled: boolean) {
 /* GitHub and repositories */
 
 export const useGitHubAccount = () => useQuery(githubQuery());
-export const useRepositories = (enabled = true) =>
-  useQuery({ ...repositoriesQuery(), enabled, select: (page) => page.repositories });
+export const useRepositories = (enabled = true) => useQuery({ ...repositoriesQuery(), enabled });
 
 /** A repository's branches, default first; loaded when `enabled` (the branch picker is open). */
 export function useBranches(fullName: string, enabled: boolean) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ["github", "branches", fullName],
-    queryFn: ({ signal }) =>
-      fetchJson<{ branches: string[] }>(
-        `/api/github/repos/${fullName}/branches`,
+    initialPageParam: 1,
+    queryFn: ({ pageParam, signal }) =>
+      fetchJson<{ branches: string[]; nextPage: number | null }>(
+        `/api/github/repos/${fullName}/branches?page=${pageParam}`,
         "Failed to load branches",
         signal,
-      ).then((data) => data.branches),
+      ),
+    getNextPageParam: (page) => page.nextPage,
+    select: ({ pages }) => [...new Set(pages.flatMap((page) => page.branches))],
     enabled,
     staleTime: 60_000,
   });
