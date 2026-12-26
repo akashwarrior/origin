@@ -8,8 +8,6 @@ import {
 } from "@/lib/github/pull-request-review.server";
 import { parseJson, requireUserId, route } from "@/lib/http.server";
 
-type Params = { params: Promise<{ owner: string; repo: string; number: string }> };
-
 const bodySchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("conversation"),
@@ -18,7 +16,7 @@ const bodySchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("inline"),
     body: z.string().trim().min(1).max(65_536),
-    commitSha: z.string().regex(/^[0-9a-f]{7,40}$/i),
+    commitSha: z.string().regex(/^[0-9a-f]{40}$/i),
     path: z.string().min(1).max(4_096),
     line: z.number().int().positive(),
     side: z.enum(["additions", "deletions"]),
@@ -32,18 +30,20 @@ const bodySchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-export const POST = route(async (request, { params }: Params) => {
-  const userId = await requireUserId(request);
-  const ref = parsePullRefParams(await params);
-  const payload = await parseJson(request, bodySchema, "Invalid comment");
-  if (payload.kind === "conversation") {
-    const comment = await addConversationComment(userId, ref, payload.body);
-    return Response.json({ comment }, { status: 201 });
-  }
-  if (payload.kind === "reply") {
-    await replyToInlineComment(userId, ref, payload.commentId, payload.body);
+export const POST = route(
+  async (request, { params }: RouteContext<"/api/github/pulls/[owner]/[repo]/[number]/comments">) => {
+    const userId = await requireUserId(request);
+    const ref = parsePullRefParams(await params);
+    const payload = await parseJson(request, bodySchema, "Invalid comment");
+    if (payload.kind === "conversation") {
+      const comment = await addConversationComment(userId, ref, payload.body);
+      return Response.json({ comment }, { status: 201 });
+    }
+    if (payload.kind === "reply") {
+      await replyToInlineComment(userId, ref, payload.commentId, payload.body);
+      return new Response(null, { status: 204 });
+    }
+    await createInlineComment(userId, ref, payload);
     return new Response(null, { status: 204 });
-  }
-  await createInlineComment(userId, ref, payload);
-  return new Response(null, { status: 204 });
-});
+  },
+);

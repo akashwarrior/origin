@@ -33,6 +33,7 @@ import type { ReviewFiles } from "@/hooks/use-pull-request-review";
 import {
   PR_FILES_PER_PAGE,
   isLargeOrGeneratedFile,
+  type InlineCommentInput,
   type PullRequestActivity,
   type PullRequestRef,
   type PullRequestSummary,
@@ -52,22 +53,10 @@ export type PrDiffSectionHandle = {
   scrollToFile: (path: string) => void;
 };
 
-/** Binary search: first index `i` whose bottom (`offsets[i + 1]`) exceeds `target`. */
-function findStartIndex(offsets: Float64Array, count: number, target: number) {
+/** First offset strictly greater than target, including the terminal bottom. */
+function upperBound(offsets: Float64Array, target: number) {
   let lo = 0;
-  let hi = count;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (offsets[mid + 1] <= target) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-/** Binary search: first index `i` whose top (`offsets[i]`) exceeds `target`. */
-function findEndIndex(offsets: Float64Array, count: number, target: number) {
-  let lo = 0;
-  let hi = count;
+  let hi = offsets.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
     if (offsets[mid] <= target) lo = mid + 1;
@@ -83,6 +72,7 @@ export const PrDiffSection = memo(function PrDiffSection({
   activity,
   reviewFiles,
   scrollContainerRef,
+  settingViewed,
   creatingComment,
   replying,
   resolving,
@@ -97,20 +87,13 @@ export const PrDiffSection = memo(function PrDiffSection({
   activity: PullRequestActivity | undefined;
   reviewFiles: ReviewFiles;
   scrollContainerRef: RefObject<HTMLDivElement | null>;
+  settingViewed: boolean;
   creatingComment: boolean;
   replying: boolean;
   resolving: boolean;
   onSetViewed: (paths: string[], viewed: boolean) => void;
-  onCreateComment: (payload: {
-    body: string;
-    commitSha: string;
-    path: string;
-    line: number;
-    side: "additions" | "deletions";
-    startLine: number | null;
-    pending: boolean;
-  }) => void;
-  onReply: (commentId: string, body: string) => void;
+  onCreateComment: (payload: InlineCommentInput, onSuccess: () => void) => void;
+  onReply: (commentId: string, body: string, onSuccess: () => void) => void;
   onResolve: (threadId: string, resolved: boolean) => void;
 }) {
   const { slots, files, patches, failed, loading, prioritize } = reviewFiles;
@@ -153,7 +136,7 @@ export const PrDiffSection = memo(function PrDiffSection({
 
   const isFileCollapsed = useCallback(
     (path: string) => {
-      if (path in collapsedOverride) return collapsedOverride[path];
+      if (Object.hasOwn(collapsedOverride, path)) return collapsedOverride[path];
       if (collapseMode === "collapsed") return true;
       if (collapseMode === "expanded") return false;
       return viewedSet.has(path) || autoCollapsedSet.has(path);
@@ -283,7 +266,7 @@ export const PrDiffSection = memo(function PrDiffSection({
       if (atEnd) {
         scroller.scrollTop = max;
       } else if (top > 0) {
-        const index = Math.min(slots.length - 1, findStartIndex(prev.offsets, slots.length, top));
+        const index = Math.min(slots.length - 1, Math.max(0, upperBound(prev.offsets, top) - 1));
         const within = Math.min(
           top - prev.offsets[index],
           layout.offsets[index + 1] - layout.offsets[index] - 1,
@@ -315,9 +298,7 @@ export const PrDiffSection = memo(function PrDiffSection({
       position.current = { top, scrollTop, atEnd };
       if (loading) {
         const { offsets } = previousLayout.current;
-        prioritize(
-          Math.min(offsets.length - 2, findStartIndex(offsets, offsets.length - 1, top + height / 2)),
-        );
+        prioritize(Math.min(offsets.length - 2, Math.max(0, upperBound(offsets, top + height / 2) - 1)));
       }
       const overscan = fast ? 160 : Math.max(800, height * 1.5);
       setScrollWindow((prev) => {
@@ -398,10 +379,10 @@ export const PrDiffSection = memo(function PrDiffSection({
 
   const { offsets, viewedCount, allCollapsed } = layout;
   const startIndex = virtual
-    ? Math.min(slots.length - 1, findStartIndex(offsets, slots.length, scrollWindow.top))
+    ? Math.min(slots.length - 1, Math.max(0, upperBound(offsets, scrollWindow.top) - 1))
     : 0;
   const endIndex = virtual
-    ? Math.max(startIndex + 1, findEndIndex(offsets, slots.length, scrollWindow.bottom))
+    ? Math.max(startIndex + 1, Math.min(slots.length, upperBound(offsets, scrollWindow.bottom)))
     : slots.length;
   const visibleFiles = virtual ? slots.slice(startIndex, endIndex) : slots;
   const allViewed = files.length > 0 && viewedCount === files.length;
@@ -431,17 +412,22 @@ export const PrDiffSection = memo(function PrDiffSection({
   const handleCancelDraft = useCallback(() => setDraft(null), []);
 
   const handleSubmitDraft = useCallback(
-    (site: DraftSite, body: string, pending: boolean) => {
-      onCreateComment({
-        body,
-        commitSha: summary.head.sha,
-        path: site.path,
-        line: site.line,
-        side: site.side,
-        startLine: site.startLine,
-        pending,
-      });
-      setDraft(null);
+    (site: DraftSite, body: string, pending: boolean, clear: () => void) => {
+      onCreateComment(
+        {
+          body,
+          commitSha: summary.head.sha,
+          path: site.path,
+          line: site.line,
+          side: site.side,
+          startLine: site.startLine,
+          pending,
+        },
+        () => {
+          clear();
+          setDraft((current) => (current === site ? null : current));
+        },
+      );
     },
     [summary.head.sha, onCreateComment],
   );
@@ -458,7 +444,7 @@ export const PrDiffSection = memo(function PrDiffSection({
                 {files.length < summary.stats.changedFiles
                   ? `${files.length}/${summary.stats.changedFiles} files`
                   : `${files.length} ${files.length === 1 ? "file" : "files"}`}{" "}
-                · {viewedCount} viewed
+                {activity && `· ${viewedCount} viewed`}
               </span>
             )}
           </div>
@@ -491,10 +477,10 @@ export const PrDiffSection = memo(function PrDiffSection({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={files.length !== summary.stats.changedFiles}
+                  disabled={settingViewed || files.length !== summary.stats.changedFiles}
                   onClick={() =>
                     onSetViewed(
-                      files.map((f) => f.path),
+                      files.filter((f) => allViewed || !viewedSet.has(f.path)).map((f) => f.path),
                       !allViewed,
                     )
                   }
@@ -570,6 +556,7 @@ export const PrDiffSection = memo(function PrDiffSection({
                   diffStyle={diffStyle}
                   themeType={themeType}
                   viewed={viewed}
+                  settingViewed={settingViewed}
                   collapsed={collapsed}
                   threads={threadsByPath.get(file.path) ?? EMPTY_THREADS}
                   draft={draft?.path === file.path ? draft : null}

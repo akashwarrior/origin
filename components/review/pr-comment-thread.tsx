@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { MessageSquareIcon } from "lucide-react";
 import { CircleCheckIcon, ChevronRightIcon, DiffIcon, RotateCcwIcon } from "@/components/common/contour";
 
@@ -65,7 +65,28 @@ function CommentBody({ body, originalLines = [] }: { body: string; originalLines
   );
 }
 
+type DraftStore = {
+  bodies: ReadonlyMap<string, string>;
+  write: (key: string, body: string) => void;
+};
+
+const Drafts = createContext<DraftStore | null>(null);
+
+// Keep text above virtualized files and tab panels. Only composers subscribe to edits.
+export function CommentDrafts({ children }: { children: ReactNode }) {
+  const [bodies, setBodies] = useState(() => new Map<string, string>());
+  const write = (key: string, body: string) =>
+    setBodies((current) => {
+      const next = new Map(current);
+      if (body) next.set(key, body);
+      else next.delete(key);
+      return next;
+    });
+  return <Drafts value={{ bodies, write }}>{children}</Drafts>;
+}
+
 export function PrCommentComposer({
+  draftKey,
   busy,
   hasPendingReview,
   mode,
@@ -74,27 +95,33 @@ export function PrCommentComposer({
   onSubmit,
   className,
 }: {
+  draftKey: string;
   busy: boolean;
   hasPendingReview: boolean;
   mode: "thread" | "reply";
   suggestionSeed?: string;
   onCancel: () => void;
-  onSubmit: (body: string, pending: boolean) => void;
+  onSubmit: (body: string, pending: boolean, onSuccess: () => void) => void;
   className?: string;
 }) {
-  const [body, setBody] = useState("");
+  const { bodies, write } = useContext(Drafts)!;
+  const body = bodies.get(draftKey) ?? "";
+  const setBody = (value: string) => write(draftKey, value);
+  const cancel = () => {
+    setBody("");
+    onCancel();
+  };
   const primaryPending = mode === "thread";
 
   const submit = (pending: boolean) => {
     const trimmed = body.trim();
     if (!trimmed || busy) return;
-    onSubmit(trimmed, pending);
-    setBody("");
+    onSubmit(trimmed, pending, () => setBody(""));
   };
 
   const insertSuggestion = () => {
     const block = `\`\`\`suggestion\n${suggestionSeed}\n\`\`\`\n`;
-    setBody((current) => (!current ? block : `${current.replace(/\n?$/, "\n")}${block}`));
+    setBody(!body ? block : `${body.replace(/\n?$/, "\n")}${block}`);
   };
 
   return (
@@ -109,16 +136,17 @@ export function PrCommentComposer({
       }}
     >
       <Textarea
-        autoFocus
+        autoFocus={!body}
+        readOnly={busy}
         value={body}
         onChange={(event) => setBody(event.target.value)}
         placeholder={mode === "reply" ? "Write a reply…" : "Leave a review comment…"}
         rows={3}
         className="min-h-18 text-sm"
         onKeyDown={(event) => {
-          if (event.key === "Escape") {
+          if (event.key === "Escape" && !busy) {
             event.stopPropagation();
-            onCancel();
+            cancel();
           }
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
@@ -133,6 +161,7 @@ export function PrCommentComposer({
             size="xs"
             variant="ghost"
             className="text-muted-foreground"
+            disabled={busy}
             onClick={insertSuggestion}
           >
             <DiffIcon />
@@ -140,7 +169,7 @@ export function PrCommentComposer({
           </Button>
         )}
         <div className="ml-auto flex items-center gap-1.5">
-          <Button type="button" size="xs" variant="ghost" onClick={onCancel}>
+          <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={cancel}>
             Cancel
           </Button>
           {mode === "thread" && !hasPendingReview && (
@@ -178,7 +207,7 @@ export function PrCommentThread({
   anchor?: ReactNode;
   replying: boolean;
   resolving: boolean;
-  onReply: (commentId: string, body: string) => void;
+  onReply: (commentId: string, body: string, onSuccess: () => void) => void;
   onResolve: (threadId: string, resolved: boolean) => void;
   className?: string;
 }) {
@@ -244,27 +273,30 @@ export function PrCommentThread({
           </div>
         ))}
       </div>
-      {replyOpen ? (
+      {replyOpen && rootCommentId && thread.viewerCanReply ? (
         <PrCommentComposer
+          draftKey={`reply:${rootCommentId}`}
           busy={replying}
           hasPendingReview={false}
           mode="reply"
           suggestionSeed={originalLines.join("\n")}
           onCancel={() => setReplyOpen(false)}
-          onSubmit={(body) => {
-            if (rootCommentId) onReply(rootCommentId, body);
-            setReplyOpen(false);
-          }}
+          onSubmit={(body, _, clear) =>
+            onReply(rootCommentId, body, () => {
+              clear();
+              setReplyOpen(false);
+            })
+          }
         />
       ) : (
         <div className="flex items-center gap-1.5 border-t pt-2">
-          {rootCommentId && (
+          {rootCommentId && thread.viewerCanReply && (
             <Button type="button" size="xs" variant="ghost" onClick={() => setReplyOpen(true)}>
               <MessageSquareIcon />
               Reply
             </Button>
           )}
-          {thread.id && thread.viewerCanResolve && (
+          {thread.id && (thread.isResolved ? thread.viewerCanUnresolve : thread.viewerCanResolve) && (
             <Button
               type="button"
               size="xs"

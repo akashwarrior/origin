@@ -64,7 +64,6 @@ function PrActionBar({
   merging,
   onToggleDraft,
   onMerge,
-  className,
 }: {
   summary: PullRequestSummary;
   activity: PullRequestActivity | undefined;
@@ -72,7 +71,6 @@ function PrActionBar({
   merging: boolean;
   onToggleDraft: (draft: boolean) => void;
   onMerge: (method: MergeMethod) => void;
-  className?: string;
 }) {
   const [mergeMethod, setMergeMethod] = useState<MergeMethod>("squash");
   const [confirmMerge, setConfirmMerge] = useState(false);
@@ -84,9 +82,7 @@ function PrActionBar({
 
   return (
     <>
-      <div
-        className={cn("flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3.5 py-2.5", className)}
-      >
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3.5 py-2.5">
         <PrStateBadge state={summary.state} />
         {open && conflicted && <span className="text-xs text-destructive">Has merge conflicts</span>}
         {summary.mergedAt && (
@@ -223,11 +219,11 @@ export const PrOverview = memo(function PrOverview({
   addingComment: boolean;
   replying: boolean;
   resolving: boolean;
-  onSaveDescription: (body: string) => void;
+  onSaveDescription: (body: string, onSuccess: () => void) => void;
   onToggleDraft: (draft: boolean) => void;
   onMerge: (method: MergeMethod) => void;
-  onAddComment: (body: string) => void;
-  onReply: (commentId: string, body: string) => void;
+  onAddComment: (body: string, onSuccess: () => void) => void;
+  onReply: (commentId: string, body: string, onSuccess: () => void) => void;
   onResolve: (threadId: string, resolved: boolean) => void;
   onSelectFile: (path: string) => void;
 }) {
@@ -241,17 +237,18 @@ export const PrOverview = memo(function PrOverview({
   const longDescription = summary.body.length > 900 || summary.body.split("\n").length > 14;
   const canUpdate = activity?.viewerCanUpdate ?? false;
 
-  const feed = activity
-    ? [
-        ...activity.comments.map((c) => ({ kind: "comment" as const, at: c.createdAt, item: c })),
-        ...activity.reviews.map((r) => ({ kind: "review" as const, at: r.submittedAt, item: r })),
-        ...activity.threads.map((t) => ({
-          kind: "thread" as const,
-          at: t.comments[0]?.createdAt ?? summary.createdAt,
-          item: t,
-        })),
-      ].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime())
-    : [];
+  const feed =
+    tab === "discussion" && activity
+      ? [
+          ...activity.comments.map((c) => ({ kind: "comment" as const, at: c.createdAt, item: c })),
+          ...activity.reviews.map((r) => ({ kind: "review" as const, at: r.submittedAt, item: r })),
+          ...activity.threads.map((t) => ({
+            kind: "thread" as const,
+            at: t.comments[0]?.createdAt ?? summary.createdAt,
+            item: t,
+          })),
+        ].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime())
+      : [];
 
   return (
     <div className="flex flex-col gap-5">
@@ -328,12 +325,12 @@ export const PrOverview = memo(function PrOverview({
                 className="flex flex-col gap-2.5"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  onSaveDescription(descriptionDraft);
-                  setEditingDescription(false);
+                  if (!updating) onSaveDescription(descriptionDraft, () => setEditingDescription(false));
                 }}
               >
                 <Textarea
                   autoFocus
+                  readOnly={updating}
                   value={descriptionDraft}
                   onChange={(event) => setDescriptionDraft(event.target.value)}
                   rows={8}
@@ -344,6 +341,7 @@ export const PrOverview = memo(function PrOverview({
                     type="button"
                     size="sm"
                     variant="ghost"
+                    disabled={updating}
                     onClick={() => setEditingDescription(false)}
                   >
                     Cancel
@@ -394,61 +392,53 @@ export const PrOverview = memo(function PrOverview({
 
         <TabsContent value="discussion">
           <div className="flex flex-col gap-3">
+            {activity?.hasEarlierDiscussion && (
+              <p className="text-sm text-muted-foreground">
+                Showing up to the last 50 conversation comments and 50 reviews, plus inline threads.{" "}
+                <a href={summary.githubUrl} target="_blank" rel="noopener noreferrer" className="underline">
+                  View earlier discussion on GitHub
+                </a>
+              </p>
+            )}
             {loadingActivity && !activity ? (
               <div className="rounded-xl border p-2">
                 <LoadingLines count={4} />
               </div>
-            ) : feed.length === 0 ? (
+            ) : !activity ? null : feed.length === 0 && !activity.hasEarlierDiscussion ? (
               <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
                 No discussion yet. Leave a comment below or click any diff line to start an inline thread.
               </p>
             ) : (
               feed.map((entry, idx) => {
-                if (entry.kind === "comment") {
-                  const c = entry.item;
+                if (entry.kind !== "thread") {
+                  const { id, author, body } = entry.item;
+                  const verdict = entry.kind === "review" ? entry.item.verdict : null;
+                  const meta = verdict && VERDICT_LABEL[verdict];
                   return (
-                    <div key={`c-${c.id}`} className="flex gap-2.5 rounded-xl border bg-card p-3.5">
+                    <div
+                      key={`${verdict ? "r" : "c"}-${id}`}
+                      className="flex gap-2.5 rounded-xl border bg-card p-3.5"
+                    >
                       <Avatar className="mt-0.5 size-6 shrink-0">
-                        <AvatarImage src={c.author?.avatarUrl} alt={c.author?.login ?? ""} />
+                        <AvatarImage src={author?.avatarUrl} alt={author?.login ?? ""} />
                         <AvatarFallback className="text-[10px]">
-                          {(c.author?.login ?? "?").charAt(0).toUpperCase()}
+                          {(author?.login ?? "?").charAt(0).toUpperCase()}
                         </AvatarFallback>
                       </Avatar>
-                      <div className="flex min-w-0 flex-1 flex-col gap-1">
-                        <div className="flex items-center gap-2 text-xs">
-                          <span className="font-medium">{c.author?.login ?? "ghost"}</span>
-                          <span className="text-muted-foreground">{timeAgo(c.createdAt)}</span>
+                      <div className={cn("flex min-w-0 flex-1 flex-col", verdict ? "gap-1.5" : "gap-1")}>
+                        <div className={cn("flex items-center gap-2 text-xs", verdict && "flex-wrap")}>
+                          <span className="font-medium">{author?.login ?? "ghost"}</span>
+                          {meta && (
+                            <Badge variant="secondary" className={meta.tone}>
+                              {verdict === "approved" && <CheckIcon className="size-3" />}
+                              {meta.text}
+                            </Badge>
+                          )}
+                          <span className="text-muted-foreground">{timeAgo(entry.at)}</span>
                         </div>
-                        <div className="text-sm">
-                          <Markdown mode="static">{c.body}</Markdown>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                }
-                if (entry.kind === "review") {
-                  const r = entry.item;
-                  const meta = VERDICT_LABEL[r.verdict];
-                  return (
-                    <div key={`r-${r.id}`} className="flex gap-2.5 rounded-xl border bg-card p-3.5">
-                      <Avatar className="mt-0.5 size-6 shrink-0">
-                        <AvatarImage src={r.author?.avatarUrl} alt={r.author?.login ?? ""} />
-                        <AvatarFallback className="text-[10px]">
-                          {(r.author?.login ?? "?").charAt(0).toUpperCase()}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="font-medium">{r.author?.login ?? "ghost"}</span>
-                          <Badge variant="secondary" className={meta.tone}>
-                            {r.verdict === "approved" && <CheckIcon className="size-3" />}
-                            {meta.text}
-                          </Badge>
-                          <span className="text-muted-foreground">{timeAgo(r.submittedAt)}</span>
-                        </div>
-                        {r.body.trim() && (
+                        {(!verdict || body.trim()) && (
                           <div className="text-sm">
-                            <Markdown mode="static">{r.body}</Markdown>
+                            <Markdown mode="static">{body}</Markdown>
                           </div>
                         )}
                       </div>
@@ -465,14 +455,25 @@ export const PrOverview = memo(function PrOverview({
                     onReply={onReply}
                     onResolve={onResolve}
                     anchor={
-                      <Button
-                        variant="link"
-                        size="xs"
-                        onClick={() => onSelectFile(t.path)}
-                        className="h-auto min-w-0 px-0 font-mono text-foreground underline"
-                      >
-                        {t.path}:{t.line}
-                      </Button>
+                      t.line == null ? (
+                        <a
+                          className="truncate font-mono underline"
+                          href={t.comments[0]?.githubUrl ?? summary.githubUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {t.path}
+                        </a>
+                      ) : (
+                        <Button
+                          variant="link"
+                          size="xs"
+                          onClick={() => onSelectFile(t.path)}
+                          className="h-auto min-w-0 px-0 font-mono text-foreground underline"
+                        >
+                          {t.path}:{t.line}
+                        </Button>
+                      )
                     }
                   />
                 );
@@ -485,8 +486,9 @@ export const PrOverview = memo(function PrOverview({
                 event.preventDefault();
                 const text = commentText.trim();
                 if (!text || addingComment) return;
-                onAddComment(text);
-                setCommentText("");
+                onAddComment(text, () =>
+                  setCommentText((current) => (current === commentText ? "" : current)),
+                );
               }}
             >
               <Textarea
@@ -507,11 +509,24 @@ export const PrOverview = memo(function PrOverview({
         </TabsContent>
 
         <TabsContent value="commits">
+          {activity && activity.commits.length < summary.stats.commits && (
+            <p className="mb-2 text-sm text-muted-foreground">
+              Showing the last {activity.commits.length} of {summary.stats.commits} commits.{" "}
+              <a
+                className="underline"
+                href={`${summary.githubUrl}/commits`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                View all on GitHub
+              </a>
+            </p>
+          )}
           <div className="overflow-hidden rounded-xl border bg-card">
             {loadingActivity && !activity ? (
               <LoadingLines count={4} />
             ) : (
-              (activity?.commits ?? []).map((commit) => (
+              activity?.commits.map((commit) => (
                 <div
                   key={commit.sha}
                   className="flex items-center gap-3 border-b px-3.5 py-2.5 text-sm last:border-b-0"

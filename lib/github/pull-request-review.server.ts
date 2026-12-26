@@ -12,11 +12,11 @@ import type {
   ConversationReview,
   ConversationVerdict,
   GitHubActor,
+  InlineCommentInput,
   MergeMethod,
   PendingReview,
   PullRequestActivity,
   PullRequestCommit,
-  PullRequestDetails,
   PullRequestFile,
   PullRequestFilesPayload,
   PullRequestListItem,
@@ -203,10 +203,17 @@ const COMMENT_FIELDS = `pageInfo { hasNextPage endCursor }
   nodes { fullDatabaseId body state createdAt url author { login avatarUrl } }`;
 const THREAD_FIELDS = `pageInfo { hasNextPage endCursor }
   nodes {
-    id isResolved isOutdated viewerCanResolve path line startLine diffSide
+    id isResolved isOutdated viewerCanResolve viewerCanUnresolve viewerCanReply path line startLine diffSide
     comments(first: 20) { ${COMMENT_FIELDS} }
   }`;
 const VIEWED_FIELDS = "pageInfo { hasNextPage endCursor } nodes { path viewerViewedState }";
+
+const CHECK_FIELDS = `pageInfo { hasNextPage endCursor }
+  nodes {
+    __typename
+    ... on CheckRun { name status conclusion detailsUrl }
+    ... on StatusContext { context state targetUrl }
+  }`;
 
 const PR_ACTIVITY_QUERY = `
 query($owner: String!, $name: String!, $number: Int!) {
@@ -238,19 +245,17 @@ query($owner: String!, $name: String!, $number: Int!) {
             messageHeadline
             committedDate
             author { name user { login avatarUrl } }
-            statusCheckRollup {
-              contexts(first: 50) {
-                nodes {
-                  __typename
-                  ... on CheckRun { name status conclusion detailsUrl }
-                  ... on StatusContext { context state targetUrl }
-                }
-              }
-            }
           }
         }
       }
+      head: commits(last: 1) {
+        nodes { commit { statusCheckRollup { id contexts(first: 100) { ${CHECK_FIELDS} } } } }
+      }
+      pending: reviews(first: 100, states: [PENDING]) {
+        nodes { id viewerDidAuthor comments(first: 1) { totalCount } }
+      }
       comments(last: 50) {
+        pageInfo { hasPreviousPage }
         nodes {
           id
           fullDatabaseId
@@ -261,6 +266,7 @@ query($owner: String!, $name: String!, $number: Int!) {
         }
       }
       reviews(last: 50) {
+        pageInfo { hasPreviousPage }
         nodes {
           id
           fullDatabaseId
@@ -268,7 +274,6 @@ query($owner: String!, $name: String!, $number: Int!) {
           body
           submittedAt
           url
-          viewerDidAuthor
           author { __typename login avatarUrl }
           comments(first: 1) { totalCount }
         }
@@ -284,16 +289,20 @@ type PageInfo = { hasNextPage: boolean; endCursor: string | null };
 async function collectPages<T>(
   token: string,
   id: string,
-  type: "PullRequest" | "PullRequestReviewThread",
-  field: "threads" | "files" | "comments",
+  type: "PullRequest" | "PullRequestReviewThread" | "StatusCheckRollup",
+  field: "reviewThreads" | "files" | "comments" | "contexts",
   first: { pageInfo: PageInfo; nodes: T[] },
 ) {
-  const selection = field === "threads" ? "reviewThreads" : field;
-  const fields = field === "threads" ? THREAD_FIELDS : field === "files" ? VIEWED_FIELDS : COMMENT_FIELDS;
+  const fields = {
+    reviewThreads: THREAD_FIELDS,
+    files: VIEWED_FIELDS,
+    comments: COMMENT_FIELDS,
+    contexts: CHECK_FIELDS,
+  }[field];
   const query = `query($id: ID!, $after: String!) {
     node(id: $id) {
       ... on ${type} {
-        page: ${selection}(first: 100, after: $after) { ${fields} }
+        page: ${field}(first: 100, after: $after) { ${fields} }
       }
     }
   }`;
@@ -331,15 +340,22 @@ type RawPrActivityData = {
             messageHeadline: string;
             committedDate: string;
             author: { name: string | null; user: GitHubActor | null } | null;
+          };
+        }>;
+      };
+      head: {
+        nodes: Array<{
+          commit: {
             statusCheckRollup: {
-              contexts: {
-                nodes: CheckContext[];
-              };
+              id: string;
+              contexts: { pageInfo: PageInfo; nodes: CheckContext[] };
             } | null;
           };
         }>;
       };
+      pending: { nodes: Array<{ id: string; viewerDidAuthor: boolean; comments: { totalCount: number } }> };
       comments: {
+        pageInfo: { hasPreviousPage: boolean };
         nodes: Array<{
           id: string;
           fullDatabaseId: string | number | null;
@@ -350,6 +366,7 @@ type RawPrActivityData = {
         }>;
       };
       reviews: {
+        pageInfo: { hasPreviousPage: boolean };
         nodes: Array<{
           id: string;
           fullDatabaseId: string | number | null;
@@ -357,7 +374,6 @@ type RawPrActivityData = {
           body: string;
           submittedAt: string | null;
           url: string;
-          viewerDidAuthor: boolean;
           author: (GitHubActor & { __typename?: string }) | null;
           comments: { totalCount: number };
         }>;
@@ -369,6 +385,8 @@ type RawPrActivityData = {
           isResolved: boolean;
           isOutdated: boolean;
           viewerCanResolve: boolean;
+          viewerCanUnresolve: boolean;
+          viewerCanReply: boolean;
           path: string;
           line: number | null;
           startLine: number | null;
@@ -412,8 +430,10 @@ export async function getPullRequestActivity(
   const pr = data.repository?.pullRequest;
   if (!pr) throw new HttpError(404, "Pull request not found");
 
+  const rollup = pr.head.nodes[0]?.commit.statusCheckRollup;
   await Promise.all([
-    collectPages(token, pr.id, "PullRequest", "threads", pr.reviewThreads),
+    rollup && collectPages(token, rollup.id, "StatusCheckRollup", "contexts", rollup.contexts),
+    collectPages(token, pr.id, "PullRequest", "reviewThreads", pr.reviewThreads),
     collectPages(token, pr.id, "PullRequest", "files", pr.files),
   ]);
   for (const thread of pr.reviewThreads.nodes) {
@@ -441,8 +461,7 @@ export async function getPullRequestActivity(
     }
   }
 
-  const lastCommit = pr.commits.nodes.at(-1);
-  const checks = lastCommit?.commit.statusCheckRollup?.contexts.nodes.map(parseCheck) ?? [];
+  const checks = rollup?.contexts.nodes.map(parseCheck) ?? [];
 
   const commits: PullRequestCommit[] = pr.commits.nodes.map((node) => ({
     sha: node.commit.oid,
@@ -462,13 +481,13 @@ export async function getPullRequestActivity(
     githubUrl: c.url,
   }));
 
-  let pendingReview: PendingReview = { pendingId: null, commentCount: 0 };
+  const pending = pr.pending.nodes.find((review) => review.viewerDidAuthor);
+  const pendingReview: PendingReview = {
+    pendingId: pending?.id ?? null,
+    commentCount: pending?.comments.totalCount ?? 0,
+  };
   const reviews: ConversationReview[] = [];
   for (const r of pr.reviews.nodes) {
-    if (r.state === "PENDING" && r.viewerDidAuthor) {
-      pendingReview = { pendingId: r.id, commentCount: r.comments.totalCount };
-      continue;
-    }
     const verdict = VERDICTS[r.state];
     if (!verdict || !r.submittedAt) continue;
     if (verdict === "commented" && !r.body.trim() && r.comments.totalCount === 0) continue;
@@ -484,32 +503,30 @@ export async function getPullRequestActivity(
     });
   }
 
-  const threads: ReviewThread[] = pr.reviewThreads.nodes.flatMap((t) => {
-    if (t.line == null) return [];
-    return [
-      {
-        id: t.id,
-        path: t.path,
-        line: t.line,
-        side: t.diffSide === "LEFT" ? "deletions" : "additions",
-        startLine: t.startLine ?? null,
-        isResolved: t.isResolved,
-        isOutdated: t.isOutdated,
-        viewerCanResolve: t.viewerCanResolve,
-        comments: t.comments.nodes.map((c) => ({
-          id: c.fullDatabaseId != null ? String(c.fullDatabaseId) : "",
-          body: c.body,
-          author: c.author,
-          createdAt: c.createdAt,
-          githubUrl: c.url,
-          pending: c.state === "PENDING",
-        })),
-      },
-    ];
-  });
+  const threads: ReviewThread[] = pr.reviewThreads.nodes.map((t) => ({
+    id: t.id,
+    path: t.path,
+    line: t.line,
+    side: t.diffSide === "LEFT" ? "deletions" : "additions",
+    startLine: t.startLine ?? null,
+    isResolved: t.isResolved,
+    isOutdated: t.isOutdated,
+    viewerCanResolve: t.viewerCanResolve,
+    viewerCanUnresolve: t.viewerCanUnresolve,
+    viewerCanReply: t.viewerCanReply,
+    comments: t.comments.nodes.map((c) => ({
+      id: c.fullDatabaseId != null ? String(c.fullDatabaseId) : "",
+      body: c.body,
+      author: c.author,
+      createdAt: c.createdAt,
+      githubUrl: c.url,
+      pending: c.state === "PENDING",
+    })),
+  }));
 
   return {
     id: pr.id,
+    hasEarlierDiscussion: pr.comments.pageInfo.hasPreviousPage || pr.reviews.pageInfo.hasPreviousPage,
     mergeable: pr.mergeable,
     mergeStateStatus: pr.mergeStateStatus,
     viewerCanUpdate: pr.viewerCanUpdate,
@@ -522,18 +539,6 @@ export async function getPullRequestActivity(
     pendingReview,
     viewedFiles: pr.files.nodes.filter((f) => f.viewerViewedState === "VIEWED").map((f) => f.path),
   };
-}
-
-/** Combined details for server consumers (PR chat). */
-export async function getPullRequestDetails(
-  userId: string,
-  ref: PullRequestRef,
-): Promise<PullRequestDetails> {
-  const [summary, activity] = await Promise.all([
-    getPullRequestSummary(userId, ref),
-    getPullRequestActivity(userId, ref),
-  ]);
-  return { ...summary, ...activity };
 }
 
 type RawFile = {
@@ -566,6 +571,7 @@ const MAX_INLINE_PATCH_CHARS = 80_000;
 export async function getPullRequestFiles(
   userId: string,
   ref: PullRequestRef,
+  revision: { base: string; head: string },
   fromPage = 1,
   toPage = fromPage,
 ): Promise<PullRequestFilesPayload> {
@@ -579,6 +585,25 @@ export async function getPullRequestFiles(
     ),
   );
 
+  // GitHub's REST file pages are mutable. Verify both refs after the reads,
+  // before a page can enter a cache keyed by an earlier revision.
+  const { repository } = await githubGraphql<{
+    repository: { pullRequest: { baseRefOid: string; headRefOid: string } | null } | null;
+  }>(
+    token,
+    `query($owner: String!, $repo: String!, $number: Int!) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $number) { baseRefOid headRefOid }
+    }
+  }`,
+    ref,
+  );
+  const pull = repository?.pullRequest;
+  if (!pull) throw new HttpError(404, "Pull request not found");
+  if (pull.baseRefOid !== revision.base || pull.headRefOid !== revision.head) {
+    throw new HttpError(409, "The pull request changed while loading files.");
+  }
+
   const lastResponse = responses.at(-1);
   const firstLink = responses[0]?.headers.get("link") ?? null;
   const lastLink = lastResponse?.headers.get("link") ?? null;
@@ -587,7 +612,7 @@ export async function getPullRequestFiles(
   const nextPage = next && next > end && next <= MAX_GITHUB_FILE_PAGES ? next : null;
 
   const files: PullRequestFile[] = [];
-  const patches: Record<string, string> = {};
+  const patches: Record<string, string> = Object.create(null);
   for (const response of responses) {
     for (const file of response.data) {
       const inlinePatch = file.patch && file.patch.length <= MAX_INLINE_PATCH_CHARS ? file.patch : undefined;
@@ -621,7 +646,7 @@ export async function getPullRequestFileContent(
       token,
       `/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/contents/${encodeFilePath(filePath)}?ref=${encodeURIComponent(sha)}`,
     );
-    if (Array.isArray(data) || typeof data.content !== "string") return null;
+    if (Array.isArray(data) || data.encoding !== "base64" || typeof data.content !== "string") return null;
     return Buffer.from(data.content, "base64").toString("utf8");
   } catch (error) {
     if (error instanceof HttpError && error.status === 404) return null;
@@ -642,58 +667,79 @@ async function getPullRequestNodeId(token: string, ref: PullRequestRef): Promise
   return id;
 }
 
-async function getPendingReviewId(token: string, ref: PullRequestRef): Promise<string | null> {
+async function getReviewState(token: string, ref: PullRequestRef) {
   const data = await githubGraphql<{
     repository: {
-      pullRequest: { reviews: { nodes: Array<{ id: string; viewerDidAuthor: boolean }> } } | null;
+      pullRequest: {
+        id: string;
+        headRefOid: string;
+        reviews: { nodes: Array<{ id: string; viewerDidAuthor: boolean; commit: { oid: string } | null }> };
+      } | null;
     } | null;
   }>(
     token,
     `query($owner: String!, $name: String!, $number: Int!) {
       repository(owner: $owner, name: $name) {
         pullRequest(number: $number) {
-          reviews(first: 20, states: [PENDING]) { nodes { id viewerDidAuthor } }
+          id headRefOid
+          reviews(first: 100, states: [PENDING]) { nodes { id viewerDidAuthor commit { oid } } }
         }
       }
     }`,
     { owner: ref.owner, name: ref.repo, number: ref.number },
   );
-  return data.repository?.pullRequest?.reviews.nodes.find((n) => n.viewerDidAuthor)?.id ?? null;
+  const pr = data.repository?.pullRequest;
+  if (!pr) throw new HttpError(404, "Pull request not found");
+  return {
+    id: pr.id,
+    head: pr.headRefOid,
+    pending: pr.reviews.nodes.find((review) => review.viewerDidAuthor),
+  };
 }
 
-async function ensurePendingReviewId(token: string, ref: PullRequestRef): Promise<string> {
-  const existing = await getPendingReviewId(token, ref);
-  if (existing) return existing;
-  const prId = await getPullRequestNodeId(token, ref);
+async function ensurePendingReviewId(token: string, ref: PullRequestRef, commitSha: string): Promise<string> {
+  const { id, head, pending } = await getReviewState(token, ref);
+  if (head !== commitSha)
+    throw new HttpError(409, "The branch changed. Review the latest commit before continuing.");
+  if (pending) {
+    if (pending.commit?.oid !== commitSha) {
+      throw new HttpError(
+        409,
+        "Your pending review is on another commit. Check it on GitHub or discard it before continuing.",
+      );
+    }
+    return pending.id;
+  }
   const started = await githubGraphql<{
-    addPullRequestReview: { pullRequestReview: { id: string } | null } | null;
+    addPullRequestReview: {
+      pullRequestReview: {
+        id: string;
+        commit: { oid: string } | null;
+        pullRequest: { headRefOid: string };
+      } | null;
+    } | null;
   }>(
     token,
-    `mutation($id: ID!) { addPullRequestReview(input: { pullRequestId: $id }) { pullRequestReview { id } } }`,
-    { id: prId },
+    `mutation($id: ID!, $commit: GitObjectID!) {
+      addPullRequestReview(input: { pullRequestId: $id, commitOID: $commit }) {
+        pullRequestReview { id commit { oid } pullRequest { headRefOid } }
+      }
+    }`,
+    { id, commit: commitSha },
   );
-  const reviewId = started.addPullRequestReview?.pullRequestReview?.id;
-  if (!reviewId) throw new HttpError(502, "Could not start a GitHub review");
-  return reviewId;
+  const review = started.addPullRequestReview?.pullRequestReview;
+  if (!review) throw new HttpError(502, "Could not start a GitHub review");
+  if (review.commit?.oid !== commitSha || review.pullRequest.headRefOid !== commitSha) {
+    throw new HttpError(409, "The branch changed. Review the latest commit before continuing.");
+  }
+  return review.id;
 }
 
-export async function createInlineComment(
-  userId: string,
-  ref: PullRequestRef,
-  payload: {
-    body: string;
-    commitSha: string;
-    path: string;
-    line: number;
-    side: "additions" | "deletions";
-    startLine: number | null;
-    pending: boolean;
-  },
-) {
+export async function createInlineComment(userId: string, ref: PullRequestRef, payload: InlineCommentInput) {
   const token = await userToken(userId);
   const side = payload.side === "deletions" ? "LEFT" : "RIGHT";
   if (payload.pending) {
-    const reviewId = await ensurePendingReviewId(token, ref);
+    const reviewId = await ensurePendingReviewId(token, ref, payload.commitSha);
     await githubGraphql(
       token,
       `mutation($input: AddPullRequestReviewThreadInput!) { addPullRequestReviewThread(input: $input) { thread { id } } }`,
@@ -800,10 +846,10 @@ export async function resolveReviewThread(
 export async function submitPullRequestReview(
   userId: string,
   ref: PullRequestRef,
-  payload: { event: ReviewEvent; body: string | null },
+  payload: { event: ReviewEvent; body: string | null; commitSha: string },
 ) {
   const token = await userToken(userId);
-  const reviewId = await ensurePendingReviewId(token, ref);
+  const reviewId = await ensurePendingReviewId(token, ref, payload.commitSha);
   await githubGraphql(
     token,
     `mutation($id: ID!, $event: PullRequestReviewEvent!, $body: String) {
@@ -817,7 +863,8 @@ export async function submitPullRequestReview(
 
 export async function discardPendingReview(userId: string, ref: PullRequestRef) {
   const token = await userToken(userId);
-  const pendingId = await getPendingReviewId(token, ref);
+  const { pending } = await getReviewState(token, ref);
+  const pendingId = pending?.id;
   if (!pendingId) return;
   await githubGraphql(
     token,
@@ -827,7 +874,6 @@ export async function discardPendingReview(userId: string, ref: PullRequestRef) 
 }
 
 export async function setFilesViewed(userId: string, ref: PullRequestRef, paths: string[], viewed: boolean) {
-  if (!paths.length) return;
   const token = await userToken(userId);
   const prId = await getPullRequestNodeId(token, ref);
   const field = viewed ? "markFileAsViewed" : "unmarkFileAsViewed";

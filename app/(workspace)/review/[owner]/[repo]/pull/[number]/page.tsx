@@ -5,9 +5,7 @@ import { parsePullRefParams } from "@/lib/github/pull-request-review.server";
 
 export default async function PullRequestReviewPage({
   params,
-}: {
-  params: Promise<{ owner: string; repo: string; number: string }>;
-}) {
+}: PageProps<"/review/[owner]/[repo]/pull/[number]">) {
   let ref;
   try {
     ref = parsePullRefParams(await params);

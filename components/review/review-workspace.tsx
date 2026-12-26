@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeftIcon,
@@ -11,12 +11,14 @@ import {
   LinkIcon,
   PanelRightIcon,
   RefreshCwIcon,
+  XIcon,
 } from "@/components/common/contour";
 import { toast } from "sonner";
 
 import { GitHubMark } from "@/components/common/github-mark";
 import { LoadingLines, Placeholder } from "@/components/common/states";
 import { TooltipButton } from "@/components/common/tooltip-button";
+import { CommentDrafts } from "@/components/review/pr-comment-thread";
 import { PrDiffSection, type PrDiffSectionHandle } from "@/components/review/pr-diff-section";
 import { PrFileTreePane } from "@/components/review/pr-file-tree";
 import { PrOverview } from "@/components/review/pr-overview";
@@ -65,6 +67,8 @@ const REVIEW_CHOICES: { value: ReviewEvent; label: string; description: string }
 
 function ReviewDialog({
   title,
+  disabled,
+  headSha,
   pendingCount,
   hasPending,
   submitting,
@@ -73,21 +77,25 @@ function ReviewDialog({
   onDiscard,
 }: {
   title: string;
+  disabled: boolean;
+  headSha: string;
   pendingCount: number;
   hasPending: boolean;
   submitting: boolean;
   discarding: boolean;
-  onSubmit: (event: ReviewEvent, body: string | null) => void;
-  onDiscard: () => void;
+  onSubmit: (event: ReviewEvent, body: string | null, onSuccess: () => void) => void;
+  onDiscard: (onSuccess: () => void) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [openedAt, setOpenedAt] = useState<string | null>(null);
+  const changed = openedAt !== null && openedAt !== headSha;
+  const busy = submitting || discarding;
   const [body, setBody] = useState("");
   const [event, setEvent] = useState<ReviewEvent>("COMMENT");
   const needsBody = event !== "APPROVE" && !body.trim() && pendingCount === 0;
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button size="sm" />}>
+    <Dialog open={openedAt !== null} onOpenChange={(open) => setOpenedAt(open ? headSha : null)}>
+      <DialogTrigger disabled={disabled || busy} render={<Button size="sm" />}>
         Review
         {pendingCount > 0 && <Badge variant="secondary">{pendingCount}</Badge>}
         <ChevronDownIcon data-icon="inline-end" />
@@ -97,14 +105,24 @@ function ReviewDialog({
           className="flex flex-col gap-5"
           onSubmit={(formEvent) => {
             formEvent.preventDefault();
-            onSubmit(event, body.trim() || null);
-            setBody("");
-            setEvent("COMMENT");
-            setOpen(false);
+            if (changed || disabled || busy || needsBody) return;
+            onSubmit(event, body.trim() || null, () => {
+              setBody("");
+              setEvent("COMMENT");
+              setOpenedAt(null);
+            });
           }}
         >
           <DialogHeader>
             <DialogTitle>Review {title}</DialogTitle>
+            {changed && (
+              <DialogDescription>
+                The branch changed. Check the new changes before reopening this review.
+              </DialogDescription>
+            )}
+            {disabled && (
+              <DialogDescription>Wait for the pending review to load before submitting.</DialogDescription>
+            )}
             {pendingCount > 0 && (
               <DialogDescription>
                 {pendingCount} pending {pendingCount === 1 ? "comment" : "comments"} will be submitted with
@@ -114,6 +132,7 @@ function ReviewDialog({
           </DialogHeader>
           <Textarea
             autoFocus
+            readOnly={busy}
             className="rounded-lg"
             rows={4}
             aria-label="Review summary"
@@ -121,7 +140,7 @@ function ReviewDialog({
             value={body}
             onChange={(change) => setBody(change.target.value)}
           />
-          <RadioGroup value={event} onValueChange={(value) => setEvent(value as ReviewEvent)}>
+          <RadioGroup disabled={busy} value={event} onValueChange={(value) => setEvent(value as ReviewEvent)}>
             {REVIEW_CHOICES.map((choice) => (
               <Field key={choice.value} orientation="horizontal">
                 <RadioGroupItem id={`review-${choice.value}`} value={choice.value} />
@@ -138,17 +157,14 @@ function ReviewDialog({
                 type="button"
                 variant="ghost"
                 className="mr-auto text-destructive"
-                disabled={discarding}
-                onClick={() => {
-                  onDiscard();
-                  setOpen(false);
-                }}
+                disabled={busy || disabled}
+                onClick={() => onDiscard(() => setOpenedAt(null))}
               >
                 Discard pending review
               </Button>
             )}
             <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
-            <Button type="submit" disabled={submitting || needsBody}>
+            <Button type="submit" disabled={disabled || changed || busy || needsBody}>
               {submitting && <Spinner />}
               Submit review
             </Button>
@@ -192,33 +208,66 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
     updatePull,
     mergePull,
   } = usePullRequestMutations(pullRef);
-  const openInSession = useOpenPullRequestInSession();
-  const [filesPaneOpen, setFilesPaneOpen] = useState(true);
-  const [rightPaneOpen, setRightPaneOpen] = useState(true);
+  const { open: openInSession, isPending: openingSession } = useOpenPullRequestInSession();
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const splitRef = useRef<HTMLDivElement>(null);
+  const [filesOpen, setFilesPaneOpen] = useState<boolean | null>(null);
+  const [infoOpen, setRightPaneOpen] = useState<boolean | null>(null);
+  const [wide, setWide] = useState(false);
+  const [split, setSplit] = useState(false);
+  const filesPaneOpen = filesOpen ?? wide;
+  const rightPaneOpen = infoOpen ?? split;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const diffSectionRef = useRef<PrDiffSectionHandle>(null);
 
   const summary = summaryQuery.data;
   const activity = activityQuery.data;
   const viewedFiles = activity?.viewedFiles ?? EMPTY_VIEWED;
+  const activityReady = activityQuery.isSuccess;
+  const { refetch: refetchActivity } = activityQuery;
+  const retryActivity = useCallback(() => void refetchActivity(), [refetchActivity]);
+  const failed = summaryQuery.isError && !summary;
 
-  const handleSelectFile = useCallback((path: string) => {
-    diffSectionRef.current?.scrollToFile(path);
-  }, []);
+  // The shell sidebar and file tree both reduce the space available for a split.
+  useLayoutEffect(() => {
+    const workspace = workspaceRef.current;
+    const main = splitRef.current;
+    if (!workspace || !main) return;
+    const measure = () => {
+      setWide(workspace.clientWidth >= 780);
+      setSplit(main.clientWidth >= 780);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(workspace);
+    observer.observe(main);
+    return () => observer.disconnect();
+  }, [failed]);
+
+  const handleSelectFile = useCallback(
+    (path: string) => {
+      diffSectionRef.current?.scrollToFile(path);
+      if (!wide) setFilesPaneOpen(false);
+    },
+    [wide],
+  );
 
   const handleCloseFilesPane = useCallback(() => setFilesPaneOpen(false), []);
 
-  const { mutate: mutateSession } = openInSession;
+  const closeInfo = useCallback(() => setRightPaneOpen(false), []);
   const openSession = useCallback(
     (prompt?: string) => {
       if (!summary) return;
-      mutateSession({ pr: summary, prompt });
+      openInSession(summary, prompt);
     },
-    [summary, mutateSession],
+    [summary, openInSession],
   );
 
   const { mutate: mutateUpdate } = updatePull;
-  const handleSaveDescription = useCallback((body: string) => mutateUpdate({ body }), [mutateUpdate]);
+  const handleSaveDescription = useCallback(
+    (body: string, onSuccess: () => void) => mutateUpdate({ body }, { onSuccess }),
+    [mutateUpdate],
+  );
   const handleToggleDraft = useCallback((draft: boolean) => mutateUpdate({ draft }), [mutateUpdate]);
 
   const { mutate: mutateMerge } = mergePull;
@@ -230,7 +279,10 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
   );
 
   const { mutate: mutateConvComment } = addConversationComment;
-  const handleAddComment = useCallback((body: string) => mutateConvComment(body), [mutateConvComment]);
+  const handleAddComment = useCallback(
+    (body: string, onSuccess: () => void) => mutateConvComment(body, { onSuccess }),
+    [mutateConvComment],
+  );
 
   const { mutate: mutateViewed } = setViewed;
   const handleSetViewed = useCallback(
@@ -240,13 +292,15 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
 
   const { mutate: mutateInlineComment } = createInlineComment;
   const handleCreateComment = useCallback(
-    (payload: Parameters<typeof mutateInlineComment>[0]) => mutateInlineComment(payload),
+    (payload: Parameters<typeof mutateInlineComment>[0], onSuccess: () => void) =>
+      mutateInlineComment(payload, { onSuccess }),
     [mutateInlineComment],
   );
 
   const { mutate: mutateReply } = replyToComment;
   const handleReply = useCallback(
-    (commentId: string, body: string) => mutateReply({ commentId, body }),
+    (commentId: string, body: string, onSuccess: () => void) =>
+      mutateReply({ commentId, body }, { onSuccess }),
     [mutateReply],
   );
 
@@ -256,7 +310,7 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
     [mutateResolve],
   );
 
-  if (summaryQuery.isError) {
+  if (failed) {
     return (
       <div className="flex h-full min-h-0 flex-col">
         <PageHeader>
@@ -279,7 +333,7 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
   }
 
   return (
-    <div data-review-workspace="" className="flex h-full min-h-0">
+    <div ref={workspaceRef} data-review-workspace="" className="flex h-full min-h-0">
       <PrFileTreePane
         open={filesPaneOpen}
         pullRef={pullRef}
@@ -291,144 +345,195 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
         onClose={handleCloseFilesPane}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <PageHeader>
-          <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/review" />}>
-            <ArrowLeftIcon />
-            Pull requests
-          </Button>
-          <TooltipButton
-            label={filesPaneOpen ? "Hide files" : "Show files"}
-            aria-expanded={filesPaneOpen}
-            className="text-muted-foreground"
-            onClick={() => setFilesPaneOpen((open) => !open)}
+      <div ref={splitRef} className="@container/split relative flex min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <PageHeader className="@container/review-header gap-1 px-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Pull requests"
+              nativeButton={false}
+              render={<Link href="/review" />}
+            >
+              <ArrowLeftIcon />
+              <span className="@max-[620px]/review-header:hidden">Pull requests</span>
+            </Button>
+            <TooltipButton
+              label={filesPaneOpen ? "Hide files" : "Show files"}
+              aria-expanded={filesPaneOpen}
+              className="text-muted-foreground"
+              onClick={() => setFilesPaneOpen(!filesPaneOpen)}
+            >
+              <FolderTreeIcon />
+            </TooltipButton>
+            <span className="truncate text-sm text-muted-foreground max-md:hidden">
+              {pullRef.owner} / {pullRef.repo}
+            </span>
+
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              <TooltipButton
+                label="Copy link"
+                className="text-muted-foreground @max-[460px]/review-header:hidden"
+                onClick={() =>
+                  void navigator.clipboard
+                    .writeText(window.location.href)
+                    .then(() => toast.success("Link copied"))
+                }
+              >
+                <LinkIcon />
+              </TooltipButton>
+              {summary && (
+                <>
+                  <TooltipButton
+                    label="Open on GitHub"
+                    className="text-muted-foreground @max-[380px]/review-header:hidden"
+                    nativeButton={false}
+                    render={<a href={summary.githubUrl} target="_blank" rel="noopener noreferrer" />}
+                  >
+                    <GitHubMark />
+                  </TooltipButton>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label="New session"
+                    disabled={openingSession || !summary.head.repoFullName}
+                    onClick={() => openSession()}
+                  >
+                    {openingSession && <Spinner />}
+                    <span className="@max-[540px]/review-header:hidden">New session</span>
+                    <ArrowUpRightIcon data-icon="inline-end" />
+                  </Button>
+                  {isOpenPull(summary.state) && (
+                    <ReviewDialog
+                      title={`${summary.repository.fullName} #${summary.number}`}
+                      disabled={!activityReady || activityQuery.isFetching || createInlineComment.isPending}
+                      headSha={summary.head.sha}
+                      pendingCount={activity?.pendingReview.commentCount ?? 0}
+                      hasPending={activity?.pendingReview.pendingId != null}
+                      submitting={submitReview.isPending}
+                      discarding={discardReview.isPending}
+                      onSubmit={(event, body, onSuccess) =>
+                        submitReview.mutate({ event, body, commitSha: summary.head.sha }, { onSuccess })
+                      }
+                      onDiscard={(onSuccess) => discardReview.mutate(undefined, { onSuccess })}
+                    />
+                  )}
+                </>
+              )}
+              <TooltipButton
+                label={rightPaneOpen ? "Hide info and chat" : "Show info and chat"}
+                aria-expanded={rightPaneOpen}
+                className="text-muted-foreground"
+                onClick={() => setRightPaneOpen(!rightPaneOpen)}
+              >
+                <PanelRightIcon />
+              </TooltipButton>
+            </div>
+          </PageHeader>
+
+          {(summaryQuery.isError || activityQuery.isError) && (
+            <div role="alert" className="flex items-center gap-3 border-b px-4 py-2 text-sm">
+              <span className="min-w-0 flex-1">
+                {summaryQuery.isError
+                  ? "Couldn’t refresh the pull request."
+                  : "Couldn’t load checks and discussion."}{" "}
+                {(summaryQuery.error ?? activityQuery.error)?.message}
+              </span>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  if (summaryQuery.isError) void summaryQuery.refetch();
+                  if (activityQuery.isError) retryActivity();
+                }}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
+          <ReviewScrollArea
+            viewportRef={scrollContainerRef}
+            label="Pull request review"
+            contentClassName="mx-auto flex w-full max-w-225 flex-col gap-8 px-6 pt-9 pb-24 md:px-12"
           >
-            <FolderTreeIcon />
-          </TooltipButton>
-          <span className="truncate text-sm text-muted-foreground max-md:hidden">
-            {pullRef.owner} / {pullRef.repo}
-          </span>
+            {summary ? (
+              <CommentDrafts>
+                <PrOverview
+                  summary={summary}
+                  activity={activity}
+                  loadingActivity={activityQuery.isPending}
+                  updating={updatePull.isPending}
+                  merging={mergePull.isPending}
+                  addingComment={addConversationComment.isPending}
+                  replying={replyToComment.isPending}
+                  resolving={resolveThread.isPending}
+                  onSaveDescription={handleSaveDescription}
+                  onToggleDraft={handleToggleDraft}
+                  onMerge={handleMerge}
+                  onAddComment={handleAddComment}
+                  onReply={handleReply}
+                  onResolve={handleResolve}
+                  onSelectFile={handleSelectFile}
+                />
 
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            <TooltipButton
-              label="Copy link"
-              className="text-muted-foreground"
-              onClick={() =>
-                void navigator.clipboard
-                  .writeText(window.location.href)
-                  .then(() => toast.success("Link copied"))
-              }
-            >
-              <LinkIcon />
-            </TooltipButton>
-            {summary && (
-              <>
-                <TooltipButton
-                  label="Open on GitHub"
-                  className="text-muted-foreground"
-                  nativeButton={false}
-                  render={<a href={summary.githubUrl} target="_blank" rel="noopener noreferrer" />}
-                >
-                  <GitHubMark />
-                </TooltipButton>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={openInSession.isPending}
-                  onClick={() => openSession()}
-                >
-                  {openInSession.isPending && <Spinner />}
-                  New session
-                  <ArrowUpRightIcon data-icon="inline-end" />
-                </Button>
-                {isOpenPull(summary.state) && (
-                  <ReviewDialog
-                    title={`${summary.repository.fullName} #${summary.number}`}
-                    pendingCount={activity?.pendingReview.commentCount ?? 0}
-                    hasPending={activity?.pendingReview.pendingId != null}
-                    submitting={submitReview.isPending}
-                    discarding={discardReview.isPending}
-                    onSubmit={(event, body) => submitReview.mutate({ event, body })}
-                    onDiscard={() => discardReview.mutate()}
-                  />
-                )}
-              </>
+                <PrDiffSection
+                  handleRef={diffSectionRef}
+                  pullRef={pullRef}
+                  summary={summary}
+                  activity={activity}
+                  key={`${summary.base.sha}:${summary.head.sha}`}
+                  reviewFiles={filesQuery}
+                  scrollContainerRef={scrollContainerRef}
+                  settingViewed={!activityReady || setViewed.isPending}
+                  creatingComment={
+                    !activityReady ||
+                    createInlineComment.isPending ||
+                    submitReview.isPending ||
+                    discardReview.isPending
+                  }
+                  replying={replyToComment.isPending}
+                  resolving={resolveThread.isPending}
+                  onSetViewed={handleSetViewed}
+                  onCreateComment={handleCreateComment}
+                  onReply={handleReply}
+                  onResolve={handleResolve}
+                />
+              </CommentDrafts>
+            ) : (
+              <OverviewSkeleton />
             )}
-            <TooltipButton
-              label={rightPaneOpen ? "Hide info and chat" : "Show info and chat"}
-              aria-expanded={rightPaneOpen}
-              className="text-muted-foreground"
-              onClick={() => setRightPaneOpen((open) => !open)}
-            >
-              <PanelRightIcon />
-            </TooltipButton>
-          </div>
-        </PageHeader>
+          </ReviewScrollArea>
+        </div>
 
-        <ReviewScrollArea
-          viewportRef={scrollContainerRef}
-          label="Pull request review"
-          contentClassName="mx-auto flex w-full max-w-225 flex-col gap-8 px-6 pt-9 pb-24 md:px-12"
+        <RightPane
+          persistWidth={false}
+          open={rightPaneOpen}
+          expanded={false}
+          initialWidth={380}
+          animate={false}
         >
           {summary ? (
-            <>
-              <PrOverview
-                summary={summary}
-                activity={activity}
-                loadingActivity={activityQuery.isPending}
-                updating={updatePull.isPending}
-                merging={mergePull.isPending}
-                addingComment={addConversationComment.isPending}
-                replying={replyToComment.isPending}
-                resolving={resolveThread.isPending}
-                onSaveDescription={handleSaveDescription}
-                onToggleDraft={handleToggleDraft}
-                onMerge={handleMerge}
-                onAddComment={handleAddComment}
-                onReply={handleReply}
-                onResolve={handleResolve}
-                onSelectFile={handleSelectFile}
-              />
-
-              <PrDiffSection
-                handleRef={diffSectionRef}
-                pullRef={pullRef}
-                summary={summary}
-                activity={activity}
-                key={summary.head.sha}
-                reviewFiles={filesQuery}
-                scrollContainerRef={scrollContainerRef}
-                creatingComment={createInlineComment.isPending}
-                replying={replyToComment.isPending}
-                resolving={resolveThread.isPending}
-                onSetViewed={handleSetViewed}
-                onCreateComment={handleCreateComment}
-                onReply={handleReply}
-                onResolve={handleResolve}
-              />
-            </>
+            <PrRightPane
+              onClose={closeInfo}
+              activityFailed={activityQuery.isError}
+              onRetry={retryActivity}
+              pullRef={pullRef}
+              summary={summary}
+              activity={activity}
+              loadingActivity={activityQuery.isPending}
+              openingSession={openingSession}
+              onOpenInSession={openSession}
+            />
           ) : (
-            <OverviewSkeleton />
+            <div className="p-4">
+              <TooltipButton label="Close info and chat" onClick={closeInfo}>
+                <XIcon />
+              </TooltipButton>
+              <LoadingLines count={4} />
+            </div>
           )}
-        </ReviewScrollArea>
+        </RightPane>
       </div>
-
-      <RightPane open={rightPaneOpen} expanded={false} initialWidth={380} animate={false}>
-        {summary ? (
-          <PrRightPane
-            pullRef={pullRef}
-            summary={summary}
-            activity={activity}
-            loadingActivity={activityQuery.isPending}
-            openingSession={openInSession.isPending}
-            onOpenInSession={openSession}
-          />
-        ) : (
-          <div className="p-4">
-            <LoadingLines count={4} />
-          </div>
-        )}
-      </RightPane>
     </div>
   );
 }

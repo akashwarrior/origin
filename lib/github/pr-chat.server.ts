@@ -13,11 +13,17 @@ import { checkRunBudget, recordUsage, usageLimitReached } from "@/lib/sessions/u
 import { BRAND } from "@/lib/brand";
 import { errorMessage } from "@/lib/utils";
 
-import type { PullRequestDetails, PullRequestFilesPayload, PullRequestRef } from "./pull-request-review";
+import type {
+  PullRequestDetails,
+  PullRequestFilesPayload,
+  PullRequestRef,
+  PullRequestSummary,
+} from "./pull-request-review";
 import {
-  getPullRequestDetails,
+  getPullRequestActivity,
   getPullRequestFileContent,
   getPullRequestFiles,
+  getPullRequestSummary,
 } from "./pull-request-review.server";
 
 const DIFF_BUDGET = 60_000;
@@ -45,7 +51,7 @@ function buildPrContext(details: PullRequestDetails, filesPayload: PullRequestFi
     for (const thread of details.threads.slice(0, 25)) {
       const first = thread.comments[0];
       lines.push(
-        `- ${thread.path}:${thread.line} (${thread.isResolved ? "resolved" : "open"}): ${first?.author?.login ?? "user"}: ${first?.body.slice(0, 300) ?? ""}`,
+        `- ${thread.path}${thread.line == null ? "" : `:${thread.line}`} (${thread.isResolved ? "resolved" : "open"}): ${first?.author?.login ?? "user"}: ${first?.body.slice(0, 300) ?? ""}`,
       );
     }
   }
@@ -101,9 +107,15 @@ function prChatTools(userId: string, ref: PullRequestRef, details: PullRequestDe
   };
 }
 
-async function allChangedFiles(userId: string, ref: PullRequestRef, signal: AbortSignal) {
-  const first = await getPullRequestFiles(userId, ref);
-  const files: PullRequestFilesPayload = { ...first, patches: {} };
+async function allChangedFiles(
+  userId: string,
+  ref: PullRequestRef,
+  details: PullRequestSummary,
+  signal: AbortSignal,
+) {
+  const revision = { base: details.base.sha, head: details.head.sha };
+  const first = await getPullRequestFiles(userId, ref, revision);
+  const files: PullRequestFilesPayload = { ...first, patches: Object.create(null) };
   let next = first.nextPage;
   let budget = DIFF_BUDGET;
   const keepPatches = (page: PullRequestFilesPayload) => {
@@ -116,7 +128,13 @@ async function allChangedFiles(userId: string, ref: PullRequestRef, signal: Abor
   keepPatches(first);
   while (next) {
     signal.throwIfAborted();
-    const batch = await getPullRequestFiles(userId, ref, next, Math.min(next + 4, files.lastPage ?? next));
+    const batch = await getPullRequestFiles(
+      userId,
+      ref,
+      revision,
+      next,
+      Math.min(next + 4, files.lastPage ?? next),
+    );
     files.files.push(...batch.files);
     keepPatches(batch);
     next = batch.nextPage;
@@ -134,10 +152,13 @@ export async function streamPrChat(
   const overLimit = await usageLimitReached(userId);
   if (overLimit) throw new HttpError(429, overLimit);
   await checkFrequency(userId, "reviews");
-  const [details, filesPayload] = await Promise.all([
-    getPullRequestDetails(userId, ref),
-    allChangedFiles(userId, ref, signal),
+  const summary = getPullRequestSummary(userId, ref);
+  const [pull, activity, filesPayload] = await Promise.all([
+    summary,
+    getPullRequestActivity(userId, ref),
+    summary.then((pr) => allChangedFiles(userId, ref, pr, signal)),
   ]);
+  const details = { ...pull, ...activity };
 
   const instructions = [
     `You are ${BRAND.name}, a senior code reviewer helping a developer inspect GitHub pull request #${details.number} in ${details.repository.fullName}.`,

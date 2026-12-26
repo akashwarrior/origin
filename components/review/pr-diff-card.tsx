@@ -3,7 +3,7 @@
 import { memo, useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
 import { processFile, Virtualizer, type DiffLineAnnotation, type SelectedLineRange } from "@pierre/diffs";
 import { FileDiff, VirtualizerContext, WorkerPoolContext, useVirtualizer } from "@pierre/diffs/react";
-import { getOrCreateWorkerPoolSingleton, type WorkerPoolManager } from "@pierre/diffs/worker";
+import { getOrCreateWorkerPoolSingleton } from "@pierre/diffs/worker";
 import {
   ArrowUpRightIcon,
   ChevronDownIcon,
@@ -23,7 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { usePullRequestFileContent } from "@/hooks/use-pull-request-review";
 import {
   enrichWithContents,
-  expandableFilePath,
+  canExpandFile,
   patchLineText,
   toGitPatch,
   type PullRequestFile,
@@ -51,13 +51,12 @@ const highlighterOptions = {
  * terminates the singleton on React 19 Strict Mode's dev double-unmount while keeping the dead
  * reference in state, leaving diffs blank. Keeping one living singleton avoids that completely.
  */
-let sharedWorkerPool: WorkerPoolManager | undefined;
 function getSharedWorkerPool() {
   if (typeof window === "undefined") return undefined;
-  return (sharedWorkerPool ??= getOrCreateWorkerPoolSingleton({
+  return getOrCreateWorkerPoolSingleton({
     poolOptions: workerPoolOptions,
     highlighterOptions,
-  }));
+  });
 }
 
 export function DiffWorkerPool({
@@ -94,7 +93,7 @@ export type DraftSite = {
 };
 
 type AnnotationMeta = {
-  kind: "threads" | "draft" | "both";
+  showDraft: boolean;
   threads: ReviewThread[];
 };
 
@@ -164,14 +163,35 @@ export function estimateExpandedHeight(file: PullRequestFile, patch: string | nu
   return split ? splitHeight : height;
 }
 
+type DiffProps = {
+  pullRef: PullRequestRef;
+  headSha: string;
+  baseSha: string;
+  deferHighlight: boolean;
+  file: PullRequestFile;
+  patch: string | null;
+  diffStyle: "unified" | "split";
+  themeType: "dark" | "light";
+  threads: ReviewThread[];
+  draft: DraftSite | null;
+  hasPendingReview: boolean;
+  creating: boolean;
+  replying: boolean;
+  resolving: boolean;
+  onOpenDraft: (site: DraftSite) => void;
+  onCancelDraft: () => void;
+  onSubmitDraft: (site: DraftSite, body: string, pending: boolean, clear: () => void) => void;
+  onReply: (commentId: string, body: string, onSuccess: () => void) => void;
+  onResolve: (threadId: string, resolved: boolean) => void;
+};
+
 const DiffBody = memo(function DiffBody({
-  pullRef,
   headSha,
   baseSha,
   deferHighlight,
   file,
   patch,
-  wantFullContext,
+  fullContent,
   diffStyle,
   themeType,
   threads,
@@ -185,36 +205,8 @@ const DiffBody = memo(function DiffBody({
   onSubmitDraft,
   onReply,
   onResolve,
-}: {
-  pullRef: PullRequestRef;
-  headSha: string;
-  baseSha: string;
-  deferHighlight: boolean;
-  file: PullRequestFile;
-  patch: string | null;
-  wantFullContext: boolean;
-  diffStyle: "unified" | "split";
-  themeType: "dark" | "light";
-  threads: ReviewThread[];
-  draft: DraftSite | null;
-  hasPendingReview: boolean;
-  creating: boolean;
-  replying: boolean;
-  resolving: boolean;
-  onOpenDraft: (site: DraftSite) => void;
-  onCancelDraft: () => void;
-  onSubmitDraft: (site: DraftSite, body: string, pending: boolean) => void;
-  onReply: (commentId: string, body: string) => void;
-  onResolve: (threadId: string, resolved: boolean) => void;
-}) {
+}: DiffProps & { fullContent: string | null }) {
   const virtualizer = useVirtualizer();
-  const fullContentQuery = usePullRequestFileContent(
-    pullRef,
-    headSha,
-    file.path,
-    wantFullContext && Boolean(expandableFilePath(file)),
-  );
-  const fullContent = fullContentQuery.data ?? null;
 
   // Only newly mounted cards skip tokenization during a fling. Keep the real
   // diff layout and line colors, and never downgrade an already highlighted file.
@@ -238,33 +230,21 @@ const DiffBody = memo(function DiffBody({
 
   const lineAnnotations = useMemo(() => {
     if (!threads.length && !draft) return undefined;
-    const byKey = new Map<
-      string,
-      { side: "additions" | "deletions"; lineNumber: number; threads: ReviewThread[] }
-    >();
+    const byKey = new Map<string, DiffLineAnnotation<AnnotationMeta>>();
+    function annotation(side: DraftSite["side"], lineNumber: number) {
+      const key = `${side}:${lineNumber}`;
+      let entry = byKey.get(key);
+      if (!entry) {
+        entry = { side, lineNumber, metadata: { showDraft: false, threads: [] } };
+        byKey.set(key, entry);
+      }
+      return entry.metadata;
+    }
     for (const thread of threads) {
-      const key = `${thread.side}:${thread.line}`;
-      const existing = byKey.get(key);
-      if (existing) existing.threads.push(thread);
-      else byKey.set(key, { side: thread.side, lineNumber: thread.line, threads: [thread] });
+      if (thread.line != null) annotation(thread.side, thread.line).threads.push(thread);
     }
-    const list: DiffLineAnnotation<AnnotationMeta>[] = [];
-    for (const entry of byKey.values()) {
-      const isDraft = draft?.line === entry.lineNumber && draft.side === entry.side;
-      list.push({
-        side: entry.side,
-        lineNumber: entry.lineNumber,
-        metadata: { kind: isDraft ? "both" : "threads", threads: entry.threads },
-      });
-    }
-    if (draft && !byKey.has(`${draft.side}:${draft.line}`)) {
-      list.push({
-        side: draft.side,
-        lineNumber: draft.line,
-        metadata: { kind: "draft", threads: [] },
-      });
-    }
-    return list;
+    if (draft) annotation(draft.side, draft.line).showDraft = true;
+    return [...byKey.values()];
   }, [threads, draft]);
 
   const selectedLines: SelectedLineRange | null = useMemo(
@@ -274,6 +254,10 @@ const DiffBody = memo(function DiffBody({
 
   const handleGutterClick = useCallback(
     (range: SelectedLineRange) => {
+      if (range.endSide && range.endSide !== (range.side ?? "additions")) {
+        toast.error("Select lines on the same side of the diff.");
+        return;
+      }
       const start = Math.min(range.start, range.end);
       const end = Math.max(range.start, range.end);
       onOpenDraft({
@@ -304,15 +288,17 @@ const DiffBody = memo(function DiffBody({
   const renderAnnotation = useCallback(
     (annotation: DiffLineAnnotation<AnnotationMeta>) => {
       const meta = annotation.metadata;
-      if (!meta) return null;
-      const showDraft = meta.kind === "draft" || meta.kind === "both";
       return (
         <div className="flex flex-col gap-2 border-y border-border bg-muted/20 p-3">
           {meta.threads.map((thread) => (
             <PrCommentThread
               key={thread.id ?? `${thread.line}-${thread.comments[0]?.id}`}
               thread={thread}
-              originalLines={patch ? patchLineText(patch, thread.startLine ?? thread.line, thread.line) : []}
+              originalLines={
+                patch && thread.side === "additions" && thread.line != null
+                  ? patchLineText(patch, thread.startLine ?? thread.line, thread.line)
+                  : []
+              }
               replying={replying}
               resolving={resolving}
               onReply={onReply}
@@ -320,16 +306,26 @@ const DiffBody = memo(function DiffBody({
               className="max-w-3xl"
             />
           ))}
-          {showDraft && draft && (
+          {meta.showDraft && draft && (
             <PrCommentComposer
+              draftKey={JSON.stringify([
+                baseSha,
+                headSha,
+                file.path,
+                draft.side,
+                draft.startLine,
+                draft.line,
+              ])}
               busy={creating}
               hasPendingReview={hasPendingReview}
               mode="thread"
               suggestionSeed={
-                patch ? patchLineText(patch, draft.startLine ?? draft.line, draft.line).join("\n") : ""
+                patch && draft.side === "additions"
+                  ? patchLineText(patch, draft.startLine ?? draft.line, draft.line).join("\n")
+                  : ""
               }
               onCancel={onCancelDraft}
-              onSubmit={(body, pending) => onSubmitDraft(draft, body, pending)}
+              onSubmit={(body, pending, clear) => onSubmitDraft(draft, body, pending, clear)}
               className="max-w-3xl"
             />
           )}
@@ -337,6 +333,9 @@ const DiffBody = memo(function DiffBody({
       );
     },
     [
+      baseSha,
+      headSha,
+      file.path,
       patch,
       replying,
       resolving,
@@ -397,62 +396,30 @@ const DiffBody = memo(function DiffBody({
   );
 });
 
-export const FileDiffCard = memo(function FileDiffCard({
-  pullRef,
-  headSha,
-  baseSha,
-  deferHighlight,
-  file,
-  patch,
-  autoCollapsed,
-  estimatedHeight,
-  diffStyle,
-  themeType,
-  viewed,
-  collapsed,
-  threads,
-  draft,
-  hasPendingReview,
-  creating,
-  replying,
-  resolving,
-  onRegisterNode,
-  onToggleCollapse,
-  onToggleViewed,
-  onOpenDraft,
-  onCancelDraft,
-  onSubmitDraft,
-  onReply,
-  onResolve,
-}: {
-  pullRef: PullRequestRef;
-  headSha: string;
-  baseSha: string;
-  deferHighlight: boolean;
-  file: PullRequestFile;
-  patch: string | null;
+type FileDiffCardProps = DiffProps & {
   autoCollapsed: boolean;
   estimatedHeight: number;
-  diffStyle: "unified" | "split";
-  themeType: "dark" | "light";
   viewed: boolean;
+  settingViewed: boolean;
   collapsed: boolean;
-  threads: ReviewThread[];
-  draft: DraftSite | null;
-  hasPendingReview: boolean;
-  creating: boolean;
-  replying: boolean;
-  resolving: boolean;
   onRegisterNode: (path: string, node: HTMLElement | null) => void;
   onToggleCollapse: (path: string, collapsed: boolean) => void;
   onToggleViewed: (path: string, viewed: boolean) => void;
-  onOpenDraft: (site: DraftSite) => void;
-  onCancelDraft: () => void;
-  onSubmitDraft: (site: DraftSite, body: string, pending: boolean) => void;
-  onReply: (commentId: string, body: string) => void;
-  onResolve: (threadId: string, resolved: boolean) => void;
-}) {
-  const [wantFullContext, setWantFullContext] = useState(false);
+};
+
+export const FileDiffCard = memo(function FileDiffCard({
+  autoCollapsed,
+  estimatedHeight,
+  viewed,
+  settingViewed,
+  collapsed,
+  onRegisterNode,
+  onToggleCollapse,
+  onToggleViewed,
+  ...diff
+}: FileDiffCardProps) {
+  const { file, threads, draft, deferHighlight } = diff;
+  const context = usePullRequestFileContent(diff.pullRef, diff.headSha, file.path);
 
   const attachRef = useCallback(
     (node: HTMLElement | null) => {
@@ -462,7 +429,7 @@ export const FileDiffCard = memo(function FileDiffCard({
   );
 
   const openThreads = threads.filter((t) => !t.isResolved).length;
-  const canLoadContext = !collapsed && !wantFullContext && Boolean(expandableFilePath(file));
+  const canLoadContext = !collapsed && canExpandFile(file) && context.data == null;
 
   return (
     <section
@@ -509,17 +476,29 @@ export const FileDiffCard = memo(function FileDiffCard({
           <CopyIcon className="size-3.5" />
         </TooltipButton>
 
-        {canLoadContext && (
-          <TooltipButton
-            size="icon-xs"
-            label="Load full file context"
-            tooltip="Load full file context to expand unchanged lines"
-            className="text-muted-foreground"
-            onClick={() => setWantFullContext(true)}
-          >
-            <UnfoldVerticalIcon className="size-3.5" />
-          </TooltipButton>
-        )}
+        {canLoadContext &&
+          (context.data === null ? (
+            <span className="text-xs text-muted-foreground">Full context unavailable</span>
+          ) : context.isError || context.isFetching ? (
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={context.isFetching}
+              onClick={() => void context.refetch()}
+            >
+              {context.isFetching ? "Loading context…" : "Retry loading context"}
+            </Button>
+          ) : (
+            <TooltipButton
+              size="icon-xs"
+              label="Load full file context"
+              tooltip="Load full file context to expand unchanged lines"
+              className="text-muted-foreground"
+              onClick={() => void context.refetch()}
+            >
+              <UnfoldVerticalIcon className="size-3.5" />
+            </TooltipButton>
+          ))}
 
         {openThreads > 0 && (
           <Badge variant="secondary" className="text-[11px]">
@@ -536,6 +515,7 @@ export const FileDiffCard = memo(function FileDiffCard({
           <input
             type="checkbox"
             checked={viewed}
+            disabled={settingViewed}
             onChange={(event) => onToggleViewed(file.path, event.target.checked)}
             className="size-3.5 cursor-pointer accent-primary"
           />
@@ -556,26 +536,9 @@ export const FileDiffCard = memo(function FileDiffCard({
       {!collapsed && (
         <div className="border-t" style={{ minHeight: estimatedHeight - COLLAPSED_CARD_HEIGHT }}>
           <DiffBody
-            pullRef={pullRef}
-            headSha={headSha}
-            baseSha={baseSha}
+            {...diff}
             deferHighlight={deferHighlight && !threads.length && !draft}
-            file={file}
-            patch={patch}
-            wantFullContext={wantFullContext}
-            diffStyle={diffStyle}
-            themeType={themeType}
-            threads={threads}
-            draft={draft}
-            hasPendingReview={hasPendingReview}
-            creating={creating}
-            replying={replying}
-            resolving={resolving}
-            onOpenDraft={onOpenDraft}
-            onCancelDraft={onCancelDraft}
-            onSubmitDraft={onSubmitDraft}
-            onReply={onReply}
-            onResolve={onResolve}
+            fullContent={context.data ?? null}
           />
         </div>
       )}

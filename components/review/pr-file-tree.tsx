@@ -324,6 +324,7 @@ export const PrFileTreePane = memo(function PrFileTreePane({
                     type="button"
                     aria-expanded={row.open}
                     title={rawKey}
+                    disabled={Boolean(deferredFilter)}
                     onClick={() => toggleDir(rawKey)}
                     style={{ height: ROW_HEIGHT, paddingLeft }}
                     className="w-full justify-start gap-1.5 text-left text-muted-foreground"

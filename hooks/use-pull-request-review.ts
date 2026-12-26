@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import {
   useQueries,
@@ -12,8 +12,14 @@ import {
 import { toast } from "sonner";
 
 import { useCreateSession } from "@/hooks/use-sessions";
-import { MAX_GITHUB_FILE_PAGES, PR_FILES_PER_PAGE } from "@/lib/github/pull-request-review";
+import {
+  MAX_GITHUB_FILE_PAGES,
+  PR_FILES_PER_PAGE,
+  VIEWED_PATH_LIMIT,
+  pullApiBase,
+} from "@/lib/github/pull-request-review";
 import type {
+  InlineCommentInput,
   MergeMethod,
   PullRequestActivity,
   PullRequestFile,
@@ -25,10 +31,6 @@ import type {
 import { fetchJson, keys, sendJson } from "@/lib/queries";
 import { leaveFirstPrompt } from "@/lib/sessions/first-prompt";
 import { DEFAULT_MACHINE } from "@/lib/sessions/machines";
-
-function pullApiBase(ref: PullRequestRef) {
-  return `/api/github/pulls/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/${ref.number}`;
-}
 
 export function usePullRequestSummary(ref: PullRequestRef) {
   return useQuery({
@@ -56,7 +58,7 @@ export function usePullRequestActivity(ref: PullRequestRef) {
 // Reserve one extra slot for a direct jump while background reads are busy.
 const BACKGROUND_REQUESTS = 5;
 
-function createFileLoader(url: string) {
+function createFileLoader(url: string, base: string, head: string) {
   const waiting = new Map<number, () => void>();
   let active = 0;
   let target = 1;
@@ -82,7 +84,7 @@ function createFileLoader(url: string) {
         signal.removeEventListener("abort", cancel);
         active++;
         fetchJson<PullRequestFilesPayload>(
-          `${url}/files?page=${page}`,
+          `${url}/files?page=${page}&base=${base}&head=${head}`,
           "Failed to load changed files",
           signal,
         )
@@ -106,7 +108,9 @@ function createFileLoader(url: string) {
   return { load, prioritize };
 }
 
-function combineFilePages(results: UseQueryResult<PullRequestFilesPayload>[]) {
+type FilePage = { files: PullRequestFile[]; patches: Map<string, string> };
+
+function combineFilePages(results: UseQueryResult<FilePage>[]) {
   return results.map(({ data, isError, refetch }) => ({
     data,
     retry: !data && isError ? refetch : undefined,
@@ -115,12 +119,24 @@ function combineFilePages(results: UseQueryResult<PullRequestFilesPayload>[]) {
 
 export function usePullRequestFiles(ref: PullRequestRef, summary?: PullRequestSummary) {
   const url = pullApiBase(ref);
-  const revision = summary ? `${summary.base.sha}:${summary.head.sha}` : "";
+  const client = useQueryClient();
+  const base = summary?.base.sha ?? "";
+  const head = summary?.head.sha ?? "";
   const count = Math.min(summary?.stats.changedFiles ?? 0, MAX_GITHUB_FILE_PAGES * PR_FILES_PER_PAGE);
   const pageCount = Math.ceil(count / PR_FILES_PER_PAGE);
   const { owner, repo, number } = ref;
   const { loader, order, queries } = useMemo(() => {
-    const loader = createFileLoader(url);
+    const loader = createFileLoader(url, base, head);
+    const refresh = () => {
+      void client.invalidateQueries(
+        { queryKey: keys.pull(owner, repo, number, "summary") },
+        { cancelRefetch: false },
+      );
+      void client.invalidateQueries(
+        { queryKey: keys.pull(owner, repo, number, "activity") },
+        { cancelRefetch: false },
+      );
+    };
     // Start both ends immediately, then work forward from the first page.
     const order = Array.from({ length: pageCount }, (_, index) => index + 1);
     if (pageCount > 2) {
@@ -128,23 +144,30 @@ export function usePullRequestFiles(ref: PullRequestRef, summary?: PullRequestSu
       order.splice(1, 0, pageCount);
     }
     const queries = order.map((page) => ({
-      queryKey: keys.pull(owner, repo, number, "files", revision, String(page)),
+      queryKey: keys.pull(owner, repo, number, "files", base, head, String(page)),
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
-        const data = await loader.load(page, signal);
+        const data = await loader.load(page, signal).catch((error) => {
+          if (error?.status === 409 && !signal.aborted) refresh();
+          throw error;
+        });
         const expected = Math.min(PR_FILES_PER_PAGE, count - (page - 1) * PR_FILES_PER_PAGE);
-        if (data.files.length !== expected) throw new Error("The pull request changed during loading.");
-        return data;
+        if (data.files.length !== expected) {
+          refresh();
+          throw new Error("The pull request changed during loading.");
+        }
+        // Keep arbitrary filenames out of React Query's plain-object structural sharing.
+        return { files: data.files, patches: new Map(Object.entries(data.patches)) };
       },
       staleTime: Infinity,
       gcTime: 2 * 60_000,
     }));
     return { loader, order, queries };
-  }, [owner, repo, number, revision, count, pageCount, url]);
+  }, [owner, repo, number, base, head, count, pageCount, url, client]);
 
   const pages = useQueries({ queries, combine: combineFilePages });
   return useMemo(() => {
     const slots = Array<PullRequestFile | null>(count).fill(null);
-    const patches: Record<string, string> = {};
+    const patches: Record<string, string> = Object.create(null);
     const failed = new Map<number, () => void>();
     let loading = false;
     for (const [i, { data, retry }] of pages.entries()) {
@@ -156,7 +179,7 @@ export function usePullRequestFiles(ref: PullRequestRef, summary?: PullRequestSu
         data.files.forEach((file, offset) => {
           slots[start + offset] = file;
         });
-        Object.assign(patches, data.patches);
+        for (const [path, patch] of data.patches) patches[path] = patch;
       }
     }
     const files = slots.filter((file) => file !== null);
@@ -167,21 +190,16 @@ export function usePullRequestFiles(ref: PullRequestRef, summary?: PullRequestSu
 export type ReviewFiles = ReturnType<typeof usePullRequestFiles>;
 
 /** Lazily loads one file's full content at `headSha` only when the user asks to expand context on that file. */
-export function usePullRequestFileContent(
-  ref: PullRequestRef,
-  headSha: string | undefined,
-  path: string,
-  enabled: boolean,
-) {
+export function usePullRequestFileContent(ref: PullRequestRef, headSha: string, path: string) {
   return useQuery({
-    queryKey: keys.pull(ref.owner, ref.repo, ref.number, "content", headSha ?? "", path),
+    queryKey: keys.pull(ref.owner, ref.repo, ref.number, "content", headSha, path),
     queryFn: ({ signal }) =>
       fetchJson<{ content: string | null }>(
-        `${pullApiBase(ref)}/files?path=${encodeURIComponent(path)}&sha=${encodeURIComponent(headSha!)}`,
+        `${pullApiBase(ref)}/files?path=${encodeURIComponent(path)}&sha=${encodeURIComponent(headSha)}`,
         "Failed to load file context",
         signal,
       ).then((data) => data.content),
-    enabled: enabled && Boolean(headSha),
+    enabled: false,
     staleTime: Infinity,
     retry: false,
   });
@@ -200,8 +218,12 @@ export function usePullRequestMutations(ref: PullRequestRef) {
     ]);
 
   const setViewed = useMutation({
-    mutationFn: (payload: { paths: string[]; viewed: boolean }) =>
-      sendJson(`${base}/viewed`, "PATCH", payload, "Failed to update viewed state"),
+    mutationFn: async ({ paths, viewed }: { paths: string[]; viewed: boolean }) => {
+      for (let i = 0; i < paths.length; i += VIEWED_PATH_LIMIT) {
+        const chunk = paths.slice(i, i + VIEWED_PATH_LIMIT);
+        await sendJson(`${base}/viewed`, "PATCH", { paths: chunk, viewed }, "Failed to update viewed state");
+      }
+    },
     onMutate: async ({ paths, viewed }) => {
       await client.cancelQueries({ queryKey: activityKey });
       const previous = client.getQueryData<PullRequestActivity>(activityKey);
@@ -217,9 +239,19 @@ export function usePullRequestMutations(ref: PullRequestRef) {
       return { previous };
     },
     onError: (_error, _vars, ctx) => {
-      if (ctx?.previous) client.setQueryData(activityKey, ctx.previous);
+      const previous = ctx?.previous;
+      if (previous)
+        client.setQueryData<PullRequestActivity>(
+          activityKey,
+          (current) => current && { ...current, viewedFiles: previous.viewedFiles },
+        );
     },
-    onSettled: () => void invalidateActivity(),
+    onSettled: (_data, error) => {
+      // A failed batch can be partly applied. Reconcile it before another write,
+      // but let successful clicks continue while the activity refresh runs.
+      const refresh = invalidateActivity();
+      if (error) return refresh;
+    },
   });
 
   const addConversationComment = useMutation({
@@ -232,26 +264,22 @@ export function usePullRequestMutations(ref: PullRequestRef) {
   });
 
   const createInlineComment = useMutation({
-    mutationFn: (payload: {
-      body: string;
-      commitSha: string;
-      path: string;
-      line: number;
-      side: "additions" | "deletions";
-      startLine: number | null;
-      pending: boolean;
-    }) =>
+    mutationFn: (payload: InlineCommentInput) =>
       sendJson(`${base}/comments`, "POST", { kind: "inline", ...payload }, "Failed to post review comment"),
+    onError: (error) => {
+      if ("status" in error && error.status === 409) void invalidateActivity();
+    },
     onSuccess: (_data, vars) => {
       toast.success(vars.pending ? "Added to pending review" : "Comment posted");
-      void invalidateActivity();
+      if (vars.pending) void invalidateActivity();
+      else void invalidateAll();
     },
   });
 
   const replyToComment = useMutation({
     mutationFn: (payload: { commentId: string; body: string }) =>
       sendJson(`${base}/comments`, "POST", { kind: "reply", ...payload }, "Failed to post reply"),
-    onSuccess: () => void invalidateActivity(),
+    onSuccess: () => void invalidateAll(),
   });
 
   const resolveThread = useMutation({
@@ -277,8 +305,11 @@ export function usePullRequestMutations(ref: PullRequestRef) {
   });
 
   const submitReview = useMutation({
-    mutationFn: (payload: { event: ReviewEvent; body: string | null }) =>
+    mutationFn: (payload: { event: ReviewEvent; body: string | null; commitSha: string }) =>
       sendJson(`${base}/review`, "POST", payload, "Failed to submit review"),
+    onError: (error) => {
+      if ("status" in error && error.status === 409) void invalidateAll();
+    },
     onSuccess: (_data, vars) => {
       const label =
         vars.event === "APPROVE"
@@ -287,7 +318,7 @@ export function usePullRequestMutations(ref: PullRequestRef) {
             ? "Requested changes"
             : "Review comment submitted";
       toast.success(label);
-      void invalidateActivity();
+      void invalidateAll();
     },
   });
 
@@ -339,31 +370,37 @@ export function usePullRequestMutations(ref: PullRequestRef) {
 /** Creates an Origin coding session checked out on this PR's repo & branch and hands it a starting prompt. */
 export function useOpenPullRequestInSession() {
   const router = useRouter();
-  const create = useCreateSession();
+  const { mutate, isPending } = useCreateSession();
 
-  return useMutation({
-    mutationFn: async ({
-      pr,
-      prompt,
-    }: {
-      pr: Pick<PullRequestSummary, "number" | "title" | "githubUrl" | "repository" | "head" | "base">;
-      prompt?: string;
-    }) => {
-      const fullName = pr.head.repoFullName ?? pr.repository.fullName;
-      const session = await create.mutateAsync({
-        machine: DEFAULT_MACHINE,
-        repository: { fullName, branch: pr.head.ref },
-      });
-      const defaultPrompt =
-        `Review and work on pull request #${pr.number} ("${pr.title}") in ${pr.repository.fullName} (branch \`${pr.head.ref}\` targeting \`${pr.base.ref}\`, ${pr.githubUrl}). ` +
-        `Check the changes against \`origin/${pr.base.ref}\`, inspect any open review feedback or failing checks, and wait for or carry out my instructions.`;
-      leaveFirstPrompt(session.id, {
-        text: prompt?.trim()
-          ? `${prompt.trim()}\n\nContext: PR #${pr.number} (${pr.githubUrl}), branch \`${pr.head.ref}\` -> \`${pr.base.ref}\`.`
-          : defaultPrompt,
-      });
-      router.push(`/sessions/${session.id}`);
-      return session;
+  const open = useCallback(
+    (pr: PullRequestSummary, prompt?: string) => {
+      const fullName = pr.head.repoFullName;
+      if (!fullName) {
+        toast.error("The source repository for this pull request is unavailable.");
+        return;
+      }
+      mutate(
+        {
+          machine: DEFAULT_MACHINE,
+          repository: { fullName, branch: pr.head.ref },
+        },
+        {
+          onSuccess: (session) => {
+            const defaultPrompt =
+              `Review and work on pull request #${pr.number} ("${pr.title}") in ${pr.repository.fullName} (branch \`${pr.head.ref}\` targeting \`${pr.base.ref}\`, ${pr.githubUrl}). ` +
+              `Check the changes against \`origin/${pr.base.ref}\`, inspect any open review feedback or failing checks, and wait for or carry out my instructions.`;
+            leaveFirstPrompt(session.id, {
+              text: prompt?.trim()
+                ? `${prompt.trim()}\n\nContext: PR #${pr.number} (${pr.githubUrl}), branch \`${pr.head.ref}\` -> \`${pr.base.ref}\`.`
+                : defaultPrompt,
+            });
+            router.push(`/sessions/${session.id}`);
+          },
+        },
+      );
     },
-  });
+    [mutate, router],
+  );
+
+  return { open, isPending };
 }

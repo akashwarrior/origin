@@ -13,6 +13,8 @@ export type GitHubActor = {
 };
 
 export const REVIEW_REPO_LIMIT = 25;
+export const VIEWED_PATH_LIMIT = 500;
+export const PR_CHAT_MESSAGE_LIMIT = 60;
 
 export type PullRequestListPage = {
   pulls: PullRequestListItem[];
@@ -82,15 +84,27 @@ type ReviewComment = {
   pending: boolean;
 };
 
+export type InlineCommentInput = {
+  body: string;
+  commitSha: string;
+  path: string;
+  line: number;
+  side: "additions" | "deletions";
+  startLine: number | null;
+  pending: boolean;
+};
+
 export type ReviewThread = {
   id: string | null;
   path: string;
-  line: number;
+  line: number | null;
   side: "additions" | "deletions";
   startLine: number | null;
   isResolved: boolean;
   isOutdated: boolean;
   viewerCanResolve: boolean;
+  viewerCanUnresolve: boolean;
+  viewerCanReply: boolean;
   comments: ReviewComment[];
 };
 
@@ -137,6 +151,7 @@ export type PullRequestActivity = {
   comments: ConversationComment[];
   reviews: ConversationReview[];
   commits: PullRequestCommit[];
+  hasEarlierDiscussion: boolean;
   threads: ReviewThread[];
   pendingReview: PendingReview;
   viewedFiles: string[];
@@ -193,12 +208,16 @@ export function parsePullRequestInput(raw: string): PullRequestRef | null {
   return { owner: match[1], repo: match[2], number };
 }
 
+export function pullApiBase(ref: PullRequestRef) {
+  return `/api/github/pulls/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/${ref.number}`;
+}
+
 export function pullRequestPath(ref: PullRequestRef) {
   return `/review/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/pull/${ref.number}`;
 }
 
 /** Wraps a GitHub file patch fragment in a full unified diff header so `@pierre/diffs` parses it cleanly. */
-export function toGitPatch(file: PullRequestFile, patch: string | null) {
+export function toGitPatch(file: PullRequestFile, patch: string) {
   const from = file.status === "added" ? "/dev/null" : `a/${file.previousPath ?? file.path}`;
   const to = file.status === "deleted" ? "/dev/null" : `b/${file.path}`;
   const header = [
@@ -211,7 +230,6 @@ export function toGitPatch(file: PullRequestFile, patch: string | null) {
     `--- ${from}`,
     `+++ ${to}`,
   ].join("\n");
-  if (!patch) return `${header}\n`;
   return `${header}\n${patch}${patch.endsWith("\n") ? "" : "\n"}`;
 }
 
@@ -236,10 +254,8 @@ export function patchLineText(patch: string, start: number, end: number): string
   return lines;
 }
 
-export function expandableFilePath(file: PullRequestFile | undefined) {
-  if (file?.renderability !== "patch") return undefined;
-  if (file.status === "added" || file.status === "deleted") return undefined;
-  return file.path;
+export function canExpandFile(file: PullRequestFile) {
+  return file.renderability === "patch" && file.status !== "added" && file.status !== "deleted";
 }
 
 function shiftedContent(hunk: Hunk, additionDelta: number, deletionDelta: number) {
