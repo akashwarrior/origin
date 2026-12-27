@@ -30,23 +30,11 @@ export const socialProviders = (Object.keys(providers) as SocialProvider[]).filt
   (name) => providers[name].clientId && providers[name].clientSecret,
 );
 
-const fallbackAuthUrl = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
-const fallbackOrigin = new URL(fallbackAuthUrl);
-const allowedHosts = [
-  ...new Set([
-    fallbackOrigin.host,
-    "192.168.1.43:3000",
-    ...(process.env.DEV_ORIGIN ? [new URL(process.env.DEV_ORIGIN).host] : []),
-  ]),
-];
+const baseurl = process.env.BETTER_AUTH_URL || "http://localhost:3000";
 
 export const auth = betterAuth({
   secret: process.env.BETTER_AUTH_SECRET,
-  baseURL: {
-    allowedHosts,
-    protocol: fallbackOrigin.protocol === "https:" ? "https" : "http",
-    fallback: fallbackAuthUrl,
-  },
+  baseURL: baseurl,
 
   database: prismaAdapter(prisma, {
     provider: "postgresql",

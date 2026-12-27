@@ -10,17 +10,18 @@ You can open a terminal in the workspace, test the running app in a browser or a
 flowchart LR
     UI(Web app) <--> API(Next.js API)
     API <--> Data[(PostgreSQL · Redis · S3)]
-    API <--> Agent(Agent loop)
+    API --> Queue(Vercel Queues) --> Agent(Agent loop)
+    API <--> VM(Docker or Daytona)
     API <--> GitHub(GitHub App)
     Agent <--> Model(Muse API)
-    Agent <-->|Tools| VM(Docker or Daytona)
+    Agent <-->|Tools| VM
     classDef core fill:#1739ce,color:#fff,stroke:#1739ce
     classDef service fill:#eff3ff,color:#172650,stroke:#87a3ff
     class API,Agent core
-    class UI,Data,GitHub,Model,VM service
+    class UI,Data,GitHub,Model,VM,Queue service
 ```
 
-The [agent loop](ai/agent.ts) runs on the Next.js server. It calls the model and delegates file edits, shell commands and browser actions to the [workspace](lib/sessions/agent-environment.server.ts). PostgreSQL stores session history, Redis supports reconnecting to a live run, and S3 stores attachments.
+The [agent loop](ai/agent.ts) runs in a queue worker on Vercel and directly in Next.js during development. Each [workspace](lib/sessions/workspace/server.ts) owns its shells and browser. PostgreSQL stores session history, Redis holds live streams and short-lived checkpoints, and S3 stores attachments.
 
 When the agent publishes a change, the server checks your access and pushes a separate branch. [GitHub webhooks](app/github/webhook/route.ts) trigger a refresh of the pull request, so reviews, merge status and CI results appear in chat.
 
@@ -37,12 +38,13 @@ cp .env.example .env.local
 
 Set the following values in `.env.local`.
 
-| Variable             | Local setup                                                                      |
-| -------------------- | -------------------------------------------------------------------------------- |
-| `DATABASE_URL`       | Use a development database. Prisma needs permission to create a shadow database. |
-| `REDIS_URL`          | Defaults to `redis://localhost:6379` in the example.                             |
-| `BETTER_AUTH_SECRET` | Generate a secret with `openssl rand -hex 32`.                                   |
-| `MUSE_API_KEY`       | Required for live agent runs. Leave it blank for the demo.                       |
+| Variable             | Local setup                                                                                          |
+| -------------------- | ---------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`       | Use a development database.                                                                          |
+| `DIRECT_URL`         | Use the same local URL for Prisma migrations. The user needs permission to create a shadow database. |
+| `REDIS_URL`          | Defaults to `redis://localhost:6379` in the example.                                                 |
+| `BETTER_AUTH_SECRET` | Generate a secret with `openssl rand -hex 32`.                                                       |
+| `MUSE_API_KEY`       | Required for live agent runs. Leave it blank for the demo.                                           |
 
 ```sh
 pnpm exec prisma migrate dev
@@ -52,19 +54,32 @@ pnpm dev
 
 Open [localhost:3000](http://localhost:3000) and sign up with email. Docker builds the workspace image on your first task.
 
+Development sessions use privileged Docker containers so the agent can run Docker Compose. Only run trusted code on your development host. Production sessions use Daytona.
+
 New sessions default to 2 vCPUs and 2 GB of RAM. Choose **Cloud** below the composer to change the size, up to 4 vCPUs and 4 GB. Origin remembers your choice in this browser.
 
 ### Try the demo
 
 Run `pnpm demo` in another terminal and refresh the page. The pinned session shows how a follow-up changes an open pull request. The examples use saved conversations and CI results. Sending a new message starts a live run.
 
-Run `pnpm demo --clear` to remove the samples. If you have multiple accounts, add `--email you@example.com` to either command.
+Run `pnpm demo --clear` to remove untouched samples. Once you start a machine, delete that session from the sidebar so Origin can remove its storage too. If you have multiple accounts, add `--email you@example.com` to either command.
 
 ### Optional integrations
 
 - **GitHub** — For private repositories and pull requests, configure a GitHub App using the URLs and events in [`.env.example`](.env.example). Restart Origin and connect it under **Settings → GitHub**.
 - **File uploads** — Create a `project-assets` bucket in MinIO or another S3-compatible service. Set the `S3_*` variables and allow uploads from `http://localhost:3000`.
 
+## Hosting on Vercel
+
+Use Node.js 24, Fluid compute and `pnpm build`. The [Vercel configuration](vercel.json) fits the 300-second function limit and one daily cron job. [Vercel's terms](https://vercel.com/legal/terms) restrict Hobby to personal or non-commercial use.
+
+- Use a pooled `DATABASE_URL` with verified TLS for the app. Run `pnpm exec prisma migrate deploy` in a release environment with `DIRECT_URL` set explicitly. For Supabase, use the direct connection or the session pooler on port 5432 for migrations. The transaction pooler on port 6543 is for the app.
+- Set `BETTER_AUTH_URL` to the public app URL. Set `PREVIEW_ORIGIN` to a separate HTTPS origin such as `https://preview.example.com` and attach `*.preview.example.com` to the same Vercel project. Keep the wildcard out of the variable. Use a separate registrable domain for untrusted previews when available.
+- Set `DAYTONA_API_KEY` and generate an independent `CRON_SECRET` with `openssl rand -hex 32`. Use a shared Redis instance with TCP and Pub/Sub support. See [`.env.example`](.env.example) for integration settings.
+- The Vercel build packages Git for the queue worker so GitHub write credentials stay outside the workspace.
+- Workers hand off long runs between steps. Foreground shell commands get up to two minutes, depending on the remaining invocation time. Use a background process for longer work. An interrupted step requires a manual retry to avoid replaying writes.
+- GitHub webhooks trigger PR refreshes. While the session list is active, Origin checks for maintenance work at most once a minute. The daily cron also handles cleanup when nobody is online.
+
 ## Testing
 
-Run `pnpm test` and `pnpm lint` to check your changes. The [agent evals](evals/README.md) run separately in Docker and measure how well the agent completes coding tasks.
+Run `pnpm test`, `pnpm lint` and `pnpm format:check` to check your changes. Use `pnpm format` to apply Prettier. The [agent evals](evals/README.md) run separately in Docker and measure how well the agent completes coding tasks.

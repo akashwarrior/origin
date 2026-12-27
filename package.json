@@ -5,7 +5,6 @@
   "scripts": {
     "dev": "next dev",
     "demo": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/demo.mts",
-    "check:launch": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/check-launch.mts",
     "prebuild": "prisma generate && node scripts/bundle-git.mts",
     "build": "next build",
     "start": "next start",
