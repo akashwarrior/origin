@@ -82,9 +82,13 @@ Use Node.js 24, Fluid compute and `pnpm build`. The [Vercel configuration](verce
 - Workers hand off long runs between steps. Foreground shell commands get up to two minutes, depending on the remaining invocation time. Use a background process for longer work. An interrupted step requires a manual retry to avoid replaying writes.
 - GitHub webhooks trigger PR refreshes. While the session list is active, Origin checks for maintenance work at most once a minute. The daily cron also handles cleanup when nobody is online.
 
-### Sandbox lifecycle
+### Workspace recovery
 
 In [Daytona Webhooks](https://www.daytona.io/docs/en/webhooks/), register `https://<your-host>/daytona/webhook` for `sandbox.created` and `sandbox.state.updated`. Set `DAYTONA_WEBHOOK_SECRET` to the endpoint’s signing secret. Workers keep active runs awake. By default Daytona stops an idle workspace after 10 minutes and archives it after an hour stopped.
+
+Keep the S3 bucket private. After a run, an editor save or a manual stop, Origin keeps one source backup per hosted session under `workspace-backups/`. If the sandbox disappears, use **Restore backup** in the workspace panel. Restoring a connected repository needs access to its GitHub history.
+
+Backups include local commits, staged and unstaged changes, and untracked source files. They skip ignored files, common untracked secrets, dependencies and build output. Tracked files and commits can contain secrets. The compressed limit is 64 MiB. A failed backup leaves the previous copy available. Deleting a session removes its backup.
 
 ## Testing
 

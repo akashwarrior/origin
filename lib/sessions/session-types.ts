@@ -59,6 +59,8 @@ export type SessionPullRequest = PullSummary & {
 
 export type SessionDetails = SessionSummary & {
   machineError: string | null;
+  backupAt: string | null;
+  backupFailed: boolean;
   /** This session's compaction threshold (tokens), or null to follow `defaultCompactAt`. */
   compactAt: number | null;
   /** The user's default threshold, or the built-in one. */

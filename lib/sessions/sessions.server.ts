@@ -159,6 +159,8 @@ export async function getSessionDetails(id: string): Promise<SessionDetails> {
     select: {
       ...summarySelect,
       machineError: true,
+      backupAt: true,
+      backupFailed: true,
       compactAt: true,
       user: { select: { compactAt: true } },
       plan: true,
@@ -205,6 +207,8 @@ export async function getSessionDetails(id: string): Promise<SessionDetails> {
   return {
     ...toSummary(row),
     machineError: row.machineError,
+    backupAt: row.backupAt?.toISOString() ?? null,
+    backupFailed: row.backupFailed,
     compactAt: row.compactAt,
     defaultCompactAt: resolveCompactAt(null, row.user.compactAt),
     plan: Array.isArray(row.plan) ? (row.plan as PlanItem[]) : null,

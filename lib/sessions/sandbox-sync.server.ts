@@ -13,6 +13,7 @@ export const syncFields = {
   machineState: true,
   bootStartedAt: true,
   machineCheckedAt: true,
+  restorePending: true,
 } as const;
 
 type Observation = Prisma.ProjectGetPayload<{
@@ -52,7 +53,7 @@ export async function syncSandbox(project: Observation) {
   const interrupted =
     state === "RUNNING" &&
     (project.machineState === "FAILED" || (project.machineState === "BOOTING" && !!project.bootStartedAt));
-  const machineState = interrupted ? "FAILED" : state;
+  const machineState = project.restorePending ? "MISSING" : interrupted ? "FAILED" : state;
   const changed = machineState !== project.machineState;
   const saved = await prisma.project.updateMany({
     where: project,
@@ -60,11 +61,12 @@ export async function syncSandbox(project: Observation) {
       machineCheckedAt: new Date(),
       ...(changed && {
         machineState,
-        machineError: interrupted
-          ? "Workspace setup was interrupted. Try starting it again."
-          : machineState === "FAILED"
-            ? "Daytona reported a machine error."
-            : null,
+        machineError:
+          interrupted && !project.restorePending
+            ? "Workspace setup was interrupted. Try starting it again."
+            : machineState === "FAILED"
+              ? "Daytona reported a machine error."
+              : null,
         bootStartedAt: machineState === "RUNNING" ? project.bootStartedAt : null,
       }),
     },

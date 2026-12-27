@@ -24,7 +24,7 @@ import prisma from "@/lib/prisma";
 import { errorMessage } from "@/lib/utils";
 import { sessionEnvironment } from "@/lib/sessions/agent-environment.server";
 import { keepRunAwake } from "@/lib/sessions/sandbox-sync.server";
-import { ensureMachine, touchMachine } from "@/lib/sessions/machine.server";
+import { ensureMachine, touchMachine, backupWorkspace } from "@/lib/sessions/machine.server";
 import { buildSessionContext } from "@/lib/sessions/session-context.server";
 import { titleSessionFromMessage, UNTITLED_SESSION } from "@/lib/sessions/session-title.server";
 import { sideChatInstructions } from "@/lib/sessions/side-chat.server";
@@ -440,7 +440,10 @@ async function produce({ run, unregister, feed }: Producer, params: Execution, l
     });
     if (!waiting.count) throw new Error("The run was stopped before handoff.");
     await enqueue({ runId, checkpoint: end.paused });
-  } else await afterThreadRun(thread, end);
+  } else {
+    await afterThreadRun(thread, end);
+    await backupWorkspace(thread.projectId);
+  }
   await title;
 }
 

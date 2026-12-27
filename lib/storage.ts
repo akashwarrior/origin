@@ -150,8 +150,9 @@ export async function deleteStoredObjects(objectKeys: string[]) {
 
 export async function putAssetObject(
   objectKey: string,
-  mediaType: SupportedChatAttachmentType,
+  mediaType: SupportedChatAttachmentType | "application/zip",
   bytes: Uint8Array,
+  signal?: AbortSignal,
 ) {
   const { client, bucket } = storage();
   await client.send(
@@ -162,12 +163,15 @@ export async function putAssetObject(
       ContentLength: bytes.byteLength,
       Body: bytes,
     }),
+    { abortSignal: signal },
   );
 }
 
-export async function getAssetObjectBytes(objectKey: string) {
+export async function getAssetObjectBytes(objectKey: string, signal?: AbortSignal) {
   const { client, bucket } = storage();
-  const object = await client.send(new GetObjectCommand({ Bucket: bucket, Key: objectKey }));
+  const object = await client.send(new GetObjectCommand({ Bucket: bucket, Key: objectKey }), {
+    abortSignal: signal,
+  });
   if (!object.Body) throw new Error("Stored asset has no content");
   return object.Body.transformToByteArray();
 }

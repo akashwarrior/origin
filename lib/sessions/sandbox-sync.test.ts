@@ -28,6 +28,7 @@ const project = {
   machineState: "RUNNING" as const,
   bootStartedAt: new Date(0),
   machineCheckedAt: null,
+  restorePending: false,
 };
 const name = "agent-session-project";
 function sandbox(state: string) {
@@ -104,6 +105,11 @@ it("distinguishes a missing workspace from a failed provider request or a stale 
   db.project.updateMany.mockResolvedValueOnce({ count: 0 });
   expect(await syncSandbox(project)).toBeUndefined();
   expect(db.invalidate).toHaveBeenCalledTimes(1);
+});
+
+it("never exposes an interrupted restore as a running workspace", async () => {
+  api.mockResolvedValueOnce(sandbox("started"));
+  expect(await syncSandbox({ ...project, restorePending: true })).toBe("MISSING");
 });
 
 it("keeps a background worker alive without browser activity and stops pinging at handoff", async () => {

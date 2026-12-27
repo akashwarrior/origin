@@ -1,9 +1,11 @@
+import { after } from "next/server";
 import { z } from "zod";
 
 import { HttpError, parseJson, parseSearchParams, route } from "@/lib/http.server";
 import { FileConflict } from "@/lib/sessions/container";
 import { requireProject } from "@/lib/projects/access.server";
 import {
+  backupWorkspace,
   listMachineFiles,
   machineGitStatus,
   readMachineFile,
@@ -100,6 +102,7 @@ export const PUT = route(async (request, { params }: RouteContext<"/api/projects
   const { path, content, revision } = await parseJson(request, saveSchema);
   try {
     const saved = await writeMachineFile(project.id, workspacePath(path), content, request.signal, revision);
+    after(() => backupWorkspace(project.id));
     return Response.json({ revision: saved.revision });
   } catch (error) {
     if (error instanceof FileConflict) throw new HttpError(409, error.message);

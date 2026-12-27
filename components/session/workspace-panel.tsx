@@ -42,14 +42,33 @@ import { cn } from "@/lib/utils";
 
 export function MachineUnavailable({ session, icon }: { session: SessionDetails; icon: LucideIcon }) {
   const machine = useMachineAction(session.id);
-  if (session.machineState === "MISSING")
+  if (session.machineState === "MISSING") {
     return (
       <Placeholder
         icon={icon}
         title="Workspace missing"
-        description={session.machineError || "Daytona could not find this workspace."}
-      />
+        description={
+          <span className="wrap-anywhere">
+            {session.machineError || "Daytona could not find this workspace."}{" "}
+            {session.backupAt
+              ? `Restore source files saved ${new Date(session.backupAt).toLocaleString()}. Later changes and installed packages won’t be restored.`
+              : "No source backup is available. Pushed commits are still on GitHub."}
+          </span>
+        }
+      >
+        {session.backupAt && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={machine.isPending}
+            onClick={() => machine.mutate("restore")}
+          >
+            {machine.isPending && <Spinner />}Restore backup
+          </Button>
+        )}
+      </Placeholder>
     );
+  }
   if (session.machineState === "STOPPING" || session.machineState === "ARCHIVING") {
     return (
       <Placeholder
@@ -314,7 +333,18 @@ export function ProgressView({
           </ItemContent>
         </Item>
 
-        {session.machineState === "MISSING" && <MachineUnavailable session={session} icon={FileDiffIcon} />}
+        {session.machineState === "MISSING" ? (
+          <MachineUnavailable session={session} icon={FileDiffIcon} />
+        ) : (
+          (session.backupAt || session.backupFailed) && (
+            <p className="text-xs text-muted-foreground">
+              {session.backupFailed && (
+                <span className="text-destructive">Latest source backup failed. </span>
+              )}
+              {session.backupAt && <>Source files backed up {new Date(session.backupAt).toLocaleString()}</>}
+            </p>
+          )
+        )}
         {session.plan?.length ? <PlanList plan={session.plan} /> : null}
 
         {working && (

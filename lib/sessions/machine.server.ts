@@ -2,6 +2,7 @@ import "server-only";
 
 import { setTimeout as delay } from "node:timers/promises";
 import type { MachineState } from "@/generated/prisma/enums";
+import { restoreBackup, saveBackup } from "./backup.server";
 import { chatStreams } from "@/lib/project-chat/streams.server";
 import { BRAND } from "@/lib/brand";
 import { HttpError } from "@/lib/http.server";
@@ -118,6 +119,10 @@ async function withMachineLease<T>(
   }
 }
 
+const GIT_CREDENTIALS = `set -eu
+test -n "$GH_TOKEN"
+git config --global credential.https://github.com.helper '!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=$GH_TOKEN"; fi; }; f'`;
+
 async function prepareCheckout(
   machine: container.Container,
   project: {
@@ -139,9 +144,7 @@ async function prepareCheckout(
   if (!machine.remote) return dockerCheckout(machine, repository, branch, path, await userToken(userId));
   const result = await container.exec(
     machine,
-    `set -eu
-test -n "$GH_TOKEN"
-git config --global credential.https://github.com.helper '!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=$GH_TOKEN"; fi; }; f'
+    `${GIT_CREDENTIALS}
 GIT_TERMINAL_PROMPT=0 git clone --branch ${container.shellQuote(branch)} -- ${container.shellQuote(url)} ${container.shellQuote(path)}`,
     { timeoutMs: 180_000, signal },
   );
@@ -162,19 +165,21 @@ function machineProject(projectId: string) {
       userId: true,
       machineState: true,
       sandboxId: true,
+      restorePending: true,
+      backupAt: true,
     },
   });
 }
 
-async function bootRemote(projectId: string, machine: container.Container) {
+async function bootRemote(projectId: string, machine: container.Container, restore = false) {
   const signal = AbortSignal.timeout(200_000);
   const { name } = machine;
   const { redis } = await chatStreams();
-  if (await redis.get(readyKey(name))) return machine;
+  if (!restore && (await redis.get(readyKey(name)))) return machine;
   return withMachineLease(
     name,
     async (store) => {
-      if (await store.get(readyKey(name))) return machine;
+      if (!restore && (await store.get(readyKey(name)))) return machine;
       const project = await machineProject(projectId);
       const existing = await findSandbox(name, signal);
       const missing =
@@ -184,9 +189,17 @@ async function bootRemote(projectId: string, machine: container.Container) {
         await setState(projectId, "MISSING", "The sandbox identity changed. Please contact support.");
         throw new HttpError(409, "The sandbox identity changed. Refusing to open a different workspace.");
       }
-      if (missing) {
+      if ((missing || project.restorePending) && !restore) {
         await setState(projectId, "MISSING");
-        throw new HttpError(409, "Daytona could not find this workspace.");
+        throw new HttpError(
+          409,
+          project.backupAt
+            ? "Workspace missing. Restore the latest backup in the workspace panel."
+            : "Workspace missing. No backup is available.",
+        );
+      }
+      if (restore && (!project.backupAt || (!missing && !project.restorePending))) {
+        throw new HttpError(409, "Restore requires a missing workspace with a saved backup.");
       }
       if (
         existing &&
@@ -210,22 +223,31 @@ async function bootRemote(projectId: string, machine: container.Container) {
         const sandbox =
           existing ??
           (await createDaytona(name, project, WORKSPACE_DOCKERFILE, !!project.repository, signal));
-        if (starting || project.machineState !== "RUNNING" || !project.sandboxId) {
+        if (starting || project.machineState !== "RUNNING" || !project.sandboxId || restore) {
           const owner = { id: sandbox.id, organizationId: sandbox.organizationId, userId: project.userId };
           await prisma.$transaction([
             prisma.daytonaSandbox.upsert({ where: owner, create: owner, update: {} }),
             prisma.project.update({
               where: { id: projectId },
-              data: { sandboxId: sandbox.id },
+              data: { sandboxId: sandbox.id, restorePending: restore },
             }),
           ]);
           await startDaytona(sandbox, signal);
-          await prepareCheckout(machine, project, signal);
+          if (restore) {
+            if (project.repository) {
+              const auth = await container.exec(machine, GIT_CREDENTIALS, { signal, timeoutMs: 15_000 });
+              if (auth.exitCode) throw new Error("Could not set up repository access.");
+            }
+            await restoreBackup(projectId, machine, project.repository, signal);
+          } else {
+            await prepareCheckout(machine, project, signal);
+          }
           await prisma.project.update({
             where: { id: projectId, sandboxId: sandbox.id },
             data: {
               machineState: "RUNNING",
               machineError: null,
+              restorePending: false,
               machineCheckedAt: new Date(),
             },
           });
@@ -237,7 +259,7 @@ async function bootRemote(projectId: string, machine: container.Container) {
           : error;
         await setState(
           projectId,
-          "FAILED",
+          restore ? "MISSING" : "FAILED",
           failure instanceof Error ? failure.message.slice(0, 2000) : "Workspace startup failed.",
         );
         if (!signal.aborted)
@@ -250,6 +272,28 @@ async function bootRemote(projectId: string, machine: container.Container) {
       return machine;
     },
     signal,
+  );
+}
+
+export async function restoreWorkspace(projectId: string) {
+  if (!usesDaytona) throw new HttpError(409, "Workspace recovery is only available on Daytona.");
+  await bootRemote(projectId, sessionContainer(projectId), true);
+}
+
+async function checkpointMachine(projectId: string, signal: AbortSignal) {
+  try {
+    await saveBackup(projectId, sessionContainer(projectId), signal);
+  } catch (error) {
+    console.error("Workspace backup failed", projectId, error);
+    await prisma.project.updateMany({ where: { id: projectId }, data: { backupFailed: true } });
+  }
+}
+
+export async function backupWorkspace(projectId: string) {
+  if (!usesDaytona) return;
+  const signal = AbortSignal.timeout(25_000);
+  await withMachineLease(machineName(projectId), () => checkpointMachine(projectId, signal), signal).catch(
+    (error) => console.error("Could not checkpoint workspace", projectId, error),
   );
 }
 
@@ -431,6 +475,8 @@ export async function sleepMachine(projectId: string) {
       }
       const state = sandboxState(sandbox.state);
       if (state === "RUNNING") {
+        await checkpointMachine(projectId, AbortSignal.timeout(25_000));
+        forgetController(name);
         await setState(projectId, "STOPPING");
         try {
           await stopDaytona(name, false, sandbox);

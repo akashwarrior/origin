@@ -116,12 +116,16 @@ export function useDeleteSession() {
 export function useMachineAction(id: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (action: "resume" | "stop") =>
+    mutationFn: (action: "resume" | "stop" | "restore") =>
       sendJson(
         `/api/projects/${id}/machine`,
         "POST",
         { action },
-        action === "resume" ? "Could not resume the session" : "Could not stop the session",
+        action === "restore"
+          ? "Could not restore the backup"
+          : action === "resume"
+            ? "Could not resume the session"
+            : "Could not stop the session",
       ),
     onSettled: () =>
       Promise.all([

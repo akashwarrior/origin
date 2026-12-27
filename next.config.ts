@@ -6,7 +6,7 @@ const storageUrl = storageEndpoint ? new URL(storageEndpoint) : null;
 const nextConfig: NextConfig = {
   serverExternalPackages: ["ws"],
   outputFileTracingIncludes: {
-    "/*": ["./lib/sessions/workspace/*.ts"],
+    "/*": ["./lib/sessions/workspace/*.ts", "./lib/sessions/workspace/backup.py"],
     "/jobs/agent": ["./generated/git/*"],
   },
   // Preserve the actual Host through an internal rewrite, including preview assets under /_next.

@@ -76,6 +76,7 @@ vi.mock("@/lib/prisma", () => {
 });
 vi.mock("@/lib/sessions/machine.server", () => ({
   removeMachine: mocks.removeMachine,
+  backupWorkspace: vi.fn(),
   writeMachineFile: mocks.write,
   WORKSPACE: "/workspace",
   ensureMachine: vi.fn(),

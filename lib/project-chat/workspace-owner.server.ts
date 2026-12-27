@@ -2,6 +2,8 @@ import "server-only";
 
 import type { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
+import { backupKey } from "@/lib/sessions/backup.server";
+import { usesDaytona } from "@/lib/sessions/machine-runtime";
 import { removeMachine } from "@/lib/sessions/machine.server";
 import { deleteStoredObjects, UPLOAD_RECHECK_MS } from "@/lib/storage";
 import { liveRun } from "./runs.server";
@@ -33,6 +35,7 @@ export async function deleteWorkspace(projectId: string) {
     });
     const recheck = assets.some(({ createdAt }) => Date.now() - createdAt.getTime() < UPLOAD_RECHECK_MS);
     const objectKeys = assets.map(({ objectKey }) => objectKey);
+    if (usesDaytona) objectKeys.push(backupKey(projectId));
     await tx.workspaceCleanup.create({
       data: { projectId, objectKeys, retryAt: new Date(Date.now() + (recheck ? UPLOAD_RECHECK_MS : 60_000)) },
     });
@@ -53,7 +56,9 @@ async function cleanWorkspace(
   { projectId, objectKeys }: { projectId: string; objectKeys: string[] },
   recheck = false,
 ) {
-  await Promise.all([removeMachine(projectId), deleteStoredObjects(objectKeys)]);
+  // Wait for any in-flight backup holding the machine lease before deleting its object.
+  await removeMachine(projectId);
+  await deleteStoredObjects(objectKeys);
   if (!recheck) await prisma.workspaceCleanup.deleteMany({ where: { projectId } });
 }
 
