@@ -1,6 +1,12 @@
-import { readFile, stat } from "node:fs/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { findSandbox, setRepositorySecret, sshArgs, startDaytona, stopDaytona, usesDaytona } from "./daytona";
+import {
+  daytonaPreview,
+  findSandbox,
+  setRepositorySecret,
+  openDaytonaController,
+  startDaytona,
+  stopDaytona,
+} from "./daytona";
 
 vi.mock("node:timers/promises", () => ({ setTimeout: async () => undefined }));
 
@@ -11,12 +17,12 @@ const json = (value: unknown) => Response.json(value);
 const empty = () => new Response(null, { status: 204 });
 
 beforeEach(() => {
-  vi.stubEnv("MACHINE_PROVIDER", "daytona");
   vi.stubEnv("DAYTONA_API_KEY", "test-key");
   vi.stubGlobal("fetch", api);
 });
 afterEach(() => {
   api.mockReset();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -64,7 +70,7 @@ it("caps a saved machine size before provisioning a Daytona sandbox", async () =
   expect(JSON.parse(String(api.mock.calls[0][1]?.body))).toMatchObject({ cpu: 4, memory: 4 });
 });
 
-it("refuses unrelated or public machines, missing credentials and unknown providers", async () => {
+it("refuses unrelated or public machines and missing credentials", async () => {
   api
     .mockResolvedValueOnce(json({ ...sandbox, public: true }))
     .mockResolvedValueOnce(json({ ...sandbox, labels: {} }));
@@ -72,31 +78,68 @@ it("refuses unrelated or public machines, missing credentials and unknown provid
   await expect(findSandbox(name)).rejects.toThrow("unrelated");
   vi.stubEnv("DAYTONA_API_KEY", "");
   await expect(findSandbox(name)).rejects.toThrow("DAYTONA_API_KEY");
-  vi.stubEnv("MACHINE_PROVIDER", "typo");
-  expect(usesDaytona).toThrow("Unknown");
   expect(api).toHaveBeenCalledTimes(2);
 });
 
-it("reuses a private SSH configuration and removes it on sleep", async () => {
+it("opens only a private controller port, without sending the API key to workspace code", async () => {
+  api
+    .mockResolvedValueOnce(json({ ...sandbox, toolboxProxyUrl: "https://proxy.app.daytona.io/toolbox" }))
+    .mockResolvedValueOnce(json({ exitCode: 0 }))
+    .mockResolvedValueOnce(json({ port: 39001, sandboxId: sandbox.id, url: "https://signed.example/" }));
+  expect(await openDaytonaController(name, 39001, "start")).toBe("https://signed.example");
+  expect(String(api.mock.calls[1][0])).toBe(
+    "https://proxy.app.daytona.io/toolbox/sandbox-id/process/execute",
+  );
+  expect(String(api.mock.calls[1][1]?.body)).not.toContain("test-key");
+  expect(api.mock.calls[2][0]).toContain("/ports/39001/signed-preview-url?expiresInSeconds=300");
+});
+
+it("shares a signed link across assets on one port and refreshes it before expiry", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const link = (port: number, token: string) =>
+    json({ sandboxId: sandbox.id, port, url: "https://" + token + ".example/" });
   api
     .mockResolvedValueOnce(json(sandbox))
-    .mockResolvedValueOnce(json({ token: "temporary-login" }))
+    .mockResolvedValueOnce(link(3000, "first"))
     .mockResolvedValueOnce(json(sandbox))
-    .mockResolvedValueOnce(empty());
-  const [args, other] = await Promise.all([sshArgs(name, "true"), sshArgs(name, "pwd")]);
-  const path = args[args.indexOf("-F") + 1];
-  expect(args.join(" ")).not.toMatch(/temporary-login|test-key/);
-  expect(args).toContain("StrictHostKeyChecking=yes");
-  expect(args).toContain("-q");
-  expect(other).toContain(path);
-  expect((await stat(path)).mode & 0o777).toBe(0o600);
-  expect(await readFile(path, "utf8")).toBe("User temporary-login\n");
-  await stopDaytona(name, false);
-  await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
-  expect(api.mock.calls[3][0]).toMatch(/\/stop$/);
+    .mockResolvedValueOnce(link(3000, "wrong-port"))
+    .mockResolvedValueOnce(json(sandbox))
+    .mockResolvedValueOnce(link(4000, "second"))
+    .mockResolvedValueOnce(json(sandbox))
+    .mockResolvedValueOnce(link(3000, "renewed"));
+  const assets = await Promise.all(Array.from({ length: 12 }, () => daytonaPreview(name, 3000)));
+  expect(assets.every((url) => url.hostname === "first.example")).toBe(true);
+  expect(api).toHaveBeenCalledTimes(2);
+  expect(api.mock.calls[1][0]).toContain("/ports/3000/signed-preview-url");
+  await expect(daytonaPreview(name, 4000)).rejects.toThrow("Invalid Daytona preview URL");
+  expect((await daytonaPreview(name, 4000)).hostname).toBe("second.example");
+  vi.setSystemTime(Date.now() + 245_000);
+  expect((await daytonaPreview(name, 3000)).hostname).toBe("renewed.example");
+});
+
+it("refuses to send the provider key to an insecure toolbox", async () => {
+  api.mockResolvedValueOnce(json({ ...sandbox, toolboxProxyUrl: "http://bad.example" }));
+  await expect(openDaytonaController(name, 39001, "start")).rejects.toThrow("Invalid Daytona toolbox");
+  expect(api).toHaveBeenCalledTimes(1);
 });
 
 it("does not expose provider responses in errors", async () => {
   api.mockResolvedValueOnce(new Response("sensitive response", { status: 403 }));
   await expect(findSandbox(name)).rejects.toThrow(/failed \(403\)\.$/);
+});
+
+it("stops polling when startup runs out of time and reconnects to the existing sandbox on retry", async () => {
+  const controller = new AbortController();
+  const size = { cpus: 2, memoryGb: 2 };
+  const building = { ...sandbox, state: "creating" };
+  api.mockResolvedValueOnce(json(building)).mockImplementationOnce(async () => {
+    controller.abort(new Error("startup deadline"));
+    return json(building);
+  });
+  await expect(startDaytona(name, size, "FROM ubuntu:24.04", false, null, controller.signal)).rejects.toThrow(
+    "startup deadline",
+  );
+  api.mockResolvedValueOnce(json(sandbox));
+  await startDaytona(name, size, "FROM ubuntu:24.04", false, building);
+  expect(api.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
 });

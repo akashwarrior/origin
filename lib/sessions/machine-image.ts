@@ -12,7 +12,7 @@ export const WORKSPACE = "/workspace";
 const GIT_NAME = BRAND.name;
 const GIT_EMAIL = `${BRAND.slug}-agent@users.noreply.github.com`;
 
-export const DOCKERFILE = `
+export const WORKSPACE_DOCKERFILE = `
 FROM node:24-bookworm-slim AS node
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
@@ -21,7 +21,7 @@ RUN apt-get update \\
     ca-certificates curl wget gnupg git openssh-client build-essential pkg-config file \\
     python3 python3-pip python3-venv python-is-python3 \\
     ripgrep fd-find jq less procps psmisc lsof unzip zip tree sudo locales tzdata nano socat \\
-    docker.io docker-compose-v2 iptables fuse-overlayfs postgresql-client redis-tools \\
+    postgresql-client redis-tools \\
  && mkdir -p -m 755 /etc/apt/keyrings \\
  && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \\
  && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \\
@@ -44,36 +44,43 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \\
  && git config --system init.defaultBranch main \\
  && git config --system --add safe.directory '*' \\
  && git config --system advice.detachedHead false \\
- && mkdir -p ${WORKSPACE} /tmp/agent /etc/docker \\
- && printf '{"storage-driver":"overlay2"}\\n' > /etc/docker/daemon.json \\
- && printf '%s\\n' \\
-    '#!/bin/sh' \\
-    'set -e' \\
-    '[ "$MACHINE_ENABLE_DOCKER" = 1 ] || { echo "Nested Docker is disabled." >&2; exit 1; }' \\
-    'if [ ! -S /var/run/docker.sock ] || ! /usr/bin/docker info >/dev/null 2>&1; then' \\
-    '  mkdir -p /tmp/agent' \\
-    '  (' \\
-    '    flock -w 30 9 || exit 1' \\
-    '    if ! /usr/bin/docker info >/dev/null 2>&1; then' \\
-    '      if ! pgrep -x dockerd >/dev/null 2>&1; then' \\
-    '        rm -f /var/run/docker.pid /var/run/docker.sock /run/docker/containerd/containerd.pid' \\
-    '        setsid /usr/bin/dockerd >/tmp/agent/dockerd.log 2>&1 </dev/null &' \\
-    '      fi' \\
-    '      i=0' \\
-    '      while [ "$i" -lt 60 ]; do' \\
-    '        if /usr/bin/docker info >/dev/null 2>&1; then break; fi' \\
-    '        i=$((i + 1))' \\
-    '        sleep 0.25' \\
-    '      done' \\
-    '    fi' \\
-    '  ) 9>/tmp/agent/dockerd.lock' \\
-    'fi' \\
-    'exec /usr/bin/docker "$@"' \\
-    > /usr/local/bin/docker \\
- && chmod +x /usr/local/bin/docker
+ && mkdir -p ${WORKSPACE} /tmp/agent
 ENV LANG=C.UTF-8 TERM=xterm-256color PIP_BREAK_SYSTEM_PACKAGES=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 PNPM_HOME=/root/.local/share/pnpm PATH=/root/.local/share/pnpm:/root/.local/bin:$PATH
 WORKDIR ${WORKSPACE}
 `;
+
+// Local sessions have their own Docker daemon. Start it only when a command needs it.
+const DOCKERFILE =
+  WORKSPACE_DOCKERFILE +
+  `
+RUN apt-get update \\
+ && apt-get install -y --no-install-recommends docker.io docker-compose-v2 iptables fuse-overlayfs \\
+ && rm -rf /var/lib/apt/lists/* \\
+ && mkdir -p /etc/docker \\
+ && echo '{"storage-driver":"overlay2"}' > /etc/docker/daemon.json
+COPY --chmod=755 <<'SCRIPT' /usr/local/bin/docker
+#!/bin/sh
+set -eu
+ready() {
+  [ -S /var/run/docker.sock ] && /usr/bin/docker info >/dev/null 2>&1
+}
+if ! ready; then
+  (
+    flock -w 30 9
+    if ! ready && ! pgrep -x dockerd >/dev/null; then
+      rm -f /var/run/docker.pid /var/run/docker.sock /run/docker/containerd/containerd.pid
+      setsid /usr/bin/dockerd 9>&- >/tmp/agent/dockerd.log 2>&1 </dev/null &
+    fi
+    for i in $(seq 60); do
+      ready && break
+      sleep 0.25
+    done
+  ) 9>/tmp/agent/dockerd.lock
+fi
+exec /usr/bin/docker "$@"
+SCRIPT
+`;
+
 export const IMAGE = `agent-machine:${createHash("sha256").update(DOCKERFILE).digest("hex").slice(0, 12)}`;
 
 const local = globalThis as typeof globalThis & {

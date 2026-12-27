@@ -3,14 +3,12 @@ import type { NextConfig } from "next";
 const storageEndpoint = process.env.S3_ENDPOINT;
 const storageUrl = storageEndpoint ? new URL(storageEndpoint) : null;
 
-const devOrigins = [
-  "192.168.1.43",
-  ...(process.env.DEV_ORIGIN ? [new URL(process.env.DEV_ORIGIN).hostname] : []),
-];
-
 const nextConfig: NextConfig = {
-  allowedDevOrigins: [...new Set(devOrigins)],
-  serverExternalPackages: ["playwright-core"],
+  serverExternalPackages: ["ws"],
+  outputFileTracingIncludes: {
+    "/*": ["./lib/sessions/workspace/*.ts"],
+    "/jobs/agent": ["./generated/git/*"],
+  },
   // Bottom-left is where the account menu sits.
   devIndicators: { position: "bottom-right" },
   images: {

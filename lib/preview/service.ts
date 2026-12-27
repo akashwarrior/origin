@@ -1,36 +1,16 @@
-import { spawn } from "node:child_process";
-import { Duplex } from "node:stream";
-import { sshArgs, usesDaytona } from "../sessions/daytona.ts";
-import prisma from "../prisma.ts";
-import { previewStore } from "./redis.ts";
-import { createPreviewServer } from "./proxy.ts";
-import { previewConfig, type Target } from "./target.ts";
+import { request } from "node:http";
+import type { Duplex } from "node:stream";
+import { workspaceController } from "../sessions/controller";
+import { machineName } from "../sessions/machine-runtime";
+import prisma from "../prisma";
+import { previewStore } from "./redis";
+import { createPreviewServer, type Dependencies } from "./proxy";
+import { previewConfig, type Target } from "./target";
 
-// The proxy is the only listener. Each authorized connection goes directly into that project's
-// network namespace. No unauthenticated loopback server or published Docker port is needed.
-async function machineConnection({ projectId, port }: Target) {
-  const name = `agent-session-${projectId}`;
-  const remote = usesDaytona();
-  const args = remote
-    ? await sshArgs(name, `exec socat STDIO TCP:127.0.0.1:${port}`)
-    : ["exec", "-i", name, "socat", "STDIO", `TCP:127.0.0.1:${port}`];
-  const child = spawn(remote ? "ssh" : "docker", args, { stdio: ["pipe", "pipe", "ignore"] });
-  const socket = Duplex.from({ readable: child.stdout, writable: child.stdin });
-  socket.allowHalfOpen = false;
-  child.once("error", (err) => socket.destroy(err));
-  socket.once("close", () => {
-    if (child.exitCode === null) child.kill();
-  });
-  return socket;
-}
-
-export function startPreviewService() {
-  const config = previewConfig();
-  const port = Number(process.env.PREVIEW_PORT || config.domain.port || 3101);
-  const server = createPreviewServer({
-    config,
+export function previewDependencies(): Dependencies {
+  return {
+    config: previewConfig(),
     store: previewStore,
-    connect: machineConnection,
     async active({ sessionId, target }) {
       // Checking the original login also invalidates grants after logout and password resets.
       const session = await prisma.session.findFirst({
@@ -43,7 +23,37 @@ export function startPreviewService() {
       });
       return !!session;
     },
+  };
+}
+
+async function connectDocker({ projectId, port }: Target) {
+  const { origin, headers } = await workspaceController(machineName(projectId));
+  return new Promise<Duplex>((resolve, reject) => {
+    const req = request(origin, {
+      method: "CONNECT",
+      path: "127.0.0.1:" + port,
+      headers,
+      agent: false,
+    });
+    req.setTimeout(15_000, () => req.destroy(new Error("Preview connection timed out")));
+    req.once("error", reject);
+    req.once("connect", (response, socket, head) => {
+      if (response.statusCode !== 200) {
+        socket.destroy();
+        reject(new Error("Preview connection failed"));
+        return;
+      }
+      socket.setTimeout(0);
+      if (head.length) socket.unshift(head);
+      resolve(socket);
+    });
+    req.end();
   });
-  server.listen(port, "127.0.0.1");
+}
+
+export function startPreviewService() {
+  const deps = previewDependencies();
+  const server = createPreviewServer({ ...deps, connect: connectDocker });
+  server.listen(Number(deps.config.domain.port || 80), "127.0.0.1");
   return server;
 }

@@ -21,23 +21,59 @@ export async function checkFrequency(userId: string, action: keyof typeof limits
     throw new HttpError(429, "Too many requests. Wait a minute and try again.");
 }
 
-export async function reserveMachine(projectId: string) {
-  const max = Number(process.env.MAX_ACTIVE_MACHINES ?? 3);
-  if (!Number.isSafeInteger(max) || max < 1) throw new Error("Invalid MAX_ACTIVE_MACHINES.");
-  await prisma.$transaction(async (tx) => {
+function tryReserve(projectId: string, max: number) {
+  return prisma.$transaction(async (tx) => {
     const { userId } = await tx.project.findUniqueOrThrow({
       where: { id: projectId },
       select: { userId: true },
     });
     await tx.$queryRaw`SELECT id FROM "user" WHERE id = ${userId} FOR UPDATE`;
-    const count = await tx.project.count({
+    const active = await tx.project.findMany({
       where: { userId, id: { not: projectId }, machineState: { in: ["RUNNING", "BOOTING"] } },
+      select: { id: true, machineState: true, bootStartedAt: true },
     });
-    if (count >= max)
-      throw new HttpError(429, `You can run ${max} machines at once. Put another session to sleep first.`);
+    if (active.length >= max) return active;
     await tx.project.update({
       where: { id: projectId },
-      data: { machineState: "BOOTING", machineError: null },
+      data: { machineState: "BOOTING", bootStartedAt: new Date(), machineError: null },
     });
   });
+}
+
+// A first Docker image build can take 30 minutes before a container even exists.
+const BOOT_GRACE_MS = 40 * 60_000;
+
+export async function reserveMachine(
+  projectId: string,
+  inspect: (id: string) => Promise<"running" | "stopped" | "missing" | "unknown">,
+) {
+  const max = Number(process.env.MAX_ACTIVE_MACHINES || 3);
+  if (!Number.isSafeInteger(max) || max < 1) throw new Error("Invalid MAX_ACTIVE_MACHINES.");
+  const active = await tryReserve(projectId, max);
+  if (!active) return;
+
+  // Probe outside the account lock. Match the original boot so a concurrent wake keeps its slot.
+  await Promise.all(
+    active.map(async (machine) => {
+      if (
+        machine.machineState === "BOOTING" &&
+        machine.bootStartedAt &&
+        Date.now() - machine.bootStartedAt.getTime() < BOOT_GRACE_MS
+      )
+        return;
+      const state = await inspect(machine.id).catch(() => "unknown");
+      if (state !== "stopped" && state !== "missing") return;
+      await prisma.project.updateMany({
+        where: machine,
+        data: {
+          machineState: state === "stopped" ? "SLEEPING" : "FAILED",
+          machineError: state === "missing" ? "The machine is missing. Try starting it again." : null,
+          bootStartedAt: null,
+        },
+      });
+    }),
+  );
+  if (await tryReserve(projectId, max)) {
+    throw new HttpError(429, `You can run ${max} machines at once. Put another session to sleep first.`);
+  }
 }

@@ -1,57 +1,44 @@
 import { z } from "zod";
-
-import { eventStream, HttpError, parseJson, route } from "@/lib/http.server";
+import { workspaceStream, HttpError, parseJson, route } from "@/lib/http.server";
 import { requireProject } from "@/lib/projects/access.server";
-import {
-  closeTerminal,
-  getTerminal,
-  resizeTerminal,
-  subscribeTerminal,
-  terminalSizeSchema,
-  writeTerminal,
-} from "@/lib/sessions/terminals.server";
+import { terminalSizeSchema } from "@/lib/sessions/terminals.server";
+import { workspaceRequest } from "@/lib/sessions/controller";
+import { machineName } from "@/lib/sessions/machine-runtime";
+import { touchMachine } from "@/lib/sessions/machine.server";
 
+export const maxDuration = 300;
 const inputSchema = z.union([
   z.strictObject({ input: z.string().max(64 * 1024) }),
   z.strictObject({ resize: terminalSizeSchema }),
 ]);
 
-async function requireTerminal(request: Request, params: Promise<{ id: string; terminalId: string }>) {
+async function handle(
+  request: Request,
+  { params }: RouteContext<"/api/projects/[id]/terminals/[terminalId]">,
+) {
   const { id, terminalId } = await params;
   const project = await requireProject(request, id);
-  const terminal = getTerminal(project.id, terminalId);
-  if (!terminal) throw new HttpError(404, "Terminal not found");
-  return terminal;
+  if (project.machineState !== "RUNNING" || !z.uuid().safeParse(terminalId).success)
+    throw new HttpError(404, "Terminal not found");
+  const input =
+    request.method === "POST"
+      ? await parseJson(request, inputSchema)
+      : request.method === "DELETE"
+        ? { close: true }
+        : { after: Number(request.headers.get("last-event-id")) || 0 };
+  touchMachine(id);
+  const response = await workspaceRequest(
+    machineName(id),
+    "terminal",
+    { id: terminalId, ...input },
+    request.signal,
+  );
+  if (!response.ok) throw new HttpError(response.status, "Terminal unavailable");
+  if (request.method === "GET") return workspaceStream(response);
+  await response.body?.cancel();
+  return new Response(null, { status: 204 });
 }
 
-/** The shell's output as server-sent events: base64 chunks, then an `exit` event. */
-export const GET = route(
-  async (request, { params }: RouteContext<"/api/projects/[id]/terminals/[terminalId]">) => {
-    const terminal = await requireTerminal(request, params);
-    return eventStream(request, (send, close) =>
-      subscribeTerminal(terminal, (event) => {
-        if (event.type === "output") return send(`data: ${event.data.toString("base64")}\n\n`);
-        send(`event: exit\ndata: ${event.code ?? ""}\n\n`);
-        close();
-      }),
-    );
-  },
-);
-
-/** Keystrokes (`input`) or a new window size (`resize`). */
-export const POST = route(
-  async (request, { params }: RouteContext<"/api/projects/[id]/terminals/[terminalId]">) => {
-    const terminal = await requireTerminal(request, params);
-    const body = await parseJson(request, inputSchema);
-    if ("input" in body) writeTerminal(terminal, body.input);
-    else await resizeTerminal(terminal, body.resize);
-    return new Response(null, { status: 204 });
-  },
-);
-
-export const DELETE = route(
-  async (request, { params }: RouteContext<"/api/projects/[id]/terminals/[terminalId]">) => {
-    closeTerminal(await requireTerminal(request, params));
-    return new Response(null, { status: 204 });
-  },
-);
+export const GET = route(handle);
+export const POST = GET;
+export const DELETE = GET;

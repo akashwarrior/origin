@@ -9,7 +9,7 @@ import { liveRun } from "./runs.server";
 import { observeResumedStream } from "./resumed-stream";
 
 type StreamConnection = {
-  redis: Pick<ReturnType<typeof createClient>, "zAdd" | "zRangeByScore" | "zRem" | "eval">;
+  redis: Pick<ReturnType<typeof createClient>, "eval" | "set" | "get" | "del">;
   context: ReturnType<typeof createResumableStreamContext>;
   signal: AbortSignal;
 };

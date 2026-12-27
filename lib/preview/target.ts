@@ -14,16 +14,16 @@ export type PreviewConfig = { app: URL; domain: URL };
 
 export function localPreview() {
   return (
-    !process.env.PREVIEW_ORIGIN &&
+    (!process.env.PREVIEW_ORIGIN || new URL(process.env.PREVIEW_ORIGIN).hostname === "localhost") &&
     ["localhost", "127.0.0.1"].includes(
-      new URL(process.env.BETTER_AUTH_URL ?? "http://localhost:3000").hostname,
+      new URL(process.env.BETTER_AUTH_URL || "http://localhost:3000").hostname,
     )
   );
 }
 
 export function previewConfig(): PreviewConfig {
-  const app = new URL(process.env.BETTER_AUTH_URL ?? "http://localhost:3000");
-  const domain = new URL(process.env.PREVIEW_ORIGIN ?? "http://localhost:3101");
+  const app = new URL(process.env.BETTER_AUTH_URL || "http://localhost:3000");
+  const domain = new URL(process.env.PREVIEW_ORIGIN || "http://localhost:3101");
   const local = domain.hostname === "localhost" && ["localhost", "127.0.0.1"].includes(app.hostname);
   if (
     app.username ||

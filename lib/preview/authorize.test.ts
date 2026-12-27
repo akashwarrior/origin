@@ -1,8 +1,9 @@
+import { memoryStore } from "./test-store";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { GET } from "@/app/preview/[id]/route";
-import { beginPreview, type PreviewStore } from "./access";
+import { beginPreview } from "./access";
 import { previewConfig } from "./target";
 
 const mocks = vi.hoisted(() => ({
@@ -24,20 +25,7 @@ let id: string;
 beforeEach(async () => {
   vi.stubEnv("BETTER_AUTH_URL", "http://localhost:3000");
   vi.stubEnv("PREVIEW_ORIGIN", "http://localhost:3101");
-  const values = new Map<string, string>();
-  const store: PreviewStore = {
-    async get(key) {
-      return values.get(key) ?? null;
-    },
-    async getDel(key) {
-      const value = values.get(key);
-      values.delete(key);
-      return value ?? null;
-    },
-    async set(key, value) {
-      values.set(key, value);
-    },
-  };
+  const store = memoryStore();
   mocks.store.mockResolvedValue(store);
   mocks.getSession.mockResolvedValue(user);
   mocks.project.mockResolvedValue({ id: target.projectId, machineState: "RUNNING" });

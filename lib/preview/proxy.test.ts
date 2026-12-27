@@ -1,9 +1,10 @@
+import { memoryStore } from "./test-store";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import { Duplex, duplexPair } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { authorizePreview, type PreviewStore } from "./access";
+import { authorizePreview } from "./access";
 import { createPreviewServer } from "./proxy";
 import { parseTarget, previewConfig, previewOrigin } from "./target";
 
@@ -11,24 +12,6 @@ const config = { app: new URL("https://origin.example"), domain: new URL("https:
 const target = { projectId: "project1", port: 3000 };
 const url = new URL(previewOrigin(target, config));
 const host = url.host;
-
-function memoryStore(): PreviewStore {
-  const db = new Map<string, { value: string; expires: number }>();
-  return {
-    async get(key) {
-      const item = db.get(key);
-      return item && Date.now() < item.expires ? item.value : null;
-    },
-    async getDel(key) {
-      const value = this.get(key);
-      db.delete(key);
-      return value;
-    },
-    async set(key, value, options) {
-      db.set(key, { value, expires: Date.now() + options.EX * 1000 });
-    },
-  };
-}
 
 // Drive the actual HTTP parsers without listening on the network or starting Docker.
 function connection(server: Server) {
@@ -95,6 +78,7 @@ function setup() {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe("private previews", () => {

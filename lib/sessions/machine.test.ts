@@ -1,5 +1,15 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,23 +17,27 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { FileConflict, readFile, writeFile } from "./container";
 import { docker } from "./docker";
-import { DEFAULT_MACHINE, MACHINE_PRESETS, machineConfigSchema } from "./machines";
+import { reserveMachine } from "./limits.server";
+import { machineName } from "./machine-runtime";
 import {
   runOnMachine,
-  describeMachine,
   ensureMachine,
   machineDiff,
   machineFileDiff,
+  machineGitStatus,
+  readMachineFileBytes,
   removeMachine,
+  sleepMachine,
 } from "./machine.server";
 
+const updateProject = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("./limits.server", () => ({ reserveMachine: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/github/app.server", () => ({ userToken: vi.fn(), repositoryReader: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({
   default: {
     project: {
-      update: async () => undefined,
+      update: updateProject,
       findUniqueOrThrow: async () => ({ cpus: 8, memoryGb: 16 }),
     },
   },
@@ -43,7 +57,7 @@ const success = { stdout: "", stderr: "", exitCode: 0, truncated: false, timedOu
 beforeEach(() => {
   workspace = mkdtempSync(join(tmpdir(), "origin-test-"));
   vi.mocked(docker).mockImplementation(async (args, options) => {
-    if (args[0] === "inspect") return { ...success, stdout: "true false" };
+    if (args[0] === "inspect") return { ...success, stdout: "true" };
     if (args[0] !== "exec") throw new Error("Unexpected Docker invocation");
     const input = join(workspace, ".stdin");
     if (options?.stdin !== undefined) writeFileSync(input, options.stdin);
@@ -66,55 +80,51 @@ afterEach(async () => {
   await removeMachine(project);
   rmSync(workspace, { recursive: true, force: true });
   vi.resetAllMocks();
-  vi.unstubAllEnvs();
 });
 
-it("offers valid presets up to 4 vCPUs and 4 GB and defaults to 2 vCPUs and 2 GB", () => {
-  expect(DEFAULT_MACHINE).toMatchObject({ cpus: 2, memoryGb: 2 });
-  expect(MACHINE_PRESETS).toMatchObject([
-    { cpus: 1, memoryGb: 2 },
-    DEFAULT_MACHINE,
-    { cpus: 2, memoryGb: 4 },
-    { cpus: 4, memoryGb: 4 },
-  ]);
-  for (const preset of MACHINE_PRESETS) expect(machineConfigSchema.parse(preset)).toEqual(preset);
-});
-
-it.each([undefined, "0", "1"])("creates the correct machine for MACHINE_ENABLE_DOCKER=%s", async (flag) => {
-  vi.stubEnv("MACHINE_ENABLE_DOCKER", flag);
+it("starts a size-limited local session with its own Docker storage", async () => {
   vi.mocked(docker).mockImplementation(async ([command]) => {
     if (command === "inspect") return { ...success, exitCode: 1, stderr: "No such container" };
     if (command === "info") return { ...success, stdout: "16 34359738368" };
     return success;
   });
   await ensureMachine(project);
-  const enabled = flag === "1";
   const args = vi.mocked(docker).mock.calls.find(([args]) => args[0] === "run")![0];
   expect(args[args.indexOf("--cpus") + 1]).toBe("4");
   expect(args[args.indexOf("--memory") + 1]).toBe("4g");
-  expect(args.includes("--privileged")).toBe(enabled);
-  expect(args.includes("MACHINE_ENABLE_DOCKER=1")).toBe(enabled);
-  expect(args.some((arg) => arg.endsWith("target=/var/lib/docker"))).toBe(enabled);
+  expect(args).toContain("--privileged");
+  expect(args).toContain(`type=volume,source=agent-docker-${project},target=/var/lib/docker`);
   expect(args.join(" ")).not.toContain("docker.sock");
   expect(args.join(" ")).not.toContain("GH_TOKEN");
 });
 
-it.each(["", "1"])("describes the actual container's Docker setting (%s)", async (flag) => {
-  vi.stubEnv("MACHINE_ENABLE_DOCKER", "1");
-  vi.mocked(docker)
-    .mockResolvedValueOnce({ ...success, stdout: "true false" })
-    .mockResolvedValueOnce({ ...success, stdout: `${flag}\n- /workspace/app\n` });
-  expect(await describeMachine(project)).toEqual({
-    nestedDocker: flag === "1",
-    workspace: "- /workspace/app",
-  });
+it("keeps machine reads and idle sleep separate from the session activity timestamp", async () => {
+  await machineDiff(project);
+  vi.mocked(docker).mockResolvedValueOnce({ ...success, stdout: "false" });
+  await sleepMachine(project);
+  expect(updateProject.mock.calls).toEqual([
+    [{ where: { id: project }, data: { machineState: "RUNNING", machineError: null } }],
+    [{ where: { id: project }, data: { machineState: "SLEEPING", machineError: null, bootStartedAt: null } }],
+  ]);
 });
 
-it("refuses to boot a privileged container on a host with Docker disabled", async () => {
-  vi.stubEnv("MACHINE_ENABLE_DOCKER", "0");
-  vi.mocked(docker).mockResolvedValueOnce({ ...success, stdout: "false true" });
-  await expect(ensureMachine(project)).rejects.toThrow("Start a new session");
-  expect(vi.mocked(docker).mock.calls.map(([args]) => args[0])).toEqual(["inspect"]);
+it("distinguishes inactive containers from inspection failures while reclaiming quota", async () => {
+  vi.mocked(docker).mockImplementation(async (args) => {
+    const name = args.at(-1);
+    if (name === machineName("gone")) return { ...success, exitCode: 1, stderr: "No such container" };
+    if (name === machineName("unavailable")) return { ...success, exitCode: 1, stderr: "daemon unavailable" };
+    if (name === machineName("invalid")) return success;
+    return { ...success, stdout: "false" };
+  });
+  vi.mocked(reserveMachine).mockImplementationOnce(async (_, inspect) => {
+    expect(await inspect(project)).toBe("unknown");
+    expect(await inspect("asleep")).toBe("stopped");
+    expect(await inspect("gone")).toBe("missing");
+    await expect(inspect("unavailable")).rejects.toThrow("daemon unavailable");
+    await expect(inspect("invalid")).rejects.toThrow("Unexpected Docker machine state");
+  });
+  await ensureMachine(project);
+  expect(reserveMachine).toHaveBeenCalledOnce();
 });
 
 it("preserves the machine version on a stale save and keeps permissions on success", async () => {
@@ -161,8 +171,39 @@ it("reports Docker failures and tolerates missing resources on a retry", async (
 });
 
 it("does not inject user credentials into agent commands", async () => {
-  vi.mocked(docker).mockResolvedValue({ ...success, stdout: "true false" });
+  vi.mocked(docker).mockResolvedValue({ ...success, stdout: "true" });
   await runOnMachine(project, "git status", { timeoutMs: 5000 });
   const command = vi.mocked(docker).mock.calls.find(([, opts]) => opts?.env?.AGENT_CMD);
   expect(command?.[1]?.env).toEqual({ GIT_TERMINAL_PROMPT: "0", AGENT_CMD: "git status" });
+});
+
+it("keeps literal Git filenames and consumes the source path of a rename", async () => {
+  git("init", "-q");
+  writeFileSync(join(workspace, "original"), "a");
+  git("add", "original");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "init");
+  git("mv", "original", "日本語 -> new");
+  writeFileSync(join(workspace, "untracked\\name"), "b");
+  expect(await machineGitStatus(project)).toEqual({ "日本語 -> new": "M", "untracked\\name": "U" });
+});
+
+it("checks the size of the symlink target before encoding a preview", async () => {
+  const target = join(workspace, "large");
+  writeFileSync(target, "");
+  truncateSync(target, 16 * 1024 * 1024);
+  const link = join(workspace, "link");
+  symlinkSync(target, link);
+  await expect(readMachineFileBytes(project, link)).rejects.toThrow("larger than 15 MB");
+});
+
+it("bounds shell work by the remaining worker time and refuses a late command", async () => {
+  const options = { timeoutMs: 120_000 };
+  await runOnMachine(project, "echo ready", options, Date.now() + 45_000);
+  const call = vi.mocked(docker).mock.calls.find(([, opts]) => opts?.env?.AGENT_CMD === "echo ready");
+  expect(call?.[1]?.timeoutMs).toBeGreaterThan(0);
+  expect(call?.[1]?.timeoutMs).toBeLessThanOrEqual(30_000);
+  await expect(runOnMachine(project, "echo late", options, Date.now() + 1000)).rejects.toThrow(
+    "Too little time",
+  );
+  expect(vi.mocked(docker).mock.calls.some(([, opts]) => opts?.env?.AGENT_CMD === "echo late")).toBe(false);
 });

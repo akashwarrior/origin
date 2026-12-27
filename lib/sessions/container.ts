@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path/posix";
 
-import { sshArgs } from "./daytona";
-import { docker, runProcess, type DockerOptions } from "./docker";
+import { workspaceJson } from "./controller";
+import type { ProcessResult } from "./workspace/process";
+import { docker, type DockerOptions } from "./docker";
 
 /**
  * Work inside a running Docker container: commands, files and long-running processes. Nothing here
@@ -32,12 +33,17 @@ export function shellQuote(value: string) {
 export function exec(container: Container, script: string, options: ExecOptions = {}) {
   const { cwd, env = {}, ...rest } = options;
   if (container.remote) {
-    const vars = Object.entries(env).map(([key, value]) => {
-      if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(key)) throw new Error("Invalid variable name.");
-      return key + "=" + shellQuote(value);
-    });
-    const command = `cd -- ${shellQuote(resolvePath(container, cwd))} && exec env ${vars.join(" ")} bash -c ${shellQuote(script)}`;
-    return sshArgs(container.name, command).then((args) => runProcess("ssh", args, rest));
+    const { stdin, signal, ...options } = rest;
+    return workspaceJson<ProcessResult>(
+      container.name,
+      "exec",
+      {
+        script,
+        options: { ...options, env, cwd: resolvePath(container, cwd) },
+        stdin: stdin === undefined ? undefined : Buffer.from(stdin).toString("base64"),
+      },
+      signal,
+    );
   }
   return docker(
     [
@@ -67,7 +73,6 @@ export async function runCommand(
     timeoutMs: number;
     signal?: AbortSignal;
     env?: Record<string, string>;
-    onOutput?: (chunk: string) => void;
   },
 ): Promise<CommandOutcome> {
   const pidFile = `/tmp/agent/cmd-${randomUUID()}.pid`;
@@ -88,7 +93,6 @@ export async function runCommand(
         timeoutMs: options.timeoutMs,
         signal: options.signal,
         outputLimit: OUTPUT_LIMIT,
-        onOutput: options.onOutput,
       },
     );
     // Killing the docker client (a timeout or a stop) leaves the command running in the container.
@@ -124,16 +128,21 @@ export async function startBackground(
   const script = [
     "mkdir -p /tmp/agent",
     `p=$(cat ${pidFile} 2>/dev/null); [ -n "$p" ] && kill -0 -- -"$p" 2>/dev/null && { kill -TERM -- -"$p"; sleep 1; }`,
-    `: > ${logFile}`,
+    `rm -f ${pidFile}; : > ${logFile}`,
     `AGENT_CMD=${shellQuote(command)} setsid bash -c 'echo $$ > ${pidFile}; exec bash -lc "$AGENT_CMD"' > ${logFile} 2>&1 < /dev/null &`,
     "sleep 4",
+    `p=$(cat ${pidFile} 2>/dev/null); [ -n "$p" ] && kill -0 -- -"$p" 2>/dev/null || { tail -c 4000 ${logFile}; exit 1; }`,
     `echo "[started '${id}', logging to ${logFile}]"`,
     `tail -c 4000 ${logFile}`,
   ].join("\n");
-  // A session records the start like any other command; elsewhere it simply runs.
   const result = await (options.run?.(script) ??
     runCommand(container, script, { cwd: options.cwd, env: options.env, timeoutMs: 30_000 }));
-  return { logFile, output: result.output, exitCode: result.exitCode };
+  if (result.exitCode !== 0 || result.timedOut) {
+    throw new Error(
+      `Background process '${id}' failed to start. ${result.output.trim() || "See " + logFile}`,
+    );
+  }
+  return { logFile, output: result.output };
 }
 
 /** The background processes started with `startBackground`, and whether each is still running. */
@@ -164,7 +173,7 @@ export async function stopBackground(container: Container, name: string) {
 }
 
 /** Where a background process logs; `name` is its id from `listBackground`. */
-export const backgroundLog = (name: string) => `/tmp/agent/bg-${name}.log`;
+const backgroundLog = (name: string) => `/tmp/agent/bg-${name}.log`;
 
 export async function readFile(container: Container, target: string, signal?: AbortSignal) {
   const file = resolvePath(container, target);

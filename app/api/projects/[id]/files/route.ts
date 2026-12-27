@@ -45,21 +45,16 @@ function workspacePath(path: string) {
   return `${WORKSPACE}/${clean}`;
 }
 
-async function requireRunningMachine(request: Request, id: string) {
-  const project = await requireProject(request, id);
-  return { project, running: project.machineState === "RUNNING" };
-}
-
 /**
  * The machine's /workspace: the tree with git status (no params), one file's text (`path`), its bytes
  * for previews (`path` + `raw=1`), or a text search (`q`). Reads only a running machine; it never boots one.
  */
 export const GET = route(async (request, { params }: RouteContext<"/api/projects/[id]/files">) => {
   const query = parseSearchParams(request, querySchema, "Invalid file request");
-  const { project, running } = await requireRunningMachine(request, (await params).id);
+  const project = await requireProject(request, (await params).id);
   const noStore = { "Cache-Control": "private, no-store" };
 
-  if (!running) {
+  if (project.machineState !== "RUNNING") {
     if (query.path || query.q) throw new HttpError(409, "The machine is asleep. Wake it to browse files.");
     return Response.json({ available: false, files: [], status: {} });
   }
@@ -99,10 +94,9 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
   return Response.json({ available: true, files, status }, { headers: noStore });
 });
 
-/** Saves a file edited in the browser. */
 export const PUT = route(async (request, { params }: RouteContext<"/api/projects/[id]/files">) => {
-  const { project, running } = await requireRunningMachine(request, (await params).id);
-  if (!running) throw new HttpError(409, "The machine is asleep. Wake it to save.");
+  const project = await requireProject(request, (await params).id);
+  if (project.machineState !== "RUNNING") throw new HttpError(409, "The machine is asleep. Wake it to save.");
   const { path, content, revision } = await parseJson(request, saveSchema);
   try {
     const saved = await writeMachineFile(project.id, workspacePath(path), content, request.signal, revision);

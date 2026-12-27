@@ -7,13 +7,8 @@ import { listRepositories } from "@/lib/github/repositories.server";
 import prisma from "@/lib/prisma";
 import { SUBAGENT_KINDS } from "@/lib/project-chat/threads.server";
 import { errorMessage } from "@/lib/utils";
-import { usesDaytona } from "./daytona";
-import {
-  describeMachine as inspectMachine,
-  listActivePorts,
-  machineSize,
-  sessionCheckout,
-} from "./machine.server";
+import { usesDaytona } from "./machine-runtime";
+import { describeWorkspace, listActivePorts, machineSize, sessionCheckout } from "./machine.server";
 import { getBrowser } from "./browser.server";
 import { capMachineSize, describeMachine } from "./machines";
 
@@ -55,30 +50,22 @@ export async function buildSessionContext(projectId: string, signal?: AbortSigna
     },
   });
   const connected = project.user.accounts.length > 0;
-  const [machine, repositories, size, ports] = await Promise.all([
-    inspectMachine(projectId, signal).catch((error) => ({
-      nestedDocker: null,
-      workspace: `(could not inspect: ${errorMessage(error, String(error))})`,
-    })),
-    connected
-      ? listRepositories(project.userId)
-          .then((page) => page.repositories)
-          .catch(() => null)
-      : [],
+  const [workspace, page, size, ports, currentBrowser] = await Promise.all([
+    describeWorkspace(projectId, signal).catch(
+      (error) => `(could not inspect: ${errorMessage(error, String(error))})`,
+    ),
+    connected ? listRepositories(project.userId).catch(() => null) : { repositories: [], nextPage: null },
     machineSize(project).catch(() => capMachineSize(project)),
     listActivePorts(projectId, signal).catch(() => []),
+    getBrowser(projectId, signal),
   ]);
 
   const lines = [
     "# This session",
     `Machine: ${describeMachine({ system: project.machineSystem, ...size })}.`,
-    machine.nestedDocker === null
-      ? "Docker availability unknown. Check before using it."
-      : machine.nestedDocker
-        ? "Docker and Docker Compose are enabled."
-        : "Docker and Docker Compose are disabled.",
+    usesDaytona ? "Docker and Docker Compose are disabled." : "Docker and Docker Compose are enabled.",
     connected
-      ? usesDaytona() && project.repository
+      ? usesDaytona && project.repository
         ? "GitHub: git and gh have read-only access to the selected repository. Publish with openPullRequest."
         : "GitHub: Origin handles checkout and publishing for the selected repository. Shell commands have no private GitHub access."
       : "GitHub: not connected. Public repositories can be cloned. Connect GitHub in Settings to work with private repositories.",
@@ -88,9 +75,10 @@ export async function buildSessionContext(projectId: string, signal?: AbortSigna
       `Repository for this session: ${project.repository}, branch ${project.branch}, cloned to ${sessionCheckout(project.repository)} when the machine was created.`,
     );
   }
-  if (repositories === null) {
+  if (page === null) {
     lines.push("", "Repositories: GitHub couldn't be reached.");
-  } else if (repositories.length) {
+  } else if (page.repositories.length) {
+    const { repositories } = page;
     lines.push(
       "",
       "Repositories available for new sessions (only the selected repository is authorized for this session):",
@@ -100,11 +88,11 @@ export async function buildSessionContext(projectId: string, signal?: AbortSigna
         `- ${repo.fullName} (default branch ${repo.defaultBranch})${repo.description ? `: ${repo.description.slice(0, 120)}` : ""}`,
       );
     }
-    if (repositories.length > REPOSITORIES_SHOWN)
+    if (page.nextPage) lines.push("- More repositories are available in the session picker.");
+    else if (repositories.length > REPOSITORIES_SHOWN)
       lines.push(`- and ${repositories.length - REPOSITORIES_SHOWN} more`);
   }
-  lines.push("", "Currently in /workspace:", machine.workspace || "- (empty: nothing cloned yet)");
-  const currentBrowser = getBrowser(projectId);
+  lines.push("", "Currently in /workspace:", workspace || "- (empty: nothing cloned yet)");
   if (ports.length || (currentBrowser && currentBrowser.url && currentBrowser.url !== "about:blank")) {
     lines.push("", "Active web servers & Browser tab:");
     for (const entry of ports) {

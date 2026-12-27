@@ -21,13 +21,9 @@ import {
   writeMachineFile,
 } from "./machine.server";
 
-/**
- * The agent's environment in a session: the session's machine, with every command recorded for the
- * Shell view, the plan shown in the Progress tab, pull requests opened by the GitHub App,
- * the attachments the user sent, and the user's memory notes.
- */
 export function sessionEnvironment(
   projectId: string,
+  deadline?: number,
 ): AgentEnvironment & { assets: AssetStore; memory: MemoryStore } {
   let ownerId: Promise<string> | undefined;
   const owner = () =>
@@ -36,7 +32,8 @@ export function sessionEnvironment(
       .then((p) => p.userId));
   return {
     workspace: WORKSPACE,
-    run: (command, options) => runOnMachine(projectId, command, options),
+    shellTimeoutSeconds: deadline ? 120 : undefined,
+    run: (command, options) => runOnMachine(projectId, command, options, deadline),
     startBackground: (name, command, options) => startBackground(projectId, name, command, options),
     inspect: (script, options) => inspectMachine(projectId, script, options),
     readFile: (path, signal) => readMachineFile(projectId, path, signal),

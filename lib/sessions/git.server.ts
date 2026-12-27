@@ -13,7 +13,7 @@ import { once } from "node:events";
 import { BRAND } from "@/lib/brand";
 import { gitAuthHeader } from "@/lib/github/client.server";
 import { exec, shellQuote as quote, type Container } from "./container";
-import { sshArgs } from "./daytona";
+import { workspaceRequest } from "./controller";
 
 export function repositoryUrl(repo: string) {
   if (!/^[a-zA-Z0-9-]+\/(?!\.{1,2}$)[a-zA-Z0-9_.-]+$/.test(repo))
@@ -36,9 +36,11 @@ export async function withBareRepo<T>(work: (dir: string) => Promise<T>) {
 }
 
 async function hostGit(cwd: string, args: string[], token?: string, signal?: AbortSignal) {
+  const bundle = process.env.VERCEL === "1" ? join(process.cwd(), "generated/git") : null;
   const env = {
     NODE_ENV: process.env.NODE_ENV,
-    PATH: process.env.PATH,
+    PATH: bundle ?? process.env.PATH,
+    ...(bundle && { GIT_EXEC_PATH: bundle, LD_LIBRARY_PATH: bundle, GIT_SSL_CAINFO: join(bundle, "ca.pem") }),
     HOME: cwd,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
@@ -77,10 +79,20 @@ async function transfer(
   intoMachine: boolean,
   signal?: AbortSignal,
 ) {
-  const args = machine.remote
-    ? await sshArgs(machine.name, command)
-    : ["exec", "-i", machine.name, "bash", "-c", command];
-  const child = spawn(machine.remote ? "ssh" : "docker", args, {
+  let bytes = 0;
+  const limit = new Transform({
+    transform(data, _encoding, done) {
+      bytes += data.length;
+      done(bytes > 256 * 1024 * 1024 ? new Error("The PR bundle exceeds 256 MiB.") : null, data);
+    },
+  });
+  if (machine.remote) {
+    const response = await workspaceRequest(machine.name, "bundle", { command }, signal);
+    if (!response.ok || !response.body) throw new Error("Git transfer failed.");
+    await pipeline(response.body, limit, createWriteStream(file), { signal });
+    return;
+  }
+  const child = spawn("docker", ["exec", "-i", machine.name, "bash", "-c", command], {
     stdio: ["pipe", "pipe", "ignore"],
     timeout,
     signal,
@@ -89,13 +101,6 @@ async function transfer(
   child.stdin.on("error", () => undefined);
   if (!intoMachine) child.stdin.end();
   else child.stdout.resume();
-  let bytes = 0;
-  const limit = new Transform({
-    transform(data, _encoding, done) {
-      bytes += data.length;
-      done(bytes > 256 * 1024 * 1024 ? new Error("The PR bundle exceeds 256 MiB.") : null, data);
-    },
-  });
   try {
     const [[code]] = await Promise.all([
       finished,
@@ -120,9 +125,13 @@ export async function dockerCheckout(
   await withBareRepo(async (dir) => {
     const file = join(dir, "checkout.bundle");
     await hostGit(dir, ["check-ref-format", "--branch", branch]);
-    await hostGit(dir, ["fetch", "--no-tags", url, `refs/heads/${branch}:refs/heads/${branch}`], token);
-    await hostGit(dir, ["symbolic-ref", "HEAD", "refs/heads/" + branch]);
-    await hostGit(dir, ["bundle", "create", file, "HEAD", "refs/heads/" + branch]);
+    const head = await hostGit(dir, ["ls-remote", "--symref", url, "HEAD"], token);
+    const defaultBranch = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(head)?.[1];
+    if (!defaultBranch) throw new Error("Could not determine the repository's default branch.");
+    const refs = [...new Set([branch, defaultBranch])].map((name) => "refs/heads/" + name);
+    await hostGit(dir, ["fetch", "--no-tags", url, ...refs.map((ref) => ref + ":" + ref)], token);
+    await hostGit(dir, ["symbolic-ref", "HEAD", "refs/heads/" + defaultBranch]);
+    await hostGit(dir, ["bundle", "create", file, "HEAD", ...refs]);
     await transfer(
       machine,
       `set -eu
@@ -130,7 +139,8 @@ tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 cat > "$tmp"
 git clone --quiet --branch ${quote(branch)} "$tmp" ${quote(path)}
-git -C ${quote(path)} remote set-url origin ${quote(url)}`,
+git -C ${quote(path)} remote set-url origin ${quote(url)}
+git -C ${quote(path)} remote set-head origin ${quote(defaultBranch)}`,
       file,
       true,
     );

@@ -7,7 +7,6 @@ import { sessionBusy } from "@/lib/project-chat/runs.server";
 import { stopThreadTree } from "@/lib/project-chat/subagents.server";
 import { threadSelect } from "@/lib/project-chat/threads.server";
 import { ensureMachine, sleepMachine } from "@/lib/sessions/machine.server";
-import { closeProjectTerminals } from "@/lib/sessions/terminals.server";
 
 export const maxDuration = 300;
 
@@ -35,7 +34,6 @@ export const POST = route(async (request, { params }: RouteContext<"/api/project
   for (let waited = 0; waited < SETTLE_MS && (await sessionBusy(project.id)); waited += 250) {
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  closeProjectTerminals(project.id);
   await sleepMachine(project.id);
   return new Response(null, { status: 204 });
 });
