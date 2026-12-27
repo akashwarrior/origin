@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { openDaytonaController } from "./daytona";
 import { docker } from "./docker";
-import { usesDaytona, workspaceLinks } from "./machine-runtime";
+import { usesDaytona, workspaceCache } from "./machine-runtime";
 
 export const CONTROL_PORT = 39001;
 type Controller = { origin: string; headers: Record<string, string> };
-const connections = workspaceLinks<Controller>();
+const connections = workspaceCache<Controller>(240_000);
 
 // Node runs these files inside the workspace. Only the source payload is shared across sessions.
 let workspaceSource: string | undefined;

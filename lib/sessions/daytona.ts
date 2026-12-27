@@ -1,10 +1,12 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
 import { capMachineSize, type MachineSize } from "./machines.ts";
-import { IDLE_SLEEP_MS, workspaceLinks } from "./machine-runtime.ts";
+import { IDLE_SLEEP_MS, workspaceCache } from "./machine-runtime.ts";
 
 type Sandbox = {
   toolboxProxyUrl?: string;
   id: string;
+  organizationId: string;
   name: string;
   state: string;
   public: boolean;
@@ -18,11 +20,12 @@ async function api<T>(
   path: string,
   method = "GET",
   body?: unknown,
-  { missing, signal }: { missing?: boolean; signal?: AbortSignal } = {},
+  { missing, signal, analytics }: { missing?: boolean; signal?: AbortSignal; analytics?: boolean } = {},
 ): Promise<T> {
   const key = process.env.DAYTONA_API_KEY?.trim();
   if (!key) throw new Error("DAYTONA_API_KEY is required for Daytona machines.");
-  const response = await fetch("https://app.daytona.io/api" + path, {
+  const base = analytics ? "https://analytics.app.daytona.io" : "https://app.daytona.io/api";
+  const response = await fetch(base + path, {
     method,
     redirect: "error",
     cache: "no-store",
@@ -39,11 +42,31 @@ async function api<T>(
   return JSON.parse(text) as T;
 }
 
+const charges = z.array(z.object({ sandboxId: z.string().min(1), totalPrice: z.number().nonnegative() }));
+const prices = workspaceCache<Map<string, number>>(60_000);
+
+// The analytics endpoint returns cumulative charges for the entire organization.
+export function daytonaPrices(organizationId: string, since: Date) {
+  const from = since.toISOString();
+  return prices.get(organizationId + ":" + from, async () => {
+    const params = new URLSearchParams({ from, to: new Date().toISOString() });
+    const rows = await api<unknown>(
+      `/organization/${encodeURIComponent(organizationId)}/usage/sandbox?${params}`,
+      "GET",
+      undefined,
+      { analytics: true, signal: AbortSignal.timeout(10_000) },
+    );
+    return new Map(charges.parse(rows).map(({ sandboxId, totalPrice }) => [sandboxId, totalPrice]));
+  });
+}
+
 export async function findSandbox(name: string, signal?: AbortSignal) {
   const sandbox = await api<Sandbox | null>(pathFor(name), "GET", undefined, { missing: true, signal });
   if (sandbox && (sandbox.public !== false || sandbox.name !== name || sandbox.labels?.origin !== name)) {
     throw new Error("Refusing to use a public or unrelated Daytona sandbox.");
   }
+  if (sandbox !== null && (!sandbox?.id || !sandbox.organizationId || !sandbox.state))
+    throw new Error("Incomplete Daytona sandbox response.");
   return sandbox;
 }
 
@@ -80,43 +103,46 @@ export async function setRepositorySecret(name: string, value: string, signal?: 
   }
 }
 
-export async function startDaytona(
+export async function createDaytona(
   name: string,
   requested: MachineSize,
   dockerfile: string,
   github: boolean,
-  existing: Sandbox | null,
   signal = AbortSignal.timeout(200_000),
 ) {
   signal.throwIfAborted();
-  if (!existing) {
-    const size = capMachineSize(requested);
-    await api(
-      "/sandbox",
-      "POST",
-      {
-        name,
-        public: false,
-        labels: { origin: name },
-        user: "root",
-        buildInfo: { dockerfileContent: dockerfile },
-        cpu: size.cpus,
-        memory: size.memoryGb,
-        disk: 20,
-        autoStopInterval: Math.max(1, Math.ceil(IDLE_SLEEP_MS / 60_000)),
-        autoDeleteInterval: -1,
-        ...(github && { secrets: [{ GH_TOKEN: name }] }),
-      },
-      { signal },
-    );
-  } else if (["stopped", "archived", "paused"].includes(existing.state)) {
+  const size = capMachineSize(requested);
+  return api<Sandbox>(
+    "/sandbox",
+    "POST",
+    {
+      name,
+      public: false,
+      labels: { origin: name },
+      user: "root",
+      buildInfo: { dockerfileContent: dockerfile },
+      cpu: size.cpus,
+      memory: size.memoryGb,
+      disk: 20,
+      autoStopInterval: Math.max(1, Math.ceil(IDLE_SLEEP_MS / 60_000)),
+      autoDeleteInterval: -1,
+      ...(github && { secrets: [{ GH_TOKEN: name }] }),
+    },
+    { signal },
+  );
+}
+
+export async function startDaytona({ id, name, state }: Sandbox, signal = AbortSignal.timeout(200_000)) {
+  signal.throwIfAborted();
+  if (["stopped", "archived", "paused"].includes(state)) {
     await api(pathFor(name) + "/start", "POST", undefined, { signal });
-  } else if (existing.state === "started") return;
+  } else if (state === "started") return;
 
   while (true) {
     await delay(2000, undefined, { signal });
     signal.throwIfAborted();
     const sandbox = await findSandbox(name, signal);
+    if (sandbox && sandbox.id !== id) throw new Error("Daytona sandbox changed during startup.");
     if (sandbox?.state === "started") return;
     if (sandbox && ["error", "build_failed", "destroyed"].includes(sandbox.state)) {
       throw new Error("Daytona failed to start the machine. Check the sandbox build logs.");
@@ -186,7 +212,7 @@ async function signedPort(id: string, port: number) {
   return url.origin;
 }
 
-const previews = workspaceLinks<URL>();
+const previews = workspaceCache<URL>(240_000);
 
 export function daytonaPreview(name: string, port: number) {
   return previews.get(name + ":" + port, async () => {

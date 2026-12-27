@@ -63,6 +63,19 @@ export function UsageSettings() {
             aria-label="Share of the monthly limit used"
           />
         </div>
+        <dl className="flex flex-col divide-y text-sm tabular-nums">
+          <div className="flex justify-between py-3">
+            <dt>Model usage</dt>
+            <dd>{money(data.modelCostUsd)}</dd>
+          </div>
+          <div className="flex justify-between py-3">
+            <dt>Daytona workspaces</dt>
+            <dd>{money(data.daytonaCostUsd)}</dd>
+          </div>
+        </dl>
+        <p className="pt-3 text-sm text-muted-foreground">
+          Model costs use list prices. Daytona charges can take time to appear.
+        </p>
       </SettingsGroup>
 
       <SettingsGroup title="Token usage">
@@ -83,7 +96,6 @@ export function UsageSettings() {
             </div>
           ))}
         </dl>
-        <p className="pt-3 text-sm text-muted-foreground">Cost is estimated at list prices.</p>
       </SettingsGroup>
     </SettingsPage>
   );

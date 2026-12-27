@@ -28,7 +28,7 @@ import { buildSessionContext } from "@/lib/sessions/session-context.server";
 import { titleSessionFromMessage, UNTITLED_SESSION } from "@/lib/sessions/session-title.server";
 import { sideChatInstructions } from "@/lib/sessions/side-chat.server";
 import { checkFrequency } from "@/lib/sessions/limits.server";
-import { checkRunBudget, recordUsage, usageLimitReached } from "@/lib/sessions/usage.server";
+import { checkpointUsage, recordUsage, usageLimitReached } from "@/lib/sessions/usage.server";
 
 import { failedRunActivity, stepCount, type ActivityMarker } from "./activity";
 import { checkpointForStorage, checkpointMessages } from "./checkpoint.server";
@@ -651,7 +651,7 @@ async function execute({
       pauseAt: deadline ? deadline - 150_000 : undefined,
       checkBudget: async () => {
         try {
-          await checkRunBudget(userId, thread.projectId, runId, startedAt, scorecard);
+          await checkpointUsage(userId, thread.projectId, runId, startedAt, scorecard);
         } catch (error) {
           if (error instanceof HttpError) failure = error.message;
           throw error;

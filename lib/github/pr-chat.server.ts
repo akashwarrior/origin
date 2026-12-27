@@ -9,7 +9,7 @@ import { tool, type ToolSet } from "@/ai/tools/tool";
 import { sseStream, UI_STREAM_HEADERS, type UIChunk } from "@/ai/ui-stream";
 import { HttpError } from "@/lib/http.server";
 import { checkFrequency } from "@/lib/sessions/limits.server";
-import { checkRunBudget, recordUsage, usageLimitReached } from "@/lib/sessions/usage.server";
+import { checkpointUsage, recordUsage, usageLimitReached } from "@/lib/sessions/usage.server";
 import { BRAND } from "@/lib/brand";
 import { errorMessage } from "@/lib/utils";
 
@@ -178,6 +178,7 @@ export async function streamPrChat(
   const card = emptyScorecard();
   const startedAt = new Date();
   const runId = crypto.randomUUID();
+  const projectId = `pr:${ref.owner}/${ref.repo}#${ref.number}`;
   const cancelled = new AbortController();
   let closed = false;
   const chunks = new ReadableStream<UIChunk>({
@@ -199,7 +200,7 @@ export async function streamPrChat(
         tools,
         maxSteps: 8,
         prepareStep: async () => {
-          await checkRunBudget(userId, `pr:${ref.owner}/${ref.repo}#${ref.number}`, runId, startedAt, card);
+          await checkpointUsage(userId, projectId, runId, startedAt, card);
           return {};
         },
         signal: AbortSignal.any([signal, cancelled.signal]),
@@ -221,7 +222,6 @@ export async function streamPrChat(
         .finally(async () => {
           card.durationMs = Date.now() - startedAt.getTime();
           if (card.steps) {
-            const projectId = `pr:${ref.owner}/${ref.repo}#${ref.number}`;
             await recordUsage(userId, projectId, runId, startedAt, card).catch(console.error);
           }
           if (!closed) {

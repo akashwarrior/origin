@@ -187,6 +187,7 @@ export const memoryQuery = () =>
 export const usageQuery = () =>
   queryOptions({
     queryKey: keys.usage,
+    refetchInterval: 60_000,
     queryFn: ({ signal }) =>
       fetchJson<{ usage: UsageSummary }>("/api/usage", "Could not load usage", signal).then(
         (data) => data.usage,

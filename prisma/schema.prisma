@@ -8,22 +8,23 @@ datasource db {
 }
 
 model User {
-  id                  String               @id
-  name                String
-  email               String
-  emailVerified       Boolean              @default(false)
-  image               String?
-  createdAt           DateTime             @default(now())
-  updatedAt           DateTime             @updatedAt
-  sessions            Session[]
-  accounts            Account[]
-  projects            Project[]
-  memoryNotes         MemoryNote[]
-  usage               UsageRecord[]
+  id               String           @id
+  name             String
+  email            String
+  emailVerified    Boolean          @default(false)
+  image            String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  sessions         Session[]
+  accounts         Account[]
+  projects         Project[]
+  memoryNotes      MemoryNote[]
+  usage            UsageRecord[]
+  daytonaSandboxes DaytonaSandbox[]
   /// Default context size (tokens) at which the agent compacts a session; null uses the built-in default.
-  compactAt           Int?
+  compactAt        Int?
   /// How deep subagents may nest (0 turns them off, at most 3); null uses the built-in default.
-  subagentDepth       Int?
+  subagentDepth    Int?
 
   @@unique([email])
   @@map("user")
@@ -379,6 +380,16 @@ model UsageRecord {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
+}
+
+/// Billing follows the provider ID, even after the project has been deleted or its sandbox replaced.
+model DaytonaSandbox {
+  id             String @id
+  organizationId String
+  userId         String
+  user           User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 /// Outlives a deleted project until both its machine and its stored files are gone.

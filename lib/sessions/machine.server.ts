@@ -3,7 +3,9 @@ import "server-only";
 import { setTimeout as delay } from "node:timers/promises";
 import { chatStreams } from "@/lib/project-chat/streams.server";
 import { BRAND } from "@/lib/brand";
+import { HttpError } from "@/lib/http.server";
 import { localPreview, previewOrigin, previewablePort } from "@/lib/preview/target";
+import { usageLimitReached } from "./usage.server";
 import { reserveMachine } from "./limits.server";
 import { sessionBusy } from "@/lib/project-chat/runs.server";
 import prisma from "@/lib/prisma";
@@ -13,7 +15,7 @@ import { ensureImage, IMAGE, WORKSPACE, WORKSPACE_DOCKERFILE } from "./machine-i
 import { IDLE_SLEEP_MS, machineName, usesDaytona } from "./machine-runtime";
 import { capMachineSize, type MachineSize } from "./machines";
 import { repositoryReader, userToken } from "@/lib/github/app.server";
-import { findSandbox, setRepositorySecret, startDaytona, stopDaytona } from "./daytona";
+import { createDaytona, findSandbox, setRepositorySecret, startDaytona, stopDaytona } from "./daytona";
 import { dockerCheckout, repositoryUrl } from "./git.server";
 import { CONTROL_PORT, forgetController } from "./controller";
 import type { ActivePort, RepoDiff } from "./session-types";
@@ -166,6 +168,8 @@ async function bootRemote(projectId: string, machine: container.Container) {
       const existing = await findSandbox(name, signal);
       const starting = existing?.state !== "started";
       if (starting) {
+        const overLimit = await usageLimitReached(project.userId);
+        if (overLimit) throw new HttpError(429, overLimit);
         forgetController(name);
         await reserveMachine(projectId, inspectForQuota);
       }
@@ -176,8 +180,13 @@ async function bootRemote(projectId: string, machine: container.Container) {
           await setRepositorySecret(name, await repositoryReader(project.userId, project.repository), signal);
           await store.set(reader, "1", { EX: 45 * 60 });
         }
-        await startDaytona(name, project, WORKSPACE_DOCKERFILE, !!project.repository, existing, signal);
+        const sandbox =
+          existing ??
+          (await createDaytona(name, project, WORKSPACE_DOCKERFILE, !!project.repository, signal));
         if (starting || project.machineState !== "RUNNING") {
+          const owner = { id: sandbox.id, organizationId: sandbox.organizationId, userId: project.userId };
+          await prisma.daytonaSandbox.upsert({ where: owner, create: owner, update: {} });
+          await startDaytona(sandbox, signal);
           await prepareCheckout(machine, project, signal);
           await setState(projectId, "RUNNING");
         }
@@ -327,6 +336,7 @@ export async function ensureMachine(projectId: string, signal?: AbortSignal): Pr
   if (!pending) {
     pending = boot(projectId)
       .catch(async (error) => {
+        if (error instanceof HttpError && (error.status === 429 || error.status === 503)) throw error;
         await setState(
           projectId,
           "FAILED",

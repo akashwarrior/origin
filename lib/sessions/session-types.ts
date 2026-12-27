@@ -114,7 +114,7 @@ export type GitHubAccount = {
   installUrl: string;
 };
 
-/** This month's agent usage, for Settings. Tokens and cost include subagents. */
+/** This month's model and workspace usage, including subagents. */
 export type UsageSummary = {
   since: string;
   runs: number;
@@ -122,6 +122,8 @@ export type UsageSummary = {
   inputTokens: number;
   cachedInputTokens: number;
   outputTokens: number;
+  modelCostUsd: number;
+  daytonaCostUsd: number;
   costUsd: number;
   /** The monthly spending cap (MONTHLY_USAGE_LIMIT_USD). */
   limitUsd: number;

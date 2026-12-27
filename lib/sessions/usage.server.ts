@@ -4,24 +4,39 @@ import type { Scorecard } from "@/ai/agent";
 import { Prisma } from "@/generated/prisma/client";
 import { HttpError } from "@/lib/http.server";
 import prisma from "@/lib/prisma";
+import { daytonaPrices } from "./daytona";
+import { usesDaytona } from "./machine-runtime";
 import type { UsageSummary } from "./session-types";
-
-/** Agent usage per user, from the ledger of runs (`UsageRecord`), which deleting a session leaves alone. */
 
 function startOfMonth(now = new Date()) {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 }
 
-function budget(key: string, standard: number) {
-  const value = Number(process.env[key] || standard);
-  if (!Number.isFinite(value) || value <= 0) throw new Error(`Invalid ${key}. Set a positive USD amount.`);
+function monthlyLimitUsd() {
+  const value = Number(process.env.MONTHLY_USAGE_LIMIT_USD || 50);
+  if (!Number.isFinite(value) || value <= 0)
+    throw new Error("Invalid MONTHLY_USAGE_LIMIT_USD. Set a positive USD amount.");
   return value;
 }
 
-const monthlyLimitUsd = () => budget("MONTHLY_USAGE_LIMIT_USD", 25);
+async function daytonaCost(userId: string, since: Date) {
+  if (!usesDaytona) return 0;
+  const sandboxes = await prisma.daytonaSandbox.findMany({
+    where: { userId },
+    select: { id: true, organizationId: true },
+  });
+  let cost = 0;
+  for (const [org, owned] of Map.groupBy(sandboxes, (sandbox) => sandbox.organizationId)) {
+    const prices = await daytonaPrices(org, since).catch(() => {
+      throw new HttpError(503, "Could not verify Daytona usage. Try again shortly.");
+    });
+    for (const { id } of owned) cost += prices.get(id) ?? 0;
+  }
+  return cost;
+}
 
-/** Checkpoint completed model calls before another one starts. A provider call already in flight can cross a limit. */
-export async function checkRunBudget(
+/** Count completed steps toward the user's monthly limit before starting the next model call. */
+export async function checkpointUsage(
   userId: string,
   projectId: string,
   runId: string,
@@ -30,9 +45,6 @@ export async function checkRunBudget(
 ) {
   if (!card.steps) return;
   await recordUsage(userId, projectId, runId, startedAt, card);
-  const cap = budget("RUN_USAGE_LIMIT_USD", 5);
-  if (card.costUsd >= cap)
-    throw new HttpError(429, `This run reached its $${cap.toFixed(2)} spending limit.`);
   const reached = await usageLimitReached(userId);
   if (reached) throw new HttpError(429, reached);
 }
@@ -64,14 +76,16 @@ export async function recordUsage(
 export async function monthlyUsage(userId: string): Promise<UsageSummary> {
   const since = startOfMonth();
   const where = { userId, createdAt: { gte: since } };
-  const [totals, sessions] = await Promise.all([
+  const [totals, sessions, daytonaCostUsd] = await Promise.all([
     prisma.usageRecord.aggregate({
       where,
       _count: true,
       _sum: { inputTokens: true, cachedInputTokens: true, outputTokens: true, costUsd: true },
     }),
     prisma.usageRecord.findMany({ where, distinct: ["projectId"], select: { projectId: true } }),
+    daytonaCost(userId, since),
   ]);
+  const modelCostUsd = totals._sum.costUsd ?? 0;
   return {
     since: since.toISOString(),
     runs: totals._count,
@@ -79,7 +93,9 @@ export async function monthlyUsage(userId: string): Promise<UsageSummary> {
     inputTokens: Number(totals._sum.inputTokens ?? 0),
     cachedInputTokens: Number(totals._sum.cachedInputTokens ?? 0),
     outputTokens: Number(totals._sum.outputTokens ?? 0),
-    costUsd: totals._sum.costUsd ?? 0,
+    modelCostUsd,
+    daytonaCostUsd,
+    costUsd: modelCostUsd + daytonaCostUsd,
     limitUsd: monthlyLimitUsd(),
   };
 }
@@ -87,12 +103,16 @@ export async function monthlyUsage(userId: string): Promise<UsageSummary> {
 /** Why a new run can't start, if the user has reached their monthly cap. */
 export async function usageLimitReached(userId: string) {
   const limit = monthlyLimitUsd();
-  const totals = await prisma.usageRecord.aggregate({
-    where: { userId, createdAt: { gte: startOfMonth() } },
-    _sum: { costUsd: true },
-  });
-  const costUsd = totals._sum.costUsd ?? 0;
+  const since = startOfMonth();
+  const [totals, daytonaCostUsd] = await Promise.all([
+    prisma.usageRecord.aggregate({
+      where: { userId, createdAt: { gte: since } },
+      _sum: { costUsd: true },
+    }),
+    daytonaCost(userId, since),
+  ]);
+  const costUsd = (totals._sum.costUsd ?? 0) + daytonaCostUsd;
   return costUsd >= limit
-    ? `This month's agent usage limit ($${limit.toFixed(2)}) is reached. It resets on the 1st.`
+    ? `You've reached your monthly usage limit of $${limit.toFixed(2)}. It resets on the 1st (UTC).`
     : null;
 }

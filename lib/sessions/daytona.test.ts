@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  createDaytona,
+  daytonaPrices,
   daytonaPreview,
   findSandbox,
   setRepositorySecret,
@@ -12,7 +14,14 @@ vi.mock("node:timers/promises", () => ({ setTimeout: async () => undefined }));
 
 const api = vi.fn<typeof fetch>();
 const name = "agent-session-test";
-const sandbox = { name, id: "sandbox-id", state: "started", labels: { origin: name }, public: false };
+const sandbox = {
+  name,
+  id: "sandbox-id",
+  organizationId: "org",
+  state: "started",
+  labels: { origin: name },
+  public: false,
+};
 const json = (value: unknown) => Response.json(value);
 const empty = () => new Response(null, { status: 204 });
 
@@ -27,18 +36,46 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+it("shares a cumulative bill across callers and refreshes it on expiry and UTC month rollover", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-31T23:58:50Z"));
+  const december = new Date("2026-12-01T00:00:00Z");
+  const bill = (totalPrice: number) => json([{ sandboxId: "one", totalPrice }]);
+  api.mockResolvedValueOnce(bill(1)).mockResolvedValueOnce(bill(2)).mockResolvedValueOnce(json([]));
+  const read = () => daytonaPrices("org", december);
+  const bills = await Promise.all([read(), read()]);
+  expect(bills.map((prices) => prices.get("one"))).toEqual([1, 1]);
+  expect(api).toHaveBeenCalledTimes(1);
+  const url = new URL(String(api.mock.calls[0][0]));
+  expect(url.origin + url.pathname).toBe("https://analytics.app.daytona.io/organization/org/usage/sandbox");
+  expect(url.searchParams.get("from")).toBe(december.toISOString());
+  expect(url.searchParams.get("to")).toBe(new Date().toISOString());
+  vi.setSystemTime(Date.now() + 61_000);
+  expect((await read()).get("one")).toBe(2);
+  vi.setSystemTime(Date.now() + 10_000);
+  expect((await daytonaPrices("org", new Date("2027-01-01T00:00:00Z"))).size).toBe(0);
+});
+
+it("rejects an invalid bill and lets the next request retry immediately", async () => {
+  const since = new Date("2026-12-01T00:00:00Z");
+  api.mockResolvedValueOnce(json([{ sandboxId: "one" }])).mockResolvedValueOnce(json([]));
+  await expect(daytonaPrices("retry", since)).rejects.toThrow();
+  await expect(daytonaPrices("retry", since)).resolves.toEqual(new Map());
+});
+
 it("mounts a GitHub secret by name, rotates its value, and removes both resources", async () => {
   api
     .mockResolvedValueOnce(json({ items: [] }))
     .mockResolvedValueOnce(json({ id: "vault-id" }))
-    .mockResolvedValueOnce(json(sandbox))
+    .mockResolvedValueOnce(json({ ...sandbox, state: "creating" }))
     .mockResolvedValueOnce(json(sandbox))
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(json(sandbox))
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(empty());
   await setRepositorySecret(name, "reader-one");
-  await startDaytona(name, { cpus: 2, memoryGb: 4 }, "FROM ubuntu:24.04", true, null);
+  const created = await createDaytona(name, { cpus: 2, memoryGb: 4 }, "FROM ubuntu:24.04", true);
+  await startDaytona(created);
   await setRepositorySecret(name, "reader-two");
   await stopDaytona(name, true);
   const calls = api.mock.calls;
@@ -65,8 +102,8 @@ it("mounts a GitHub secret by name, rotates its value, and removes both resource
 });
 
 it("caps a saved machine size before provisioning a Daytona sandbox", async () => {
-  api.mockResolvedValueOnce(json(sandbox)).mockResolvedValueOnce(json(sandbox));
-  await startDaytona(name, { cpus: 8, memoryGb: 16 }, "FROM ubuntu:24.04", false, null);
+  api.mockResolvedValueOnce(json(sandbox));
+  await createDaytona(name, { cpus: 8, memoryGb: 16 }, "FROM ubuntu:24.04", false);
   expect(JSON.parse(String(api.mock.calls[0][1]?.body))).toMatchObject({ cpu: 4, memory: 4 });
 });
 
@@ -136,10 +173,9 @@ it("stops polling when startup runs out of time and reconnects to the existing s
     controller.abort(new Error("startup deadline"));
     return json(building);
   });
-  await expect(startDaytona(name, size, "FROM ubuntu:24.04", false, null, controller.signal)).rejects.toThrow(
-    "startup deadline",
-  );
+  const created = await createDaytona(name, size, "FROM ubuntu:24.04", false, controller.signal);
+  await expect(startDaytona(created, controller.signal)).rejects.toThrow("startup deadline");
   api.mockResolvedValueOnce(json(sandbox));
-  await startDaytona(name, size, "FROM ubuntu:24.04", false, building);
+  await startDaytona(building);
   expect(api.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
 });
