@@ -9,6 +9,18 @@ const nextConfig: NextConfig = {
     "/*": ["./lib/sessions/workspace/*.ts"],
     "/jobs/agent": ["./generated/git/*"],
   },
+  // Preserve the actual Host through an internal rewrite, including preview assets under /_next.
+  async rewrites() {
+    return {
+      beforeFiles: [
+        {
+          source: "/:path*",
+          has: [{ type: "header", key: "x-origin-path" }],
+          destination: "/hosted-preview",
+        },
+      ],
+    };
+  },
   // Bottom-left is where the account menu sits.
   devIndicators: { position: "bottom-right" },
   images: {

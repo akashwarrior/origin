@@ -2,7 +2,8 @@ import { memoryStore } from "./test-store";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import { Duplex, duplexPair } from "node:stream";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { WebSocket, WebSocketServer } from "ws";
 
 import { authorizePreview } from "./access";
 import { createPreviewServer } from "./proxy";
@@ -187,4 +188,102 @@ describe("private previews", () => {
     await vi.advanceTimersByTimeAsync(15_000);
     await closed;
   });
+});
+
+async function hostedSetup(sandbox = createServer()) {
+  const { hostedPreview } = await import("./hosted");
+  const { grant, store, active } = setup();
+  sandbox.listen(0, "127.0.0.1");
+  await once(sandbox, "listening");
+  onTestFinished(() => {
+    sandbox.close();
+  });
+  const { port } = sandbox.address() as { port: number };
+  const upstream = new URL("http://127.0.0.1:" + port);
+  const endpoint = vi.fn(async () => upstream);
+  const serve = hostedPreview({ config, endpoint, store: async () => store, active });
+  return { serve, grant, active, sandbox, upstream, endpoint };
+}
+
+it("forwards hosted live reload directly to the preview port after authentication", async () => {
+  const { serve, grant, endpoint, sandbox } = await hostedSetup();
+  const cookie = await grant();
+  const upstream = new WebSocketServer({ server: sandbox });
+  upstream.on("connection", (peer, req) => {
+    peer.on("message", (bytes) => peer.send([req.url, peer.protocol, req.headers.cookie, bytes].join("|")));
+  });
+  const server = createServer();
+  server.on("upgrade", (req, socket, head) => {
+    vi.stubGlobal(Symbol.for("@vercel/request-context"), {
+      get: () => ({ upgradeWebSocket: () => ({ req, socket, head }) }),
+    });
+    const headers = { host, origin: url.origin, "x-origin-path": "/hmr", cookie, upgrade: "websocket" };
+    void serve(new Request(url, { headers })).catch((error) => socket.destroy(error));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as { port: number };
+  const client = new WebSocket("ws://127.0.0.1:" + port, "vite-hmr");
+  try {
+    await once(client, "open");
+    const reply = once(client, "message", { signal: AbortSignal.timeout(2000) });
+    client.send("reload");
+    expect(String((await reply)[0])).toBe("/hmr|vite-hmr||reload");
+    expect(endpoint).toHaveBeenCalledWith(target);
+  } finally {
+    client.terminate();
+    for (const peer of upstream.clients) peer.terminate();
+    upstream.close();
+    server.close();
+  }
+});
+
+it("serves Vercel preview requests with the same owner grant and strips platform headers", async () => {
+  const { sandbox } = setup();
+  const { serve, grant, endpoint, active, upstream } = await hostedSetup(sandbox);
+  const visit = (headers: Record<string, string>) =>
+    serve(new Request(url, { headers: { host, "x-origin-path": "/assets/app.js?test=1", ...headers } }));
+  expect((await visit({ host: "origin.example" })).status).toBe(404);
+  expect((await visit({ "sec-fetch-mode": "cors" })).status).toBe(401);
+  expect(endpoint).not.toHaveBeenCalled();
+  const cookie = await grant();
+  const seen = vi.fn();
+  sandbox.on("request", (req) => seen(req.headers));
+  const response = await visit({ cookie, "x-vercel-oidc-token": "private", "x-origin-control": "private" });
+  expect(await response.json()).toEqual({ path: "/assets/app.js?test=1", host: upstream.host });
+  expect(seen.mock.calls[0][0]["x-daytona-skip-preview-warning"]).toBe("true");
+  expect(JSON.stringify(seen.mock.calls)).not.toContain("private");
+  expect(response.headers.getSetCookie()).toEqual(["app=test; HttpOnly"]);
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  active.mockResolvedValue(false);
+  expect((await visit({ cookie, "sec-fetch-mode": "cors" })).status).toBe(401);
+});
+
+it("streams writes to the app and keeps absolute redirects on the authenticated host", async () => {
+  const { serve, grant, sandbox, upstream } = await hostedSetup();
+  const received = vi.fn();
+  sandbox.on("request", async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    received(req.method, req.url, Buffer.concat(chunks).toString(), req.headers.cookie);
+    res
+      .writeHead(307, {
+        location: "https://" + upstream.host + "/next?q=1#done",
+        link: "<https://" + upstream.host + "/main.js>; rel=preload",
+      })
+      .end();
+  });
+  const cookie = (await grant()) + "; app=test";
+  const response = await serve(
+    new Request(url, {
+      method: "POST",
+      body: "hello",
+      headers: { host, cookie, origin: url.origin, "x-origin-path": "/write?test=1" },
+    }),
+  );
+  expect(received).toHaveBeenCalledWith("POST", "/write?test=1", "hello", "app=test");
+  expect(response.status).toBe(307);
+  expect(response.headers.get("location")).toBe(url.origin + "/next?q=1#done");
+  expect(response.headers.get("link")).toBe("<" + url.origin + "/main.js>; rel=preload");
+  await response.text();
 });
