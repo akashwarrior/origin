@@ -20,6 +20,7 @@
 # misc
 .DS_Store
 *.pem
+*.crt
 
 # local runtime data (browser profiles, caches)
 /.data
