@@ -29,8 +29,8 @@ function tryReserve(projectId: string, max: number) {
     });
     await tx.$queryRaw`SELECT id FROM "user" WHERE id = ${userId} FOR UPDATE`;
     const active = await tx.project.findMany({
-      where: { userId, id: { not: projectId }, machineState: { in: ["RUNNING", "BOOTING"] } },
-      select: { id: true, machineState: true, bootStartedAt: true },
+      where: { userId, id: { not: projectId }, machineState: { in: ["RUNNING", "BOOTING", "STOPPING"] } },
+      select: { id: true, machineState: true, bootStartedAt: true, sandboxId: true },
     });
     if (active.length >= max) return active;
     await tx.project.update({
@@ -45,7 +45,7 @@ const BOOT_GRACE_MS = 40 * 60_000;
 
 export async function reserveMachine(
   projectId: string,
-  inspect: (id: string) => Promise<"running" | "stopped" | "missing" | "unknown">,
+  inspect: (id: string) => Promise<"running" | "stopped" | "archived" | "missing" | "unknown">,
 ) {
   const max = Number(process.env.MAX_ACTIVE_MACHINES || 3);
   if (!Number.isSafeInteger(max) || max < 1) throw new Error("Invalid MAX_ACTIVE_MACHINES.");
@@ -62,12 +62,19 @@ export async function reserveMachine(
       )
         return;
       const state = await inspect(machine.id).catch(() => "unknown");
-      if (state !== "stopped" && state !== "missing") return;
+      if (state !== "stopped" && state !== "archived" && state !== "missing") return;
       await prisma.project.updateMany({
         where: machine,
         data: {
-          machineState: state === "stopped" ? "SLEEPING" : "FAILED",
-          machineError: state === "missing" ? "The machine is missing. Try starting it again." : null,
+          machineState:
+            state === "archived"
+              ? "ARCHIVED"
+              : state === "stopped"
+                ? "SLEEPING"
+                : machine.sandboxId
+                  ? "MISSING"
+                  : "FAILED",
+          machineError: state === "missing" ? "The machine is missing." : null,
           bootStartedAt: null,
         },
       });

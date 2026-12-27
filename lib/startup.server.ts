@@ -4,8 +4,10 @@ import { syncDuePulls } from "./github/session-pulls.server";
 import { localPreview } from "./preview/target";
 import { startPreviewService } from "./preview/service";
 import prisma from "./prisma";
-import { findSandbox, keepDaytonaActive } from "./sessions/daytona";
-import { machineName, usesDaytona } from "./sessions/machine-runtime";
+import { syncFields, syncSandbox } from "./sessions/sandbox-sync.server";
+import { usesDaytona } from "./sessions/machine-runtime";
+import { sleepMachine } from "./sessions/machine.server";
+import { usageLimitReached } from "./sessions/usage.server";
 import { liveRun, expiredRun, recoverInterruptedRuns, RUN_LEASE_MS } from "./project-chat/runs.server";
 import { recoverSubagents, strandedThreads } from "./project-chat/subagents.server";
 import { chatStreams } from "./project-chat/streams.server";
@@ -27,33 +29,50 @@ async function recoverSessions() {
   }
 }
 
-// Daytona can stop a machine while no app instance is running. Match the boot timestamp
-// so a delayed observation cannot put a newly resumed project back to sleep.
+// Recheck active workspaces first. Rotate through idle ones in bounded batches
+// so missed archive and deletion events are also repaired.
 async function reconcileMachines() {
   if (!usesDaytona) return;
-  const running = await prisma.project.findMany({
-    where: { machineState: "RUNNING" },
-    select: {
-      id: true,
-      bootStartedAt: true,
-      threads: { where: { runs: { some: liveRun() } }, take: 1, select: { id: true } },
-    },
-  });
-  for (let i = 0; i < running.length; i += 8) {
+  const select = { ...syncFields, userId: true };
+  const [active, idle] = await Promise.all([
+    prisma.project.findMany({
+      where: { machineState: { in: ["RUNNING", "BOOTING", "ARCHIVING", "STOPPING"] } },
+      select,
+    }),
+    prisma.project.findMany({
+      where: {
+        sandboxId: { not: null },
+        machineState: { in: ["SLEEPING", "ARCHIVED", "FAILED", "MISSING"] },
+        OR: [{ machineCheckedAt: null }, { machineCheckedAt: { lt: new Date(Date.now() - 15 * 60_000) } }],
+      },
+      orderBy: { machineCheckedAt: { sort: "asc", nulls: "first" } },
+      take: 20,
+      select,
+    }),
+  ]);
+  const machines = [...active, ...idle];
+  const limits = new Map<string, ReturnType<typeof usageLimitReached>>();
+  for (let i = 0; i < machines.length; i += 8) {
     await Promise.all(
-      running.slice(i, i + 8).map(async ({ id, bootStartedAt, threads }) => {
+      machines.slice(i, i + 8).map(async ({ userId, ...project }) => {
         try {
-          const sandbox = await findSandbox(machineName(id));
-          if (sandbox?.state === "started") {
-            if (threads.length) await keepDaytonaActive(sandbox.id);
-          } else if (!sandbox || ["stopped", "archived", "paused", "destroyed"].includes(sandbox.state)) {
-            await prisma.project.updateMany({
-              where: { id, bootStartedAt, machineState: "RUNNING" },
-              data: { machineState: "SLEEPING", bootStartedAt: null },
-            });
-          }
+          if ((await syncSandbox(project)) !== "RUNNING") return;
+          const limit = limits.get(userId) ?? usageLimitReached(userId);
+          limits.set(userId, limit);
+          if (!(await limit)) return;
+          const idle = await prisma.project.findFirst({
+            where: {
+              id: project.id,
+              sandboxId: project.sandboxId,
+              bootStartedAt: project.bootStartedAt,
+              machineState: "RUNNING",
+              threads: { none: { runs: { some: liveRun() } } },
+            },
+            select: { id: true },
+          });
+          if (idle) await sleepMachine(idle.id);
         } catch (error) {
-          console.error("Could not refresh workspace", id, error);
+          console.error("Could not refresh workspace", project.id, error);
         }
       }),
     );

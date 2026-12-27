@@ -42,12 +42,29 @@ import { cn } from "@/lib/utils";
 
 export function MachineUnavailable({ session, icon }: { session: SessionDetails; icon: LucideIcon }) {
   const machine = useMachineAction(session.id);
+  if (session.machineState === "MISSING")
+    return (
+      <Placeholder
+        icon={icon}
+        title="Workspace missing"
+        description={session.machineError || "Daytona could not find this workspace."}
+      />
+    );
+  if (session.machineState === "STOPPING" || session.machineState === "ARCHIVING") {
+    return (
+      <Placeholder
+        icon={icon}
+        title={session.machineState === "STOPPING" ? "Stopping the machine" : "Archiving the workspace"}
+        description="Your files will be available when you resume."
+      />
+    );
+  }
   if (session.machineState === "BOOTING") {
     return (
       <Placeholder
         icon={icon}
-        title="Booting the machine"
-        description="This takes a few seconds; the first machine ever takes a few minutes."
+        title="Preparing your workspace"
+        description="Starting or restoring a machine can take a few minutes."
       />
     );
   }
@@ -56,16 +73,19 @@ export function MachineUnavailable({ session, icon }: { session: SessionDetails;
       <Placeholder icon={icon} title="No machine yet" description="The machine starts with the first task." />
     );
   }
+  const archived = session.machineState === "ARCHIVED";
   const failed = session.machineState === "FAILED";
   return (
     <Placeholder
       icon={failed ? icon : MoonIcon}
-      title={failed ? "Machine failed to start" : "The machine is asleep"}
+      title={failed ? "Machine unavailable" : archived ? "Workspace archived" : "The machine is asleep"}
       description={
         failed ? (
           <span className="wrap-anywhere">{session.machineError || "Try starting the machine again."}</span>
+        ) : archived ? (
+          "Your files are saved. Resuming an archived workspace can take a little longer."
         ) : (
-          "Everything in /workspace is kept. Resume to pick up where it left off."
+          "Your files are saved. Resume to pick up where you left off."
         )
       }
     >
@@ -257,7 +277,11 @@ export function ProgressView({
   const running = session.machineState === "RUNNING";
   const machineLabel = {
     RUNNING: "running",
-    BOOTING: "booting",
+    BOOTING: "starting",
+    ARCHIVED: "archived",
+    ARCHIVING: "archiving",
+    STOPPING: "stopping",
+    MISSING: "missing",
     FAILED: "failed",
     NONE: "not started",
     SLEEPING: "asleep",
@@ -290,6 +314,7 @@ export function ProgressView({
           </ItemContent>
         </Item>
 
+        {session.machineState === "MISSING" && <MachineUnavailable session={session} icon={FileDiffIcon} />}
         {session.plan?.length ? <PlanList plan={session.plan} /> : null}
 
         {working && (

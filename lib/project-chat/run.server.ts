@@ -23,6 +23,7 @@ import { HttpError } from "@/lib/http.server";
 import prisma from "@/lib/prisma";
 import { errorMessage } from "@/lib/utils";
 import { sessionEnvironment } from "@/lib/sessions/agent-environment.server";
+import { keepRunAwake } from "@/lib/sessions/sandbox-sync.server";
 import { ensureMachine, touchMachine } from "@/lib/sessions/machine.server";
 import { buildSessionContext } from "@/lib/sessions/session-context.server";
 import { titleSessionFromMessage, UNTITLED_SESSION } from "@/lib/sessions/session-title.server";
@@ -291,10 +292,12 @@ async function startRun({
   trigger: Trigger;
   logger: TraceLogger;
 }): Promise<ReadableStream<string> | string | null> {
-  const { userId } = await prisma.project.findUniqueOrThrow({
+  const { userId, machineState } = await prisma.project.findUniqueOrThrow({
     where: { id: thread.projectId },
-    select: { userId: true },
+    select: { userId: true, machineState: true },
   });
+  if (machineState === "MISSING")
+    throw new HttpError(409, "Workspace missing. Check the workspace panel for recovery options.");
   const overLimit = await usageLimitReached(userId);
   if (overLimit) throw new HttpError(429, overLimit);
   await checkFrequency(userId, "runs");
@@ -416,6 +419,7 @@ async function produce({ run, unregister, feed }: Producer, params: Execution, l
     trigger.kind === "user" && !trigger.continuation && !params.checkpoint
       ? nameFromFirstMessage(thread, getMessageText(trigger.message)).catch(() => undefined)
       : undefined;
+  const stopKeepAlive = keepRunAwake(thread.projectId, run.controller.signal);
   let end;
   try {
     end = await execute({ ...params, run, write: feed.write });
@@ -425,6 +429,7 @@ async function produce({ run, unregister, feed }: Producer, params: Execution, l
     await settleFailedRun(runId, "The run was interrupted. You can retry it.");
     end = { status: "failed" as const, text: errorMessage(error, "The run was interrupted."), startedAt };
   } finally {
+    stopKeepAlive?.();
     feed.close();
     unregister();
   }
@@ -697,6 +702,7 @@ async function execute({
     });
     await logger.write("response.persisted", {});
   } catch (error) {
+    if (error instanceof HttpError) failure = error.message;
     aborted = run.controller.signal.aborted;
     if (!aborted && signal.aborted) failure = "This step exceeded the worker time limit. You can retry it.";
     await logger.write("response.incomplete", { error });

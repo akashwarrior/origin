@@ -88,6 +88,8 @@ it("mounts a GitHub secret by name, rotates its value, and removes both resource
     name,
     cpu: 2,
     memory: 4,
+    autoArchiveInterval: 60,
+    autoDeleteInterval: -1,
     public: false,
     secrets: [{ GH_TOKEN: name }],
     labels: { origin: name },

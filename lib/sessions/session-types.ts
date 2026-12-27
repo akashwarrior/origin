@@ -1,5 +1,5 @@
 import type { PullRequestCheck } from "@/lib/github/pull-request-review";
-import type { PullState } from "@/generated/prisma/enums";
+import type { MachineState, PullState } from "@/generated/prisma/enums";
 import type { PlanItem } from "@/ai/environment";
 
 /** Shapes shared by the session API and its client. */
@@ -18,7 +18,6 @@ export type SessionStatus =
   | "pr-merged"
   | "pr-closed"
   | "pr-attention";
-type MachineState = "NONE" | "BOOTING" | "RUNNING" | "SLEEPING" | "FAILED";
 
 export type SessionSummary = {
   id: string;

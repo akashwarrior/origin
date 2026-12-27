@@ -82,6 +82,10 @@ Use Node.js 24, Fluid compute and `pnpm build`. The [Vercel configuration](verce
 - Workers hand off long runs between steps. Foreground shell commands get up to two minutes, depending on the remaining invocation time. Use a background process for longer work. An interrupted step requires a manual retry to avoid replaying writes.
 - GitHub webhooks trigger PR refreshes. While the session list is active, Origin checks for maintenance work at most once a minute. The daily cron also handles cleanup when nobody is online.
 
+### Sandbox lifecycle
+
+In [Daytona Webhooks](https://www.daytona.io/docs/en/webhooks/), register `https://<your-host>/daytona/webhook` for `sandbox.created` and `sandbox.state.updated`. Set `DAYTONA_WEBHOOK_SECRET` to the endpoint’s signing secret. Workers keep active runs awake. By default Daytona stops an idle workspace after 10 minutes and archives it after an hour stopped.
+
 ## Testing
 
 Run `pnpm test`, `pnpm lint` and `pnpm format:check` to check your changes. Use `pnpm format` to apply Prettier. The [agent evals](evals/README.md) run separately in Docker and measure how well the agent completes coding tasks.

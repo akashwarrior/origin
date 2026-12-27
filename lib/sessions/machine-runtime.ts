@@ -1,5 +1,6 @@
 export const usesDaytona = process.env.NODE_ENV === "production";
 export const machineName = (projectId: string) => `agent-session-${projectId}`;
+export const readyKey = (name: string) => "origin:machine:ready:" + name;
 export const IDLE_SLEEP_MS = Number(process.env.MACHINE_IDLE_SLEEP_MS || 10 * 60_000);
 
 // Check expiry on read too, since a serverless instance can freeze between requests.

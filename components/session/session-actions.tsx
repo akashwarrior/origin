@@ -45,7 +45,7 @@ export function useSessionPower(session: Pick<SessionSummary, "id" | "status" | 
   ) {
     return { label: "Stop session", Icon: PowerIcon, run: () => run("stop") };
   }
-  if (session.machineState === "SLEEPING" || session.machineState === "FAILED") {
+  if (["SLEEPING", "ARCHIVED", "FAILED"].includes(session.machineState)) {
     return { label: "Resume session", Icon: PlayIcon, run: () => run("resume") };
   }
   return null;

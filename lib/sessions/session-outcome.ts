@@ -57,7 +57,7 @@ export function sessionOutcome(input: {
     return "working";
   if (thread === "QUEUED") return "queued";
   if (run?.needsInput) return "awaiting";
-  if (run?.status === "FAILED" || machine === "FAILED") return "failed";
+  if (run?.status === "FAILED" || machine === "FAILED" || machine === "MISSING") return "failed";
   if (pull) {
     if (pullAttention(pull)) return "pr-attention";
     if (pull.state === "OPEN") return "pr-open";
@@ -66,6 +66,6 @@ export function sessionOutcome(input: {
   }
   if (run?.status === "COMMITTED") return "completed";
   if (run?.status === "STOPPED") return "stopped";
-  if (machine === "SLEEPING") return "sleeping";
+  if (machine === "SLEEPING" || machine === "ARCHIVED") return "sleeping";
   return run ? "failed" : "new";
 }

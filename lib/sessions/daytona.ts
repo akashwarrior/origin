@@ -3,7 +3,8 @@ import { z } from "zod";
 import { capMachineSize, type MachineSize } from "./machines.ts";
 import { IDLE_SLEEP_MS, workspaceCache } from "./machine-runtime.ts";
 
-type Sandbox = {
+export type Sandbox = {
+  autoArchiveInterval?: number;
   toolboxProxyUrl?: string;
   id: string;
   organizationId: string;
@@ -70,6 +71,47 @@ export async function findSandbox(name: string, signal?: AbortSignal) {
   return sandbox;
 }
 
+const ARCHIVE_MINUTES = 60;
+
+export async function configureArchive(sandbox: Sandbox) {
+  if (sandbox.autoArchiveInterval !== ARCHIVE_MINUTES)
+    await api(pathFor(sandbox.id) + "/autoarchive/" + ARCHIVE_MINUTES, "POST");
+}
+
+export function sandboxState(state: string | undefined) {
+  switch (state) {
+    case undefined:
+    case "destroyed":
+      return "MISSING";
+    case "started":
+      return "RUNNING";
+    case "stopped":
+    case "paused":
+      return "SLEEPING";
+    case "archived":
+      return "ARCHIVED";
+    case "archiving":
+      return "ARCHIVING";
+    case "stopping":
+    case "pausing":
+    case "destroying":
+      return "STOPPING";
+    case "error":
+    case "build_failed":
+      return "FAILED";
+    case "starting":
+    case "creating":
+    case "restoring":
+    case "resuming":
+    case "pending_build":
+    case "building_snapshot":
+    case "pulling_snapshot":
+      return "BOOTING";
+    default:
+      return null;
+  }
+}
+
 const vaultIds = new Map<string, string>();
 async function secretId(name: string, signal?: AbortSignal) {
   const cached = vaultIds.get(name);
@@ -125,6 +167,7 @@ export async function createDaytona(
       memory: size.memoryGb,
       disk: 20,
       autoStopInterval: Math.max(1, Math.ceil(IDLE_SLEEP_MS / 60_000)),
+      autoArchiveInterval: ARCHIVE_MINUTES,
       autoDeleteInterval: -1,
       ...(github && { secrets: [{ GH_TOKEN: name }] }),
     },
@@ -150,11 +193,11 @@ export async function startDaytona({ id, name, state }: Sandbox, signal = AbortS
   }
 }
 
-export async function stopDaytona(name: string, remove: boolean) {
-  const sandbox = await findSandbox(name);
+export async function stopDaytona(name: string, remove: boolean, current?: Sandbox) {
+  const sandbox = current ?? (await findSandbox(name));
   if (sandbox) {
     if (remove) await api(pathFor(name), "DELETE", undefined, { missing: true });
-    else if (sandbox.state === "started") await api(pathFor(name) + "/stop", "POST");
+    else if (sandbox.state === "started") await api(pathFor(sandbox.id) + "/stop", "POST");
   }
   if (remove) {
     const id = await secretId(name);

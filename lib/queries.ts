@@ -102,8 +102,8 @@ export const sessionsQuery = (query = "") =>
       if (sessions.some((session) => session.status === "working" || session.status === "queued"))
         return 15_000;
       if (sessions.some((session) => session.pullRequestCount)) return 30_000;
-      return sessions.some(
-        (session) => session.machineState === "RUNNING" || session.machineState === "BOOTING",
+      return sessions.some((session) =>
+        ["RUNNING", "BOOTING", "STOPPING", "ARCHIVING"].includes(session.machineState),
       )
         ? 60_000
         : false;
@@ -120,11 +120,15 @@ export const sessionQuery = (id: string) =>
       if (query.state.error) return false;
       const data = query.state.data;
       if (!data) return false;
-      if (data.machineState === "BOOTING") return 4_000;
+      if (["BOOTING", "STOPPING", "ARCHIVING"].includes(data.machineState)) return 4_000;
       if (data.status === "working" || data.status === "queued") return 15_000;
       if (data.pullRequests.some((pr) => !pr.syncedAt || pr.ci === "PENDING" || pr.ci === "EXPECTED"))
         return 15_000;
-      return data.pullRequestCount || data.machineState === "RUNNING" ? 30_000 : false;
+      return data.pullRequestCount || data.machineState === "RUNNING"
+        ? 30_000
+        : data.machineState === "NONE"
+          ? false
+          : 60_000;
     },
   });
 

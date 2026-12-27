@@ -81,29 +81,34 @@ model Verification {
 /// One agent session: its machine, its threads (the main chat, subagents, side chats) and what
 /// it produced. Named Project for the routes (/api/projects); the UI calls it a session.
 model Project {
-  id            String       @id @default(cuid())
-  userId        String
-  title         String
+  id               String       @id @default(cuid())
+  userId           String
+  title            String
   /// The machine asked for (see lib/sessions/machines.ts): its system, vCPUs and memory in GB.
-  machineSystem String       @default("ubuntu-24.04")
-  cpus          Int          @default(2)
-  memoryGb      Int          @default(2)
-  machineState  MachineState @default(NONE)
-  machineError  String?
-  bootStartedAt DateTime?
+  machineSystem    String       @default("ubuntu-24.04")
+  cpus             Int          @default(2)
+  memoryGb         Int          @default(2)
+  machineState     MachineState @default(NONE)
+  machineError     String?
+  bootStartedAt    DateTime?
+  sandboxId        String?      @unique
+  machineCheckedAt DateTime?
+  restorePending   Boolean      @default(false)
+  backupAt         DateTime?
+  backupFailed     Boolean      @default(false)
   /// The repository ("owner/name") and branch chosen for this session, cloned into /workspace when its
   /// machine is created; null when it started without one.
-  repository    String?
-  branch        String?
+  repository       String?
+  branch           String?
   /// This session's compaction threshold (tokens); null follows the user's default.
-  compactAt     Int?
+  compactAt        Int?
   /// The main agent's plan: [{ title, status }].
-  plan          Json?
+  plan             Json?
   /// When the user pinned this session to the top of their list; null when it isn't pinned.
-  pinnedAt      DateTime?
-  createdAt     DateTime     @default(now())
+  pinnedAt         DateTime?
+  createdAt        DateTime     @default(now())
   /// Session activity. Pinning and machine lifecycle events leave it unchanged.
-  updatedAt     DateTime     @default(now())
+  updatedAt        DateTime     @default(now())
 
   user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   threads      Thread[]
@@ -120,8 +125,12 @@ enum MachineState {
   /// Creating the container.
   BOOTING
   RUNNING
+  STOPPING
   /// The container is stopped; its disk is kept and the next message wakes it.
   SLEEPING
+  ARCHIVING
+  ARCHIVED
+  MISSING
   FAILED
 }
 
@@ -303,7 +312,7 @@ enum PullState {
 
 /// A pull request the agent opened during a session, with its latest GitHub snapshot.
 model SessionPullRequest {
-  id           String   @id @default(cuid())
+  id           String    @id @default(cuid())
   projectId    String
   repoFullName String
   number       Int
@@ -321,8 +330,8 @@ model SessionPullRequest {
   syncedAt     DateTime?
   nextSyncAt   DateTime?
   unread       Boolean   @default(false)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 

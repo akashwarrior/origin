@@ -169,6 +169,8 @@ function SessionRow({ session, active }: { session: SessionSummary; active: bool
                   {session.pullRequestCount > 1 && ` · +${session.pullRequestCount - 1} more`}
                 </div>
               )}
+              {session.machineState === "ARCHIVED" && <div className="opacity-80">Machine archived</div>}
+              {session.machineState === "MISSING" && <div className="opacity-80">Workspace missing</div>}
               {session.machineState === "SLEEPING" && session.status !== "sleeping" && (
                 <div className="opacity-80">Machine asleep</div>
               )}

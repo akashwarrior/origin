@@ -52,7 +52,11 @@ it("reserves under the account lock without inspecting providers below quota", a
   expect(mocks.lock).toHaveBeenCalledBefore(mocks.findMany);
   expect(mocks.findMany).toHaveBeenCalledWith(
     expect.objectContaining({
-      where: { userId: "owner", id: { not: "project" }, machineState: { in: ["RUNNING", "BOOTING"] } },
+      where: {
+        userId: "owner",
+        id: { not: "project" },
+        machineState: { in: ["RUNNING", "BOOTING", "STOPPING"] },
+      },
     }),
   );
   expect(inspect).not.toHaveBeenCalled();
