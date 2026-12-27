@@ -9,7 +9,7 @@ import { liveRun } from "./runs.server";
 import { observeResumedStream } from "./resumed-stream";
 
 type StreamConnection = {
-  redis: Pick<ReturnType<typeof createClient>, "eval" | "set" | "get" | "del">;
+  redis: Pick<ReturnType<typeof createClient>, "eval" | "set" | "get" | "getDel" | "del">;
   context: ReturnType<typeof createResumableStreamContext>;
   signal: AbortSignal;
 };
@@ -42,7 +42,7 @@ async function connectStreams(onDisconnect: () => void): Promise<StreamConnectio
     signal.throwIfAborted();
     const context = createResumableStreamContext({
       keyPrefix: "chat",
-      // This server is persistent. The library's completion promise never settles if subscription fails.
+      // The producer drains the stream itself. Subscription failures must not pin a function.
       waitUntil: null,
       publisher: {
         connect: () => publisher.connect(),
@@ -101,9 +101,10 @@ export function streamResponse(stream: ReadableStream<string>) {
 }
 
 export async function resumeChatStream(runId: string, requestSignal: AbortSignal) {
-  const { context, signal } = await chatStreams();
+  const { context, signal, redis } = await chatStreams();
+  const streamId = (await redis.get("origin:agent:stream:" + runId)) ?? runId;
   const stream = await observeResumedStream(
-    context.resumeExistingStream(runId),
+    context.resumeExistingStream(streamId),
     AbortSignal.any([signal, requestSignal]),
     {
       intervalMs: 5_000,

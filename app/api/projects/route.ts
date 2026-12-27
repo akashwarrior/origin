@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { z } from "zod";
 
 import { HttpError, parseJson, parseSearchParams, requireUserId, route } from "@/lib/http.server";
@@ -6,6 +7,7 @@ import { usageLimitReached } from "@/lib/sessions/usage.server";
 import { DEFAULT_MACHINE, machineConfigSchema } from "@/lib/sessions/machines";
 import { createSession, listSessions } from "@/lib/sessions/sessions.server";
 import { UNTITLED_SESSION } from "@/lib/sessions/session-title.server";
+import { maintainWhileActive } from "@/lib/startup.server";
 
 const listSchema = z.object({
   cursor: z.string().max(64).optional(),
@@ -37,6 +39,7 @@ const createSchema = z.strictObject({
 export const GET = route(async (request) => {
   const userId = await requireUserId(request);
   const options = parseSearchParams(request, listSchema, "Invalid query parameters");
+  if (process.env.VERCEL === "1" && !options.cursor) after(maintainWhileActive);
   return Response.json(await listSessions(userId, options));
 });
 

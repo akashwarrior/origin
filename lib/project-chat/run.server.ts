@@ -1,12 +1,13 @@
 import "server-only";
 
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { claim, enqueue, queuedRuns, queueLease, receiveSteering } from "./queue.server";
 import { isDeepStrictEqual } from "node:util";
 
-import type { NextRequest } from "next/server";
 import { z } from "zod";
 
-import { emptyScorecard, runAgent, type AgentOutcome } from "@/ai/agent";
+import { emptyScorecard, runAgent, type AgentCheckpoint, type AgentOutcome } from "@/ai/agent";
 import type { ReasoningEffort } from "@/ai/config";
 import { budgetFor, resolveCompactAt } from "@/ai/context/budget";
 import { agentInstructions, turnContext } from "@/ai/context/instructions";
@@ -18,10 +19,9 @@ import { TraceLogger } from "@/ai/trace-logger";
 import { sseStream, UIMessageBuilder, type UIChunk, type UIPart } from "@/ai/ui-stream";
 import { Prisma } from "@/generated/prisma/client";
 import { AssetStatus, ChatMessageRole } from "@/generated/prisma/enums";
-import { HttpError, parseJson, parseSearchParams } from "@/lib/http.server";
+import { HttpError } from "@/lib/http.server";
 import prisma from "@/lib/prisma";
 import { errorMessage } from "@/lib/utils";
-import { requireProject } from "@/lib/projects/access.server";
 import { sessionEnvironment } from "@/lib/sessions/agent-environment.server";
 import { ensureMachine, touchMachine } from "@/lib/sessions/machine.server";
 import { buildSessionContext } from "@/lib/sessions/session-context.server";
@@ -30,28 +30,17 @@ import { sideChatInstructions } from "@/lib/sessions/side-chat.server";
 import { checkFrequency } from "@/lib/sessions/limits.server";
 import { checkRunBudget, recordUsage, usageLimitReached } from "@/lib/sessions/usage.server";
 
-import { failedRunActivity, getRunParts, stepCount, type ActivityMarker } from "./activity";
+import { failedRunActivity, stepCount, type ActivityMarker } from "./activity";
 import { checkpointForStorage, checkpointMessages } from "./checkpoint.server";
-import { getMessageText, visibleAssistantParts } from "./message";
+import { getMessageText } from "./message";
 import { normalizeSubmittedMessageAssets } from "./message-assets.server";
-import {
-  conversationOrder,
-  getModelMessages,
-  getThreadMessages,
-  messageAssetIds,
-  messageBoundaryFilter,
-  toChatMessage,
-} from "./messages.server";
+import { getModelMessages, messageAssetIds, messageBoundaryFilter, toChatMessage } from "./messages.server";
 import { answeredQuestions } from "./model-messages";
+import { BRIEF_PREFIX, SIDE_CHAT_TITLE, type ProjectChatMessage } from "./protocol";
 import {
-  BRIEF_PREFIX,
-  SIDE_CHAT_TITLE,
-  type ChatThread,
-  type ProjectChatMessage,
-  type ProjectChatSnapshot,
-} from "./protocol";
-import {
+  canRetryRun,
   getActiveChatRunId,
+  latestRunOrder,
   liveRun,
   nextChatRunLease,
   recoverInterruptedRuns,
@@ -60,15 +49,8 @@ import {
   type ActiveRun,
 } from "./runs.server";
 import { chatStreams, chatUnavailable, resumeChatStream, streamResponse } from "./streams.server";
-import { afterThreadRun, recoverSubagents, subagentHost, type RunEnd } from "./subagents.server";
-import {
-  agentRole,
-  isSubagent,
-  requireThread,
-  threadName,
-  threadParam,
-  type ThreadRef,
-} from "./threads.server";
+import { afterThreadRun, subagentHost, type RunEnd } from "./subagents.server";
+import { agentRole, isSubagent, threadSelect, type ThreadRef } from "./threads.server";
 import { lockWorkspace, workspaceBusy } from "./workspace-owner.server";
 
 /**
@@ -78,14 +60,11 @@ import { lockWorkspace, workspaceBusy } from "./workspace-owner.server";
  * exactly on later turns.
  */
 
-const latestRunOrder = [
-  { createdAt: "desc" },
-  { id: "desc" },
-] satisfies Prisma.ChatRunOrderByWithRelationInput[];
 /** What a turn was started with, kept on the run so a failed turn can be retried. */
 const submissionSchema = z.strictObject({ message: z.unknown() });
 type ChatSubmission = z.infer<typeof submissionSchema>;
-const chatRequestSchema = z.union([
+
+export const chatRequestSchema = z.union([
   z.strictObject({ requestId: z.uuid(), submission: submissionSchema }),
   z.strictObject({ requestId: z.uuid(), retryRunId: z.uuid() }),
 ]);
@@ -117,141 +96,22 @@ const continuationSchema = z.object({
   parts: z.array(z.record(z.string(), z.unknown())).max(2_000),
 });
 
-type RouteContext = { params: Promise<{ id: string }> };
-
 const invalidMessage = () => new HttpError(400, "Invalid message");
-
-function canRetryRun(run: { status: string; targetMessageId: string | null; submission: unknown }) {
-  return Boolean(
-    run.targetMessageId && run.submission && (run.status === "FAILED" || run.status === "STOPPED"),
-  );
-}
 
 /** What starts a run. */
 type Trigger =
   /** The person sent a message (or answered the agent's questions, which continues its last reply). */
-  | { kind: "user"; message: ProjectChatMessage; continuation: boolean }
+  | { kind: "user"; message: ProjectChatMessage; continuation: Date | null }
   /** A brief, or reports from subagents, are already stored as the thread's latest messages. */
   | { kind: "background" };
 
-/** The thread's messages and run, as the chat loads them. */
-export async function getProjectChat(request: NextRequest, { params }: RouteContext) {
-  const { id } = await requireProject(request, (await params).id);
-  const cursor = parseSearchParams(
-    request,
-    z.object({
-      after: z.string().max(100).optional(),
-      updatedAt: z.coerce.number().int().nonnegative().max(8.64e15).optional(),
-    }),
-  );
-  // The chat polls this; recovery after a restart runs at most every few seconds per session.
-  const [recovered, thread] = await Promise.all([
-    recoverInterruptedRuns(id),
-    requireThread(id, threadParam(request)),
-  ]);
-  if (recovered) await recoverSubagents(id);
-  const result = await prisma.$transaction(
-    async (tx) => {
-      const [run, attempts, parent] = await Promise.all([
-        tx.chatRun.findFirst({
-          where: { threadId: thread.id },
-          orderBy: latestRunOrder,
-          select: {
-            id: true,
-            requestId: true,
-            status: true,
-            error: true,
-            submission: true,
-            targetMessageId: true,
-            createdAt: true,
-            finishedAt: true,
-          },
-        }),
-        tx.chatRun.findMany({
-          where: {
-            threadId: thread.id,
-            status: { in: ["FAILED", "STOPPED"] },
-            targetMessageId: { not: null },
-            finishedAt: { not: null },
-          },
-          orderBy: conversationOrder,
-          select: {
-            id: true,
-            targetMessageId: true,
-            createdAt: true,
-            finishedAt: true,
-            status: true,
-            error: true,
-            failedActivity: true,
-          },
-        }),
-        thread.parentId
-          ? tx.thread.findUnique({
-              where: { id: thread.parentId },
-              select: { kind: true, path: true },
-            })
-          : null,
-      ]);
-      // Question answers can rewrite the last reply. Only append if its revision still matches.
-      const boundary =
-        cursor.after && cursor.updatedAt && !isSubagent(thread)
-          ? await tx.chatMessage.findFirst({
-              where: { threadId: thread.id, id: cursor.after, updatedAt: new Date(cursor.updatedAt) },
-              select: { id: true, createdAt: true },
-            })
-          : null;
-      return {
-        ...(boundary && { after: boundary.id }),
-        messages: await getThreadMessages(thread.id, tx, boundary ?? undefined),
-        failedRuns: attempts.flatMap((attempt) =>
-          attempt.targetMessageId && attempt.finishedAt
-            ? [
-                {
-                  id: attempt.id,
-                  targetMessageId: attempt.targetMessageId,
-                  status: attempt.status,
-                  error: attempt.error,
-                  startedAt: attempt.createdAt.getTime(),
-                  finishedAt: attempt.finishedAt.getTime(),
-                  steps: Array.isArray(attempt.failedActivity) ? attempt.failedActivity.length : 0,
-                },
-              ]
-            : [],
-        ),
-        run: run && {
-          id: run.id,
-          requestId: run.requestId,
-          status: run.status,
-          error: run.error,
-          canRetry: canRetryRun(run),
-          startedAt: run.createdAt.getTime(),
-          finishedAt: run.finishedAt?.getTime() ?? null,
-        },
-        thread: {
-          id: thread.id,
-          kind: thread.kind,
-          name: threadName(thread),
-          title: thread.title,
-          status: thread.status,
-          parentName: parent ? threadName(parent) : null,
-          branchedFrom: (thread.branchedFrom as ChatThread["branchedFrom"]) ?? null,
-        },
-      } satisfies ProjectChatSnapshot;
-    },
-    { isolationLevel: "RepeatableRead" },
-  );
-  return Response.json(result, { headers: { "Cache-Control": "no-store" } });
-}
-
-/** The person sends a message, answers the agent's questions, or retries a failed turn: in the session's chat or a side chat. */
-export async function startProjectChat(request: Request, { params }: RouteContext) {
-  const project = await requireProject(request, (await params).id);
-  const id = project.id;
-  const parsedBody = await parseJson(request, chatRequestSchema, "Invalid message");
-  const thread = await requireThread(id, threadParam(request)).catch(() => null);
-  // Subagents' conversations are read-only: only their parent agent writes to them.
-  if (!thread || isSubagent(thread)) throw new HttpError(400, "This conversation doesn't take messages.");
-
+/** Submit a new message, answer a question, or retry the last turn. */
+export async function startProjectChat(
+  thread: ThreadRef,
+  parsedBody: z.infer<typeof chatRequestSchema>,
+  signal: AbortSignal,
+) {
+  const id = thread.projectId;
   const { requestId } = parsedBody;
   await recoverInterruptedRuns(id);
   const existing = await prisma.chatRun.findUnique({
@@ -261,7 +121,7 @@ export async function startProjectChat(request: Request, { params }: RouteContex
   if (existing) {
     if (existing.status === "RUNNING") {
       try {
-        const response = await resumeChatStream(existing.id, request.signal);
+        const response = await resumeChatStream(existing.id, signal);
         if (response.status !== 204) return response;
       } catch {
         return chatUnavailable();
@@ -300,6 +160,15 @@ export async function startProjectChat(request: Request, { params }: RouteContex
   if (!trigger) throw invalidMessage();
   try {
     const stream = await startRun({ thread, requestId, trigger, logger });
+    if (typeof stream === "string") {
+      for (let i = 0; i < 24; i++) {
+        const response = await resumeChatStream(stream, signal);
+        if (response.status !== 204) return response;
+        await delay(250, undefined, { signal });
+      }
+      // The UI reconciles an accepted request with the saved run, even if it already finished.
+      throw new HttpError(409, "This request was already accepted.", { runId: stream });
+    }
     return stream ? streamResponse(stream) : chatUnavailable();
   } catch (error) {
     // Two requests raced for the same message or run.
@@ -319,7 +188,7 @@ async function submissionTrigger(
   const user = userMessageSchema.safeParse(message);
   if (user.success) {
     const normalized = await normalizeSubmittedMessageAssets(projectId, user.data as ProjectChatMessage);
-    return normalized ? { kind: "user", message: normalized, continuation: false } : null;
+    return normalized ? { kind: "user", message: normalized, continuation: null } : null;
   }
   const continuation = continuationSchema.safeParse(message);
   if (!continuation.success) {
@@ -333,7 +202,7 @@ async function submissionTrigger(
       threadId,
       role: ChatMessageRole.ASSISTANT,
     },
-    select: { id: true, role: true, parts: true, metadata: true },
+    select: { id: true, role: true, parts: true, metadata: true, updatedAt: true },
   });
   if (!stored) return null;
   const parts = stored.parts as ProjectChatMessage["parts"];
@@ -365,7 +234,7 @@ async function submissionTrigger(
         ...toChatMessage({ ...stored, parts: answered }),
         parts: answered,
       },
-      continuation: true,
+      continuation: stored.updatedAt,
     };
   } catch {
     return null;
@@ -421,7 +290,7 @@ async function startRun({
   requestId: string;
   trigger: Trigger;
   logger: TraceLogger;
-}): Promise<ReadableStream<string> | null> {
+}): Promise<ReadableStream<string> | string | null> {
   const { userId } = await prisma.project.findUniqueOrThrow({
     where: { id: thread.projectId },
     select: { userId: true },
@@ -429,25 +298,15 @@ async function startRun({
   const overLimit = await usageLimitReached(userId);
   if (overLimit) throw new HttpError(429, overLimit);
   await checkFrequency(userId, "runs");
-  const registered = registerChatRun(thread.id);
-  if (!registered) throw new HttpError(409, "The thread is busy. Try again when the current run finishes.");
-  const { run, unregister } = registered;
   const runId = crypto.randomUUID();
-  const feed = await openRunStream(runId).catch((error) => {
-    console.error("Could not open chat stream", error);
-    return null;
-  });
-  if (!feed) {
-    // The next recovery pass will retry background work with its original brief or reports.
-    unregister();
-    return null;
-  }
+  const local = queuedRuns ? null : await openLocalRun(thread.id, runId);
+  if (!queuedRuns && !local) return null;
   let started = false;
   try {
     const message = trigger.kind === "user" ? trigger.message : null;
     // A new message is stored with the run; answers to the agent's questions update its stored reply instead.
     const newMessage = trigger.kind === "user" && !trigger.continuation ? trigger.message : null;
-    const leaseExpiresAt = nextChatRunLease();
+    const leaseExpiresAt = queuedRuns ? queueLease() : nextChatRunLease();
     const runRecord = await prisma.$transaction(async (tx) => {
       await lockWorkspace(tx, thread.projectId);
       const busy = await tx.chatRun.findFirst({
@@ -470,16 +329,21 @@ async function startRun({
         });
         if (!queued) return null;
       }
-      const target =
-        message?.id ??
-        (
-          await tx.chatMessage.findFirst({
+      const latest = newMessage
+        ? null
+        : await tx.chatMessage.findFirst({
             where: { threadId: thread.id },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-            select: { id: true },
-          })
-        )?.id ??
-        null;
+            select: { id: true, updatedAt: true },
+          });
+      if (
+        trigger.kind === "user" &&
+        trigger.continuation &&
+        (latest?.id !== trigger.message.id || latest.updatedAt.getTime() !== trigger.continuation.getTime())
+      ) {
+        throw new HttpError(409, "These questions have changed. Refresh the conversation before answering.");
+      }
+      const target = message?.id ?? latest?.id ?? null;
       if (newMessage) await storeUserMessage(tx, thread, newMessage, messageAssetIds([newMessage]));
       await tx.thread.update({
         where: { id: thread.id },
@@ -503,47 +367,145 @@ async function startRun({
       });
     });
     if (!runRecord) return null;
-    run.startHeartbeat(runRecord.id, leaseExpiresAt);
-    if (newMessage) void nameFromFirstMessage(thread, getMessageText(newMessage)).catch(() => undefined);
-
+    if (!local) {
+      try {
+        await enqueue({ runId });
+      } catch (error) {
+        await settleFailedRun(runId, "Could not queue the agent. You can retry.");
+        throw error;
+      }
+      return runId;
+    }
     started = true;
-    void execute({
-      userId,
-      thread,
-      trigger,
-      run,
-      runId,
-      startedAt: runRecord.createdAt,
-      requestId,
-      logger,
-      write: feed.write,
-    })
-      .catch((error): RunEnd => {
-        console.error("Chat generation failed", error);
-        feed.write({ type: "error", errorText: "The run was interrupted. You can retry it." });
-        return {
-          status: "failed",
-          text: errorMessage(error, "The run was interrupted."),
-          startedAt: runRecord.createdAt,
-        };
-      })
-      .then((end) => {
-        feed.close();
-        unregister();
-        return afterThreadRun(thread, end);
-      })
-      .catch(console.error);
+    const params = { thread, userId, runId, requestId, trigger, startedAt: runRecord.createdAt, logger };
+    void produce(local, params, leaseExpiresAt).catch(console.error);
     if (trigger.kind === "background") {
-      // The resumable stream publishes to subscribers even without a connected browser.
-      void feed.stream.pipeTo(new WritableStream()).catch(console.error);
+      void local.feed.stream.pipeTo(new WritableStream()).catch(console.error);
       return null;
     }
-    return feed.stream;
+    return local.feed.stream;
   } finally {
-    if (!started) {
-      feed.close();
-      unregister();
+    if (!started && local) {
+      local.feed.close();
+      local.unregister();
     }
+  }
+}
+
+async function openLocalRun(threadId: string, streamId: string) {
+  const registered = registerChatRun(threadId);
+  if (!registered) throw new HttpError(409, "The thread is busy. Try again when the current run finishes.");
+  const feed = await openRunStream(streamId).catch((error) => {
+    console.error("Could not open chat stream", error);
+    return null;
+  });
+  if (!feed) {
+    registered.unregister();
+    return null;
+  }
+  return { ...registered, feed };
+}
+
+type Producer = NonNullable<Awaited<ReturnType<typeof openLocalRun>>>;
+type Execution = Omit<Parameters<typeof execute>[0], "run" | "write">;
+
+async function produce({ run, unregister, feed }: Producer, params: Execution, lease: Date) {
+  run.startHeartbeat(params.runId, lease);
+  const { thread, trigger, startedAt, runId } = params;
+  const title =
+    trigger.kind === "user" && !trigger.continuation && !params.checkpoint
+      ? nameFromFirstMessage(thread, getMessageText(trigger.message)).catch(() => undefined)
+      : undefined;
+  let end;
+  try {
+    end = await execute({ ...params, run, write: feed.write });
+  } catch (error) {
+    console.error("Chat generation failed", error);
+    feed.write({ type: "error", errorText: "The run was interrupted. You can retry it." });
+    await settleFailedRun(runId, "The run was interrupted. You can retry it.");
+    end = { status: "failed" as const, text: errorMessage(error, "The run was interrupted."), startedAt };
+  } finally {
+    feed.close();
+    unregister();
+  }
+  if ("paused" in end) {
+    const waiting = await prisma.chatRun.updateMany({
+      where: { id: runId, ...liveRun(), stopRequestedAt: null },
+      data: { leaseExpiresAt: queueLease() },
+    });
+    if (!waiting.count) throw new Error("The run was stopped before handoff.");
+    await enqueue({ runId, checkpoint: end.paused });
+  } else await afterThreadRun(thread, end);
+  await title;
+}
+
+/** Only a ticket issued after the database transaction can start a worker. */
+export async function consumeAgentJob(ticket: string) {
+  // The 300s invocation needs time to cancel tools and persist the final result.
+  const deadline = Date.now() + 260_000;
+  const job = await claim(ticket);
+  if (!job) return;
+  const { runId, checkpoint } = job;
+  const record = await prisma.chatRun.findFirst({
+    where: { id: runId, ...liveRun() },
+    select: {
+      requestId: true,
+      createdAt: true,
+      submission: true,
+      stopRequestedAt: true,
+      thread: { select: { ...threadSelect, project: { select: { userId: true } } } },
+    },
+  });
+  if (!record) return;
+  const { thread, requestId, createdAt: startedAt } = record;
+  try {
+    if (record.stopRequestedAt) {
+      await settleFailedRun(runId, "You stopped this run.");
+      await afterThreadRun(thread, { status: "stopped", text: "", startedAt });
+      return;
+    }
+    const message = (record.submission as { message: ProjectChatMessage } | null)?.message;
+    const trigger: Trigger = message
+      ? { kind: "user", message, continuation: message.role === "assistant" ? startedAt : null }
+      : { kind: "background" };
+    const logger = new TraceLogger(path.join(process.cwd(), "logs", thread.projectId));
+    const { redis } = await chatStreams();
+    const local = await openLocalRun(thread.id, ticket);
+    if (!local) throw new Error("Chat stream unavailable");
+    const drained = local.feed.stream.pipeTo(new WritableStream()).catch(console.error);
+    const lease = nextChatRunLease();
+    try {
+      const claimed = await prisma.chatRun.updateMany({
+        where: { id: runId, ...liveRun(), stopRequestedAt: null },
+        data: { leaseExpiresAt: lease },
+      });
+      if (!claimed.count) throw new Error("Run stopped before starting.");
+      await redis.set("origin:agent:stream:" + runId, ticket, { EX: 3600 });
+    } catch (error) {
+      local.feed.close();
+      local.unregister();
+      throw error;
+    }
+    await produce(
+      local,
+      {
+        userId: thread.project.userId,
+        runId,
+        thread,
+        requestId,
+        startedAt,
+        trigger,
+        logger,
+        checkpoint,
+        deadline,
+      },
+      lease,
+    );
+    await drained;
+  } catch (error) {
+    console.error("Agent worker failed", error);
+    await settleFailedRun(runId, "The agent was interrupted. You can retry.");
+    await afterThreadRun(thread, { status: "failed", text: "The agent was interrupted.", startedAt });
   }
 }
 
@@ -590,7 +552,6 @@ async function storeUserMessage(
       threadId: true,
       role: true,
       parts: true,
-      metadata: true,
     },
   });
   if (!existing) {
@@ -619,6 +580,13 @@ async function storeUserMessage(
   if (newer) throw new HttpError(409, "This message already has a later turn");
 }
 
+export type RunCheckpoint = {
+  agent: AgentCheckpoint;
+  responseId: string;
+  chunks: UIChunk[];
+  prepared: Prepared;
+};
+
 async function execute({
   userId,
   thread,
@@ -629,6 +597,8 @@ async function execute({
   requestId,
   logger,
   write: send,
+  checkpoint,
+  deadline,
 }: {
   userId: string;
   thread: ThreadRef;
@@ -639,13 +609,19 @@ async function execute({
   requestId: string;
   logger: TraceLogger;
   write: (chunk: UIChunk) => void;
+  checkpoint?: RunCheckpoint;
+  deadline?: number;
 }) {
-  const signal = run.controller.signal;
+  const signal = deadline
+    ? AbortSignal.any([run.controller.signal, AbortSignal.timeout(Math.max(0, deadline - Date.now()))])
+    : run.controller.signal;
   const continuation = trigger.kind === "user" && trigger.continuation ? trigger.message : null;
-  const responseId = continuation?.id ?? crypto.randomUUID();
+  const responseId = checkpoint?.responseId ?? continuation?.id ?? crypto.randomUUID();
   const builder = new UIMessageBuilder(continuation ? (continuation.parts as UIPart[]) : []);
   // The reply's text is held back until it is saved, then sent whole (so a reload never shows a reply that was lost).
+  const chunks: UIChunk[] = [];
   const write = (chunk: UIChunk) => {
+    if (deadline) chunks.push(chunk);
     builder.apply(chunk);
     if (!chunk.type.startsWith("text-")) send(chunk);
   };
@@ -656,18 +632,23 @@ async function execute({
   };
   send({ type: "data-run", data: { id: runId, requestId }, transient: true });
   send({ type: "start", messageId: responseId });
-  write(activity as UIChunk);
+  if (checkpoint) for (const chunk of checkpoint.chunks) write(chunk);
+  else write(activity as UIChunk);
 
-  const env = sessionEnvironment(thread.projectId);
-  const scorecard = emptyScorecard();
+  if (queuedRuns) run.inbox.refresh = () => receiveSteering(runId, run.inbox);
+  const env = sessionEnvironment(thread.projectId, deadline);
+  const scorecard = checkpoint?.agent.scorecard ?? emptyScorecard();
   let outcome: AgentOutcome | undefined;
   let aborted = false;
   let failure = "The run ended before completion. You can retry it.";
   let saved: { reply: string; finishedAt: number; steps: number } | null = null;
   try {
-    const prepared = await prepareContext(thread, trigger, env, signal, logger);
+    const prepared = checkpoint?.prepared ?? (await prepareContext(thread, trigger, env, signal, logger));
     signal.throwIfAborted();
     outcome = await runAgent({
+      checkpoint: checkpoint?.agent,
+      // Finish the current step, then hand off before starting another model call.
+      pauseAt: deadline ? deadline - 150_000 : undefined,
       checkBudget: async () => {
         try {
           await checkRunBudget(userId, thread.projectId, runId, startedAt, scorecard);
@@ -690,6 +671,7 @@ async function execute({
       write,
     });
     signal.throwIfAborted();
+    if (outcome.paused) return { paused: { agent: outcome.paused, prepared, responseId, chunks } };
     const finalText = outcome.text.trim();
     const complete =
       outcome.awaitingUserInput ||
@@ -715,7 +697,8 @@ async function execute({
     });
     await logger.write("response.persisted", {});
   } catch (error) {
-    aborted = signal.aborted;
+    aborted = run.controller.signal.aborted;
+    if (!aborted && signal.aborted) failure = "This step exceeded the worker time limit. You can retry it.";
     await logger.write("response.incomplete", { error });
     await prisma.chatRun
       .updateMany({
@@ -962,7 +945,7 @@ async function saveTurn({
     const reply = outcome.awaitingUserInput
       ? ""
       : getMessageText({
-          parts: visibleAssistantParts(getRunParts(parts as ProjectChatMessage["parts"], runId)),
+          parts: kept.slice(kept.findLastIndex((part) => part.type === "step-start") + 1),
         }).trim();
     return { reply, finishedAt: now.getTime(), steps };
   });

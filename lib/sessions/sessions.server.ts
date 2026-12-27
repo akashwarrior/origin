@@ -153,7 +153,6 @@ export async function createSession(
   );
 }
 
-/** A session with what its page shows beyond the list row: plan, pull requests, machine ports. */
 export async function getSessionDetails(id: string): Promise<SessionDetails> {
   const rowQuery = prisma.project.findUniqueOrThrow({
     where: { id },

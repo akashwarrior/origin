@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "pnpm build",
+  "functions": {
+    "app/jobs/agent/route.ts": {
+      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "origin-agent" }]
+    }
+  },
+  "crons": [{ "path": "/jobs/maintenance", "schedule": "0 3 * * *" }]
+}

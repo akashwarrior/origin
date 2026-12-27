@@ -19,9 +19,12 @@ const events = new Set(["pull_request", "pull_request_review", "check_run", "che
 export const POST = route(async (request) => {
   const secret = process.env.GITHUB_WEBHOOK_SECRET;
   if (!secret) throw new HttpError(503, "Webhook is not configured.");
+
   const signature = request.headers.get("x-hub-signature-256");
   if (!signature || !/^sha256=[a-f0-9]{64}$/.test(signature)) throw new HttpError(401, "Invalid signature.");
+
   const limit = 25 * 1024 * 1024;
+
   if (Number(request.headers.get("content-length")) > limit) throw new HttpError(413, "Delivery too large.");
   const mac = createHmac("sha256", secret);
   const chunks: Buffer[] = [];
@@ -32,8 +35,11 @@ export const POST = route(async (request) => {
     mac.update(chunk);
     chunks.push(Buffer.from(chunk));
   }
-  if (!timingSafeEqual(mac.digest(), Buffer.from(signature.slice(7), "hex")))
+
+  if (!timingSafeEqual(mac.digest(), Buffer.from(signature.slice(7), "hex"))) {
     throw new HttpError(401, "Invalid signature.");
+  }
+
   const event = request.headers.get("x-github-event") ?? "";
   if (events.has(event)) {
     const payload = await parseJson(

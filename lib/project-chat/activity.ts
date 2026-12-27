@@ -15,7 +15,7 @@ function isBrowserPreview(part: ChatPart) {
  * report. Steps show inside a "Working" disclosure. Questions to the user and browser preview chips
  * show in the conversation itself, not buried among the steps.
  */
-export function isWorkPart(part: ChatPart) {
+function isWorkPart(part: ChatPart) {
   return (
     (part.type.startsWith("tool-") && part.type !== "tool-requestUserInput" && !isBrowserPreview(part)) ||
     part.type === "dynamic-tool" ||
@@ -131,7 +131,7 @@ export function segmentParts(parts: ChatPart[]): Segment[] {
 }
 
 /** A run's own parts: from its marker to the next one. */
-export function getRunParts(parts: ChatPart[], runId: string) {
+function getRunParts(parts: ChatPart[], runId: string) {
   const start = parts.findIndex((part) => part.type === "data-activity" && part.data.runId === runId);
   if (start < 0) return [];
   const next = parts.findIndex((part, index) => index > start && part.type === "data-activity");
@@ -145,7 +145,6 @@ export function workGroups(parts: ChatPart[], runId: string) {
   );
 }
 
-/** How many steps a run took. */
 export function stepCount(parts: ChatPart[], runId: string) {
   return workGroups(parts, runId).flat().length;
 }

@@ -11,8 +11,13 @@ const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   githubGraphql: vi.fn(),
   markRun: vi.fn(),
+  after: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
+vi.mock("next/server", async (original) => ({
+  ...(await original<typeof import("next/server")>()),
+  after: mocks.after,
+}));
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession: async () => ({ user: { id: "user" } }) } } }));
 vi.mock("./app.server", () => ({ userToken: async (id: string) => "token-" + id }));
 vi.mock("./client.server", () => ({ githubGraphql: mocks.githubGraphql }));
@@ -91,7 +96,25 @@ it("rejects invalid signatures and acknowledges a signed ping without scheduling
   expect(mocks.updateMany).not.toHaveBeenCalled();
 });
 
+it("refreshes only the affected pull after acknowledging a hosted webhook", async () => {
+  vi.stubEnv("VERCEL", "1");
+  mocks.updateMany.mockResolvedValue({ count: 1 });
+  mocks.findMany.mockResolvedValue([]);
+  expect((await send("pull_request", { pull_request: { number: 2 } })).status).toBe(204);
+  expect(mocks.findMany).not.toHaveBeenCalled();
+  await mocks.after.mock.calls[0][0]();
+  expect(mocks.findMany).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: expect.objectContaining({
+        number: 2,
+        repoFullName: { equals: "acme/web", mode: "insensitive" },
+      }),
+    }),
+  );
+});
+
 it("schedules only matching PRs, commits or base branches and never trusts delivered state", async () => {
+  mocks.updateMany.mockResolvedValue({ count: 0 });
   for (const [event, payload, target] of [
     ["pull_request", { pull_request: { number: 2, state: "closed" } }, { number: 2 }],
     ["pull_request_review", { pull_request: { number: 2 } }, { number: 2 }],

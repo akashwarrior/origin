@@ -5,10 +5,21 @@ import type { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 
 const heartbeatMs = 5_000;
-const leaseMs = 90_000;
+export const RUN_LEASE_MS = 90_000;
+
+export const latestRunOrder = [
+  { createdAt: "desc" },
+  { id: "desc" },
+] satisfies Prisma.ChatRunOrderByWithRelationInput[];
+
+export function canRetryRun(run: { status: string; targetMessageId: string | null; submission: unknown }) {
+  return Boolean(
+    run.targetMessageId && run.submission && (run.status === "FAILED" || run.status === "STOPPED"),
+  );
+}
 
 export function nextChatRunLease() {
-  return new Date(Date.now() + leaseMs);
+  return new Date(Date.now() + RUN_LEASE_MS);
 }
 
 /** A run still working: running, with a lease some process keeps renewing. */
@@ -51,7 +62,8 @@ export function registerChatRun(threadId: string) {
         try {
           const nextExpiry = nextChatRunLease();
           const [active] = await prisma.chatRun.updateManyAndReturn({
-            where: { id: runId, ...liveRun() },
+            // An in-flight heartbeat must not shorten the lease issued during a handoff.
+            where: { id: runId, ...liveRun(), AND: { leaseExpiresAt: expiresAt } },
             data: { leaseExpiresAt: nextExpiry },
             select: { stopRequestedAt: true },
           });
@@ -95,6 +107,16 @@ function endRuns(where: Prisma.ChatRunWhereInput, error: string) {
   ]);
 }
 
+export function expiredRun(now = Date.now()): Prisma.ChatRunWhereInput {
+  return {
+    status: "RUNNING",
+    OR: [
+      { leaseExpiresAt: { lte: new Date(now) } },
+      { leaseExpiresAt: null, createdAt: { lte: new Date(now - RUN_LEASE_MS) } },
+    ],
+  };
+}
+
 /**
  * Runs of the session whose lease ran out (the server stopped mid-run) end as failed or stopped.
  * A lease lasts 90s, so checking a session more than every 15s finds nothing new.
@@ -107,17 +129,7 @@ export async function recoverInterruptedRuns(projectId: string) {
     for (const [id, at] of recoveredAt) if (now - at >= 60_000) recoveredAt.delete(id);
   }
   try {
-    await endRuns(
-      {
-        thread: { projectId },
-        status: "RUNNING",
-        OR: [
-          { leaseExpiresAt: { lte: new Date(now) } },
-          { leaseExpiresAt: null, createdAt: { lte: new Date(now - leaseMs) } },
-        ],
-      },
-      "The run was interrupted. You can retry.",
-    );
+    await endRuns({ thread: { projectId }, ...expiredRun(now) }, "The run was interrupted. You can retry.");
     return true;
   } catch (error) {
     recoveredAt.delete(projectId);
@@ -125,7 +137,6 @@ export async function recoverInterruptedRuns(projectId: string) {
   }
 }
 
-/** The thread's running run. */
 export function getActiveChatRunId(threadId: string) {
   return prisma.chatRun.findFirst({ where: { threadId, ...liveRun() }, select: { id: true } });
 }

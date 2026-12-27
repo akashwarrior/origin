@@ -16,6 +16,12 @@ type Part = {
 function describePart(part: Part): string | null {
   const input = part.input ?? {};
   const first = (value: unknown) => (typeof value === "string" ? value.split("\n")[0].slice(0, 200) : "");
+  if (part.type.startsWith("tool-")) {
+    if (part.state === "output-error" || part.output?.status === "error") {
+      return `  ${part.type.slice(5)} failed${input.path ? " for " + first(input.path) : ""}`;
+    }
+    if (part.state !== "output-available") return null;
+  }
   switch (part.type) {
     case "text":
       return part.text?.trim() ? `Agent: ${part.text.trim()}` : null;
@@ -37,8 +43,12 @@ function describePart(part: Part): string | null {
         : [];
       return `  plan: ${items.map((item) => `[${item.status}] ${item.title}`).join("; ")}`;
     }
-    case "tool-openPullRequest":
-      return `  opened pull request ${first(part.output?.url)}`;
+    case "tool-openPullRequest": {
+      const status = part.output?.status;
+      return status === "opened" || status === "updated"
+        ? `  ${status} pull request ${first(part.output?.url)}`
+        : null;
+    }
     default:
       return null;
   }

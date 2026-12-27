@@ -1,5 +1,7 @@
 import "server-only";
 
+import { setTimeout as delay } from "node:timers/promises";
+import { after } from "next/server";
 import type { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { userToken } from "./app.server";
@@ -139,9 +141,9 @@ async function refresh(id: string, due: Date) {
 }
 
 /** Bounded batches of due work, shared across Node processes through the database. */
-export async function syncDuePulls() {
+export async function syncDuePulls(target: Prisma.SessionPullRequestWhereInput = {}) {
   const rows = await prisma.sessionPullRequest.findMany({
-    where: { nextSyncAt: { lte: new Date() } },
+    where: { ...target, nextSyncAt: { lte: new Date() } },
     take: 12,
     orderBy: { nextSyncAt: "asc" },
     select: { id: true, nextSyncAt: true },
@@ -151,9 +153,20 @@ export async function syncDuePulls() {
   }
 }
 
-export function schedulePulls(repo: string, target: Prisma.SessionPullRequestWhereInput) {
-  return prisma.sessionPullRequest.updateMany({
-    where: { ...target, repoFullName: { equals: repo, mode: "insensitive" } },
-    data: { nextSyncAt: new Date(Date.now() + 1500) },
+export async function schedulePulls(repo: string, target: Prisma.SessionPullRequestWhereInput) {
+  const where: Prisma.SessionPullRequestWhereInput = {
+    ...target,
+    repoFullName: { equals: repo, mode: "insensitive" },
+  };
+  const delayMs = 1500;
+  const { count } = await prisma.sessionPullRequest.updateMany({
+    where,
+    data: { nextSyncAt: new Date(Date.now() + delayMs) },
   });
+  if (count && process.env.VERCEL === "1") {
+    after(async () => {
+      await delay(delayMs);
+      await syncDuePulls(where);
+    });
+  }
 }

@@ -18,7 +18,6 @@ export const threadSelect = {
   projectId: true,
   kind: true,
   parentId: true,
-  parentToolCallId: true,
   path: true,
   depth: true,
   title: true,
@@ -79,7 +78,6 @@ export async function requireThread(projectId: string, threadId?: string | null)
   return thread;
 }
 
-/** The thread named in a request's `?thread=`. */
 export function threadParam(request: Request) {
   return new URL(request.url).searchParams.get("thread");
 }
