@@ -88,7 +88,7 @@ describe("runAgent context management", () => {
 });
 
 describe("runAgent requests", () => {
-  it("sends what the AI SDK sent: instructions as the developer message, encrypted reasoning, tool items", async () => {
+  it("serializes developer instructions, encrypted reasoning and tool calls for replay", async () => {
     const fake = fakeModel([streamed({ text: "Done." })]);
     setModelClient(fake);
     await run(
@@ -147,6 +147,8 @@ describe("runAgent requests", () => {
       { type: "function_call_output", call_id: "call_1", output: '{"content":"x"}' },
       { role: "user", content: [{ type: "input_text", text: "next" }] },
     ]);
+    expect(toolNames(request)).toContain("readFile");
+    expect(toolNames(request)).not.toContain("subagent");
     expect(request.tools?.every((tool) => tool.type === "function" && tool.strict === false)).toBe(true);
   });
 
@@ -374,7 +376,11 @@ describe("runAgent steering", () => {
       id: "note",
       parts: [{ type: "text", text: "A note from outside." }],
     });
-    expect(outcome.responseMessages.some((message) => message.role === "user")).toBe(true);
+    expect(outcome.responseMessages).toContainEqual({
+      role: "user",
+      origin: "steering",
+      content: "A note from outside.",
+    });
   });
 
   it("keeps a scorecard of steps, tools and tokens", async () => {
@@ -802,14 +808,6 @@ describe("runAgent subagents", () => {
     expect(sent(calls.main()[2])).toMatch(/status\\+":\\+"stopped/);
     const report = [...calls.main().map(sent), ...host.takeUndelivered()].join("\n");
     expect(report).toMatch(/status=\\*"stopped/);
-  });
-
-  it("is left out without a host", async () => {
-    const fake = fakeModel([streamed({ text: "Done." })]);
-    setModelClient(fake);
-    await run([{ role: "user", content: "Hi" }]);
-    expect(toolNames(fake.calls[0])).toContain("readFile");
-    expect(toolNames(fake.calls[0])).not.toContain("subagent");
   });
 });
 

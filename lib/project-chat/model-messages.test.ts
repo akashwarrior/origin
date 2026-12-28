@@ -39,28 +39,19 @@ it("puts a user message's stored turn context just before it, and keeps attachme
   ]);
 });
 
-it("replays an assistant turn exactly as stored", () => {
-  const modelParts = [
-    {
-      role: "assistant",
-      content: [
-        { type: "reasoning", id: "rs", text: "", encrypted: "E" },
-        { type: "text", text: "Hi" },
-      ],
-    },
-  ];
-  expect(rowModelMessages({ role: "ASSISTANT", parts: [], modelParts, modelContext: null })).toBe(modelParts);
+it("replays stored model messages instead of the rendered assistant reply", () => {
+  const modelParts = [{ role: "assistant", content: [{ type: "reasoning", id: "rs", encrypted: "E" }] }];
+  const parts = [{ type: "text", text: "Hi" }];
+  expect(rowModelMessages({ role: "ASSISTANT", parts, modelParts, modelContext: null })).toEqual(modelParts);
 });
 
-it("reads briefs and reports as user messages", () => {
-  expect(
-    rowModelMessages({
-      role: "REPORT",
-      parts: parts([{ type: "text", text: "<subagent-report>…" }]),
-      modelParts: null,
-      modelContext: null,
-    }),
-  ).toEqual([{ role: "user", origin: "report", content: [{ type: "text", text: "<subagent-report>…" }] }]);
+it("tags user messages with their brief or report origin", () => {
+  const parts = [{ type: "text", text: "Review this" }];
+  for (const role of ["BRIEF", "REPORT"] as const) {
+    expect(rowModelMessages({ role, parts, modelParts: null, modelContext: null })).toEqual([
+      { role: "user", origin: role.toLowerCase(), content: parts },
+    ]);
+  }
 });
 
 it("turns the person's answers into the tool results the model continues from", () => {

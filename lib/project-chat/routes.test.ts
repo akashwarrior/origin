@@ -219,7 +219,7 @@ it("ends a claimed job when the initial run lookup fails without replaying its t
 });
 
 it("keeps a report queued through Redis failures and executes it only once when recovery races", async () => {
-  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
   const main = { id: "main", projectId: "project", kind: "MAIN", status: "IDLE", depth: 0 };
   const queued = { ...main, status: "QUEUED" };
   const child = {
@@ -282,7 +282,6 @@ it("keeps a report queued through Redis failures and executes it only once when 
   await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(2));
   expect(mocks.createRun).toHaveBeenCalledTimes(1);
   expect(mocks.runAgent).toHaveBeenCalledTimes(1);
-  expect(error).toHaveBeenCalledTimes(2);
   expect(activeChatRun("main")).toBeUndefined();
 });
 

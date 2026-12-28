@@ -1,10 +1,12 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { setModelClient } from "@/ai/config";
 import { Inbox, runLoop, type LoopOptions } from "@/ai/loop";
 import { fakeModel, sent, streamed } from "@/ai/test/fakes";
 import { tool } from "@/ai/tools/tool";
+
+vi.mock("node:timers/promises", () => ({ setTimeout: async () => undefined }));
 
 afterEach(() => setModelClient(undefined));
 

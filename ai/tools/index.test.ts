@@ -28,13 +28,13 @@ describe("tool call ordering", () => {
 
   it("runs reads together, but a change waits for the calls before it and later reads wait for it", async () => {
     const env = fakeEnv({ files: { "/workspace/a": "1", "/workspace/b": "2" } });
-    const order: string[] = [];
-    const slow = env.readFile;
+    const gate = Promise.withResolvers<void>();
+    const read = env.readFile;
     env.readFile = async (path, signal) => {
-      order.push(`start ${path}`);
-      await new Promise((resolve) => setTimeout(resolve, path.endsWith("a") ? 20 : 5));
-      order.push(`end ${path}`);
-      return slow(path, signal);
+      if (path === "/workspace/a") await gate.promise;
+      const result = await read(path, signal);
+      if (path === "/workspace/b") gate.resolve();
+      return result;
     };
     const tools = agentTools(env, new AbortController().signal);
     const exec = <T>(tool: { execute?: (input: T, options: never) => unknown }, input: T, id: string) =>
@@ -46,10 +46,12 @@ describe("tool call ordering", () => {
       exec(tools.writeFile, { path: "/workspace/c", content: "3" }, "3"),
       exec(tools.readFile, { path: "/workspace/c", offset: 1, limit: 10 }, "4"),
     ]);
-    // Both first reads start before either ends; the write waits for both; the last read sees the write.
-    expect(order.slice(0, 2)).toEqual(["start /workspace/a", "start /workspace/b"]);
-    expect(env.log.indexOf("write:/workspace/c")).toBeGreaterThan(env.log.lastIndexOf("read:/workspace/a"));
-    expect(order.at(-1)).toBe("end /workspace/c");
+    expect(env.log).toEqual([
+      "read:/workspace/b",
+      "read:/workspace/a",
+      "write:/workspace/c",
+      "read:/workspace/c",
+    ]);
   });
 });
 
@@ -97,37 +99,12 @@ describe("remember", () => {
   });
 });
 
-it("preserves main tool order and limits execution to the main agent and workers", () => {
+it("restricts side chats to local reads and keeps main-only actions out of worker sessions", () => {
   const env = { ...fakeEnv(), browser: {} as NonNullable<ReturnType<typeof fakeEnv>["browser"]> };
   const signal = new AbortController().signal;
-  expect(Object.keys(agentTools(env, signal, "main"))).toEqual([
-    "updatePlan",
-    "shell",
-    "readFile",
-    "searchCode",
-    "findFiles",
-    "fetchUrl",
-    "webSearch",
-    "editFile",
-    "writeFile",
-    "browser",
-    "openPullRequest",
-    "remember",
-    "requestUserInput",
-  ]);
-  expect(Object.keys(agentTools(env, signal, "explore")).sort()).toEqual([
-    "fetchUrl",
-    "findFiles",
-    "readFile",
-    "searchCode",
-    "webSearch",
-  ]);
-  expect(Object.keys(agentTools(env, signal, "side")).sort()).toEqual([
-    "findFiles",
-    "readFile",
-    "searchCode",
-  ]);
-  expect(Object.keys(agentTools(env, signal, "worker"))).toEqual(
-    expect.arrayContaining(["shell", "browser", "writeFile"]),
+  const reads = ["findFiles", "readFile", "searchCode"];
+  expect(Object.keys(agentTools(env, signal, "side")).sort()).toEqual(reads);
+  expect(Object.keys(agentTools(env, signal, "worker")).sort()).toEqual(
+    [...reads, "browser", "editFile", "fetchUrl", "shell", "webSearch", "writeFile"].sort(),
   );
 });

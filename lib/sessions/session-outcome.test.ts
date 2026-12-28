@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { PullSummary } from "./session-types";
-import { featuredPull, pullDescription, sessionOutcome } from "./session-outcome";
+import { featuredPull, sessionOutcome } from "./session-outcome";
 
 const idle = { machine: "SLEEPING", subagents: 0, pull: null };
 const committed = { status: "COMMITTED" as const, needsInput: false, leaseExpiresAt: null };
@@ -58,8 +58,4 @@ it("selects the most actionable PR with newest first on ties", () => {
     expect(featuredPull([open, merged, attention])).toBe(attention);
     expect(sessionOutcome({ ...idle, pull: attention })).toBe("pr-attention");
   }
-  expect(pullDescription(merged)).toBe("Merged");
-  expect(pullDescription({ ...open, review: "APPROVED", ci: "SUCCESS" })).toBe(
-    "Open · Approved · Checks passed",
-  );
 });
