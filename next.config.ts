@@ -3,8 +3,13 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   serverExternalPackages: ["ws"],
   outputFileTracingIncludes: {
-    "/*": ["./lib/sessions/workspace/*.ts", "./lib/sessions/workspace/backup.py"],
     "/jobs/agent": ["./generated/git/*"],
+  },
+  // Next traces the shared Git module into every machine route. Only the worker runs Git on Vercel.
+  outputFileTracingExcludes: {
+    "/api/**": ["./generated/git/**"],
+    "/preview/**": ["./generated/git/**"],
+    "/jobs/maintenance": ["./generated/git/**"],
   },
   // Preserve the actual Host through an internal rewrite, including preview assets under /_next.
   async rewrites() {

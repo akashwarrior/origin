@@ -1,12 +1,5 @@
 allowBuilds:
-  "@mongodb-js/zstd": false
   "@prisma/engines": false
   esbuild: false
-  msgpackr-extract: false
-  node-liblzma: false
   prisma: false
   unrs-resolver: false
-  workerd: false
-overrides:
-  "@types/react": 19.2.18
-  "@types/react-dom": 19.2.4
