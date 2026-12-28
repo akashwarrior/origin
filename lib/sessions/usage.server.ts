@@ -57,18 +57,46 @@ export async function recordUsage(
   startedAt: Date,
   card: Scorecard,
 ) {
+  // The scorecard is cumulative across worker handoffs. Only subtract closed months,
+  // so retrying a write replaces the same month's totals without counting them twice.
+  const month = startOfMonth();
+  const createdAt = startedAt < month ? month : startedAt;
+  const prior =
+    startedAt < month
+      ? (
+          await prisma.usageRecord.aggregate({
+            where: { runId, createdAt: { lt: month } },
+            _sum: {
+              inputTokens: true,
+              cachedInputTokens: true,
+              outputTokens: true,
+              reasoningTokens: true,
+              costUsd: true,
+            },
+          })
+        )._sum
+      : null;
   const amounts = {
-    inputTokens: card.inputTokens,
-    cachedInputTokens: card.cachedInputTokens,
-    outputTokens: card.outputTokens,
-    reasoningTokens: card.reasoningTokens,
-    costUsd: card.costUsd,
+    inputTokens: card.inputTokens - Number(prior?.inputTokens ?? 0),
+    cachedInputTokens: card.cachedInputTokens - Number(prior?.cachedInputTokens ?? 0),
+    outputTokens: card.outputTokens - Number(prior?.outputTokens ?? 0),
+    reasoningTokens: card.reasoningTokens - Number(prior?.reasoningTokens ?? 0),
+    costUsd: card.costUsd - (prior?.costUsd ?? 0),
     scorecard: card as unknown as Prisma.InputJsonValue,
   };
+  if (
+    prior &&
+    !amounts.inputTokens &&
+    !amounts.cachedInputTokens &&
+    !amounts.outputTokens &&
+    !amounts.reasoningTokens &&
+    !amounts.costUsd
+  )
+    return;
   await prisma.usageRecord.upsert({
-    where: { runId },
+    where: { runId_createdAt: { runId, createdAt } },
     update: amounts,
-    create: { userId, projectId, runId, createdAt: startedAt, ...amounts },
+    create: { userId, projectId, runId, createdAt, ...amounts },
   });
 }
 

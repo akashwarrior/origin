@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path/posix";
 
+import { BACKGROUND_NAME, type ShellOptions } from "@/ai/environment";
 import { workspaceJson } from "./controller";
-import type { ProcessResult } from "./workspace/process";
-import { docker, type DockerOptions } from "./docker";
+import type { ProcessOptions, ProcessResult } from "./workspace/process";
+import { docker } from "./docker";
 
 /**
  * Work inside a running Docker container: commands, files and long-running processes. Nothing here
@@ -15,10 +16,8 @@ export type Container = { name: string; workspace: string; remote?: boolean };
 
 type CommandOutcome = { exitCode: number; output: string; timedOut: boolean; truncated: boolean };
 
-type ExecOptions = DockerOptions & { cwd?: string };
-
 const OUTPUT_LIMIT = 64 * 1024;
-const MAX_READ_BYTES = 2 * 1024 * 1024;
+export const MAX_READ_BYTES = 2 * 1024 * 1024;
 
 /** An absolute path inside the container; relative paths are taken from the workspace. */
 export function resolvePath(container: Container, target = ".") {
@@ -30,7 +29,7 @@ export function shellQuote(value: string) {
 }
 
 /** Runs `script` with bash. Env values reach Docker through its client environment, not its argv. */
-export function exec(container: Container, script: string, options: ExecOptions = {}) {
+export function exec(container: Container, script: string, options: ProcessOptions = {}) {
   const { cwd, env = {}, ...rest } = options;
   if (container.remote) {
     const { stdin, signal, ...options } = rest;
@@ -68,12 +67,7 @@ export function exec(container: Container, script: string, options: ExecOptions 
 export async function runCommand(
   container: Container,
   command: string,
-  options: {
-    cwd?: string;
-    timeoutMs: number;
-    signal?: AbortSignal;
-    env?: Record<string, string>;
-  },
+  options: ShellOptions & { env?: Record<string, string> },
 ): Promise<CommandOutcome> {
   const pidFile = `/tmp/agent/cmd-${randomUUID()}.pid`;
   const kill = () =>
@@ -117,14 +111,9 @@ export async function startBackground(
     run?: (script: string) => Promise<CommandOutcome>;
   },
 ) {
-  const id =
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 40) || "process";
-  const logFile = backgroundLog(id);
-  const pidFile = `/tmp/agent/bg-${id}.pid`;
+  if (!BACKGROUND_NAME.test(name)) throw new Error("Invalid background process name.");
+  const logFile = `/tmp/agent/bg-${name}.log`;
+  const pidFile = `/tmp/agent/bg-${name}.pid`;
   const script = [
     "mkdir -p /tmp/agent",
     `p=$(cat ${pidFile} 2>/dev/null); [ -n "$p" ] && kill -0 -- -"$p" 2>/dev/null && { kill -TERM -- -"$p"; sleep 1; }`,
@@ -132,14 +121,14 @@ export async function startBackground(
     `AGENT_CMD=${shellQuote(command)} setsid bash -c 'echo $$ > ${pidFile}; exec bash -lc "$AGENT_CMD"' > ${logFile} 2>&1 < /dev/null &`,
     "sleep 4",
     `p=$(cat ${pidFile} 2>/dev/null); [ -n "$p" ] && kill -0 -- -"$p" 2>/dev/null || { tail -c 4000 ${logFile}; exit 1; }`,
-    `echo "[started '${id}', logging to ${logFile}]"`,
+    `echo "[started '${name}', logging to ${logFile}]"`,
     `tail -c 4000 ${logFile}`,
   ].join("\n");
   const result = await (options.run?.(script) ??
     runCommand(container, script, { cwd: options.cwd, env: options.env, timeoutMs: 30_000 }));
   if (result.exitCode !== 0 || result.timedOut) {
     throw new Error(
-      `Background process '${id}' failed to start. ${result.output.trim() || "See " + logFile}`,
+      `Background process '${name}' failed to start. ${result.output.trim() || "See " + logFile}`,
     );
   }
   return { logFile, output: result.output };
@@ -171,9 +160,6 @@ export async function stopBackground(container: Container, name: string) {
     { timeoutMs: 10_000 },
   );
 }
-
-/** Where a background process logs; `name` is its id from `listBackground`. */
-const backgroundLog = (name: string) => `/tmp/agent/bg-${name}.log`;
 
 export async function readFile(container: Container, target: string, signal?: AbortSignal) {
   const file = resolvePath(container, target);

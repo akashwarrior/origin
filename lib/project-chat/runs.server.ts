@@ -137,8 +137,8 @@ export async function recoverInterruptedRuns(projectId: string) {
   }
 }
 
-export function getActiveChatRunId(threadId: string) {
-  return prisma.chatRun.findFirst({ where: { threadId, ...liveRun() }, select: { id: true } });
+export function getActiveChatRunId(threadId: string, db: Prisma.TransactionClient = prisma) {
+  return db.chatRun.findFirst({ where: { threadId, ...liveRun() }, select: { id: true } });
 }
 
 /** Whether anything runs in the session: its chat or any subagent. */

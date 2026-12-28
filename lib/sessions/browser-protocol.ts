@@ -4,7 +4,6 @@ export const BROWSER_VIEWPORT = { width: 1280, height: 800 };
 export type BrowserViewport = typeof BROWSER_VIEWPORT;
 export type BrowserStatus = BrowserViewport & {
   type: "status";
-  running: boolean;
   url: string;
   title: string;
 };

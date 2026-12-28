@@ -1,5 +1,11 @@
 import type { PullRequestCheck } from "./pull-request-review";
 
+export const checkNodes = `nodes {
+  __typename
+  ... on CheckRun { name status conclusion detailsUrl }
+  ... on StatusContext { context state targetUrl }
+}`;
+
 export type CheckContext =
   | {
       __typename: "CheckRun";

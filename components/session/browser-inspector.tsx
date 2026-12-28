@@ -112,6 +112,8 @@ export function BrowserInspectorOverlay({
   const displayWidth = viewportWidth * scaleX;
   const displayHeight = viewportHeight * scaleY;
   const guideBox = activeBox ? scaled(activeBox) : null;
+  const right = guideBox ? guideBox.x + guideBox.width : undefined;
+  const bottom = guideBox ? guideBox.y + guideBox.height : undefined;
   const regionBox = region ? scaled(region) : null;
   const strokeBox = (() => {
     const pts = strokes.flat();
@@ -184,53 +186,20 @@ export function BrowserInspectorOverlay({
     <div hidden={!visible} inert={sending} className="pointer-events-none absolute inset-0 overflow-hidden">
       {guideBox ? (
         <svg className="absolute inset-0 size-full">
-          <line
-            x1={guideBox.x}
-            y1={0}
-            x2={guideBox.x}
-            y2={displayHeight}
-            stroke="#3b82f6"
-            strokeOpacity="0.45"
-            strokeWidth="1"
-            strokeDasharray="3 3"
-          />
-          <line
-            x1={guideBox.x + guideBox.width}
-            y1={0}
-            x2={guideBox.x + guideBox.width}
-            y2={displayHeight}
-            stroke="#3b82f6"
-            strokeOpacity="0.45"
-            strokeWidth="1"
-            strokeDasharray="3 3"
-          />
-          <line
-            x1={0}
-            y1={guideBox.y}
-            x2={displayWidth}
-            y2={guideBox.y}
-            stroke="#3b82f6"
-            strokeOpacity="0.45"
-            strokeWidth="1"
-            strokeDasharray="3 3"
-          />
-          <line
-            x1={0}
-            y1={guideBox.y + guideBox.height}
-            x2={displayWidth}
-            y2={guideBox.y + guideBox.height}
-            stroke="#3b82f6"
-            strokeOpacity="0.45"
-            strokeWidth="1"
-            strokeDasharray="3 3"
-          />
+          <g stroke="var(--primary)" strokeOpacity="0.45" strokeDasharray="3 3">
+            <line x1={guideBox.x} x2={guideBox.x} y2={displayHeight} />
+            <line x1={right} x2={right} y2={displayHeight} />
+            <line y1={guideBox.y} y2={guideBox.y} x2={displayWidth} />
+            <line y1={bottom} y2={bottom} x2={displayWidth} />
+          </g>
           <rect
             x={guideBox.x}
             y={guideBox.y}
             width={Math.max(1, guideBox.width)}
             height={Math.max(1, guideBox.height)}
-            fill={selected ? "rgba(59, 130, 246, 0.08)" : "rgba(59, 130, 246, 0.05)"}
-            stroke="#3b82f6"
+            fill="var(--primary)"
+            fillOpacity={selected ? 0.08 : 0.05}
+            stroke="var(--primary)"
             strokeWidth={selected ? "1.5" : "1"}
           />
         </svg>

@@ -16,7 +16,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import type { ReplyTo } from "@/ai/message/metadata";
-import { MAX_CHAT_ATTACHMENTS_SIZE } from "@/lib/assets";
+import { CHAT_ATTACHMENT_ACCEPT, MAX_CHAT_ATTACHMENTS_SIZE } from "@/lib/assets";
 import { morphHeight } from "@/lib/motion";
 
 import {
@@ -122,6 +122,7 @@ type PromptInputContextValue = {
   globalDrop: boolean;
   announce: (message: string) => void;
   hintId: string;
+  coarse: boolean;
   canSubmit: boolean;
   blockedReason: string | null;
   commands?: PromptCommand[];
@@ -173,6 +174,42 @@ function writeDraft(key: string, value: string) {
   } catch {}
 }
 
+function usePromptDraft(key: string) {
+  const [text, update] = React.useState("");
+  const pending = React.useRef<{ timer: number; value: string } | null>(null);
+  const flush = React.useCallback(() => {
+    if (!pending.current) return;
+    window.clearTimeout(pending.current.timer);
+    writeDraft(key, pending.current.value);
+    pending.current = null;
+  }, [key]);
+
+  React.useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage is only available after hydration.
+    update(readDraft(key));
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [key, flush]);
+
+  const setText = React.useCallback(
+    (value: string) => {
+      update(value);
+      window.clearTimeout(pending.current?.timer);
+      if (value) pending.current = { value, timer: window.setTimeout(flush, 400) };
+      else {
+        pending.current = null;
+        writeDraft(key, "");
+      }
+    },
+    [key, flush],
+  );
+
+  return [text, setText] as const;
+}
+
 let queued = 0;
 
 type PromptInputProps = Omit<React.ComponentProps<"form">, "onSubmit" | "value"> &
@@ -202,7 +239,6 @@ function PromptInput({
   commands,
   replyTo,
   setReplyTo,
-  accept,
   maxFiles,
   maxFileSize,
   upload,
@@ -210,7 +246,8 @@ function PromptInput({
   children,
   ...props
 }: PromptInputProps) {
-  const [text, setText] = React.useState("");
+  const [text, setText] = usePromptDraft(draftKey);
+  const coarse = useCoarsePointer();
   const [queues, setQueues] = useAtom(queuesAtom);
   const queue = queues[draftKey] ?? emptyQueue;
   const setQueue = React.useCallback(
@@ -239,25 +276,11 @@ function PromptInput({
   }, []);
 
   const files = usePromptFiles({
-    accept,
     maxFiles,
     maxFileSize,
     upload,
     onReject: (file, reason) => announce(`${file.name || "File"} not added. ${reason}.`),
   });
-
-  // The saved draft is read after hydration: the server has no localStorage.
-  React.useEffect(() => {
-    const draft = readDraft(draftKey);
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (draft) setText(draft);
-  }, [draftKey, setText]);
-
-  // Saved once typing pauses, not on every keystroke (storage writes are synchronous).
-  React.useEffect(() => {
-    const timer = window.setTimeout(() => writeDraft(draftKey, text), 400);
-    return () => window.clearTimeout(timer);
-  }, [draftKey, text]);
 
   const addFiles = React.useCallback(
     (incoming: File[], extra?: { pasted?: string }) => {
@@ -306,7 +329,7 @@ function PromptInput({
         delivering.current = false;
       }
     },
-    [announce, draftKey, files, onStop, onSubmit, setQueue, setReplyTo],
+    [announce, draftKey, files, onStop, onSubmit, setQueue, setReplyTo, setText],
   );
 
   // Once the reply finishes, the next queued message goes out.
@@ -323,11 +346,9 @@ function PromptInput({
   const over = maxLength !== undefined && text.length > maxLength;
   const empty = !text.trim() && ready.length === 0;
   const attachmentError =
-    maxFiles !== undefined && ready.length > maxFiles
-      ? `You can attach up to ${maxFiles} files`
-      : ready.reduce((sum, entry) => sum + entry.size, 0) > MAX_CHAT_ATTACHMENTS_SIZE
-        ? `Attachments can add up to ${formatBytes(MAX_CHAT_ATTACHMENTS_SIZE)}`
-        : null;
+    ready.reduce((sum, entry) => sum + entry.size, 0) > MAX_CHAT_ATTACHMENTS_SIZE
+      ? `Attachments can add up to ${formatBytes(MAX_CHAT_ATTACHMENTS_SIZE)}`
+      : null;
   const blockedReason = over
     ? `Your message is over ${maxLength!.toLocaleString()} characters`
     : uploading
@@ -341,11 +362,10 @@ function PromptInput({
   const runCommand = React.useCallback(
     (command: PromptCommand, args: string) => {
       setText("");
-      writeDraft(draftKey, "");
       command.run?.(args);
       textareaRef.current?.focus();
     },
-    [draftKey, setText],
+    [setText],
   );
 
   const submit = React.useCallback(() => {
@@ -368,7 +388,6 @@ function PromptInput({
     };
     setReplyTo?.(null);
     setText("");
-    writeDraft(draftKey, "");
     if (busy) {
       const item = { ...message, id: `queued-${++queued}` };
       setQueue((list) => [...list, item]);
@@ -385,7 +404,6 @@ function PromptInput({
     text,
     files,
     busy,
-    draftKey,
     setText,
     deliver,
     announce,
@@ -477,6 +495,7 @@ function PromptInput({
     globalDrop,
     announce,
     hintId,
+    coarse,
     canSubmit,
     blockedReason,
     commands,
@@ -524,7 +543,7 @@ function PromptInput({
           ref={inputRef}
           type="file"
           multiple
-          accept={accept}
+          accept={CHAT_ATTACHMENT_ACCEPT}
           tabIndex={-1}
           aria-hidden="true"
           className="hidden"
@@ -535,7 +554,9 @@ function PromptInput({
           }}
         />
         <span id={hintId} className="hidden">
-          Press Enter to send and Shift Enter for a new line.
+          {coarse
+            ? "Press Control or Command plus Enter to send and Enter for a new line."
+            : "Press Enter to send and Shift Enter for a new line."}
         </span>
         <span role="status" className="sr-only">
           {announcement}
@@ -614,12 +635,10 @@ function PromptInputTextarea({
   autoFocus,
   onKeyDown,
   onPaste,
-  placeholder = "Ask anything",
   ...props
 }: React.ComponentProps<"textarea">) {
   const context = usePromptInput("PromptInputTextarea");
-  const coarse = useCoarsePointer();
-  const { textareaRef, text } = context;
+  const { textareaRef, text, coarse } = context;
 
   React.useEffect(() => {
     if (autoFocus && !readCoarse()) textareaRef.current?.focus({ preventScroll: true });
@@ -680,7 +699,6 @@ function PromptInputTextarea({
         data-slot="prompt-input-textarea"
         name="message"
         value={text}
-        placeholder={placeholder}
         disabled={context.disabled}
         dir="auto"
         rows={1}
@@ -853,7 +871,7 @@ function PromptInputSubmit({ className }: { className?: string }) {
             context.blockedReason
           ) : (
             <>
-              {queueing ? "Queue" : "Send"} <Keys hotkey="enter" />
+              {queueing ? "Queue" : "Send"} <Keys hotkey={context.coarse ? "mod+enter" : "enter"} />
             </>
           )}
         </TooltipContent>

@@ -50,7 +50,6 @@ const summarySelect = {
   repository: true,
   branch: true,
   pinnedAt: true,
-  createdAt: true,
   updatedAt: true,
   threads: {
     where: { kind: "MAIN" },
@@ -106,7 +105,6 @@ function toSummary(row: SummaryRow): SessionSummary {
     pullRequestCount: row.pullRequests.length,
     unread: !!unreadRun(row) || row.pullRequests.some((pr) => pr.unread),
     pinned: row.pinnedAt !== null,
-    createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -145,12 +143,10 @@ export async function createSession(
 ) {
   // Every session starts with its main thread: the conversation with the user.
   const size = { machineSystem: machine.system, cpus: machine.cpus, memoryGb: machine.memoryGb };
-  return toSummary(
-    await prisma.project.create({
-      data: { userId, ...data, ...size, threads: { create: { kind: "MAIN", path: "" } } },
-      select: summarySelect,
-    }),
-  );
+  return prisma.project.create({
+    data: { userId, ...data, ...size, threads: { create: { kind: "MAIN", path: "" } } },
+    select: { id: true },
+  });
 }
 
 export async function getSessionDetails(id: string): Promise<SessionDetails> {
@@ -188,11 +184,8 @@ export async function getSessionDetails(id: string): Promise<SessionDetails> {
       path: true,
       title: true,
       kind: true,
-      effort: true,
       status: true,
       parentToolCallId: true,
-      createdAt: true,
-      finishedAt: true,
     },
   });
   // Each thread's latest run, so an open chat notices a run it didn't start (a subagent's report waking it).
@@ -237,11 +230,8 @@ export async function getSessionDetails(id: string): Promise<SessionDetails> {
       name: subagentName(thread.path),
       title: thread.title ?? "",
       kind: thread.kind === "WORKER" ? "worker" : "explore",
-      effort: thread.effort,
       status: SUBAGENT_STATUS[thread.status],
       toolCallId: thread.parentToolCallId,
-      createdAt: thread.createdAt.toISOString(),
-      finishedAt: thread.finishedAt?.toISOString() ?? null,
     })),
   };
 }

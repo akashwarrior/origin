@@ -126,7 +126,7 @@ function mainTools(
   },
 ) {
   return {
-    updatePlan: inOrder(updatePlan(env), false),
+    updatePlan: inOrder(updatePlan(env), true),
     shell,
     ...read,
     editFile,
@@ -135,7 +135,7 @@ function mainTools(
     openPullRequest: inOrder(openPullRequest(env, signal), true),
     remember: inOrder(remember(env), true),
     ...subagents,
-    requestUserInput: requestUserInput(),
+    requestUserInput,
   };
 }
 

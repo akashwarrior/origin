@@ -97,8 +97,6 @@ function useExplorer() {
   return context;
 }
 
-/* Files */
-
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif|ico|bmp)$/i;
 const CODE =
   /\.(m?[jt]sx?|c[jt]s|py|rb|go|rs|java|kt|swift|c|h|cpp|hpp|cs|php|sh|bash|zsh|sql|css|scss|html|vue|svelte|ya?ml|toml|prisma)$/i;
@@ -111,7 +109,6 @@ export function FileTypeIcon({ path, className }: { path: string; className?: st
   return <FileIcon className={className} />;
 }
 
-/** A path as its file name, then its folder (muted). */
 function PathName({ path }: { path: string }) {
   const slash = path.lastIndexOf("/");
   return (
@@ -181,7 +178,7 @@ function TreeRow({
   const indent = { paddingLeft: `${depth * 12 + 8}px` };
   const row = "h-7 w-full justify-start gap-1.5 rounded-none pr-3 text-sm font-normal";
   if (!node.children) {
-    const code = status[node.path];
+    const code = Object.hasOwn(status, node.path) ? status[node.path] : undefined;
     return (
       <Button
         variant="ghost"

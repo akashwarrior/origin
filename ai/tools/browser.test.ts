@@ -6,6 +6,19 @@ import { browser } from "@/ai/tools/browser";
 const signal = new AbortController().signal;
 const options = { toolCallId: "t1", messages: [], abortSignal: signal };
 
+const portResult = {
+  ports: [
+    {
+      port: 3001,
+      process: "next-server",
+      url: "http://localhost:3001",
+      previewUrl: "https://session-3001.preview.example",
+    },
+  ],
+  currentUrl: "http://localhost:3000",
+  title: "App",
+};
+
 function fakeBrowser(): BrowserHost {
   const page = {
     url: "http://localhost:3000",
@@ -13,6 +26,15 @@ function fakeBrowser(): BrowserHost {
     snapshot: '- button "Submit"',
     recentErrors: [],
   };
+  const screenshot = (url: string, imageUrl: string) => ({
+    url,
+    title: page.title,
+    mediaType: "image/jpeg" as const,
+    base64: "/9j/4AAQ",
+    width: 1280,
+    height: 800,
+    imageUrl,
+  });
   return {
     open: vi.fn(async (url) => ({ ...page, url })),
     preview: vi.fn(async ({ port, url, title }) => ({
@@ -22,45 +44,14 @@ function fakeBrowser(): BrowserHost {
       previewUrl: "https://session-3001.preview.example",
     })),
     snapshot: vi.fn(async () => page),
-    screenshot: vi.fn(async (opts) => ({
-      url: opts?.url ?? page.url,
-      title: page.title,
-      mediaType: "image/jpeg" as const,
-      base64: "/9j/4AAQ",
-      width: 1280,
-      height: 800,
-      imageUrl: "/api/assets/shot-1",
-    })),
+    screenshot: vi.fn(async (opts) => screenshot(opts?.url ?? page.url, "/api/assets/shot-1")),
     run: vi.fn(async (_script, opts) => ({
       ...page,
       value: { signedIn: true },
-      ...(opts?.screenshot
-        ? {
-            screenshot: {
-              url: page.url,
-              title: page.title,
-              mediaType: "image/jpeg" as const,
-              base64: "/9j/4AAQ",
-              width: 1280,
-              height: 800,
-              imageUrl: "/api/assets/shot-run",
-            },
-          }
-        : {}),
+      ...(opts?.screenshot ? { screenshot: screenshot(page.url, "/api/assets/shot-run") } : {}),
     })),
     console: vi.fn(async () => ({ url: page.url, title: page.title, entries: [] })),
-    ports: vi.fn(async () => ({
-      ports: [
-        {
-          port: 3001,
-          process: "next-server",
-          url: "http://localhost:3001",
-          previewUrl: "https://session-3001.preview.example",
-        },
-      ],
-      currentUrl: page.url,
-      title: page.title,
-    })),
+    ports: vi.fn(async () => structuredClone(portResult)),
     close: vi.fn(async () => undefined),
   };
 }
@@ -122,17 +113,8 @@ describe("browser tool", () => {
   it("reports active ports and creates clickable previews on any port", async () => {
     const host = fakeBrowser();
     const ports = await browser(host, signal).execute!({ action: "ports" }, options);
-    expect(ports).toMatchObject({
-      currentUrl: "http://localhost:3000",
-      ports: [
-        {
-          port: 3001,
-          process: "next-server",
-          url: "http://localhost:3001",
-          previewUrl: "https://session-3001.preview.example",
-        },
-      ],
-    });
+    expect(host.ports).toHaveBeenCalledWith(signal);
+    expect(ports).toEqual(portResult);
     const preview = await browser(host, signal).execute!(
       { action: "preview", port: 3001, title: "Next.js app" },
       options,

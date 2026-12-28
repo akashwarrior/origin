@@ -4,7 +4,7 @@ import { getAssetIdFromUrl, type ChatFilePart } from "@/lib/assets";
 
 import type { ProjectChatMessage } from "./protocol";
 
-export type StoredRow = {
+type StoredRow = {
   role: ChatMessageRole;
   parts: unknown;
   metadata?: unknown;

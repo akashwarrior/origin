@@ -48,11 +48,21 @@ export async function syncSandbox(project: Observation) {
   const matching = sandbox?.id === project.sandboxId ? sandbox : null;
   const state = sandboxState(matching?.state);
   if (!state) return;
-  // The provider can finish booting after our worker times out, before the
-  // checkout has been prepared. An explicit retry must finish that step.
-  const interrupted =
+  // Leave a stop claim in place during the provider request (30s timeout).
+  if (
+    project.machineState === "STOPPING" &&
     state === "RUNNING" &&
-    (project.machineState === "FAILED" || (project.machineState === "BOOTING" && !!project.bootStartedAt));
+    project.machineCheckedAt &&
+    Date.now() - project.machineCheckedAt.getTime() < 60_000
+  )
+    return;
+  // Even a sandbox that reappears after a 404 can have an unfinished checkout.
+  // An explicit retry must verify setup before exposing it.
+  const interrupted =
+    state !== "MISSING" &&
+    (project.machineState === "FAILED" ||
+      project.machineState === "MISSING" ||
+      (project.machineState === "BOOTING" && !!project.bootStartedAt));
   const machineState = project.restorePending ? "MISSING" : interrupted ? "FAILED" : state;
   const changed = machineState !== project.machineState;
   const saved = await prisma.project.updateMany({

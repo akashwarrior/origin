@@ -53,12 +53,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSession, useUpdateAgentSettings, useUpdateSession } from "@/hooks/use-sessions";
 import { useThreadChat } from "@/hooks/use-thread-chat";
-import {
-  CHAT_ATTACHMENT_ACCEPT,
-  MAX_CHAT_ATTACHMENTS,
-  MAX_CHAT_ATTACHMENT_SIZE,
-  type ChatFilePart,
-} from "@/lib/assets";
+import { MAX_CHAT_ATTACHMENTS, MAX_CHAT_ATTACHMENT_SIZE, type ChatFilePart } from "@/lib/assets";
 import { BRAND } from "@/lib/brand";
 import { preferencesAtom } from "@/lib/preferences";
 import { getMessageText } from "@/lib/project-chat/message";
@@ -89,12 +84,6 @@ function latestContextUsage(messages: ProjectChatMessage[]) {
 export type ThreadChatHandle = {
   send: (text: string) => Promise<void>;
 };
-
-/**
- * A conversation of the session, the same everywhere: the session's chat, a side chat, or a
- * subagent's thread (read-only). What differs is passed in: a composer or not, the empty state, and
- * whatever sits above the messages.
- */
 
 function playChime() {
   const context = new AudioContext();
@@ -466,7 +455,6 @@ function Composer({
         status={status}
         onStop={onStop}
         onSubmit={onSubmit}
-        accept={CHAT_ATTACHMENT_ACCEPT}
         maxFiles={MAX_CHAT_ATTACHMENTS}
         maxFileSize={MAX_CHAT_ATTACHMENT_SIZE}
         upload={upload}

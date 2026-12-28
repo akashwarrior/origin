@@ -383,6 +383,12 @@ async function seedDemo() {
           where: {
             ...where,
             machineState: "NONE",
+            compactAt: null,
+            OR: entries.map(({ id, item }) => ({
+              id,
+              title: item.title,
+              pinnedAt: item.pinned ? { equals: tx.project.fields.updatedAt } : null,
+            })),
             assets: { none: {} },
             threads: { every: { kind: "MAIN", runs: { every: { requestId: { startsWith: "demo-" } } } } },
           },

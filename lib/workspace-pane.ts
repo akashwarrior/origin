@@ -6,7 +6,7 @@
 
 export const PANE_WIDTH_COOKIE = "pane_width";
 const MAX_AGE = 60 * 60 * 24 * 30;
-/** Enough tabs to come back to; more would push the cookie past its size limit. */
+const MAX_COOKIE_BYTES = 4096;
 const MAX_TABS = 12;
 
 export const paneCookieName = (sessionId: string) => `pane_${sessionId}`;
@@ -41,23 +41,35 @@ export function parsePaneState(value: string | undefined): PaneState {
   }
 }
 
-function writeCookie(name: string, value: string, path: string) {
-  document.cookie = `${name}=${value}; path=${path}; max-age=${MAX_AGE}; samesite=lax`;
+function paneCookie(name: string, value: string, path: string) {
+  return `${name}=${value}; path=${path}; max-age=${MAX_AGE}; samesite=lax`;
 }
 
 export function savePaneState(sessionId: string, state: PaneState) {
+  const name = paneCookieName(sessionId);
+  const path = `/sessions/${encodeURIComponent(sessionId)}`;
   const start = Math.max(0, state.active + 1 - MAX_TABS);
-  writeCookie(
-    paneCookieName(sessionId),
-    encodeURIComponent(
-      JSON.stringify({
-        ...state,
-        tabs: state.tabs.slice(start, start + MAX_TABS),
-        active: state.active - start,
-      }),
-    ),
-    `/sessions/${encodeURIComponent(sessionId)}`,
-  );
+  const tabs = state.tabs.slice(start, start + MAX_TABS);
+  let active = state.active - start;
+  // Keep the active tab and trim distant tabs until the entire encoded cookie fits.
+  const encode = () =>
+    paneCookie(name, encodeURIComponent(JSON.stringify({ open: state.open, tabs, active })), path);
+  let value = encode();
+  while (value.length > MAX_COOKIE_BYTES && tabs.length > 1) {
+    if (active >= tabs.length - active) {
+      tabs.shift();
+      active--;
+    } else {
+      tabs.pop();
+    }
+    value = encode();
+  }
+  // Even a single deeply nested path can exceed the limit.
+  if (value.length > MAX_COOKIE_BYTES) {
+    tabs[0] = "files";
+    value = encode();
+  }
+  document.cookie = value;
 }
 
 export function parsePaneWidth(value: string | undefined) {
@@ -66,5 +78,5 @@ export function parsePaneWidth(value: string | undefined) {
 }
 
 export function savePaneWidth(width: number) {
-  writeCookie(PANE_WIDTH_COOKIE, String(Math.round(width)), "/sessions");
+  document.cookie = paneCookie(PANE_WIDTH_COOKIE, String(Math.round(width)), "/sessions");
 }

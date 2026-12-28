@@ -1,11 +1,31 @@
 import { describe, expect, it } from "vitest";
 
 import { agentTools } from "@/ai/tools";
+import { validateUserInputResponse } from "@/ai/tools/request-user-input";
 import { fakeEnv, memoryStore } from "@/ai/test/fakes";
 
 const options = (id: string) => ({ toolCallId: id, messages: [], context: {} }) as never;
 
 describe("tool call ordering", () => {
+  it("saves plans in call order even when the first write takes longer", async () => {
+    const env = fakeEnv();
+    const gate = Promise.withResolvers<void>();
+    const writes: string[] = [];
+    env.savePlan = async ([item]) => {
+      if (item.title === "first") await gate.promise;
+      writes.push(item.title);
+    };
+    const { updatePlan } = agentTools(env, new AbortController().signal);
+    const completed = Promise.all(
+      ["first", "second"].map((title) =>
+        updatePlan.execute!({ items: [{ title, status: "pending" }] }, options(title)),
+      ),
+    );
+    gate.resolve();
+    await completed;
+    expect(writes).toEqual(["first", "second"]);
+  });
+
   it("runs reads together, but a change waits for the calls before it and later reads wait for it", async () => {
     const env = fakeEnv({ files: { "/workspace/a": "1", "/workspace/b": "2" } });
     const order: string[] = [];
@@ -31,6 +51,25 @@ describe("tool call ordering", () => {
     expect(env.log.indexOf("write:/workspace/c")).toBeGreaterThan(env.log.lastIndexOf("read:/workspace/a"));
     expect(order.at(-1)).toBe("end /workspace/c");
   });
+});
+
+it("requires exactly one valid choice on an option-only question", () => {
+  const question = {
+    id: "mode",
+    header: "Mode",
+    question: "Which?",
+    options: [
+      { id: "a", label: "A" },
+      { id: "b", label: "B" },
+    ],
+    allowFreeText: false,
+  };
+  const answer = (fields: object) =>
+    validateUserInputResponse({ questions: [question] }, { answers: [{ questionId: "mode", ...fields }] });
+  expect(answer({ selectedOptionId: "a" }).answers[0].selectedOptionId).toBe("a");
+  expect(() => answer({ selectedOptionId: "a", text: "other" })).toThrow();
+  expect(() => answer({ selectedOptionId: "", text: "other" })).toThrow();
+  expect(() => answer({ text: "other" })).toThrow();
 });
 
 describe("remember", () => {

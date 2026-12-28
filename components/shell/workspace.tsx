@@ -6,13 +6,13 @@ import { dehydratedState, prefetch } from "@/lib/queries.server";
 
 export async function Workspace({ user, children }: { user: SignedInUser; children: React.ReactNode }) {
   const [cookieStore] = await Promise.all([cookies(), prefetch.sessions(user.id)]);
-  const { name, email, emailVerified, image } = user;
+  const { name, email, image } = user;
 
   return (
     <HydrationBoundary state={dehydratedState()}>
       <AppShell
         sidebarOpen={cookieStore.get("sidebar_state")?.value !== "false"}
-        user={{ id: user.id, name, email, emailVerified, image }}
+        user={{ id: user.id, name, email, image }}
       >
         {children}
       </AppShell>

@@ -63,20 +63,21 @@ export async function reserveMachine(
         return;
       const state = await inspect(machine.id).catch(() => "unknown");
       if (state !== "stopped" && state !== "archived" && state !== "missing") return;
+      const incomplete = machine.machineState === "BOOTING" && machine.bootStartedAt && machine.sandboxId;
+      let machineState: "FAILED" | "ARCHIVED" | "SLEEPING" | "MISSING";
+      let machineError = null;
+      if (state === "missing") {
+        machineState = machine.sandboxId ? "MISSING" : "FAILED";
+        machineError = "The machine is missing.";
+      } else if (incomplete) {
+        machineState = "FAILED";
+        machineError = "Workspace setup was interrupted. Try starting it again.";
+      } else {
+        machineState = state === "archived" ? "ARCHIVED" : "SLEEPING";
+      }
       await prisma.project.updateMany({
         where: machine,
-        data: {
-          machineState:
-            state === "archived"
-              ? "ARCHIVED"
-              : state === "stopped"
-                ? "SLEEPING"
-                : machine.sandboxId
-                  ? "MISSING"
-                  : "FAILED",
-          machineError: state === "missing" ? "The machine is missing." : null,
-          bootStartedAt: null,
-        },
+        data: { machineState, machineError, bootStartedAt: null },
       });
     }),
   );

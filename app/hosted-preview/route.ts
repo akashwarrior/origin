@@ -13,7 +13,7 @@ export const GET = route(async (request) => {
     return new Response(null, { status: 404 });
   serve ??= hostedPreview({
     ...previewDependencies(),
-    endpoint: ({ projectId, port }) => daytonaPreview(machineName(projectId), port),
+    endpoint: ({ projectId, port }, sandboxId) => daytonaPreview(machineName(projectId), port, sandboxId),
   });
   return serve(request);
 });

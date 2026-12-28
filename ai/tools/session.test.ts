@@ -35,6 +35,18 @@ it("tells the agent which uncommitted changes a pull request left out", async ()
   expect(result.warning).toContain("src/a.ts");
 });
 
+it("keeps a rejected origin URL out of the tool result", async () => {
+  const env = fakeEnv({ inspect: () => "https://user:private@example.org/acme/app\nagent/fix" });
+  env.openPullRequest = vi.fn();
+  const result = await openPullRequest(env, signal).execute!(
+    { repoPath: "/workspace/app", title: "Fix", body: "Fixes it.", draft: false },
+    options,
+  );
+  expect(result).toMatchObject({ error: { code: "NOT_GITHUB" } });
+  expect(JSON.stringify(result)).not.toContain("private");
+  expect(env.openPullRequest).not.toHaveBeenCalled();
+});
+
 it("returns each web result's title, link and a bounded part of its text", async () => {
   vi.stubEnv("EXA_API_KEY", "key");
   const fetchMock = vi.fn(async () =>

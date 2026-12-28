@@ -67,7 +67,7 @@ export const openPullRequest = (env: AgentEnvironment, signal: AbortSignal) =>
           );
         const [remote = "", branch = ""] = info.stdout.trim().split("\n");
         const repository = repositoryName(remote);
-        if (!repository) return toolFailure("NOT_GITHUB", `origin (${remote}) is not a GitHub repository.`);
+        if (!repository) return toolFailure("NOT_GITHUB", "The origin remote is not a GitHub repository.");
         if (branch === "HEAD")
           return toolFailure("DETACHED_HEAD", "Check out a branch before opening a pull request.");
         if (branch === base) {

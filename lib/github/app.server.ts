@@ -154,11 +154,16 @@ type RawInstallation = {
 };
 
 async function fetchInstallations(token: string) {
-  const { data } = await github<{ installations: RawInstallation[] }>(
-    token,
-    "/user/installations?per_page=100",
-  );
-  return data.installations.map((installation) => ({
+  const installations: RawInstallation[] = [];
+  for (let page = 1; ; page++) {
+    const { data, headers } = await github<{ installations: RawInstallation[] }>(
+      token,
+      `/user/installations?per_page=100&page=${page}`,
+    );
+    installations.push(...data.installations);
+    if (!headers.get("link")?.includes('rel="next"')) break;
+  }
+  return installations.map((installation) => ({
     id: installation.id,
     accountLogin: installation.account?.login ?? "unknown",
     accountType: installation.account?.type ?? "User",

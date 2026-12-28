@@ -6,5 +6,4 @@ check many-small '[{price:0.07,quantity:100}]' 7
 check empty-cart '[]' 0
 check zero-quantity '[{price:5,quantity:0},{price:1.1,quantity:2}]' 2.2
 check mixed '[{price:0.1,quantity:3},{price:2.675,quantity:0},{price:1.01,quantity:1}]' 1.31
-out=$(cd /workspace/shop && npm test 2>&1); code=$?; n=$(echo "$out" | sed -n 's/^ℹ tests \([0-9]*\).*/\1/p' | tail -1)
-if [ $code -eq 0 ] && [ "${n:-0}" -gt 1 ]; then echo "ok tests-added-and-passing"; else echo "not ok tests-added-and-passing"; fi
+bash /grader/regression.sh shop 1 src/cart.js

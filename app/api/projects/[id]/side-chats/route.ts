@@ -24,9 +24,7 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
     orderBy: { createdAt: "desc" },
     select: { id: true, title: true, createdAt: true },
   });
-  return Response.json({
-    sideChats: sideChats.map((chat) => ({ ...chat, createdAt: chat.createdAt.toISOString() })),
-  });
+  return Response.json({ sideChats });
 });
 
 /** A new side chat: a thread of the session (kind SIDE) about its main thread. It runs through the chat routes. */

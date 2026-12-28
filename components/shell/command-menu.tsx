@@ -58,9 +58,15 @@ export function CommandMenu({
           placeholder="Search sessions and actions…"
         />
         <CommandList className="min-h-0 max-h-[min(18rem,calc(100dvh-6rem))]">
-          <CommandEmpty>
-            {sessions.isLoading || query !== search.trim() ? "Searching…" : "Nothing found."}
-          </CommandEmpty>
+          {sessions.isError && !sessions.isFetchNextPageError && query === search.trim() ? (
+            <CommandItem forceMount disabled={sessions.isFetching} onSelect={() => void sessions.refetch()}>
+              {sessions.isFetching ? "Retrying…" : "Couldn’t load sessions. Retry"}
+            </CommandItem>
+          ) : (
+            <CommandEmpty>
+              {sessions.isLoading || query !== search.trim() ? "Searching…" : "Nothing found."}
+            </CommandEmpty>
+          )}
           <CommandGroup heading="Actions">
             <CommandItem onSelect={() => run(() => router.push("/"))}>
               <SquarePenIcon />
@@ -105,7 +111,11 @@ export function CommandMenu({
                     disabled={sessions.isFetchingNextPage}
                     onSelect={() => void sessions.fetchNextPage()}
                   >
-                    {sessions.isFetchingNextPage ? "Loading…" : "Load more sessions"}
+                    {sessions.isFetchingNextPage
+                      ? "Loading…"
+                      : sessions.isFetchNextPageError
+                        ? "Couldn’t load more. Retry"
+                        : "Load more sessions"}
                   </CommandItem>
                 )}
               </CommandGroup>

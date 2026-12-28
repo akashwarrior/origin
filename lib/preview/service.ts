@@ -13,15 +13,14 @@ export function previewDependencies(): Dependencies {
     store: previewStore,
     async active({ sessionId, target }) {
       // Checking the original login also invalidates grants after logout and password resets.
-      const session = await prisma.session.findFirst({
+      return prisma.project.findFirst({
         where: {
-          id: sessionId,
-          expiresAt: { gt: new Date() },
-          user: { projects: { some: { id: target.projectId, machineState: "RUNNING" } } },
+          id: target.projectId,
+          machineState: "RUNNING",
+          user: { sessions: { some: { id: sessionId, expiresAt: { gt: new Date() } } } },
         },
-        select: { id: true },
+        select: { sandboxId: true },
       });
-      return !!session;
     },
   };
 }

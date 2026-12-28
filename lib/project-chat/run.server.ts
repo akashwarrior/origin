@@ -2,7 +2,6 @@ import "server-only";
 
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { claim, enqueue, queuedRuns, queueLease, receiveSteering } from "./queue.server";
 import { isDeepStrictEqual } from "node:util";
 
 import { z } from "zod";
@@ -11,7 +10,7 @@ import { emptyScorecard, runAgent, type AgentCheckpoint, type AgentOutcome } fro
 import type { ReasoningEffort } from "@/ai/config";
 import { budgetFor, resolveCompactAt } from "@/ai/context/budget";
 import { agentInstructions, turnContext } from "@/ai/context/instructions";
-import { metadataSchema } from "@/ai/message/metadata";
+import { userMetadataSchema } from "@/ai/message/metadata";
 import type { ModelMessage } from "@/ai/model/messages";
 import { subagentInstructions } from "@/ai/subagents";
 import { validateUserInputResponse } from "@/ai/tools/request-user-input";
@@ -35,8 +34,14 @@ import { failedRunActivity, stepCount, type ActivityMarker } from "./activity";
 import { checkpointForStorage, checkpointMessages } from "./checkpoint.server";
 import { getMessageText } from "./message";
 import { normalizeSubmittedMessageAssets } from "./message-assets.server";
-import { getModelMessages, messageAssetIds, messageBoundaryFilter, toChatMessage } from "./messages.server";
+import {
+  getModelMessages,
+  messageAssetIds,
+  messageBoundaryFilter,
+  type MessageBoundary,
+} from "./messages.server";
 import { answeredQuestions } from "./model-messages";
+import { claim, enqueue, queuedRuns, queueLease, receiveSteering } from "./queue.server";
 import { BRIEF_PREFIX, SIDE_CHAT_TITLE, type ProjectChatMessage } from "./protocol";
 import {
   canRetryRun,
@@ -89,7 +94,7 @@ const userMessageSchema = z.object({
     .array(z.union([textPartSchema, filePartSchema]))
     .min(1)
     .max(40),
-  metadata: metadataSchema,
+  metadata: userMetadataSchema,
 });
 const continuationSchema = z.object({
   id: z.string().min(1).max(100),
@@ -203,7 +208,7 @@ async function submissionTrigger(
       threadId,
       role: ChatMessageRole.ASSISTANT,
     },
-    select: { id: true, role: true, parts: true, metadata: true, updatedAt: true },
+    select: { id: true, parts: true, updatedAt: true },
   });
   if (!stored) return null;
   const parts = stored.parts as ProjectChatMessage["parts"];
@@ -232,7 +237,8 @@ async function submissionTrigger(
     return {
       kind: "user",
       message: {
-        ...toChatMessage({ ...stored, parts: answered }),
+        id: stored.id,
+        role: "assistant",
         parts: answered,
       },
       continuation: stored.updatedAt,
@@ -292,12 +298,10 @@ async function startRun({
   trigger: Trigger;
   logger: TraceLogger;
 }): Promise<ReadableStream<string> | string | null> {
-  const { userId, machineState } = await prisma.project.findUniqueOrThrow({
+  const { userId } = await prisma.project.findUniqueOrThrow({
     where: { id: thread.projectId },
-    select: { userId: true, machineState: true },
+    select: { userId: true },
   });
-  if (machineState === "MISSING")
-    throw new HttpError(409, "Workspace missing. Check the workspace panel for recovery options.");
   const overLimit = await usageLimitReached(userId);
   if (overLimit) throw new HttpError(429, overLimit);
   await checkFrequency(userId, "runs");
@@ -311,7 +315,11 @@ async function startRun({
     const newMessage = trigger.kind === "user" && !trigger.continuation ? trigger.message : null;
     const leaseExpiresAt = queuedRuns ? queueLease() : nextChatRunLease();
     const runRecord = await prisma.$transaction(async (tx) => {
-      await lockWorkspace(tx, thread.projectId);
+      const machineState = await lockWorkspace(tx, thread.projectId);
+      if (machineState === "MISSING")
+        throw new HttpError(409, "Workspace missing. Check the workspace panel for recovery options.");
+      if (machineState === "STOPPING")
+        throw new HttpError(409, "The workspace is stopping. Try again shortly.");
       const busy = await tx.chatRun.findFirst({
         where: {
           ...liveRun(),
@@ -366,7 +374,7 @@ async function startRun({
             ? (JSON.parse(JSON.stringify({ message } satisfies ChatSubmission)) as Prisma.InputJsonValue)
             : Prisma.DbNull,
         },
-        select: { id: true, createdAt: true },
+        select: { createdAt: true, targetMessage: { select: { id: true, createdAt: true } } },
       });
     });
     if (!runRecord) return null;
@@ -380,7 +388,16 @@ async function startRun({
       return runId;
     }
     started = true;
-    const params = { thread, userId, runId, requestId, trigger, startedAt: runRecord.createdAt, logger };
+    const params = {
+      thread,
+      userId,
+      runId,
+      requestId,
+      trigger,
+      startedAt: runRecord.createdAt,
+      target: runRecord.targetMessage,
+      logger,
+    };
     void produce(local, params, leaseExpiresAt).catch(console.error);
     if (trigger.kind === "background") {
       void local.feed.stream.pipeTo(new WritableStream()).catch(console.error);
@@ -433,16 +450,21 @@ async function produce({ run, unregister, feed }: Producer, params: Execution, l
     feed.close();
     unregister();
   }
-  if ("paused" in end) {
-    const waiting = await prisma.chatRun.updateMany({
-      where: { id: runId, ...liveRun(), stopRequestedAt: null },
-      data: { leaseExpiresAt: queueLease() },
-    });
-    if (!waiting.count) throw new Error("The run was stopped before handoff.");
-    await enqueue({ runId, checkpoint: end.paused });
-  } else {
-    await afterThreadRun(thread, end);
-    await backupWorkspace(thread.projectId);
+  let handedOff = false;
+  try {
+    if ("paused" in end) {
+      const waiting = await prisma.chatRun.updateMany({
+        where: { id: runId, ...liveRun(), stopRequestedAt: null },
+        data: { leaseExpiresAt: queueLease() },
+      });
+      if (!waiting.count) throw new Error("The run was stopped before handoff.");
+      await enqueue({ runId, checkpoint: end.paused });
+      handedOff = true;
+    } else {
+      await afterThreadRun(thread, { ...end, target: params.target });
+    }
+  } finally {
+    if (!handedOff) await backupWorkspace(thread.projectId);
   }
   await title;
 }
@@ -454,19 +476,22 @@ export async function consumeAgentJob(ticket: string) {
   const job = await claim(ticket);
   if (!job) return;
   const { runId, checkpoint } = job;
-  const record = await prisma.chatRun.findFirst({
-    where: { id: runId, ...liveRun() },
-    select: {
-      requestId: true,
-      createdAt: true,
-      submission: true,
-      stopRequestedAt: true,
-      thread: { select: { ...threadSelect, project: { select: { userId: true } } } },
-    },
-  });
-  if (!record) return;
-  const { thread, requestId, createdAt: startedAt } = record;
+  let record;
+  let started = false;
   try {
+    record = await prisma.chatRun.findFirst({
+      where: { id: runId, ...liveRun() },
+      select: {
+        requestId: true,
+        targetMessage: { select: { id: true, createdAt: true } },
+        createdAt: true,
+        submission: true,
+        stopRequestedAt: true,
+        thread: { select: { ...threadSelect, project: { select: { userId: true } } } },
+      },
+    });
+    if (!record) return;
+    const { thread, requestId, createdAt: startedAt } = record;
     if (record.stopRequestedAt) {
       await settleFailedRun(runId, "You stopped this run.");
       await afterThreadRun(thread, { status: "stopped", text: "", startedAt });
@@ -494,6 +519,7 @@ export async function consumeAgentJob(ticket: string) {
       local.unregister();
       throw error;
     }
+    started = true;
     await produce(
       local,
       {
@@ -502,6 +528,7 @@ export async function consumeAgentJob(ticket: string) {
         thread,
         requestId,
         startedAt,
+        target: record.targetMessage,
         trigger,
         logger,
         checkpoint,
@@ -513,7 +540,24 @@ export async function consumeAgentJob(ticket: string) {
   } catch (error) {
     console.error("Agent worker failed", error);
     await settleFailedRun(runId, "The agent was interrupted. You can retry.");
-    await afterThreadRun(thread, { status: "failed", text: "The agent was interrupted.", startedAt });
+    record ??= await prisma.chatRun.findUnique({
+      where: { id: runId },
+      select: {
+        createdAt: true,
+        thread: { select: threadSelect },
+        targetMessage: { select: { id: true, createdAt: true } },
+      },
+    });
+    if (record)
+      await afterThreadRun(record.thread, {
+        status: "failed",
+        text: "The agent was interrupted.",
+        startedAt: record.createdAt,
+        target: record.targetMessage,
+      });
+  } finally {
+    // The previous worker deferred its backup to this one. Once started, produce owns it.
+    if (checkpoint && !started && record) await backupWorkspace(record.thread.projectId);
   }
 }
 
@@ -602,6 +646,7 @@ async function execute({
   run,
   runId,
   startedAt,
+  target,
   requestId,
   logger,
   write: send,
@@ -614,6 +659,7 @@ async function execute({
   run: ActiveRun;
   runId: string;
   startedAt: Date;
+  target: MessageBoundary | null;
   requestId: string;
   logger: TraceLogger;
   write: (chunk: UIChunk) => void;
@@ -651,7 +697,8 @@ async function execute({
   let failure = "The run ended before completion. You can retry it.";
   let saved: { reply: string; finishedAt: number; steps: number } | null = null;
   try {
-    const prepared = checkpoint?.prepared ?? (await prepareContext(thread, trigger, env, signal, logger));
+    const prepared =
+      checkpoint?.prepared ?? (await prepareContext(thread, trigger, env, signal, logger, target));
     signal.throwIfAborted();
     outcome = await runAgent({
       checkpoint: checkpoint?.agent,
@@ -770,6 +817,7 @@ async function prepareContext(
   env: ReturnType<typeof sessionEnvironment>,
   signal: AbortSignal,
   logger: TraceLogger,
+  target: MessageBoundary | null,
 ) {
   const continuation = trigger.kind === "user" && trigger.continuation ? trigger.message : null;
   const checkpoint = await prisma.contextCheckpoint.findUnique({
@@ -786,6 +834,7 @@ async function prepareContext(
     checkpoint && (!continuation || checkpoint.throughMessageId !== continuation.id) ? checkpoint : null;
   const { rows, messages: history } = await getModelMessages(thread.id, {
     after: usable?.throughMessage,
+    through: target,
   });
   const messages: ModelMessage[] = [
     ...(usable ? await checkpointMessages(usable, env.assets) : []),
@@ -920,12 +969,14 @@ async function saveTurn({
       });
     }
     // Reports this run's agent read are delivered; any it never read wake the thread once it ends.
-    const read = [...run.inbox.handedOver].flatMap((id) =>
-      id.startsWith("subagent:") ? [id.slice("subagent:".length)] : [],
-    );
-    if (read.length) {
+    const reports = [...run.inbox.handedOver].flatMap((key) => {
+      if (!key.startsWith("subagent:")) return [];
+      const [, id, reportId] = key.split(":");
+      return reportId ? [{ id, reportId }] : [];
+    });
+    if (reports.length) {
       await tx.thread.updateMany({
-        where: { id: { in: read }, reportDeliveredAt: null },
+        where: { parentId: thread.id, OR: reports, reportDeliveredAt: null },
         data: { reportDeliveredAt: now },
       });
     }

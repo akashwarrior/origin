@@ -33,7 +33,6 @@ export type SessionSummary = {
   unread: boolean;
   /** Pinned to the top of the session list. */
   pinned: boolean;
-  createdAt: string;
   updatedAt: string;
 };
 
@@ -86,9 +85,7 @@ export type GitHubRepository = {
   fullName: string;
   defaultBranch: string;
   private: boolean;
-  htmlUrl: string;
   description: string | null;
-  pushedAt: string | null;
 };
 
 /** A memory note as Settings shows it: about the user (`repository` null) or about one repository. */
@@ -139,12 +136,9 @@ export type SubagentSummary = {
   name: string;
   title: string;
   kind: "explore" | "worker";
-  effort: string | null;
   status: "running" | "queued" | "waiting" | "done" | "stopped" | "failed";
   /** The tool call that started it, in its parent's reply. */
   toolCallId: string | null;
-  createdAt: string;
-  finishedAt: string | null;
 };
 
 /** What the session has open besides its chat, for the new tab page. */
@@ -153,15 +147,7 @@ export type TerminalSummary = { id: string; createdAt: number; follow?: string }
 /** One of the agent's background processes (a server, a watcher), by its name. */
 export type BackgroundProcess = { name: string; running: boolean };
 
-/** A server listening on the session's machine. */
-export type ActivePort = {
-  port: number;
-  process?: string;
-  /** URL inside the machine/browser (`http://localhost:<port>`). */
-  url: string;
-  /** Owner-only URL when the external preview service is configured. */
-  previewUrl?: string;
-};
+export type { ActivePort } from "@/ai/environment";
 
 /** A box in the session browser's viewport, in CSS pixels. */
 export type ElementRect = { x: number; y: number; width: number; height: number };
@@ -170,8 +156,6 @@ export type ElementRect = { x: number; y: number; width: number; height: number 
 export type InspectedElement = {
   rect: ElementRect;
   tagName: string;
-  id: string;
-  className: string;
   selector: string;
   text: string;
   isMedia: boolean;

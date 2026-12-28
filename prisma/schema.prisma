@@ -178,6 +178,7 @@ model Thread {
   /// A subagent's last report, kept until the parent has it: delivered into the parent's running
   /// turn, or as a REPORT message that wakes it.
   report            String?
+  reportId          String?
   reportDeliveredAt DateTime?
   /// For side chats: where in the parent it branched from, { messageId, label }.
   branchedFrom      Json?
@@ -375,7 +376,7 @@ model UsageRecord {
   userId            String
   /// The session the run was in, which may since have been deleted (no foreign key, on purpose).
   projectId         String
-  runId             String   @unique
+  runId             String
   inputTokens       BigInt
   cachedInputTokens BigInt
   outputTokens      BigInt
@@ -383,11 +384,12 @@ model UsageRecord {
   costUsd           Float
   /// The run's whole scorecard (steps, tool calls and errors, time).
   scorecard         Json
-  /// When the run started.
+  /// Start of this run’s slice of the UTC billing month.
   createdAt         DateTime
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([runId, createdAt])
   @@index([userId, createdAt])
 }
 

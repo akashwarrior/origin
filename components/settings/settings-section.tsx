@@ -5,7 +5,6 @@ import type { UseQueryResult } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
 import { Field, FieldContent, FieldDescription, FieldLabel, FieldTitle } from "@/components/ui/field";
-import { Switch } from "@/components/ui/switch";
 
 export function SettingsPage({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -79,26 +78,6 @@ export function SettingsRow({
       </FieldContent>
       {children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
     </Field>
-  );
-}
-
-export function SettingsSwitch({
-  id,
-  title,
-  description,
-  checked,
-  onCheckedChange,
-}: {
-  id: string;
-  title: string;
-  description?: string;
-  checked: boolean;
-  onCheckedChange: (checked: boolean) => void;
-}) {
-  return (
-    <SettingsRow title={title} description={description} htmlFor={id}>
-      <Switch id={id} checked={checked} onCheckedChange={onCheckedChange} />
-    </SettingsRow>
   );
 }
 

@@ -12,7 +12,7 @@ import {
   SettingsGroup,
   SettingsPage,
   SettingsProfile,
-  SettingsSwitch,
+  SettingsRow,
 } from "@/components/settings/settings-section";
 import { useUser } from "@/components/shell/app-shell";
 import { THEMES, UserAvatar } from "@/components/shell/nav-user";
@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Switch } from "@/components/ui/switch";
 import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth-client";
 import { preferencesAtom, type Preferences } from "@/lib/preferences";
@@ -181,16 +182,18 @@ function PreferenceSwitches() {
 
   return (
     <SettingsGroup title="Preferences">
-      {PREFERENCES.map((item) => (
-        <SettingsSwitch
-          key={item.key}
-          id={`preference-${item.key}`}
-          title={item.title}
-          description={item.description}
-          checked={preferences[item.key]}
-          onCheckedChange={(checked) => void setPreference(item.key, checked)}
-        />
-      ))}
+      {PREFERENCES.map(({ key, title, description }) => {
+        const id = `preference-${key}`;
+        return (
+          <SettingsRow key={key} htmlFor={id} title={title} description={description}>
+            <Switch
+              id={id}
+              checked={preferences[key]}
+              onCheckedChange={(checked) => void setPreference(key, checked)}
+            />
+          </SettingsRow>
+        );
+      })}
     </SettingsGroup>
   );
 }

@@ -267,7 +267,6 @@ export async function runAgent({
     scorecard,
   };
   const startedAt = Date.now() - scorecard.durationMs;
-  let latestUsage: DataPart["context-usage"] | undefined;
   const preamble = measurePreamble(instructions, turnContext, tools);
   // Once the run has changed files, its first final answer is followed by one review pass:
   // agents tend to stop at their own happy-path tests.
@@ -413,7 +412,7 @@ export async function runAgent({
       onStepEnd: async (step) => {
         const { inputTokens, cachedInputTokens, outputTokens, reasoningTokens } = step.usage;
         const used = inputTokens + cachedInputTokens + outputTokens;
-        latestUsage = {
+        usage({
           model: step.modelId,
           used,
           limit: budget.compactAt,
@@ -425,8 +424,7 @@ export async function runAgent({
             output: Math.max(0, outputTokens - reasoningTokens),
             reasoning: reasoningTokens,
           },
-        };
-        usage(latestUsage);
+        });
         const card = outcome.scorecard;
         card.durationMs = Date.now() - startedAt;
         // A reply cut off at the output limit loses the task unless the run carries on.
@@ -584,9 +582,7 @@ export async function runAgent({
 
 function toolProperties(tools: ToolSet, toolName: string) {
   const tool = tools[toolName];
-  return tool
-    ? ((toolParameters(tool.inputSchema).properties as Parameters<typeof repairToolInput>[1]) ?? null)
-    : null;
+  return (toolParameters(tool.inputSchema).properties as Parameters<typeof repairToolInput>[1]) ?? null;
 }
 
 /** About 4 characters per token: a display estimate (the budget's own estimate errs high). */

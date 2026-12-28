@@ -33,7 +33,7 @@ import { SidebarOpenToggle } from "@/components/shell/sidebar-toggle";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { TooltipButton } from "@/components/common/tooltip-button";
 import { useCreateSession, useDeleteSession } from "@/hooks/use-sessions";
-import { CHAT_ATTACHMENT_ACCEPT, MAX_CHAT_ATTACHMENT_SIZE, MAX_CHAT_ATTACHMENTS } from "@/lib/assets";
+import { MAX_CHAT_ATTACHMENT_SIZE, MAX_CHAT_ATTACHMENTS } from "@/lib/assets";
 import { BRAND } from "@/lib/brand";
 import { uploadProjectAsset } from "@/lib/projects/uploads.client";
 import { leaveFirstPrompt } from "@/lib/sessions/first-prompt";
@@ -150,7 +150,6 @@ export function HomeComposer() {
             onSubmit={submit}
             disabled={busy}
             status={busy ? "submitted" : "ready"}
-            accept={CHAT_ATTACHMENT_ACCEPT}
             maxFiles={MAX_CHAT_ATTACHMENTS}
             maxFileSize={MAX_CHAT_ATTACHMENT_SIZE}
             maxLength={8000}

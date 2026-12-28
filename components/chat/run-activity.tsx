@@ -17,6 +17,7 @@ import {
   TraceTitle,
 } from "@/components/ui/trace";
 import type { ActivityMarker, ChatPart, Segment } from "@/lib/project-chat/activity";
+import type { FailedChatRun } from "@/lib/project-chat/protocol";
 import { fetchJson, keys } from "@/lib/queries";
 
 /** "12s" or "3m 4s", with each number rolling as it changes. */
@@ -162,7 +163,6 @@ export function WorkGroup({
   projectId,
   segment,
   run,
-  live,
   renderParts,
   leading,
 }: {
@@ -170,14 +170,13 @@ export function WorkGroup({
   segment: Extract<Segment, { type: "work" }>;
   /** The run the group belongs to. */
   run?: ActivityMarker["data"];
-  /** The run is working. */
-  live: boolean;
   renderParts: (parts: ChatPart[]) => ReactNode;
   /** Shown before the group's own steps: the subagent reports that woke the run. */
   leading?: ReactNode;
 }) {
   const [opened, setOpened] = useState(false);
   const history = useRunGroups(projectId, segment.runId, segment.lazy && opened);
+  const live = run?.finishedAt === null;
   if (!segment.lazy && segment.parts.length === 1 && !leading && !live) return renderParts(segment.parts);
   const parts = segment.lazy ? history.data?.groups[segment.group] : segment.parts;
   const finished = run?.finishedAt ?? null;
@@ -187,7 +186,7 @@ export function WorkGroup({
       live={live}
       title={live ? "Working for" : timed ? "Worked for" : "Worked"}
       description={
-        live && run ? (
+        live ? (
           <LiveElapsed since={run.startedAt} />
         ) : timed ? (
           <Elapsed milliseconds={finished - run.startedAt} />
@@ -210,28 +209,23 @@ export function WorkGroup({
 /** A run that failed or was stopped: what it did, loaded when opened, behind "Failed after". */
 export function FailedRunActivity({
   projectId,
-  activity,
-  outcome,
+  run,
   renderParts,
 }: {
   projectId: string;
-  activity: ActivityMarker["data"];
-  outcome: "Stopped" | "Failed";
+  run: FailedChatRun;
   renderParts: (parts: ChatPart[]) => ReactNode;
 }) {
   const [opened, setOpened] = useState(false);
-  const history = useRunGroups(projectId, activity.runId, opened);
-  if (!activity.steps) return null;
+  const history = useRunGroups(projectId, run.id, opened);
+  if (!run.steps) return null;
+  const stopped = run.status === "STOPPED";
   return (
     <StepsDisclosure
       live={false}
-      title={`${outcome} after`}
-      description={
-        activity.finishedAt !== null ? (
-          <Elapsed milliseconds={activity.finishedAt - activity.startedAt} />
-        ) : undefined
-      }
-      status={outcome === "Failed" ? "error" : undefined}
+      title={stopped ? "Stopped after" : "Failed after"}
+      description={<Elapsed milliseconds={run.finishedAt - run.startedAt} />}
+      status={stopped ? undefined : "error"}
       parts={history.data?.groups.flat()}
       loading={history.isPending && opened}
       failedToLoad={history.isError}

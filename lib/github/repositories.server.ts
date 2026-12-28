@@ -15,9 +15,7 @@ type RawRepo = {
   full_name: string;
   default_branch: string;
   private: boolean;
-  html_url: string;
   description: string | null;
-  pushed_at: string | null;
   permissions?: { push?: boolean };
 };
 
@@ -34,9 +32,7 @@ export async function listRepositories(userId: string, page = 1) {
     fullName: repo.full_name,
     defaultBranch: repo.default_branch,
     private: repo.private,
-    htmlUrl: repo.html_url,
     description: repo.description,
-    pushedAt: repo.pushed_at,
   }));
   return { repositories, nextPage: nextPage(headers, page) };
 }

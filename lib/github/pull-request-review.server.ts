@@ -3,7 +3,7 @@ import "server-only";
 import { HttpError } from "@/lib/http.server";
 
 import { graphPullState, restPullState } from "./pull-state";
-import { parseCheck, type CheckContext } from "./checks";
+import { checkNodes, parseCheck, type CheckContext } from "./checks";
 import { userToken } from "./app.server";
 import { github, githubGraphql } from "./client.server";
 import { MAX_GITHUB_FILE_PAGES, PR_FILES_PER_PAGE } from "./pull-request-review";
@@ -136,7 +136,6 @@ type RawRestPull = {
   draft?: boolean;
   html_url: string;
   created_at: string;
-  updated_at: string;
   merged_at: string | null;
   commits: number;
   changed_files: number;
@@ -150,7 +149,7 @@ type RawRestPull = {
   base: {
     ref: string;
     sha: string;
-    repo: { full_name: string; name: string; html_url: string; owner: { login: string } };
+    repo: { full_name: string };
   };
   head: {
     ref: string;
@@ -168,10 +167,7 @@ export async function getPullRequestSummary(
   const { data: pr } = await github<RawRestPull>(token, pullPath(ref));
   return {
     repository: {
-      owner: pr.base.repo.owner.login,
-      name: pr.base.repo.name,
       fullName: pr.base.repo.full_name,
-      url: pr.base.repo.html_url,
     },
     number: pr.number,
     title: pr.title,
@@ -193,7 +189,6 @@ export async function getPullRequestSummary(
       .filter((l): l is { name: string; color?: string } => Boolean(l.name))
       .map((l) => ({ name: l.name, color: l.color ?? "6e7681" })),
     createdAt: pr.created_at,
-    updatedAt: pr.updated_at,
     mergedAt: pr.merged_at,
     githubUrl: pr.html_url,
   };
@@ -209,11 +204,7 @@ const THREAD_FIELDS = `pageInfo { hasNextPage endCursor }
 const VIEWED_FIELDS = "pageInfo { hasNextPage endCursor } nodes { path viewerViewedState }";
 
 const CHECK_FIELDS = `pageInfo { hasNextPage endCursor }
-  nodes {
-    __typename
-    ... on CheckRun { name status conclusion detailsUrl }
-    ... on StatusContext { context state targetUrl }
-  }`;
+  ${checkNodes}`;
 
 const PR_ACTIVITY_QUERY = `
 query($owner: String!, $name: String!, $number: Int!) {
@@ -221,7 +212,6 @@ query($owner: String!, $name: String!, $number: Int!) {
     pullRequest(number: $number) {
       id
       mergeable
-      mergeStateStatus
       viewerCanUpdate
       reviewRequests(first: 20) {
         nodes {
@@ -261,7 +251,6 @@ query($owner: String!, $name: String!, $number: Int!) {
           fullDatabaseId
           body
           createdAt
-          url
           author { login avatarUrl }
         }
       }
@@ -273,8 +262,7 @@ query($owner: String!, $name: String!, $number: Int!) {
           state
           body
           submittedAt
-          url
-          author { __typename login avatarUrl }
+          author { login avatarUrl }
           comments(first: 1) { totalCount }
         }
       }
@@ -327,7 +315,6 @@ type RawPrActivityData = {
     pullRequest: {
       id: string;
       mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
-      mergeStateStatus: string;
       viewerCanUpdate: boolean;
       reviewRequests: { nodes: Array<{ requestedReviewer: GitHubActor | null }> };
       latestReviews: { nodes: Array<{ state: string; author: GitHubActor | null }> };
@@ -361,7 +348,6 @@ type RawPrActivityData = {
           fullDatabaseId: string | number | null;
           body: string;
           createdAt: string;
-          url: string;
           author: GitHubActor | null;
         }>;
       };
@@ -373,8 +359,7 @@ type RawPrActivityData = {
           state: string;
           body: string;
           submittedAt: string | null;
-          url: string;
-          author: (GitHubActor & { __typename?: string }) | null;
+          author: GitHubActor | null;
           comments: { totalCount: number };
         }>;
       };
@@ -478,7 +463,6 @@ export async function getPullRequestActivity(
     author: c.author,
     body: c.body,
     createdAt: c.createdAt,
-    githubUrl: c.url,
   }));
 
   const pending = pr.pending.nodes.find((review) => review.viewerDidAuthor);
@@ -493,13 +477,10 @@ export async function getPullRequestActivity(
     if (verdict === "commented" && !r.body.trim() && r.comments.totalCount === 0) continue;
     reviews.push({
       id: r.fullDatabaseId != null ? String(r.fullDatabaseId) : r.id,
-      author: r.author ? { login: r.author.login, avatarUrl: r.author.avatarUrl } : null,
-      isBot: r.author?.__typename === "Bot",
+      author: r.author,
       verdict,
       body: r.body,
       submittedAt: r.submittedAt,
-      githubUrl: r.url,
-      commentCount: r.comments.totalCount,
     });
   }
 
@@ -525,10 +506,8 @@ export async function getPullRequestActivity(
   }));
 
   return {
-    id: pr.id,
     hasEarlierDiscussion: pr.comments.pageInfo.hasPreviousPage || pr.reviews.pageInfo.hasPreviousPage,
     mergeable: pr.mergeable,
-    mergeStateStatus: pr.mergeStateStatus,
     viewerCanUpdate: pr.viewerCanUpdate,
     reviewers: [...reviewersMap.values()],
     checks,
@@ -542,7 +521,6 @@ export async function getPullRequestActivity(
 }
 
 type RawFile = {
-  sha: string;
   filename: string;
   previous_filename?: string;
   status: string;
@@ -572,11 +550,10 @@ export async function getPullRequestFiles(
   userId: string,
   ref: PullRequestRef,
   revision: { base: string; head: string },
-  fromPage = 1,
-  toPage = fromPage,
+  start = 1,
+  toPage = start,
 ): Promise<PullRequestFilesPayload> {
   const token = await userToken(userId);
-  const start = Math.max(1, Math.min(fromPage, MAX_GITHUB_FILE_PAGES));
   const end = Math.max(start, Math.min(toPage, MAX_GITHUB_FILE_PAGES));
 
   const responses = await Promise.all(
@@ -620,7 +597,6 @@ export async function getPullRequestFiles(
       files.push({
         path: file.filename,
         previousPath: file.previous_filename ?? null,
-        sha: file.sha,
         status: normalizeFileStatus(file.status),
         additions: file.additions,
         deletions: file.deletions,
@@ -630,7 +606,7 @@ export async function getPullRequestFiles(
       });
     }
   }
-  return { files, patches, page: end, nextPage, lastPage };
+  return { files, patches, nextPage, lastPage };
 }
 
 /** Reads a file's UTF-8 content at a specific commit SHA from GitHub (for expanding diff context & PR chat). */
@@ -786,19 +762,9 @@ export async function replyToInlineComment(
   });
 }
 
-export async function addConversationComment(
-  userId: string,
-  ref: PullRequestRef,
-  body: string,
-): Promise<ConversationComment> {
+export async function addConversationComment(userId: string, ref: PullRequestRef, body: string) {
   const token = await userToken(userId);
-  const { data } = await github<{
-    id: number;
-    body: string | null;
-    user: { login: string; avatar_url: string } | null;
-    created_at: string;
-    html_url: string;
-  }>(
+  await github(
     token,
     `/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/issues/${ref.number}/comments`,
     {
@@ -806,13 +772,6 @@ export async function addConversationComment(
       body: JSON.stringify({ body }),
     },
   );
-  return {
-    id: String(data.id),
-    author: data.user ? { login: data.user.login, avatarUrl: data.user.avatar_url } : null,
-    body: data.body ?? "",
-    createdAt: data.created_at,
-    githubUrl: data.html_url,
-  };
 }
 
 export async function resolveReviewThread(

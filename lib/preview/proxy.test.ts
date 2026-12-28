@@ -40,7 +40,7 @@ async function visit(server: Server, path: string, cookie = "", hostname = host,
 
 function setup() {
   const store = memoryStore();
-  const active = vi.fn(async () => true);
+  const active = vi.fn(async (): Promise<{ sandboxId: string } | null> => ({ sandboxId: "one" }));
   const sandbox = createServer((req, res) => {
     res.setHeader("Set-Cookie", [
       "__Host-origin-preview=stolen",
@@ -154,7 +154,7 @@ describe("private previews", () => {
       (await visit(server, "/", cookie, host, "Origin: https://other.example\r\nSec-Fetch-Mode: cors\r\n"))
         .raw,
     ).toContain("403 Forbidden");
-    active.mockResolvedValue(false);
+    active.mockResolvedValue(null);
     expect((await visit(server, "/", cookie)).location).toMatch(/\/preview\//);
     expect(connect).not.toHaveBeenCalled();
   });
@@ -184,7 +184,7 @@ describe("private previews", () => {
     client.write("reload");
     expect(String((await frame)[0])).toBe("reload");
     const closed = once(client, "end");
-    active.mockResolvedValue(false);
+    active.mockResolvedValue(null);
     await vi.advanceTimersByTimeAsync(15_000);
     await closed;
   });
@@ -229,7 +229,7 @@ it("forwards hosted live reload directly to the preview port after authenticatio
     const reply = once(client, "message", { signal: AbortSignal.timeout(2000) });
     client.send("reload");
     expect(String((await reply)[0])).toBe("/hmr|vite-hmr||reload");
-    expect(endpoint).toHaveBeenCalledWith(target);
+    expect(endpoint).toHaveBeenCalledWith(target, "one");
   } finally {
     client.terminate();
     for (const peer of upstream.clients) peer.terminate();
@@ -255,7 +255,7 @@ it("serves Vercel preview requests with the same owner grant and strips platform
   expect(JSON.stringify(seen.mock.calls)).not.toContain("private");
   expect(response.headers.getSetCookie()).toEqual(["app=test; HttpOnly"]);
   expect(response.headers.get("cache-control")).toBe("private, no-store");
-  active.mockResolvedValue(false);
+  active.mockResolvedValue(null);
   expect((await visit({ cookie, "sec-fetch-mode": "cors" })).status).toBe(401);
 });
 

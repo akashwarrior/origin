@@ -117,11 +117,8 @@ export type Reply =
   | ResponseStreamEvent[]
   | ((request: ModelRequest, signal?: AbortSignal) => ResponseStreamEvent[] | Promise<ResponseStreamEvent[]>);
 
-/**
- * A model that answers each request with the next reply (the last one repeats), recording every
- * request. `route` picks the reply list for a request, e.g. subagents' by their instructions.
- */
-export function fakeModel(replies: Reply[] | ((request: ModelRequest, calls: ModelRequest[]) => Reply)) {
+/** Records each request and returns the next reply (repeating the last), or one chosen by the callback. */
+export function fakeModel(replies: Reply[] | ((request: ModelRequest) => Reply)) {
   const calls: ModelRequest[] = [];
   let next = 0;
   const client: ModelClient & { calls: ModelRequest[] } = {
@@ -129,9 +126,7 @@ export function fakeModel(replies: Reply[] | ((request: ModelRequest, calls: Mod
     async stream(request, signal) {
       calls.push(request);
       const reply =
-        typeof replies === "function"
-          ? replies(request, calls)
-          : replies[Math.min(next++, replies.length - 1)];
+        typeof replies === "function" ? replies(request) : replies[Math.min(next++, replies.length - 1)];
       const events = await (typeof reply === "function" ? reply(request, signal) : reply);
       return (async function* () {
         for (const event of events) {
@@ -158,14 +153,10 @@ export function memoryStore(initial: MemoryNote[] = []): MemoryStore & { notes: 
     async save({ id, repository, content }) {
       const existing = id ? notes.find((note) => note.id === id) : undefined;
       if (id && !existing) throw new Error(`No note ${id}.`);
-      const note = existing ?? {
-        id: `note-${next++}`,
-        repository,
-        content,
-        updatedAt: new Date(),
-      };
-      Object.assign(note, { repository, content, updatedAt: new Date() });
-      if (!existing) notes.unshift(note);
+      const fields = { repository, content, updatedAt: new Date() };
+      if (existing) return Object.assign(existing, fields);
+      const note = { id: "note-" + next++, ...fields };
+      notes.unshift(note);
       return note;
     },
     async delete(id) {

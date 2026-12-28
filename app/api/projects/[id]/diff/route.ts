@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { HttpError, parseSearchParams, route } from "@/lib/http.server";
 import { requireProject } from "@/lib/projects/access.server";
-import { machineDiff, machineFileDiff } from "@/lib/sessions/machine.server";
+import { machineDiff, machineFileDiff, runningMachine } from "@/lib/sessions/machine.server";
 
 export const maxDuration = 120;
 
@@ -17,13 +17,14 @@ const querySchema = z.union([z.strictObject({}), z.strictObject({ repo: relative
 export const GET = route(async (request, { params }: RouteContext<"/api/projects/[id]/diff">) => {
   const project = await requireProject(request, (await params).id);
   const query = parseSearchParams(request, querySchema);
-  if (project.machineState !== "RUNNING") {
+  const machine = project.machineState === "RUNNING" ? await runningMachine(project.id) : null;
+  if (!machine) {
     if ("path" in query) throw new HttpError(409, "Wake the machine to load changes.");
     return Response.json({ available: false, repos: [], truncated: false });
   }
   const diff =
     "path" in query
-      ? await machineFileDiff(project.id, query.repo, query.path, request.signal)
-      : await machineDiff(project.id, request.signal);
+      ? await machineFileDiff(machine, query.repo, query.path, request.signal)
+      : await machineDiff(machine, request.signal);
   return Response.json({ available: true, ...diff }, { headers: { "Cache-Control": "private, no-store" } });
 });

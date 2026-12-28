@@ -96,7 +96,7 @@ export const PrDiffSection = memo(function PrDiffSection({
   onReply: (commentId: string, body: string, onSuccess: () => void) => void;
   onResolve: (threadId: string, resolved: boolean) => void;
 }) {
-  const { slots, files, patches, failed, loading, prioritize } = reviewFiles;
+  const { slots, files, indexByPath, patches, failed, loading, prioritize } = reviewFiles;
   const { resolvedTheme } = useTheme();
   const themeType = resolvedTheme === "dark" ? "dark" : "light";
   const [diffStyle, setDiffStyle] = useState<"unified" | "split">("unified");
@@ -351,8 +351,8 @@ export const PrDiffSection = memo(function PrDiffSection({
     handleRef,
     () => ({
       scrollToFile(path: string) {
-        const index = slots.findIndex((file) => file?.path === path);
-        if (index < 0) return;
+        const index = indexByPath.get(path);
+        if (index === undefined) return;
         jumpTarget.current = path;
         setCollapsedOverride((prev) => ({ ...prev, [path]: false }));
         if (virtual) {
@@ -362,7 +362,7 @@ export const PrDiffSection = memo(function PrDiffSection({
         }
       },
     }),
-    [slots, layout, scrollContainerRef, virtual],
+    [indexByPath, layout, scrollContainerRef, virtual],
   );
 
   // Align the actual card after expansion, including when jumping to the last file.

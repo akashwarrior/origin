@@ -6,7 +6,7 @@ These seven tasks measure how Origin's coding agent edits and tests small reposi
 
 Run `pnpm eval:check` with Docker available. Each reference solution must pass every check. Each untouched task must fail at least one check. Neither run calls the model or requires an API key.
 
-Each trial uses a fresh container from Origin's local session image with 2 CPUs, 4 GB of RAM and networking disabled. The first image build requires internet access. The runner copies in the grader after the trial ends.
+Each trial uses a fresh container from Origin's local session image with 2 CPUs, 4 GB of RAM and networking disabled. The first image build requires internet access. The runner copies in the grader after the trial ends. For tasks that request tests, the submitted suite must pass with more executed tests than the starter suite. It must also catch the original bug or a deliberately incorrect implementation on the conversion task.
 
 ## Measure the agent
 

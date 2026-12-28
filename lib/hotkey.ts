@@ -27,18 +27,13 @@ export function isApplePlatform() {
   return /mac|iphone|ipad|ipod/i.test(userAgentData?.platform || navigator.platform || navigator.userAgent);
 }
 
-function normalize(key: string) {
-  const lower = key.toLowerCase();
-  return lower === "esc" ? "escape" : lower;
-}
-
 /** A trailing "+" is the plus key ("mod++"). Null for a hotkey without exactly one key. */
 function parseHotkey(hotkey: string): Hotkey | null {
   const parsed: Hotkey = { key: "", mod: false, ctrl: false, meta: false, alt: false, shift: false };
   for (const token of hotkey
     .trim()
     .split(/\+(?!$)/)
-    .map(normalize)) {
+    .map((token) => token.toLowerCase())) {
     if (MODIFIERS.has(token)) parsed[token as Modifier] = true;
     else if (parsed.key) return null;
     else parsed.key = token;
@@ -64,7 +59,7 @@ export function matchesHotkey(event: KeyboardEvent, hotkey: string, apple = isAp
   ) {
     return false;
   }
-  if (normalize(event.key) === want.key) return true;
+  if (event.key.toLowerCase() === want.key) return true;
   // Alt and Shift change the typed character (⌥T is "†", ⇧\ is "|"), and so do non-Latin layouts:
   // then match the key's place. An ASCII character typed plainly is trusted, so AZERTY's A is "a".
   const remapped = event.altKey || event.shiftKey || !/^[ -~]$/.test(event.key);

@@ -11,7 +11,7 @@ import { usageLimitReached } from "./sessions/usage.server";
 import { liveRun, expiredRun, recoverInterruptedRuns, RUN_LEASE_MS } from "./project-chat/runs.server";
 import { recoverSubagents, strandedThreads } from "./project-chat/subagents.server";
 import { chatStreams } from "./project-chat/streams.server";
-import { retryWorkspaceCleanup } from "./project-chat/workspace-owner.server";
+import { lockWorkspace, retryWorkspaceCleanup } from "./project-chat/workspace-owner.server";
 import { expireProjectUploads } from "./projects/uploads.server";
 
 async function recoverSessions() {
@@ -60,17 +60,26 @@ async function reconcileMachines() {
           const limit = limits.get(userId) ?? usageLimitReached(userId);
           limits.set(userId, limit);
           if (!(await limit)) return;
-          const idle = await prisma.project.findFirst({
-            where: {
-              id: project.id,
-              sandboxId: project.sandboxId,
-              bootStartedAt: project.bootStartedAt,
-              machineState: "RUNNING",
-              threads: { none: { runs: { some: liveRun() } } },
-            },
-            select: { id: true },
+          const idle = () => ({
+            id: project.id,
+            sandboxId: project.sandboxId,
+            bootStartedAt: project.bootStartedAt,
+            machineState: "RUNNING" as const,
+            threads: { none: { runs: { some: liveRun() } } },
           });
-          if (idle) await sleepMachine(idle.id);
+          if (!(await prisma.project.findFirst({ where: idle(), select: { id: true } }))) return;
+          // The checkpoint can take seconds. Serialize the final idle check with run
+          // admission after that work and keep network requests outside the SQL lock.
+          await sleepMachine(project.id, () =>
+            prisma.$transaction(async (tx) => {
+              await lockWorkspace(tx, project.id);
+              const claim = await tx.project.updateMany({
+                where: idle(),
+                data: { machineState: "STOPPING", machineCheckedAt: new Date() },
+              });
+              return claim.count > 0;
+            }),
+          );
         } catch (error) {
           console.error("Could not refresh workspace", project.id, error);
         }

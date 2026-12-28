@@ -166,6 +166,7 @@ export function usePullRequestFiles(ref: PullRequestRef, summary?: PullRequestSu
 
   const pages = useQueries({ queries, combine: combineFilePages });
   return useMemo(() => {
+    const indexByPath = new Map<string, number>();
     const slots = Array<PullRequestFile | null>(count).fill(null);
     const patches: Record<string, string> = Object.create(null);
     const failed = new Map<number, () => void>();
@@ -178,12 +179,13 @@ export function usePullRequestFiles(ref: PullRequestRef, summary?: PullRequestSu
         const start = (page - 1) * PR_FILES_PER_PAGE;
         data.files.forEach((file, offset) => {
           slots[start + offset] = file;
+          indexByPath.set(file.path, start + offset);
         });
         for (const [path, patch] of data.patches) patches[path] = patch;
       }
     }
     const files = slots.filter((file) => file !== null);
-    return { slots, files, patches, failed, loading, prioritize: loader.prioritize };
+    return { slots, files, indexByPath, patches, failed, loading, prioritize: loader.prioritize };
   }, [count, loader, pages, order]);
 }
 
@@ -211,11 +213,19 @@ export function usePullRequestMutations(ref: PullRequestRef) {
   const summaryKey = keys.pull(ref.owner, ref.repo, ref.number, "summary");
   const activityKey = keys.pull(ref.owner, ref.repo, ref.number, "activity");
   const invalidateActivity = () => client.invalidateQueries({ queryKey: activityKey });
-  const invalidateAll = () =>
+  const invalidateDetails = () =>
     Promise.all([
       client.invalidateQueries({ queryKey: summaryKey }),
       client.invalidateQueries({ queryKey: activityKey }),
     ]);
+
+  const invalidatePull = () => {
+    void invalidateDetails();
+    void client.invalidateQueries({ queryKey: ["github", "pulls"] });
+  };
+  const refreshOnConflict = (error: Error) => {
+    if ("status" in error && error.status === 409) void invalidateDetails();
+  };
 
   const setViewed = useMutation({
     mutationFn: async ({ paths, viewed }: { paths: string[]; viewed: boolean }) => {
@@ -259,27 +269,25 @@ export function usePullRequestMutations(ref: PullRequestRef) {
       sendJson(`${base}/comments`, "POST", { kind: "conversation", body }, "Failed to post comment"),
     onSuccess: () => {
       toast.success("Comment posted");
-      void invalidateAll();
+      void invalidateDetails();
     },
   });
 
   const createInlineComment = useMutation({
     mutationFn: (payload: InlineCommentInput) =>
       sendJson(`${base}/comments`, "POST", { kind: "inline", ...payload }, "Failed to post review comment"),
-    onError: (error) => {
-      if ("status" in error && error.status === 409) void invalidateActivity();
-    },
+    onError: refreshOnConflict,
     onSuccess: (_data, vars) => {
       toast.success(vars.pending ? "Added to pending review" : "Comment posted");
       if (vars.pending) void invalidateActivity();
-      else void invalidateAll();
+      else void invalidateDetails();
     },
   });
 
   const replyToComment = useMutation({
     mutationFn: (payload: { commentId: string; body: string }) =>
       sendJson(`${base}/comments`, "POST", { kind: "reply", ...payload }, "Failed to post reply"),
-    onSuccess: () => void invalidateAll(),
+    onSuccess: () => void invalidateDetails(),
   });
 
   const resolveThread = useMutation({
@@ -307,9 +315,7 @@ export function usePullRequestMutations(ref: PullRequestRef) {
   const submitReview = useMutation({
     mutationFn: (payload: { event: ReviewEvent; body: string | null; commitSha: string }) =>
       sendJson(`${base}/review`, "POST", payload, "Failed to submit review"),
-    onError: (error) => {
-      if ("status" in error && error.status === 409) void invalidateAll();
-    },
+    onError: refreshOnConflict,
     onSuccess: (_data, vars) => {
       const label =
         vars.event === "APPROVE"
@@ -318,7 +324,7 @@ export function usePullRequestMutations(ref: PullRequestRef) {
             ? "Requested changes"
             : "Review comment submitted";
       toast.success(label);
-      void invalidateAll();
+      invalidatePull();
     },
   });
 
@@ -337,20 +343,17 @@ export function usePullRequestMutations(ref: PullRequestRef) {
       if (vars.draft === false) toast.success("Marked ready for review");
       else if (vars.draft === true) toast.success("Converted to draft");
       else toast.success("Pull request updated");
-      void invalidateAll();
+      invalidatePull();
     },
   });
 
   const mergePull = useMutation({
     mutationFn: (input: { method: MergeMethod; sha: string }) =>
       sendJson(`${base}/merge`, "POST", input, "Failed to merge pull request"),
-    onError: (error) => {
-      if ("status" in error && error.status === 409) void invalidateAll();
-    },
+    onError: refreshOnConflict,
     onSuccess: () => {
       toast.success(`Merged #${ref.number}`);
-      void invalidateAll();
-      void client.invalidateQueries({ queryKey: ["github", "pulls"] });
+      invalidatePull();
     },
   });
 
@@ -386,13 +389,11 @@ export function useOpenPullRequestInSession() {
         },
         {
           onSuccess: (session) => {
-            const defaultPrompt =
-              `Review and work on pull request #${pr.number} ("${pr.title}") in ${pr.repository.fullName} (branch \`${pr.head.ref}\` targeting \`${pr.base.ref}\`, ${pr.githubUrl}). ` +
-              `Check the changes against \`origin/${pr.base.ref}\`, inspect any open review feedback or failing checks, and wait for or carry out my instructions.`;
+            const task =
+              prompt?.trim() ||
+              "Review the changes, inspect open review feedback and failing checks, and wait for my instructions.";
             leaveFirstPrompt(session.id, {
-              text: prompt?.trim()
-                ? `${prompt.trim()}\n\nContext: PR #${pr.number} (${pr.githubUrl}), branch \`${pr.head.ref}\` -> \`${pr.base.ref}\`.`
-                : defaultPrompt,
+              text: `${task}\n\nPR #${pr.number} ("${pr.title}", ${pr.githubUrl}) from ${fullName}:${pr.head.ref} targets ${pr.repository.fullName}:${pr.base.ref}. Use the GitHub PR diff or compare against the merge base with ${pr.base.sha}.`,
             });
             router.push(`/sessions/${session.id}`);
           },

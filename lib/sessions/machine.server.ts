@@ -1,8 +1,9 @@
 import "server-only";
 
 import { setTimeout as delay } from "node:timers/promises";
+import type { ShellOptions } from "@/ai/environment";
 import type { MachineState } from "@/generated/prisma/enums";
-import { restoreBackup, saveBackup } from "./backup.server";
+import { BackupTooLarge, restoreBackup, saveBackup } from "./backup.server";
 import { chatStreams } from "@/lib/project-chat/streams.server";
 import { BRAND } from "@/lib/brand";
 import { HttpError } from "@/lib/http.server";
@@ -18,6 +19,7 @@ import { IDLE_SLEEP_MS, machineName, readyKey, usesDaytona } from "./machine-run
 import { capMachineSize, type MachineSize } from "./machines";
 import { repositoryReader, userToken } from "@/lib/github/app.server";
 import {
+  SandboxCreationError,
   sandboxState,
   createDaytona,
   findSandbox,
@@ -33,7 +35,7 @@ import type { ActivePort, RepoDiff } from "./session-types";
 export { WORKSPACE };
 const MACHINE_LABEL = "agent.session";
 /** Prints each git repository under /workspace (at most 3 levels down), relative to it; "." for /workspace itself. */
-const FIND_REPOS = `find . -maxdepth 3 -name node_modules -prune -o -type d -name .git -print 2>/dev/null | sed 's#/\\.git$##; s#^\\./##' | head -n 20`;
+const FIND_REPOS = `find . -maxdepth 3 -name node_modules -prune -o -type d -name .git -print0 2>/dev/null | sed -z 's#/\\.git$##; s#^\\./##' | head -z -n 20`;
 
 /** Dedicated ext4/host volume for `/var/lib/docker` so nested overlay2 works natively and pulled images survive sleep. */
 const dockerVolumeName = (projectId: string) => `agent-docker-${projectId}`;
@@ -145,7 +147,10 @@ async function prepareCheckout(
   const result = await container.exec(
     machine,
     `${GIT_CREDENTIALS}
-GIT_TERMINAL_PROMPT=0 git clone --branch ${container.shellQuote(branch)} -- ${container.shellQuote(url)} ${container.shellQuote(path)}`,
+staging=$(mktemp -d .checkout-XXXXXXXX)
+trap 'rm -rf -- "$staging"' EXIT
+GIT_TERMINAL_PROMPT=0 git clone --branch ${container.shellQuote(branch)} -- ${container.shellQuote(url)} "$staging/repo"
+mv -T -- "$staging/repo" ${container.shellQuote(path)}`,
     { timeoutMs: 180_000, signal },
   );
   if (result.exitCode)
@@ -181,11 +186,15 @@ async function bootRemote(projectId: string, machine: container.Container, resto
     async (store) => {
       if (!restore && (await store.get(readyKey(name)))) return machine;
       const project = await machineProject(projectId);
+      if (project.machineState === "STOPPING")
+        throw new HttpError(409, "The workspace is stopping. Try again shortly.");
       const existing = await findSandbox(name, signal);
+      // Creation can finish at Daytona before we record the replacement ID.
+      const replacement = restore && project.sandboxId && existing?.labels.replaces === project.sandboxId;
       const missing =
-        !existing &&
+        (!existing || replacement) &&
         (project.sandboxId || ["RUNNING", "ARCHIVED", "SLEEPING", "MISSING"].includes(project.machineState));
-      if (existing && project.sandboxId && existing.id !== project.sandboxId) {
+      if (existing && project.sandboxId && existing.id !== project.sandboxId && !replacement) {
         await setState(projectId, "MISSING", "The sandbox identity changed. Please contact support.");
         throw new HttpError(409, "The sandbox identity changed. Refusing to open a different workspace.");
       }
@@ -200,6 +209,10 @@ async function bootRemote(projectId: string, machine: container.Container, resto
       }
       if (restore && (!project.backupAt || (!missing && !project.restorePending))) {
         throw new HttpError(409, "Restore requires a missing workspace with a saved backup.");
+      }
+      if (restore) {
+        await store.del(readyKey(name));
+        forgetController(name);
       }
       if (
         existing &&
@@ -222,7 +235,14 @@ async function bootRemote(projectId: string, machine: container.Container, resto
         }
         const sandbox =
           existing ??
-          (await createDaytona(name, project, WORKSPACE_DOCKERFILE, !!project.repository, signal));
+          (await createDaytona(
+            name,
+            project,
+            WORKSPACE_DOCKERFILE,
+            !!project.repository,
+            signal,
+            restore ? (project.sandboxId ?? undefined) : undefined,
+          ));
         if (starting || project.machineState !== "RUNNING" || !project.sandboxId || restore) {
           const owner = { id: sandbox.id, organizationId: sandbox.organizationId, userId: project.userId };
           await prisma.$transaction([
@@ -233,12 +253,12 @@ async function bootRemote(projectId: string, machine: container.Container, resto
             }),
           ]);
           await startDaytona(sandbox, signal);
-          if (restore) {
+          if (restore && project.backupAt) {
             if (project.repository) {
               const auth = await container.exec(machine, GIT_CREDENTIALS, { signal, timeoutMs: 15_000 });
               if (auth.exitCode) throw new Error("Could not set up repository access.");
             }
-            await restoreBackup(projectId, machine, project.repository, signal);
+            await restoreBackup(projectId, project.backupAt, machine, project.repository, signal);
           } else {
             await prepareCheckout(machine, project, signal);
           }
@@ -266,6 +286,7 @@ async function bootRemote(projectId: string, machine: container.Container, resto
           await stopDaytona(name, false).catch(() =>
             console.error("[machine] Could not stop failed Daytona machine", name),
           );
+        if (failure instanceof SandboxCreationError) throw new HttpError(502, failure.message);
         throw failure;
       }
       await store.set(readyKey(name), "1", { EX: 15 });
@@ -280,21 +301,49 @@ export async function restoreWorkspace(projectId: string) {
   await bootRemote(projectId, sessionContainer(projectId), true);
 }
 
-async function checkpointMachine(projectId: string, signal: AbortSignal) {
+async function checkpointMachine(
+  projectId: string,
+  project: { sandboxId: string | null; backupAt: Date | null },
+  leased: boolean,
+) {
+  const signal = AbortSignal.timeout(25_000);
+  const machine = sessionContainer(projectId);
+  const save = () => saveBackup(projectId, machine, signal);
   try {
-    await saveBackup(projectId, sessionContainer(projectId), signal);
+    if (leased) await save();
+    else await withMachineLease(machine.name, save, signal);
   } catch (error) {
     console.error("Workspace backup failed", projectId, error);
-    await prisma.project.updateMany({ where: { id: projectId }, data: { backupFailed: true } });
+    await prisma.project.updateMany({
+      where: {
+        id: projectId,
+        sandboxId: project.sandboxId,
+        backupAt: project.backupAt,
+        machineState: "RUNNING",
+        restorePending: false,
+      },
+      data: {
+        backupFailed: true,
+        machineError:
+          error instanceof BackupTooLarge
+            ? "Source backup exceeds 64 MiB compressed. Ignore generated files or push your changes to GitHub."
+            : "Latest source backup failed. Save again to retry.",
+      },
+    });
   }
 }
 
 export async function backupWorkspace(projectId: string) {
   if (!usesDaytona) return;
-  const signal = AbortSignal.timeout(25_000);
-  await withMachineLease(machineName(projectId), () => checkpointMachine(projectId, signal), signal).catch(
-    (error) => console.error("Could not checkpoint workspace", projectId, error),
-  );
+  try {
+    const project = await prisma.project.findUnique({
+      where: { id: projectId, machineState: "RUNNING", restorePending: false },
+      select: { sandboxId: true, backupAt: true },
+    });
+    if (project) await checkpointMachine(projectId, project, false);
+  } catch (error) {
+    console.error("Could not checkpoint workspace", projectId, error);
+  }
 }
 
 async function boot(projectId: string) {
@@ -462,12 +511,13 @@ async function prepareStop(projectId: string) {
   return machineName(projectId);
 }
 
-export async function sleepMachine(projectId: string) {
+export async function sleepMachine(projectId: string, claimIdleStop?: () => Promise<boolean>) {
   const name = await prepareStop(projectId);
   if (usesDaytona) {
     return withMachineLease(name, async (redis) => {
       await redis.del(readyKey(name));
       const project = await machineProject(projectId);
+      if (project.restorePending) throw new HttpError(409, "Restore the workspace before stopping it.");
       const sandbox = await findSandbox(name);
       if (!sandbox || (project.sandboxId && sandbox.id !== project.sandboxId)) {
         if (project.sandboxId) await setState(projectId, "MISSING");
@@ -475,15 +525,22 @@ export async function sleepMachine(projectId: string) {
       }
       const state = sandboxState(sandbox.state);
       if (state === "RUNNING") {
-        await checkpointMachine(projectId, AbortSignal.timeout(25_000));
+        await checkpointMachine(projectId, project, true);
+        if (claimIdleStop) {
+          if (!(await claimIdleStop())) return;
+        } else {
+          await prisma.project.update({
+            where: { id: projectId, sandboxId: sandbox.id },
+            data: { machineState: "STOPPING", machineCheckedAt: new Date() },
+          });
+        }
         forgetController(name);
-        await setState(projectId, "STOPPING");
         try {
           await stopDaytona(name, false, sandbox);
         } catch (error) {
           await prisma.project.updateMany({
-            where: { id: projectId, machineState: "STOPPING" },
-            data: { machineState: "RUNNING" },
+            where: { id: projectId, sandboxId: sandbox.id, machineState: "STOPPING" },
+            data: { machineState: project.machineState },
           });
           throw error;
         }
@@ -521,10 +578,7 @@ export function getPreviewUrl(projectId: string, port: number) {
   return previewOrigin({ projectId, port });
 }
 
-/**
- * Dynamically discovers every listening web-service port inside the session machine (not limited
- * to hardcoded ports) by inspecting Linux `/proc/net/tcp*` and matching socket inodes to process names.
- */
+/** Candidate preview ports from TCP listeners in /proc, with process names when available. */
 export async function listActivePorts(projectId: string, signal?: AbortSignal): Promise<ActivePort[]> {
   const proc = await container
     .exec(
@@ -582,15 +636,10 @@ print(json.dumps([{"port": p, "process": ports[p]} for p in sorted(ports)]))
     }));
 }
 
-/** Runs a shell command for the agent on its machine, without GitHub credentials. */
 export async function runOnMachine(
   projectId: string,
   command: string,
-  options: {
-    cwd?: string;
-    timeoutMs: number;
-    signal?: AbortSignal;
-  },
+  options: ShellOptions,
   deadline?: number,
 ) {
   const machine = await ensureMachine(projectId, options.signal);
@@ -608,11 +657,7 @@ async function runCommand(
   projectId: string,
   machine: container.Container,
   command: string,
-  options: {
-    cwd?: string;
-    timeoutMs: number;
-    signal?: AbortSignal;
-  },
+  options: ShellOptions,
 ) {
   const result = await container.runCommand(machine, command, {
     ...options,
@@ -686,6 +731,14 @@ export async function inspectMachine(
   return container.exec(machine, script, { ...options, timeoutMs: options.timeoutMs ?? 30_000 });
 }
 
+/** Browsing can extend an active session but must never create or wake it. */
+export async function runningMachine(projectId: string) {
+  const machine = sessionContainer(projectId);
+  if ((await containerState(machine.name)) !== "running") return null;
+  touchMachine(projectId);
+  return machine;
+}
+
 const PRUNED = [
   "node_modules",
   ".git",
@@ -694,37 +747,37 @@ const PRUNED = [
   "__pycache__",
   ".next",
   ".turbo",
-  "dist",
-  "build",
-  "target",
   ".cache",
   ".pnpm-store",
 ];
 
-/** Files under /workspace, skipping dependency and build directories. Paths are relative to /workspace. */
-export async function listMachineFiles(projectId: string, signal?: AbortSignal) {
+/** Files under /workspace, skipping dependencies and caches. Paths are relative to /workspace. */
+export async function listMachineFiles(machine: container.Container, signal?: AbortSignal) {
   const prune = PRUNED.map((name) => `-name ${container.shellQuote(name)}`).join(" -o ");
-  const result = await inspectMachine(
-    projectId,
-    `find . \\( ${prune} \\) -prune -o -type f -print 2>/dev/null | sed 's#^\\./##' | head -n 20000`,
-    { signal, outputLimit: 4 * 1024 * 1024 },
+  const result = await container.exec(
+    machine,
+    `find . \\( ${prune} \\) -prune -o -type f -printf '%P\\0' 2>/dev/null | head -z -n 20000`,
+    { signal, timeoutMs: 30_000, outputLimit: 4 * 1024 * 1024 },
   );
   if (result.exitCode !== 0) throw new Error(result.stderr.trim() || "Could not list files");
-  return result.stdout.split("\n").filter(Boolean).sort();
+  return result.stdout
+    .split("\0")
+    .slice(result.truncated ? 1 : 0)
+    .filter(Boolean)
+    .sort();
 }
 
 /** Git status of every repository under /workspace: path (relative to /workspace) → "M" | "A" | "D" | "U". */
-export async function machineGitStatus(projectId: string, signal?: AbortSignal) {
-  const result = await inspectMachine(
-    projectId,
+export async function machineGitStatus(machine: container.Container, signal?: AbortSignal) {
+  const result = await container.exec(
+    machine,
     `
-${FIND_REPOS} | while IFS= read -r repo; do
-  [ -z "$repo" ] && repo=.
+${FIND_REPOS} | while IFS= read -r -d '' repo; do
   printf '%s\\0' "$repo"
   git -C "$repo" status --porcelain=v1 -z -uall 2>/dev/null
   printf '\\0'
 done`,
-    { signal, outputLimit: 4 * 1024 * 1024 },
+    { signal, timeoutMs: 30_000, outputLimit: 4 * 1024 * 1024 },
   );
   const status: Record<string, string> = Object.create(null);
   if (result.truncated) return status;
@@ -747,12 +800,16 @@ done`,
 }
 
 /** A file's bytes, base64-encoded on the machine so binary content survives the trip. */
-export async function readMachineFileBytes(projectId: string, target: string, signal?: AbortSignal) {
-  const file = container.resolvePath(sessionContainer(projectId), target);
-  const result = await inspectMachine(
-    projectId,
+export async function readMachineFileBytes(
+  machine: container.Container,
+  target: string,
+  signal?: AbortSignal,
+) {
+  const file = container.resolvePath(machine, target);
+  const result = await container.exec(
+    machine,
     `f="$AGENT_PATH"; [ -f "$f" ] || exit 2; [ "$(stat -Lc %s "$f")" -le 15728640 ] || exit 3; base64 -w0 "$f"`,
-    { env: { AGENT_PATH: file }, signal, outputLimit: 21 * 1024 * 1024 },
+    { env: { AGENT_PATH: file }, signal, timeoutMs: 30_000, outputLimit: 21 * 1024 * 1024 },
   );
   if (result.exitCode === 3 || result.truncated || result.stdout.length > 20 * 1024 * 1024)
     throw new Error("The file is larger than 15 MB.");
@@ -764,20 +821,21 @@ type SearchMatch = { path: string; line: number; text: string };
 
 /** Lines matching a literal query in /workspace (ripgrep, .gitignore honored). */
 export async function searchMachineFiles(
-  projectId: string,
+  machine: container.Container,
   query: string,
   signal?: AbortSignal,
 ): Promise<{ matches: SearchMatch[]; truncated: boolean }> {
-  const result = await inspectMachine(
-    projectId,
-    `rg --no-heading --line-number --color=never --max-columns=240 --max-columns-preview --fixed-strings --smart-case -g '!node_modules' -e "$AGENT_QUERY" . | head -n 500`,
-    { env: { AGENT_QUERY: query }, signal, outputLimit: 2 * 1024 * 1024 },
+  const result = await container.exec(
+    machine,
+    `rg --null --no-heading --line-number --color=never --max-columns=240 --max-columns-preview --fixed-strings --smart-case -g '!node_modules' -e "$AGENT_QUERY" . | head -z -n 502`,
+    { env: { AGENT_QUERY: query }, signal, timeoutMs: 30_000, outputLimit: 2 * 1024 * 1024 },
   );
-  const matches = result.stdout.split("\n").flatMap((line): SearchMatch[] => {
-    const match = line.match(/^\.\/(.+?):(\d+):(.*)$/);
-    return match ? [{ path: match[1], line: Number(match[2]), text: match[3] }] : [];
-  });
-  return { matches, truncated: matches.length >= 500 };
+  // Each NUL ends a path. Reading through path 502 gives us up to 501 complete hits.
+  const matches = Array.from(
+    result.stdout.matchAll(/\.\/([^\0]+)\0(\d+):([^\n]*)\n/gy),
+    ([, path, line, text]) => ({ path, line: Number(line), text }),
+  );
+  return { matches: matches.slice(0, 500), truncated: result.truncated || matches.length > 500 };
 }
 
 const DIFF_BASE = `def=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
@@ -785,14 +843,13 @@ base=$(git merge-base HEAD "$def" 2>/dev/null || git rev-parse --verify --quiet 
 
 /** Keep the file index independent of patch sizes. NUL-delimited paths can contain tabs and quotes. */
 export async function machineDiff(
-  projectId: string,
+  machine: container.Container,
   signal?: AbortSignal,
 ): Promise<{ repos: RepoDiff[]; truncated: boolean }> {
-  const result = await inspectMachine(
-    projectId,
+  const result = await container.exec(
+    machine,
     `set -e
-${FIND_REPOS} | while IFS= read -r repo; do
-  [ -z "$repo" ] && repo=.
+${FIND_REPOS} | while IFS= read -r -d '' repo; do
   cd "${WORKSPACE}/$repo" || continue
   ${DIFF_BASE}
   printf 'R%s\\0%s\\0%s\\0' "$repo" "$(git branch --show-current)" "\${def:-HEAD}"
@@ -822,10 +879,15 @@ done`,
 }
 
 /** A bounded preview of one literal changed path, fetched only when its row is expanded. */
-export async function machineFileDiff(projectId: string, repo: string, path: string, signal?: AbortSignal) {
+export async function machineFileDiff(
+  machine: container.Container,
+  repo: string,
+  path: string,
+  signal?: AbortSignal,
+) {
   const limit = 256 * 1024;
-  const result = await inspectMachine(
-    projectId,
+  const result = await container.exec(
+    machine,
     `set -eo pipefail
 cd -- "$REPO"
 [ -d .git ]
@@ -850,9 +912,9 @@ export async function describeWorkspace(projectId: string, signal?: AbortSignal)
   const result = await inspectMachine(
     projectId,
     `
-shopt -s nullglob
-for d in */; do
-  d=\${d%/}
+shopt -s nullglob dotglob
+for d in *; do
+  case "$d" in ${PRUNED.join("|")}) continue ;; esac
   if [ -d "$d/.git" ]; then
     echo "- ${WORKSPACE}/$d (git: $(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null), $(git -C "$d" status --porcelain 2>/dev/null | wc -l) uncommitted changes)"
   else

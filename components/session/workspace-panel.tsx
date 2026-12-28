@@ -13,6 +13,7 @@ import {
   SquareTerminalIcon,
 } from "@/components/common/contour";
 
+import { isActive } from "@/components/chat/subagents";
 import { orbSeed, SubagentDots } from "@/components/common/glyphs";
 import { PrStatusIcon } from "@/components/review/pr-badges";
 import { pullDescription } from "@/lib/sessions/session-outcome";
@@ -282,8 +283,6 @@ function PlanList({ plan }: { plan: PlanItem[] }) {
   );
 }
 
-const ACTIVE_SUBAGENTS = new Set(["running", "queued", "waiting"]);
-
 export function ProgressView({
   session,
   active,
@@ -309,7 +308,7 @@ export function ProgressView({
     (process) => process.running,
   );
   const diff = useSessionDiff(session.id, active && running);
-  const subagents = session.subagents.filter((agent) => ACTIVE_SUBAGENTS.has(agent.status));
+  const subagents = session.subagents.filter(isActive);
   const changes = (diff.data?.repos ?? []).map((repo) => ({
     repo,
     added: repo.files.reduce((total, file) => total + file.added, 0),
@@ -339,7 +338,11 @@ export function ProgressView({
           (session.backupAt || session.backupFailed) && (
             <p className="text-xs text-muted-foreground">
               {session.backupFailed && (
-                <span className="text-destructive">Latest source backup failed. </span>
+                <span className="text-destructive">
+                  {session.machineState === "RUNNING" && session.machineError
+                    ? session.machineError
+                    : "Latest source backup failed."}{" "}
+                </span>
               )}
               {session.backupAt && <>Source files backed up {new Date(session.backupAt).toLocaleString()}</>}
             </p>

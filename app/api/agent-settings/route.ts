@@ -19,7 +19,6 @@ async function read(userId: string) {
   });
   return {
     compactAt: resolveCompactAt(null, user.compactAt),
-    custom: user.compactAt !== null,
     subagentDepth: user.subagentDepth ?? DEFAULT_SUBAGENT_DEPTH,
   };
 }
@@ -28,13 +27,7 @@ export const GET = route(async (request) => Response.json(await read(await requi
 
 export const PATCH = route(async (request) => {
   const userId = await requireUserId(request);
-  const { compactAt, subagentDepth } = await parseJson(request, settingsSchema, "Invalid settings");
-  await prisma.user.update({
-    where: { id: userId },
-    data: {
-      ...(compactAt !== undefined && { compactAt }),
-      ...(subagentDepth !== undefined && { subagentDepth }),
-    },
-  });
+  const data = await parseJson(request, settingsSchema, "Invalid settings");
+  await prisma.user.update({ where: { id: userId }, data });
   return Response.json(await read(userId));
 });

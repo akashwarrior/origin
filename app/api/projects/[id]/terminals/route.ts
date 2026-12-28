@@ -22,8 +22,8 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
 export const POST = route(async (request, { params }: RouteContext<"/api/projects/[id]/terminals">) => {
   const project = await requireProject(request, (await params).id);
   const options = await parseJson(request, terminalOptionsSchema);
+  const machine = await ensureMachine(project.id, request.signal);
   try {
-    const machine = await ensureMachine(project.id, request.signal);
     return Response.json(await workspaceJson(machine.name, "create", options, request.signal), {
       status: 201,
     });

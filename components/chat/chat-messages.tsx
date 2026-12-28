@@ -163,7 +163,6 @@ const MESSAGE_TIME = new Intl.DateTimeFormat(undefined, {
   minute: "2-digit",
 });
 
-/** Shown while what it belongs to is hovered or focused (always on touch screens). */
 const SHOW_ON_MESSAGE_HOVER =
   "group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100";
 const SHOW_ON_REPLY_HOVER =
@@ -332,11 +331,13 @@ const UserInputRequest = memo(function UserInputRequest({ part }: { part: UserIn
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submitting || busy) return;
-    const form = new FormData(event.currentTarget);
+    const inputs = Array.from(event.currentTarget.elements).filter(
+      (el): el is HTMLInputElement => el instanceof HTMLInputElement,
+    );
     const answers = questions.map((question) => {
-      const values = form.getAll(question.id).map(String);
-      const option = values.find((value) => question.options?.some((item) => item.id === value));
-      const text = values.find((value) => value !== option && value.trim())?.trim();
+      const fields = inputs.filter((input) => input.name === question.id);
+      const option = fields.find((input) => input.type === "radio" && input.checked)?.value;
+      const text = fields.find((input) => input.type === "text")?.value.trim();
       return {
         questionId: question.id,
         ...(text ? { text } : option ? { selectedOptionId: option } : {}),
@@ -556,7 +557,7 @@ const AssistantMessagePart = memo(function AssistantMessagePart({ part }: { part
   if (part.type === "steering-message") {
     const text = part.parts.map((entry) => (entry.type === "text" ? entry.text : "")).join("");
     if (part.id.startsWith("subagent:"))
-      return <SubagentFinished threadId={part.id.slice("subagent:".length)} text={text} />;
+      return <SubagentFinished threadId={part.id.split(":")[1]} text={text} />;
     if (part.id.startsWith(BRIEF_PREFIX)) return <SubagentInterrupt text={text} />;
     return (
       <Marker variant="separator">
@@ -886,14 +887,12 @@ function ReplySegments({
         }
         if (segment.type === "work") {
           const run = runs.get(segment.runId);
-          const live = run?.finishedAt === null;
           return (
             <WorkGroup
               key={`${segment.runId}:${segment.group}`}
               projectId={projectId}
               segment={segment}
               run={run}
-              live={live}
               renderParts={renderSteps}
               leading={reportsInGroup && index === firstShown ? waking : undefined}
             />
@@ -1036,17 +1035,7 @@ export const ChatMessages = memo(function ChatMessages({
                   {failedByMessage.get(message.id)?.map((run) => (
                     <Fragment key={run.id}>
                       <div className="my-2">
-                        <FailedRunActivity
-                          projectId={projectId}
-                          activity={{
-                            runId: run.id,
-                            startedAt: run.startedAt,
-                            finishedAt: run.finishedAt,
-                            steps: run.steps,
-                          }}
-                          outcome={run.status === "STOPPED" ? "Stopped" : "Failed"}
-                          renderParts={renderSteps}
-                        />
+                        <FailedRunActivity projectId={projectId} run={run} renderParts={renderSteps} />
                       </div>
                       {run.error && (
                         <Alert

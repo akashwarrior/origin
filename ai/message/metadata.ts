@@ -6,17 +6,7 @@ import { z } from "zod";
  */
 const messageMetadataSchema = z.object({
   kind: z.enum(["brief", "report"]).optional(),
-  /** For a brief: who sent it ("Main" or "Subagent 1"). */
-  from: z.string().optional(),
-  /** For a report: the subagent it came from. */
-  subagent: z
-    .object({
-      threadId: z.string(),
-      name: z.string(),
-      title: z.string(),
-      status: z.enum(["done", "stopped", "failed"]),
-    })
-    .optional(),
+  subagent: z.object({ threadId: z.string() }).optional(),
   /** When it was sent (ms since epoch), for showing; the server sets it from the stored message. */
   createdAt: z.number().int().nonnegative().optional(),
   updatedAt: z.number().int().nonnegative().optional(),
@@ -32,6 +22,9 @@ const messageMetadataSchema = z.object({
 
 export type ReplyTo = NonNullable<z.infer<typeof messageMetadataSchema>["replyTo"]>;
 
-export const metadataSchema = messageMetadataSchema.optional().nullable();
+export const userMetadataSchema = messageMetadataSchema
+  .pick({ replyTo: true, createdAt: true })
+  .strict()
+  .nullish();
 
 export type Metadata = z.infer<typeof messageMetadataSchema>;

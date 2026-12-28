@@ -272,6 +272,13 @@ function SessionList() {
         </SidebarGroup>
       ))}
 
+      {sessions.isError && !sessions.isFetchNextPageError && (
+        <SidebarGroup className="py-0">
+          <SidebarMenuButton disabled={sessions.isFetching} onClick={() => void sessions.refetch()}>
+            {sessions.isFetching ? "Retrying…" : "Couldn’t load sessions. Retry"}
+          </SidebarMenuButton>
+        </SidebarGroup>
+      )}
       {sessions.hasNextPage && (
         <SidebarGroup className="py-0">
           <SidebarMenuButton
@@ -279,7 +286,11 @@ function SessionList() {
             disabled={sessions.isFetchingNextPage}
             onClick={() => void sessions.fetchNextPage()}
           >
-            {sessions.isFetchingNextPage ? "Loading…" : "Load older sessions"}
+            {sessions.isFetchingNextPage
+              ? "Loading…"
+              : sessions.isFetchNextPageError
+                ? "Couldn’t load more. Retry"
+                : "Load older sessions"}
           </SidebarMenuButton>
         </SidebarGroup>
       )}

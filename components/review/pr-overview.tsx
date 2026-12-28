@@ -56,7 +56,6 @@ const MERGE_LABELS: Record<MergeMethod, string> = {
   rebase: "Rebase and merge",
 };
 
-/** The pull request's status, draft toggle and merge action, under its header. */
 function PrActionBar({
   summary,
   activity,
@@ -90,7 +89,7 @@ function PrActionBar({
         )}
 
         <div className="ml-auto flex items-center gap-1.5">
-          {open && canUpdate && (
+          {summary.state === "OPEN" && canUpdate && (
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
@@ -105,21 +104,19 @@ function PrActionBar({
                 <MoreHorizontalIcon />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuItem disabled={updating} onClick={() => onToggleDraft(!draft)}>
-                  {draft ? "Mark ready for review" : "Convert to draft"}
+                <DropdownMenuItem disabled={updating} onClick={() => onToggleDraft(true)}>
+                  Convert to draft
                 </DropdownMenuItem>
-                {!draft && (
-                  <DropdownMenuRadioGroup
-                    value={mergeMethod}
-                    onValueChange={(value) => setMergeMethod(value as MergeMethod)}
-                  >
-                    {(Object.keys(MERGE_LABELS) as MergeMethod[]).map((method) => (
-                      <DropdownMenuRadioItem key={method} value={method}>
-                        {MERGE_LABELS[method]}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                )}
+                <DropdownMenuRadioGroup
+                  value={mergeMethod}
+                  onValueChange={(value) => setMergeMethod(value as MergeMethod)}
+                >
+                  {(Object.keys(MERGE_LABELS) as MergeMethod[]).map((method) => (
+                    <DropdownMenuRadioItem key={method} value={method}>
+                      {MERGE_LABELS[method]}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -210,6 +207,7 @@ export const PrOverview = memo(function PrOverview({
   onReply,
   onResolve,
   onSelectFile,
+  indexByPath,
 }: {
   summary: PullRequestSummary;
   activity: PullRequestActivity | undefined;
@@ -226,6 +224,7 @@ export const PrOverview = memo(function PrOverview({
   onReply: (commentId: string, body: string, onSuccess: () => void) => void;
   onResolve: (threadId: string, resolved: boolean) => void;
   onSelectFile: (path: string) => void;
+  indexByPath: ReadonlyMap<string, number>;
 }) {
   const [tab, setTab] = useState<OverviewTab>("description");
   const [editingDescription, setEditingDescription] = useState(false);
@@ -455,7 +454,7 @@ export const PrOverview = memo(function PrOverview({
                     onReply={onReply}
                     onResolve={onResolve}
                     anchor={
-                      t.line == null ? (
+                      t.line == null || !indexByPath.has(t.path) ? (
                         <a
                           className="truncate font-mono underline"
                           href={t.comments[0]?.githubUrl ?? summary.githubUrl}

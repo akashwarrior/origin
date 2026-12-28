@@ -10,6 +10,13 @@ import {
   type ChatPart,
 } from "@/lib/project-chat/activity";
 
+const question = {
+  type: "tool-requestUserInput",
+  toolCallId: "q",
+  state: "input-available",
+  input: {},
+} as ChatPart;
+
 const activity = (runId: string, finishedAt: number | null = null) =>
   ({ type: "data-activity", id: runId, data: { runId, startedAt: 0, finishedAt, steps: 0 } }) as ChatPart;
 const text = (value: string) => ({ type: "text", text: value }) as ChatPart;
@@ -79,12 +86,6 @@ describe("reply layout", () => {
   });
 
   it("shows questions and preview chips after the group without splitting it, and drops empty thinking and blank text", () => {
-    const question = {
-      type: "tool-requestUserInput",
-      toolCallId: "q",
-      state: "input-available",
-      input: {},
-    } as ChatPart;
     const preview = {
       type: "tool-browser",
       toolCallId: "p",
@@ -157,13 +158,6 @@ describe("saved replies", () => {
 });
 
 describe("narration", () => {
-  const question = {
-    type: "tool-requestUserInput",
-    toolCallId: "q",
-    state: "input-available",
-    input: {},
-  } as ChatPart;
-
   it("keeps text written alongside a tool call among the steps, and shows the final reply", () => {
     const parts = [
       activity("r1"),

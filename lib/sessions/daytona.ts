@@ -16,6 +16,8 @@ export type Sandbox = {
 type Secret = { id: string; name: string };
 const pathFor = (name: string) => "/sandbox/" + encodeURIComponent(name);
 
+export class SandboxCreationError extends Error {}
+
 // Daytona v0 control plane. Never forward API error bodies (they may contain submitted credentials).
 async function api<T>(
   path: string,
@@ -35,6 +37,10 @@ async function api<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (missing && response.status === 404) return null as T;
+  if (!response.ok && method === "POST" && path === "/sandbox")
+    throw new SandboxCreationError(
+      `Daytona rejected the workspace request (HTTP ${response.status}). Check the Daytona audit log for the reason.`,
+    );
   if (!response.ok) throw new Error(`Daytona ${method} ${path.split("?")[0]} failed (${response.status}).`);
   const text = await response.text();
   if (!text) return undefined as T;
@@ -151,6 +157,7 @@ export async function createDaytona(
   dockerfile: string,
   github: boolean,
   signal = AbortSignal.timeout(200_000),
+  replaces?: string,
 ) {
   signal.throwIfAborted();
   const size = capMachineSize(requested);
@@ -160,12 +167,12 @@ export async function createDaytona(
     {
       name,
       public: false,
-      labels: { origin: name },
+      labels: { origin: name, ...(replaces && { replaces }) },
       user: "root",
       buildInfo: { dockerfileContent: dockerfile },
       cpu: size.cpus,
       memory: size.memoryGb,
-      disk: 20,
+      disk: 10,
       autoStopInterval: Math.max(1, Math.ceil(IDLE_SLEEP_MS / 60_000)),
       autoArchiveInterval: ARCHIVE_MINUTES,
       autoDeleteInterval: -1,
@@ -257,10 +264,11 @@ async function signedPort(id: string, port: number) {
 
 const previews = workspaceCache<URL>(240_000);
 
-export function daytonaPreview(name: string, port: number) {
-  return previews.get(name + ":" + port, async () => {
+export function daytonaPreview(name: string, port: number, sandboxId: string) {
+  return previews.get(sandboxId + ":" + port, async () => {
     const sandbox = await findSandbox(name);
-    if (sandbox?.state !== "started") throw new Error("The Daytona machine is not running.");
+    if (sandbox?.state !== "started" || sandbox.id !== sandboxId)
+      throw new Error("The Daytona machine is not running.");
     return new URL(await signedPort(sandbox.id, port));
   });
 }

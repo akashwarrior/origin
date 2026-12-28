@@ -4,6 +4,7 @@ import {
   DeleteObjectsCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -125,6 +126,20 @@ export async function validateStoredAttachment(
   );
   const bytes = await object.Body?.transformToByteArray();
   return bytes && hasExpectedImageSignature(bytes, expectedMediaType) ? { size } : null;
+}
+
+export async function listStoredObjects(prefix: string) {
+  const { client, bucket } = storage();
+  const keys: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await client.send(
+      new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: cursor }),
+    );
+    for (const item of page.Contents ?? []) if (item.Key) keys.push(item.Key);
+    cursor = page.NextContinuationToken;
+  } while (cursor);
+  return keys;
 }
 
 export async function deleteStoredObjects(objectKeys: string[]) {

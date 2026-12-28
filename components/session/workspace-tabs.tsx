@@ -30,7 +30,7 @@ import {
 import { Loading, Placeholder } from "@/components/common/states";
 import { BrowserView } from "@/components/session/browser-view";
 import { discardDrafts } from "@/components/session/file-drafts";
-import { listTerminals, TerminalView } from "@/components/session/terminal-view";
+import { TerminalView } from "@/components/session/terminal-view";
 import { ThreadChat } from "@/components/chat/thread-chat";
 import { Keys, Shortcut, TooltipButton } from "@/components/common/tooltip-button";
 import { Button } from "@/components/ui/button";
@@ -52,7 +52,7 @@ import { orbSeed, SubagentDots } from "@/components/common/glyphs";
 
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useQueryClient } from "@tanstack/react-query";
-import { useBackgroundProcesses, useSideChats, useTerminals } from "@/hooks/use-sessions";
+import { listTerminals, useBackgroundProcesses, useSideChats, useTerminals } from "@/hooks/use-sessions";
 import type { TabKind, WorkspaceTab, WorkspaceTabs } from "@/hooks/use-workspace-tabs";
 import type { SessionDetails } from "@/lib/sessions/session-types";
 import { cn, errorMessage } from "@/lib/utils";

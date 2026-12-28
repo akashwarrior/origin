@@ -43,7 +43,6 @@ import {
   type BrowserViewport,
 } from "@/lib/sessions/browser-protocol";
 
-/** Parses a browser URL into scheme + host/origin badge + path for display in the URL bar. */
 function formatSegmentedUrl(
   raw: string,
 ): { scheme: string; host: string; path: string; port?: number } | null {
@@ -266,8 +265,7 @@ export function BrowserView({
     const syncSize = () => {
       const rect = stage.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
-      // Preserve the pane's exact aspect ratio while keeping Chromium at least 960px wide so sites
-      // don't collapse into cramped mobile layouts when the right pane is narrow.
+      // Keep desktop layouts on narrow panes and bound both viewport dimensions.
       const scale = rect.width < 960 ? 960 / rect.width : 1;
       const w = Math.max(960, Math.min(1920, Math.round(rect.width * scale)));
       const h = Math.max(480, Math.min(1200, Math.round(rect.height * scale)));
@@ -350,7 +348,6 @@ export function BrowserView({
 
     if (selecting && tool === "draw" && drawingRef.current) {
       setStrokes((prev) => {
-        if (!prev.length) return [[coords]];
         const copy = [...prev];
         copy[copy.length - 1] = [...copy[copy.length - 1], coords];
         return copy;
@@ -595,7 +592,6 @@ export function BrowserView({
           <RotateCwIcon className="size-3.5" />
         </Button>
 
-        {/* Active ports switcher (refreshes live on open) */}
         <DropdownMenu onOpenChange={(open) => open && void fetchMeta()}>
           <DropdownMenuTrigger
             render={

@@ -15,12 +15,16 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { FileConflict, readFile, writeFile } from "./container";
+import { FileConflict, readFile, startBackground, writeFile } from "./container";
 import { docker } from "./docker";
 import { reserveMachine } from "./limits.server";
 import { machineName } from "./machine-runtime";
 import {
   runOnMachine,
+  describeWorkspace,
+  runningMachine,
+  listMachineFiles,
+  searchMachineFiles,
   ensureMachine,
   machineDiff,
   machineFileDiff,
@@ -49,6 +53,7 @@ vi.mock("./docker", async (original) => ({
 
 let workspace: string;
 const project = "test-only";
+const machine = { name: machineName(project), workspace: "/workspace" };
 const git = (...args: string[]) =>
   execFileSync("git", args, { cwd: workspace, stdio: ["ignore", "pipe", "pipe"], timeout: 5000 });
 const success = { stdout: "", stderr: "", exitCode: 0, truncated: false, timedOut: false };
@@ -99,11 +104,10 @@ it("starts a size-limited local session with its own Docker storage", async () =
 });
 
 it("keeps machine reads and idle sleep separate from the session activity timestamp", async () => {
-  await machineDiff(project);
+  await machineDiff((await runningMachine(project))!);
   vi.mocked(docker).mockResolvedValueOnce({ ...success, stdout: "false" });
   await sleepMachine(project);
   expect(updateProject.mock.calls).toEqual([
-    [{ where: { id: project }, data: { machineState: "RUNNING", machineError: null } }],
     [{ where: { id: project }, data: { machineState: "SLEEPING", machineError: null, bootStartedAt: null } }],
   ]);
 });
@@ -149,16 +153,16 @@ it("lists changed paths independently from a multi-megabyte patch and bounds eac
   git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "initial");
   writeFileSync(join(workspace, name), "changed line\n".repeat(400_000));
   writeFileSync(join(workspace, "new file"), "another\n");
-  const index = await machineDiff(project);
+  const index = await machineDiff(machine);
   expect(index.truncated).toBe(false);
   expect(index.repos[0].files).toMatchObject([
     { path: name, added: 400_000, removed: 1 },
     { path: "new file", untracked: true },
   ]);
-  const preview = await machineFileDiff(project, ".", name);
+  const preview = await machineFileDiff(machine, ".", name);
   expect(preview.truncated).toBe(true);
   expect(preview.chunk).toMatch(/^diff --git /);
-  expect((await machineFileDiff(project, ".", "new file")).chunk).toContain("+another");
+  expect((await machineFileDiff(machine, ".", "new file")).chunk).toContain("+another");
 });
 
 it("reports Docker failures and tolerates missing resources on a retry", async () => {
@@ -184,7 +188,7 @@ it("keeps literal Git filenames and consumes the source path of a rename", async
   git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "init");
   git("mv", "original", "日本語 -> new");
   writeFileSync(join(workspace, "untracked\\name"), "b");
-  expect(await machineGitStatus(project)).toEqual({ "日本語 -> new": "M", "untracked\\name": "U" });
+  expect(await machineGitStatus(machine)).toEqual({ "日本語 -> new": "M", "untracked\\name": "U" });
 });
 
 it("checks the size of the symlink target before encoding a preview", async () => {
@@ -193,7 +197,7 @@ it("checks the size of the symlink target before encoding a preview", async () =
   truncateSync(target, 16 * 1024 * 1024);
   const link = join(workspace, "link");
   symlinkSync(target, link);
-  await expect(readMachineFileBytes(project, link)).rejects.toThrow("larger than 15 MB");
+  await expect(readMachineFileBytes(machine, link)).rejects.toThrow("larger than 15 MB");
 });
 
 it("bounds shell work by the remaining worker time and refuses a late command", async () => {
@@ -206,4 +210,54 @@ it("bounds shell work by the remaining worker time and refuses a late command", 
     "Too little time",
   );
   expect(vi.mocked(docker).mock.calls.some(([, opts]) => opts?.env?.AGENT_CMD === "echo late")).toBe(false);
+});
+
+it("never wakes a stopped container for a read even if the session still says running", async () => {
+  vi.mocked(docker).mockResolvedValueOnce({ ...success, stdout: "false" });
+  expect(await runningMachine(project)).toBeNull();
+  expect(vi.mocked(docker).mock.calls.map(([args]) => args[0])).toEqual(["inspect"]);
+  expect(reserveMachine).not.toHaveBeenCalled();
+});
+
+it("keeps embedded newlines intact when listing workspace files", async () => {
+  writeFileSync(join(workspace, "a\nb"), "content");
+  expect(await listMachineFiles(machine)).toEqual(["a\nb"]);
+});
+
+it("uses distinct process files for valid names with trailing or consecutive hyphens", async () => {
+  for (const name of ["dev", "dev-", "dev--server"]) {
+    const { logFile, output } = await startBackground(machine, name, "serve", {
+      run: async (script) => ({ ...success, output: script }),
+    });
+    expect(logFile).toBe(`/tmp/agent/bg-${name}.log`);
+    expect(output).toContain(`/tmp/agent/bg-${name}.pid`);
+  }
+});
+
+it("includes loose files and dotfiles in the agent’s workspace context", async () => {
+  writeFileSync(join(workspace, "main.ts"), "");
+  writeFileSync(join(workspace, ".gitignore"), "");
+  const listing = await describeWorkspace(project);
+  expect(listing).toContain("main.ts");
+  expect(listing).toContain(".gitignore");
+});
+
+it("preserves repository and file names containing line breaks and search delimiters", async () => {
+  const repo = "repo\nname";
+  git("init", "-q", repo);
+  const file = "example:42:input\n.txt";
+  const path = repo + "/" + file;
+  writeFileSync(join(workspace, path), "hit:12:text\n");
+  expect((await machineGitStatus(machine))[path]).toBe("U");
+  expect((await machineDiff(machine)).repos).toMatchObject([{ repo, files: [{ path: file }] }]);
+  expect((await searchMachineFiles(machine, "hit")).matches).toEqual([
+    { path, line: 1, text: "hit:12:text" },
+  ]);
+});
+
+it.each([500, 501])("reports truncation only when there are extra results (%i hits)", async (count) => {
+  writeFileSync(join(workspace, "main.ts"), "hit\n".repeat(count));
+  const result = await searchMachineFiles(machine, "hit");
+  expect(result.matches).toHaveLength(500);
+  expect(result.truncated).toBe(count > 500);
 });

@@ -1,5 +1,8 @@
+import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
+  statSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -110,4 +113,108 @@ it("recovers a local repository without a GitHub remote, including a detached HE
   restore(backup());
   expect(git(restored, "rev-parse", "HEAD", "main")).toBe(git(source, "rev-parse", "HEAD", "main"));
   expect(readFileSync(join(restored, "main.ts"), "utf8")).toBe("detached");
+});
+
+it.each([false, true])("recovers a deleted remote branch with local commits = %s", (local) => {
+  const remote = join(root, "remote");
+  const repo = join(source, "build");
+  const copy = join(restored, "build");
+  git(root, "init", "-b", "main", remote);
+  writeFileSync(join(remote, "old"), randomBytes(2 * 1024 * 1024));
+  git(remote, "add", ".");
+  git(remote, "commit", "-m", "old history");
+  git(remote, "checkout", "-b", "topic");
+  git(remote, "rm", "old");
+  writeFileSync(join(remote, "tracked"), "only on topic");
+  git(remote, "add", ".");
+  git(remote, "commit", "-m", "topic");
+  git(source, "clone", remote, "build");
+  if (local) {
+    writeFileSync(join(repo, "tracked"), "unpushed");
+    git(repo, "commit", "-am", "work in progress");
+    git(repo, "tag", "-a", "local", "-m", "unpublished");
+  }
+  writeFileSync(join(repo, "tracked"), "staged");
+  git(repo, "add", "tracked");
+  writeFileSync(join(repo, "tracked"), "unstaged");
+  mkdirSync(join(repo, "src/build"), { recursive: true });
+  writeFileSync(join(repo, "src/build/index.ts"), "source");
+  const archive = backup("build");
+  expect(archive.length).toBeLessThan(100_000);
+  git(remote, "checkout", "main");
+  git(remote, "branch", "-D", "topic");
+  restore(archive, "build", remote);
+  for (const args of [["rev-parse", "HEAD"], ["diff", "--cached"], ["diff"], ["branch", "--show-current"]])
+    expect(git(copy, ...args)).toEqual(git(repo, ...args));
+  if (local)
+    expect(git(copy, "rev-parse", "HEAD^", "refs/tags/local")).toBe(
+      git(repo, "rev-parse", "HEAD^", "refs/tags/local"),
+    );
+  expect(readFileSync(join(copy, "src/build/index.ts"), "utf8")).toBe("source");
+  git(copy, "fsck", "--full");
+});
+
+it("can retry after publication without overwriting edits or accepting corrupted data", () => {
+  mkdirSync(join(source, "target"));
+  writeFileSync(join(source, "target/lib.rs"), "source");
+  writeFileSync(join(source, "notes"), "notes");
+  const snapshot = backup();
+  const corrupt = Buffer.from(snapshot);
+  corrupt[40] ^= 1;
+  expect(() => restore(corrupt)).toThrow();
+  expect(existsSync(join(restored, "notes"))).toBe(false);
+  restore(snapshot);
+  restore(snapshot);
+  writeFileSync(join(restored, "notes"), "new");
+  expect(() => restore(snapshot)).toThrow();
+  expect(readFileSync(join(restored, "notes"), "utf8")).toBe("new");
+});
+
+it("preserves an unborn branch and a staged addition with further edits", () => {
+  git(source, "init", "-b", "work");
+  writeFileSync(join(source, "added"), "first");
+  git(source, "add", ".");
+  writeFileSync(join(source, "added"), "second");
+  restore(backup());
+  expect(git(restored, "status", "--short", "--branch")).toBe(git(source, "status", "--short", "--branch"));
+  expect(git(restored, "show", ":added")).toBe("first");
+  expect(readFileSync(join(restored, "added"), "utf8")).toBe("second");
+});
+
+it("restores permission-only changes that Git considers clean", () => {
+  git(source, "init", "-b", "main");
+  writeFileSync(join(source, "private"), "local");
+  git(source, "add", ".");
+  git(source, "commit", "-m", "first");
+  chmodSync(join(source, "private"), 0o600);
+  restore(backup());
+  expect(statSync(join(restored, "private")).mode & 0o777).toBe(0o600);
+});
+
+it.each([false, true])("preserves a gitlink and its local work (initialized = %s)", (initialized) => {
+  const remote = join(root, "module");
+  const sub = join(source, "child");
+  git(root, "init", "-b", "main", remote);
+  writeFileSync(join(remote, "src"), "initial");
+  git(remote, "add", ".");
+  git(remote, "commit", "-m", "first");
+  git(source, "init", "-b", "main");
+  git(source, "-c", "protocol.file.allow=always", "submodule", "add", remote, "child");
+  git(source, "commit", "-m", "add dependency");
+  if (initialized) {
+    writeFileSync(join(sub, "src"), "local");
+    git(sub, "commit", "-am", "unpublished");
+    writeFileSync(join(sub, "src"), "further edits");
+  } else {
+    git(source, "submodule", "deinit", "-f", "child");
+  }
+  restore(backup());
+  expect(git(restored, "ls-files", "--stage")).toEqual(git(source, "ls-files", "--stage"));
+  const copy = join(restored, "child");
+  if (initialized) {
+    expect(git(copy, "rev-parse", "HEAD")).toBe(git(sub, "rev-parse", "HEAD"));
+    expect(readFileSync(join(copy, "src"), "utf8")).toBe("further edits");
+  } else {
+    expect(existsSync(join(copy, "src"))).toBe(false);
+  }
 });

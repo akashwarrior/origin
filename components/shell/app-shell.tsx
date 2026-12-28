@@ -12,7 +12,6 @@ export type SignedInUser = {
   id: string;
   name: string;
   email: string;
-  emailVerified: boolean;
   image?: string | null;
 };
 

@@ -2,7 +2,7 @@ import type { UIMessage } from "ai";
 import type { DataPart } from "@/ai/message/data-part";
 import type { Metadata } from "@/ai/message/metadata";
 import type { ToolSet } from "@/ai/tools";
-import type { ChatRunStatus, ThreadKind, ThreadStatus } from "@/generated/prisma/enums";
+import type { ChatRunStatus } from "@/generated/prisma/enums";
 
 export type ProjectChatMessage = UIMessage<Metadata, DataPart, ToolSet>;
 
@@ -12,11 +12,10 @@ export type ChatRun = {
   status: ChatRunStatus;
   error: string | null;
   canRetry: boolean;
-  startedAt: number;
-  finishedAt: number | null;
 };
 
-export type FailedChatRun = Pick<ChatRun, "id" | "startedAt" | "status" | "error"> & {
+export type FailedChatRun = Pick<ChatRun, "id" | "status" | "error"> & {
+  startedAt: number;
   targetMessageId: string;
   finishedAt: number;
   /** How many steps it got through before it ended. */
@@ -26,13 +25,9 @@ export type FailedChatRun = Pick<ChatRun, "id" | "startedAt" | "status" | "error
 /** The thread a chat shows: the session's own, or a subagent's (read-only). */
 export type ChatThread = {
   id: string;
-  kind: ThreadKind;
   /** "Main", "Subagent 1.2", "Side chat". */
   name: string;
   title: string | null;
-  status: ThreadStatus;
-  /** For a subagent: the thread that started it. */
-  parentName: string | null;
   /** For a side chat: where in the session it was opened. */
   branchedFrom: { messageId?: string; label: string } | null;
 };

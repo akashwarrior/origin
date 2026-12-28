@@ -21,7 +21,6 @@ import type { MachineConfig } from "@/lib/sessions/machines";
 import type {
   RepoDiff,
   SessionDetails,
-  SessionSummary,
   BackgroundProcess,
   SideChatSummary,
   TerminalSummary,
@@ -78,7 +77,7 @@ export function useCreateSession() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: { machine: MachineConfig; repository?: { fullName: string; branch: string } }) =>
-      sendJson<SessionSummary>("/api/projects", "POST", input, "Failed to start a session"),
+      sendJson<{ id: string }>("/api/projects", "POST", input, "Failed to start a session"),
     onSuccess: () => client.invalidateQueries({ queryKey: keys.sessions() }),
   });
 }
@@ -151,15 +150,18 @@ export const useSideChats = (id: string, enabled: boolean) =>
     staleTime: 0,
   });
 
+export function listTerminals(id: string, signal?: AbortSignal) {
+  return fetchJson<{ terminals: TerminalSummary[] }>(
+    `/api/projects/${id}/terminals`,
+    "Failed to load terminals",
+    signal,
+  );
+}
+
 export const useTerminals = (id: string, enabled: boolean) =>
   useQuery({
     queryKey: keys.session(id, "terminals"),
-    queryFn: ({ signal }) =>
-      fetchJson<{ terminals: TerminalSummary[] }>(
-        `/api/projects/${id}/terminals`,
-        "Failed to load terminals",
-        signal,
-      ),
+    queryFn: ({ signal }) => listTerminals(id, signal),
     select: (data) => data.terminals,
     enabled,
     staleTime: 0,

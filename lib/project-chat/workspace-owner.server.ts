@@ -1,8 +1,9 @@
 import "server-only";
 
 import type { Prisma } from "@/generated/prisma/client";
+import type { MachineState } from "@/generated/prisma/enums";
 import prisma from "@/lib/prisma";
-import { backupKey } from "@/lib/sessions/backup.server";
+import { deleteBackups } from "@/lib/sessions/backup.server";
 import { usesDaytona } from "@/lib/sessions/machine-runtime";
 import { removeMachine } from "@/lib/sessions/machine.server";
 import { deleteStoredObjects, UPLOAD_RECHECK_MS } from "@/lib/storage";
@@ -12,9 +13,10 @@ import { errorResponse, HttpError } from "@/lib/http.server";
 /** Serialize short changes to the session's run tree, including deletion, across app processes. */
 export async function lockWorkspace(tx: Prisma.TransactionClient, projectId: string) {
   const rows = await tx.$queryRaw<
-    { id: string }[]
-  >`SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
+    { machineState: MachineState }[]
+  >`SELECT "machineState" FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
   if (!rows.length) throw new HttpError(404, "Session not found");
+  return rows[0].machineState;
 }
 
 export function workspaceBusy() {
@@ -35,7 +37,6 @@ export async function deleteWorkspace(projectId: string) {
     });
     const recheck = assets.some(({ createdAt }) => Date.now() - createdAt.getTime() < UPLOAD_RECHECK_MS);
     const objectKeys = assets.map(({ objectKey }) => objectKey);
-    if (usesDaytona) objectKeys.push(backupKey(projectId));
     await tx.workspaceCleanup.create({
       data: { projectId, objectKeys, retryAt: new Date(Date.now() + (recheck ? UPLOAD_RECHECK_MS : 60_000)) },
     });
@@ -58,6 +59,7 @@ async function cleanWorkspace(
 ) {
   // Wait for any in-flight backup holding the machine lease before deleting its object.
   await removeMachine(projectId);
+  if (usesDaytona) await deleteBackups(projectId);
   await deleteStoredObjects(objectKeys);
   if (!recheck) await prisma.workspaceCleanup.deleteMany({ where: { projectId } });
 }

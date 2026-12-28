@@ -21,7 +21,7 @@ flowchart LR
     class UI,Data,GitHub,Model,VM,Queue service
 ```
 
-The [agent loop](ai/agent.ts) runs in a queue worker on Vercel and directly in Next.js during development. Each [workspace](lib/sessions/workspace/server.ts) owns its shells and browser. PostgreSQL stores session history, Redis holds live streams and short-lived checkpoints, and S3 stores attachments.
+The [agent loop](ai/agent.ts) runs in a queue worker on Vercel and directly in Next.js during development. Each [workspace](lib/sessions/workspace/server.ts) owns its shells and browser. PostgreSQL stores session history, Redis holds live streams and short-lived checkpoints, and S3 stores attachments and workspace backups.
 
 When the agent publishes a change, the server checks your access and pushes a separate branch. [GitHub webhooks](app/github/webhook/route.ts) trigger a refresh of the pull request, so reviews, merge status and CI results appear in chat.
 
@@ -86,10 +86,12 @@ Use Node.js 24, Fluid compute and `pnpm build`. The [Vercel configuration](verce
 
 In [Daytona Webhooks](https://www.daytona.io/docs/en/webhooks/), register `https://<your-host>/daytona/webhook` for `sandbox.created` and `sandbox.state.updated`. Set `DAYTONA_WEBHOOK_SECRET` to the endpoint’s signing secret. Workers keep active runs awake. By default Daytona stops an idle workspace after 10 minutes and archives it after an hour stopped.
 
-Keep the S3 bucket private. After a run, an editor save or a manual stop, Origin keeps one source backup per hosted session under `workspace-backups/`. If the sandbox disappears, use **Restore backup** in the workspace panel. Restoring a connected repository needs access to its GitHub history.
+If Daytona loses a sandbox, choose **Restore backup** in the workspace panel. Origin takes a source snapshot after a run, after an editor save and before a manual stop. Terminal changes made after the last snapshot can be lost. A normal wake uses the existing Daytona filesystem.
 
-Backups include local commits, staged and unstaged changes, and untracked source files. They skip ignored files, common untracked secrets, dependencies and build output. Tracked files and commits can contain secrets. The compressed limit is 64 MiB. A failed backup leaves the previous copy available. Deleting a session removes its backup.
+Snapshots include the checkout, local commits, staged and unstaged changes, and untracked source files. GitHub access is still required for connected repositories, but the original branch can be gone. Origin skips ignored untracked files, common untracked secrets, dependencies and caches. Tracked files and commits can contain secrets.
+
+Keep the S3 bucket private and grant the app list, read, write and delete access under `workspace-backups/`. Origin verifies each snapshot before replacing the previous one. The compressed limit is 64 MiB. If a snapshot fails, the workspace panel shows a warning and the last successful backup remains available. Deleting the session removes its backups.
 
 ## Testing
 
-Run `pnpm test`, `pnpm lint` and `pnpm format:check` to check your changes. Use `pnpm format` to apply Prettier. The [agent evals](evals/README.md) run separately in Docker and measure how well the agent completes coding tasks.
+Run `pnpm test`, `pnpm lint` and `pnpm format:check` to check your changes. The workspace tests run local shell commands and need Bash, GNU utilities, ripgrep and Python 3.11 or newer. Use `pnpm format` to apply Prettier. The [agent evals](evals/README.md) run separately in Docker and measure how well the agent completes coding tasks.

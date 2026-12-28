@@ -35,6 +35,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 afterEach(() => {
+  vi.useRealTimers();
   machines.hosted = false;
   vi.clearAllMocks();
   vi.unstubAllEnvs();
@@ -89,7 +90,7 @@ it("writes usage idempotently without needing a surviving project", async () => 
   const start = new Date();
   await recordUsage("user", "deleted", "run", start, { ...emptyScorecard(), inputTokens: 100 });
   expect(ledger.upsert).toHaveBeenCalledWith({
-    where: { runId: "run" },
+    where: { runId_createdAt: { runId: "run", createdAt: start } },
     update: expect.objectContaining({ inputTokens: 100 }),
     create: expect.objectContaining({
       projectId: "deleted",
@@ -116,8 +117,43 @@ it("allows a long run until the user's combined monthly usage reaches the limit"
   });
   expect(ledger.upsert).toHaveBeenCalledWith(
     expect.objectContaining({
-      where: { runId: "r" },
+      where: { runId_createdAt: { runId: "r", createdAt: start } },
       update: expect.objectContaining({ costUsd: 7 }),
     }),
   );
+});
+
+it("charges only the new month's steps on repeated writes after a UTC rollover", async () => {
+  const start = new Date("2026-12-31T23:59:59Z");
+  const month = new Date("2027-01-01T00:00:00Z");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(month);
+  const prior = {
+    _sum: { inputTokens: 40n, outputTokens: 12n, cachedInputTokens: 5n, reasoningTokens: 4n, costUsd: 2 },
+  };
+  ledger.aggregate.mockResolvedValueOnce(prior).mockResolvedValueOnce(prior).mockResolvedValueOnce(prior);
+  const card = {
+    ...emptyScorecard(),
+    inputTokens: 40,
+    outputTokens: 12,
+    cachedInputTokens: 5,
+    reasoningTokens: 4,
+    costUsd: 2,
+  };
+  await recordUsage("u", "p", "r", start, card);
+  expect(ledger.upsert).not.toHaveBeenCalled();
+  for (let i = 0; i < 2; i++) {
+    await recordUsage("u", "p", "r", start, { ...card, inputTokens: 60, outputTokens: 30, costUsd: 3 });
+  }
+  expect(ledger.aggregate).toHaveBeenCalledWith(
+    expect.objectContaining({ where: { runId: "r", createdAt: { lt: month } } }),
+  );
+  const delta = { inputTokens: 20, outputTokens: 18, cachedInputTokens: 0, reasoningTokens: 0, costUsd: 1 };
+  expect(ledger.upsert).toHaveBeenCalledTimes(2);
+  for (const [write] of ledger.upsert.mock.calls)
+    expect(write).toMatchObject({
+      where: { runId_createdAt: { runId: "r", createdAt: month } },
+      create: { ...delta, createdAt: month },
+      update: delta,
+    });
 });

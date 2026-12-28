@@ -2,22 +2,26 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Webhook } from "svix";
 import type { NextRequest } from "next/server";
 import { POST } from "@/app/daytona/webhook/route";
+import { backupWorkspace, sleepMachine } from "./machine.server";
+import { saveBackup } from "./backup.server";
 import { keepRunAwake, syncSandbox } from "./sandbox-sync.server";
 
 const db = vi.hoisted(() => ({
-  project: { findUnique: vi.fn(), updateMany: vi.fn() },
+  project: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), updateMany: vi.fn() },
   daytonaSandbox: { findUnique: vi.fn() },
   invalidate: vi.fn(),
+  acquire: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ auth: {} }));
+vi.mock("./backup.server", () => ({ saveBackup: vi.fn(), BackupTooLarge: class extends Error {} }));
 vi.mock("@/lib/prisma", () => ({ default: db }));
 vi.mock("./machine-runtime", async (original) => ({
   ...(await original<typeof import("./machine-runtime")>()),
   usesDaytona: true,
 }));
 vi.mock("@/lib/project-chat/streams.server", () => ({
-  chatStreams: async () => ({ redis: { del: db.invalidate } }),
+  chatStreams: async () => ({ redis: { del: db.invalidate, set: db.acquire, eval: async () => 1 } }),
 }));
 
 const api = vi.fn<typeof fetch>();
@@ -67,9 +71,12 @@ beforeEach(() => {
   vi.stubEnv("DAYTONA_API_KEY", "test-key");
   db.daytonaSandbox.findUnique.mockResolvedValue({ userId: "owner" });
   db.project.findUnique.mockResolvedValue(project);
+  db.project.findUniqueOrThrow.mockResolvedValue(project);
+  db.acquire.mockResolvedValue("OK");
   db.project.updateMany.mockResolvedValue({ count: 1 });
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.resetAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -141,4 +148,48 @@ it("tracks the archive transition and wakes an archived machine from a fresh pro
   expect(await syncSandbox({ ...project, machineState: "SLEEPING" })).toBe("ARCHIVING");
   expect(await syncSandbox({ ...project, machineState: "ARCHIVING" })).toBe("ARCHIVED");
   expect(await syncSandbox({ ...project, machineState: "ARCHIVED" })).toBe("RUNNING");
+});
+
+it("requires setup after an interrupted boot even through intermediate provider states", async () => {
+  const failed = { ...project, machineState: "FAILED" as const, bootStartedAt: null };
+  for (const state of ["creating", "stopped", "starting", "started"]) {
+    api.mockResolvedValueOnce(sandbox(state));
+    expect(await syncSandbox(failed)).toBe("FAILED");
+  }
+  api.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  expect(await syncSandbox(failed)).toBe("MISSING");
+  api.mockResolvedValueOnce(sandbox("started"));
+  expect(await syncSandbox({ ...failed, machineState: "MISSING" })).toBe("FAILED");
+});
+
+it("ignores a still-running observation during a stop but recovers an abandoned claim", async () => {
+  const stopping = { ...project, machineState: "STOPPING" as const, machineCheckedAt: new Date() };
+  api.mockResolvedValueOnce(sandbox("started")).mockResolvedValueOnce(sandbox("started"));
+  expect(await syncSandbox(stopping)).toBeUndefined();
+  expect(db.project.updateMany).not.toHaveBeenCalled();
+  expect(await syncSandbox({ ...stopping, machineCheckedAt: new Date(0) })).toBe("RUNNING");
+});
+
+it("cancels a quota stop if a run is admitted during the checkpoint", async () => {
+  api.mockResolvedValueOnce(sandbox("started"));
+  let idle = true;
+  vi.mocked(saveBackup).mockImplementationOnce(async () => {
+    idle = false;
+  });
+  await sleepMachine(project.id, async () => idle);
+  expect(saveBackup).toHaveBeenCalledOnce();
+  expect(api.mock.calls.map(([, options]) => options?.method)).toEqual(["GET"]);
+});
+
+it("scopes a failed lease warning to the sandbox and snapshot observed before waiting", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const backupAt = new Date(0);
+  db.project.findUnique.mockResolvedValueOnce({ sandboxId: project.sandboxId, backupAt });
+  db.acquire.mockRejectedValueOnce(new Error("Lease timed out"));
+  await backupWorkspace(project.id);
+  expect(saveBackup).not.toHaveBeenCalled();
+  expect(db.project.updateMany).toHaveBeenCalledWith({
+    where: { id: project.id, machineState: "RUNNING", restorePending: false, sandboxId: "box", backupAt },
+    data: expect.objectContaining({ backupFailed: true }),
+  });
 });

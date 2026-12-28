@@ -35,7 +35,7 @@ const createSchema = z.strictObject({
     .optional(),
 });
 
-/** The user's sessions, most recently active first. */
+/** Pinned sessions first, then by recent activity. */
 export const GET = route(async (request) => {
   const userId = await requireUserId(request);
   const options = parseSearchParams(request, listSchema, "Invalid query parameters");

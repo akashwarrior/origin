@@ -37,8 +37,6 @@ function githubLinkError(code: string | string[] | undefined) {
       return "GitHub authorization was cancelled.";
     case "account_already_linked_to_different_user":
       return "That GitHub account is already linked to another user.";
-    case "email_does_not_match":
-      return "Your GitHub email must match your account email.";
     case "unable_to_link_account":
       return "Couldn’t link GitHub. Sign in again and retry.";
     default:

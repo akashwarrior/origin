@@ -30,6 +30,7 @@ mkdir -p /tmp/agent
  }
  if ! ready; then
    dir=$(mktemp -d)
+   cd "$dir"
    ln -s /usr/local/lib/node_modules "$dir/node_modules"
    ${workspaceSource}
    ORIGIN_CONTROL=${key} setsid node "$dir/server.ts" ${CONTROL_PORT} 9>&- >/tmp/agent/controller.log 2>&1 </dev/null &

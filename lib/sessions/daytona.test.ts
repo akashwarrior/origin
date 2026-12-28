@@ -88,6 +88,7 @@ it("mounts a GitHub secret by name, rotates its value, and removes both resource
     name,
     cpu: 2,
     memory: 4,
+    disk: 10,
     autoArchiveInterval: 60,
     autoDeleteInterval: -1,
     public: false,
@@ -146,14 +147,18 @@ it("shares a signed link across assets on one port and refreshes it before expir
     .mockResolvedValueOnce(link(4000, "second"))
     .mockResolvedValueOnce(json(sandbox))
     .mockResolvedValueOnce(link(3000, "renewed"));
-  const assets = await Promise.all(Array.from({ length: 12 }, () => daytonaPreview(name, 3000)));
+  const assets = await Promise.all(Array.from({ length: 12 }, () => daytonaPreview(name, 3000, sandbox.id)));
   expect(assets.every((url) => url.hostname === "first.example")).toBe(true);
   expect(api).toHaveBeenCalledTimes(2);
   expect(api.mock.calls[1][0]).toContain("/ports/3000/signed-preview-url");
-  await expect(daytonaPreview(name, 4000)).rejects.toThrow("Invalid Daytona preview URL");
-  expect((await daytonaPreview(name, 4000)).hostname).toBe("second.example");
+  await expect(daytonaPreview(name, 4000, sandbox.id)).rejects.toThrow("Invalid Daytona preview URL");
+  expect((await daytonaPreview(name, 4000, sandbox.id)).hostname).toBe("second.example");
+  api
+    .mockResolvedValueOnce(json({ ...sandbox, id: "restored" }))
+    .mockResolvedValueOnce(json({ sandboxId: "restored", port: 3000, url: "https://restored.example/" }));
   vi.setSystemTime(Date.now() + 245_000);
-  expect((await daytonaPreview(name, 3000)).hostname).toBe("renewed.example");
+  expect((await daytonaPreview(name, 3000, sandbox.id)).hostname).toBe("renewed.example");
+  expect((await daytonaPreview(name, 3000, "restored")).hostname).toBe("restored.example");
 });
 
 it("refuses to send the provider key to an insecure toolbox", async () => {
@@ -165,6 +170,10 @@ it("refuses to send the provider key to an insecure toolbox", async () => {
 it("does not expose provider responses in errors", async () => {
   api.mockResolvedValueOnce(new Response("sensitive response", { status: 403 }));
   await expect(findSandbox(name)).rejects.toThrow(/failed \(403\)\.$/);
+  api.mockResolvedValueOnce(new Response("sensitive response", { status: 400 }));
+  await expect(createDaytona(name, { cpus: 2, memoryGb: 2 }, "FROM ubuntu:24.04", true)).rejects.toThrow(
+    "Daytona rejected the workspace request (HTTP 400). Check the Daytona audit log for the reason.",
+  );
 });
 
 it("stops polling when startup runs out of time and reconnects to the existing sandbox on retry", async () => {

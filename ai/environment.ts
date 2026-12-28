@@ -7,6 +7,9 @@ import type { ReasoningEffort } from "@/ai/config";
  * a worker or a benchmark, provides its own environment and can leave the hooks out.
  */
 
+export const BACKGROUND_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export type ShellOptions = { cwd?: string; timeoutMs: number; signal?: AbortSignal };
+
 type CommandResult = { exitCode: number; output: string; timedOut: boolean };
 
 export type PlanItem = { title: string; status: "pending" | "in_progress" | "done" };
@@ -55,14 +58,7 @@ export type AgentEnvironment = {
   /** Upper bound for a foreground shell command on a time-limited worker. */
   shellTimeoutSeconds?: number;
   /** A command the agent runs, in a login shell. */
-  run(
-    command: string,
-    options: {
-      cwd?: string;
-      timeoutMs: number;
-      signal?: AbortSignal;
-    },
-  ): Promise<CommandResult>;
+  run(command: string, options: ShellOptions): Promise<CommandResult>;
   /** A process that keeps running (a dev server, a watcher), logging to a file. */
   startBackground(
     name: string,
@@ -123,10 +119,13 @@ export type BrowserScreenshot = {
   assetId?: string;
 };
 
-type BrowserPortInfo = {
+/** A server listening on the session's machine. */
+export type ActivePort = {
   port: number;
   process?: string;
+  /** URL inside the machine/browser (`http://localhost:<port>`). */
   url: string;
+  /** Owner-only URL when the external preview service is configured. */
   previewUrl?: string;
 };
 
@@ -162,7 +161,7 @@ export type BrowserHost = {
     options?: { screenshot?: boolean; fullPage?: boolean; signal?: AbortSignal },
   ): Promise<BrowserRunResult>;
   console(signal?: AbortSignal): Promise<{ url: string; title: string; entries: BrowserLogEntry[] }>;
-  ports(signal?: AbortSignal): Promise<{ ports: BrowserPortInfo[]; currentUrl: string; title: string }>;
+  ports(signal?: AbortSignal): Promise<{ ports: ActivePort[]; currentUrl: string; title: string }>;
   close(): Promise<void>;
 };
 

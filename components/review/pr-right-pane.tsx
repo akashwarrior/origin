@@ -34,7 +34,7 @@ type PaneTab = "info" | "chat";
 
 const SUGGESTED_PROMPTS = [
   {
-    label: "Fix bugs",
+    label: "Find bugs",
     icon: BugIcon,
     prompt:
       "Scan this pull request for bugs, edge cases, race conditions, or security issues. Cite exact files and line numbers.",
@@ -244,16 +244,14 @@ function chatErrorMessage(error: Error) {
 
 function PrChatTab({
   pullRef,
-  chatKey,
   visible,
   openingSession,
   onOpenInSession,
 }: {
   pullRef: PullRequestRef;
-  chatKey: number;
   visible: boolean;
   openingSession: boolean;
-  onOpenInSession: (prompt?: string) => void;
+  onOpenInSession?: (prompt?: string) => void;
 }) {
   const api = `${pullApiBase(pullRef)}/chat`;
   const transport = useMemo(
@@ -269,7 +267,10 @@ function PrChatTab({
                 .slice(recent.findIndex((message) => message.role === "user"))
                 .map((message) => ({
                   role: message.role,
-                  parts: message.parts.filter((part) => part.type === "text"),
+                  text: message.parts
+                    .filter((part) => part.type === "text")
+                    .map((part) => part.text)
+                    .join("\n"),
                 })),
             },
           };
@@ -277,7 +278,7 @@ function PrChatTab({
       }),
     [api],
   );
-  const chat = useChat({ id: `pr-${pullRef.owner}/${pullRef.repo}#${pullRef.number}-${chatKey}`, transport });
+  const chat = useChat({ id: `pr-${pullRef.owner}/${pullRef.repo}#${pullRef.number}`, transport });
   const [input, setInput] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -306,8 +307,7 @@ function PrChatTab({
           {chat.messages.length === 0 ? (
             <div className="flex flex-col gap-4 pt-2">
               <p className="leading-relaxed text-foreground/90">
-                Hey! I&apos;m {BRAND.name}. I&apos;ve read this pull request and I&apos;m ready to help. Ask
-                me about the changes, or open it in a session to make edits directly.
+                Ask about the changes, potential bugs, or review feedback on this pull request.
               </p>
               <div className="flex flex-col gap-1.5 pt-2">
                 <span className="text-xs font-medium text-muted-foreground">Suggested prompts</span>
@@ -385,7 +385,7 @@ function PrChatTab({
             </Button>
           </div>
         )}
-        {lastAssistantText && !busy && !chat.error && (
+        {onOpenInSession && lastAssistantText && !busy && !chat.error && (
           <Button
             type="button"
             size="xs"
@@ -490,9 +490,8 @@ export const PrRightPane = memo(function PrRightPane({
         key={chatKey}
         visible={tab === "chat"}
         pullRef={pullRef}
-        chatKey={chatKey}
-        openingSession={info.openingSession || !info.summary.head.repoFullName}
-        onOpenInSession={info.onOpenInSession}
+        openingSession={info.openingSession}
+        onOpenInSession={info.summary.head.repoFullName ? info.onOpenInSession : undefined}
       />
     </div>
   );

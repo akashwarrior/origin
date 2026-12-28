@@ -86,8 +86,8 @@ export class Inbox {
   }
 
   restore(state: ReturnType<Inbox["snapshot"]>) {
-    this.steered = state.steered;
-    this.queued = state.queued;
+    this.steered.unshift(...state.steered);
+    this.queued.unshift(...state.queued);
     for (const id of state.handedOver) this.handedOver.add(id);
   }
 
@@ -183,7 +183,8 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
 
   let finishReason: FinishReason = "other";
   let awaitingClient = false;
-  for (let stepNumber = steps.length; stepNumber < options.maxSteps; stepNumber++) {
+  const firstStep = steps.length;
+  for (let stepNumber = firstStep; stepNumber < options.maxSteps; stepNumber++) {
     signal.throwIfAborted();
     // A handoff is safe only between steps, after every tool result has joined the conversation.
     if (options.pauseAt !== undefined && Date.now() >= options.pauseAt) {
@@ -197,6 +198,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
         awaitingClient: false,
       };
     }
+    if (stepNumber === firstStep) await inbox.refresh?.();
     deliver(false);
     const prepared = (await options.prepareStep?.({ messages, steps })) ?? {};
     if (prepared.messages) messages = prepared.messages;
@@ -273,13 +275,12 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     await options.onStepEnd?.(step);
     await inbox.refresh?.();
 
-    const calls = step.content.filter((part): part is ToolCallPart => part.type === "tool-call");
     // A call to a tool the client answers (a question for the user) ends the run until it does.
     if (stepAwaitingClient) {
       awaitingClient = true;
       break;
     }
-    if (calls.length) continue;
+    if (executions.length) continue;
     // A final answer: anything waiting in the inbox (a steered note, a queued review) goes first, if
     // a step is left to answer it. Otherwise it stays unread (a report then wakes the thread later).
     if (!inbox.pending || stepNumber + 1 >= options.maxSteps) break;
@@ -290,7 +291,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   return { messages, responseMessages, steps, finishReason, text: last?.text ?? "", awaitingClient };
 
   async function execute(call: ToolCallPart, onClientTool: () => void): Promise<ToolResultPart | null> {
-    const tool = tools[call.toolName];
+    const tool = Object.hasOwn(tools, call.toolName) ? tools[call.toolName] : undefined;
     const startedAt = Date.now();
     const reject = async (errorText: string) => {
       write({

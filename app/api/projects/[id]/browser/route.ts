@@ -1,12 +1,12 @@
 import { parseJson, route } from "@/lib/http.server";
 import { requireProject } from "@/lib/projects/access.server";
 import { closeProjectBrowser, getBrowser, handleUserBrowserAction } from "@/lib/sessions/browser.server";
-import { BROWSER_VIEWPORT, browserActionSchema } from "@/lib/sessions/browser-protocol";
+import { browserActionSchema } from "@/lib/sessions/browser-protocol";
 import { listActivePorts } from "@/lib/sessions/machine.server";
 
 export const maxDuration = 300;
 
-/** Returns current browser status, active container ports, and buffered console logs. */
+/** Returns active container ports, and buffered console logs. */
 export const GET = route(async (request, { params }: RouteContext<"/api/projects/[id]/browser">) => {
   const project = await requireProject(request, (await params).id);
   const [existing, ports] =
@@ -18,11 +18,6 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
       : [null, []];
   return Response.json(
     {
-      running: Boolean(existing),
-      url: existing?.url ?? "",
-      title: existing?.title ?? "",
-      width: existing?.viewport.width ?? BROWSER_VIEWPORT.width,
-      height: existing?.viewport.height ?? BROWSER_VIEWPORT.height,
       ports,
       logs: existing?.logs ?? [],
     },

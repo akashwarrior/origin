@@ -434,7 +434,6 @@ describe("runAgent subagents", () => {
     );
     setModelClient(fake);
     return {
-      fake,
       main: () => fake.calls.filter((call) => !isSubagent(call)),
       sub: () => fake.calls.filter(isSubagent),
     };
@@ -465,6 +464,60 @@ describe("runAgent subagents", () => {
     expect(report).toContain("a is exported from /workspace/a.ts:1.");
   });
 
+  const start = async (parent: LocalSubagents, task: string) => {
+    const { id } = await parent.host!.start({
+      kind: "explore",
+      effort: "low",
+      title: task,
+      task,
+      toolCallId: task,
+    });
+    return parent.children.get(id)!;
+  };
+
+  it("reports a stopped waiting parent once and only resumes on an explicit message", async () => {
+    const leaf = Promise.withResolvers<void>();
+    const fake = fakeModel((request) =>
+      sent(request).includes("Blocked child")
+        ? async () => {
+            await leaf.promise;
+            return streamed({ text: "Too late." });
+          }
+        : streamed({ text: "Finished review." }),
+    );
+    setModelClient(fake);
+    const host = subagents();
+    const child = await start(host, "Parent");
+    await start(child.nested, "Blocked child");
+    await child.running;
+    await host.host!.stop({ id: child.handle.id });
+    leaf.resolve();
+    await host.settled();
+    expect(host.takeUndelivered()).toEqual([expect.stringContaining('status="stopped"')]);
+    expect(fake.calls).toHaveLength(2);
+    await host.host!.message({
+      id: child.handle.id,
+      message: "Resume now",
+      interrupt: false,
+      toolCallId: "resume",
+    });
+    await host.settled();
+    expect(host.takeUndelivered()).toEqual([expect.stringContaining("Finished review.")]);
+    expect(fake.calls).toHaveLength(3);
+  });
+
+  it("reserves the worker slot before another synchronous start", async () => {
+    const host = subagents();
+    setModelClient(fakeModel([streamed({ text: "Done." })]));
+    const workers = await Promise.all(
+      ["A", "B"].map((task) =>
+        host.host!.start({ kind: "worker", effort: "low", task, title: task, toolCallId: task }),
+      ),
+    );
+    expect(workers.map((worker) => worker.status)).toEqual(["running", "queued"]);
+    await host.settled();
+  });
+
   it("waits for nested work and wakes each waiting ancestor exactly once", async () => {
     const leaf = Promise.withResolvers<void>();
     setModelClient(
@@ -481,16 +534,6 @@ describe("runAgent subagents", () => {
       }),
     );
     const host = subagents();
-    const start = async (parent: LocalSubagents, task: string) => {
-      const { id } = await parent.host!.start({
-        kind: "explore",
-        effort: "low",
-        title: task,
-        task,
-        toolCallId: task,
-      });
-      return parent.children.get(id)!;
-    };
     const first = await start(host, "Review");
     const second = await start(first.nested, "Check dependency");
     await start(second.nested, "Find definition");

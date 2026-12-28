@@ -70,8 +70,7 @@ export function SessionTitleInput({
     onDone();
     const title = draft.trim();
     if (!save || !title || title === session.title) return;
-    // A failed rename is shown by the query client; the old title comes back.
-    void update.mutateAsync({ title }).catch(() => undefined);
+    update.mutate({ title });
   };
   // The buttons act on click; keeping focus in the field stops its blur from saving first.
   const keepFocus = (event: React.MouseEvent) => event.preventDefault();

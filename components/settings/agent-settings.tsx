@@ -24,7 +24,6 @@ function depthDescription(depth: number) {
   return `Subagents can delegate up to ${depth} levels deep.`;
 }
 
-/** Defaults for new sessions; a session can override them from its context meter. */
 export function AgentSettings() {
   const settings = useAgentSettings();
   const update = useUpdateAgentSettings();

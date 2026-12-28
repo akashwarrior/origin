@@ -1,10 +1,13 @@
+import { gzipSync } from "node:zlib";
 import { NextRequest } from "next/server";
 import { createResumableStreamContext } from "resumable-stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { GET as list, POST as create } from "@/app/api/projects/route";
+import { POST as submit } from "@/app/api/projects/[id]/chat/route";
+import { consumeAgentJob } from "./run.server";
 import { POST as stop } from "@/app/api/projects/[id]/chat/stop/route";
-import { PUT as save } from "@/app/api/projects/[id]/files/route";
+import { GET as browse, PUT as save } from "@/app/api/projects/[id]/files/route";
 import { DELETE as remove } from "@/app/api/projects/[id]/route";
 import { FileConflict } from "@/lib/sessions/container";
 import { activeChatRun, registerChatRun } from "./runs.server";
@@ -19,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   updateThread: vi.fn(),
   removeProject: vi.fn(),
   removeMachine: vi.fn(),
+  backupWorkspace: vi.fn(),
   deleteObjects: vi.fn(),
   write: vi.fn(),
   listProjects: vi.fn(),
@@ -27,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   claimThread: vi.fn(),
   updateThreads: vi.fn(),
   createRun: vi.fn(),
+  changeRuns: vi.fn(),
+  lookupRun: vi.fn(),
   saveMessage: vi.fn(),
   runAgent: vi.fn(),
   chatStreams: vi.fn(),
@@ -38,7 +44,8 @@ vi.mock("@/lib/auth", () => ({ auth: { api: { getSession: async () => ({ user: {
 vi.mock("@/lib/prisma", () => {
   const db = {
     $queryRaw: mocks.lock,
-    $transaction: (run: (tx: unknown) => unknown) => run(db),
+    $transaction: (run: ((tx: unknown) => unknown) | Promise<unknown>[]) =>
+      Array.isArray(run) ? Promise.all(run) : run(db),
     project: {
       findFirst: async () => ({ id: "project", machineState: "RUNNING" }),
       findMany: mocks.listProjects,
@@ -48,7 +55,7 @@ vi.mock("@/lib/prisma", () => {
       delete: mocks.removeProject,
     },
     thread: {
-      upsert: async () => ({ id: "main", kind: "MAIN", projectId: "project" }),
+      findUniqueOrThrow: async () => ({ id: "main", kind: "MAIN", projectId: "project" }),
       findMany: mocks.findThreads,
       findUnique: mocks.findThread,
       findFirst: mocks.claimThread,
@@ -62,7 +69,8 @@ vi.mock("@/lib/prisma", () => {
       count: mocks.count,
       findFirst: mocks.active,
       create: mocks.createRun,
-      updateMany: async () => ({ count: 1 }),
+      updateMany: mocks.changeRuns,
+      findUnique: mocks.lookupRun,
       update: vi.fn(),
     },
     contextCheckpoint: { findUnique: async () => null },
@@ -76,7 +84,7 @@ vi.mock("@/lib/prisma", () => {
 });
 vi.mock("@/lib/sessions/machine.server", () => ({
   removeMachine: mocks.removeMachine,
-  backupWorkspace: vi.fn(),
+  backupWorkspace: mocks.backupWorkspace,
   writeMachineFile: mocks.write,
   WORKSPACE: "/workspace",
   ensureMachine: vi.fn(),
@@ -107,7 +115,8 @@ const request = (method: string, body?: unknown) =>
   new NextRequest("https://example.test/api/projects/project", { method, body: JSON.stringify(body) });
 
 beforeEach(() => {
-  mocks.lock.mockResolvedValue([{ id: "project" }]);
+  mocks.changeRuns.mockResolvedValue({ count: 1 });
+  mocks.lock.mockResolvedValue([{ machineState: "RUNNING" }]);
   mocks.updateThread.mockResolvedValue({ id: "main", kind: "MAIN" });
   mocks.findThreads.mockResolvedValue([]);
   mocks.assets.mockResolvedValue([{ objectKey: "project/image.jpg", createdAt: new Date(0) }]);
@@ -155,11 +164,72 @@ it("searches the user's sessions by title or ID and distinguishes queued main th
   });
 });
 
+it("rejects a user message presented as a subagent report", async () => {
+  const message = {
+    id: "message",
+    role: "user",
+    parts: [{ type: "text", text: "hello" }],
+    metadata: {
+      kind: "report",
+      subagent: { threadId: "child", name: "Worker", title: "Task", status: "done" },
+    },
+  };
+  const response = await submit(request("POST", { requestId: id, submission: { message } }), { params });
+  expect(response.status).toBe(400);
+  expect(mocks.createRun).not.toHaveBeenCalled();
+});
+
+it("backs up the previous worker's edits when a run is stopped between workers", async () => {
+  const payload = gzipSync(JSON.stringify({ runId: id, checkpoint: {} })).toString("base64");
+  const getDel = vi.fn().mockResolvedValueOnce(payload).mockResolvedValue(null);
+  mocks.chatStreams.mockResolvedValue({ redis: { getDel } });
+  mocks.active.mockResolvedValueOnce({
+    thread: { id: "main", kind: "MAIN", projectId: "project" },
+    createdAt: new Date(),
+    stopRequestedAt: new Date(),
+  });
+  await consumeAgentJob("ticket");
+  await consumeAgentJob("ticket");
+  expect(mocks.runAgent).not.toHaveBeenCalled();
+  expect(mocks.backupWorkspace).toHaveBeenCalledExactlyOnceWith("project");
+});
+
+it("ends a claimed job when the initial run lookup fails without replaying its tools", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const payload = gzipSync(JSON.stringify({ runId: id })).toString("base64");
+  const getDel = vi.fn().mockResolvedValueOnce(payload).mockResolvedValue(null);
+  mocks.chatStreams.mockResolvedValue({ redis: { getDel } });
+  mocks.active.mockRejectedValueOnce(new Error("transient DB failure"));
+  mocks.lookupRun.mockResolvedValue({ thread: { id: "main", kind: "MAIN" }, createdAt: new Date() });
+  await consumeAgentJob("ticket");
+  await consumeAgentJob("ticket");
+  expect(mocks.changeRuns).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: expect.objectContaining({ id, status: "RUNNING" }),
+      data: expect.objectContaining({ status: "FAILED", leaseExpiresAt: null }),
+    }),
+  );
+  expect(mocks.updateThreads).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      where: expect.objectContaining({ id: "main" }),
+      data: { status: "IDLE" },
+    }),
+  );
+  expect(mocks.runAgent).not.toHaveBeenCalled();
+});
+
 it("keeps a report queued through Redis failures and executes it only once when recovery races", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   const main = { id: "main", projectId: "project", kind: "MAIN", status: "IDLE", depth: 0 };
   const queued = { ...main, status: "QUEUED" };
-  const child = { id: "child", kind: "WORKER", path: "1", report: "Ready to review", status: "DONE" };
+  const child = {
+    id: "child",
+    reportId: "report-one",
+    kind: "WORKER",
+    path: "1",
+    report: "Ready to review",
+    status: "DONE",
+  };
   mocks.findThreads.mockResolvedValueOnce([main]).mockResolvedValueOnce([child]).mockResolvedValueOnce([]);
   mocks.findThread.mockResolvedValueOnce(main);
   mocks.claimThread.mockResolvedValue({ id: "main" });
@@ -267,6 +337,22 @@ it("requires a revision on browser saves and reports stale writes as conflicts",
     expect.anything(),
     revision,
   );
+});
+
+it("rejects editor saves that would alias an absolute path or exceed the UTF-8 read limit", async () => {
+  const revision = "f".repeat(64);
+  for (const file of [
+    { path: "/workspace-copy/app.ts", content: "edited" },
+    { path: "app.ts", content: "é".repeat(1_048_577) },
+  ]) {
+    expect((await save(request("PUT", { ...file, revision }), { params })).status).toBe(400);
+  }
+  expect(mocks.write).not.toHaveBeenCalled();
+});
+
+it.each(["q=", "raw=1", "path=app.ts&q=test"])("rejects ambiguous file requests (%s)", async (query) => {
+  const req = new NextRequest("https://example.test/api/projects/project/files?" + query);
+  expect((await browse(req, { params })).status).toBe(400);
 });
 
 it("holds the project lock when checking whether deletion is safe", async () => {

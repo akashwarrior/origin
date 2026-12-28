@@ -20,7 +20,10 @@ type GuidanceFile = { path: string; content: string; truncated: boolean };
 
 /** "owner/name" from a GitHub remote URL. */
 export function repositoryName(remote: string) {
-  const match = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(remote.trim());
+  const match =
+    /^(?:(?:https:\/\/|ssh:\/\/git@)github\.com\/|git@github\.com:)([\w-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(
+      remote.trim(),
+    );
   return match ? `${match[1]}/${match[2]}` : null;
 }
 

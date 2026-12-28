@@ -47,9 +47,9 @@ function normalizeUrl(raw: string) {
   return `https://${trimmed}`;
 }
 
-async function cdpReady(hostPort: number) {
+async function cdpReady() {
   try {
-    const res = await fetch(`http://127.0.0.1:${hostPort}/json/version`, {
+    const res = await fetch(`http://127.0.0.1:${INTERNAL_CDP_PORT}/json/version`, {
       signal: AbortSignal.timeout(1_200),
     });
     return res.ok;
@@ -59,8 +59,7 @@ async function cdpReady(hostPort: number) {
 }
 
 async function startContainerChromium(signal?: AbortSignal) {
-  const hostPort = INTERNAL_CDP_PORT;
-  if (await cdpReady(hostPort)) return;
+  if (await cdpReady()) return;
   const launchScript = `
     set -e
     mkdir -p /tmp/agent/chrome-profile
@@ -101,7 +100,7 @@ async function startContainerChromium(signal?: AbortSignal) {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
     signal?.throwIfAborted();
-    if (await cdpReady(hostPort)) return;
+    if (await cdpReady()) return;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   throw new Error("Timed out waiting for Chromium to start inside the session machine.");
@@ -117,7 +116,6 @@ function pushLog(session: SessionBrowser, entry: BrowserLogEntry) {
 function browserStatus(session: SessionBrowser): BrowserStatus {
   return {
     type: "status",
-    running: !session.closed,
     url: session.url,
     title: session.title,
     ...session.viewport,
@@ -171,8 +169,7 @@ async function syncScreencast(session: SessionBrowser, restart = false) {
 
 async function connectSessionBrowser(signal?: AbortSignal): Promise<SessionBrowser> {
   await startContainerChromium(signal);
-  const hostPort = INTERNAL_CDP_PORT;
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${hostPort}`, { timeout: 15_000 });
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${INTERNAL_CDP_PORT}`, { timeout: 15_000 });
   const context = browser.contexts()[0] ?? (await browser.newContext({ viewport: BROWSER_VIEWPORT }));
   const page = context.pages()[0] ?? (await context.newPage());
   const viewport = { ...BROWSER_VIEWPORT };
@@ -269,9 +266,7 @@ export function ensureBrowser(signal?: AbortSignal) {
 }
 
 export function status() {
-  return current
-    ? { url: current.url, title: current.title, viewport: current.viewport, logs: current.logs.slice(-40) }
-    : null;
+  return current ? { url: current.url, title: current.title, logs: current.logs.slice(-40) } : null;
 }
 
 async function closeBrowser() {
@@ -401,8 +396,6 @@ async function inspectElementAt(page: Page, x: number, y: number): Promise<Inspe
           height: Math.round(rect.height),
         },
         tagName: tag,
-        id: el.id || "",
-        className: typeof el.className === "string" ? el.className.slice(0, 180) : "",
         selector,
         text,
         isMedia,
@@ -668,7 +661,6 @@ const SENTINEL = "__ORIGIN_PW_RESULT__:";
     });
     if (result.exitCode !== 0) {
       const detail = (result.stderr || result.stdout).trim();
-      // The end of a stack trace says where the script failed.
       throw new Error(detail ? detail.slice(-RUN_ERROR_LIMIT) : "Playwright script failed.");
     }
     const marker = "\n__ORIGIN_PW_RESULT__:";

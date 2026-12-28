@@ -10,8 +10,8 @@ import type { Terminal as XTerm } from "@xterm/xterm";
 import { cssColorBytes } from "@/components/session/css-color";
 import { Loading, Placeholder } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
-import { fetchJson, sendJson } from "@/lib/queries";
-import type { TerminalSummary } from "@/lib/sessions/session-types";
+import { listTerminals } from "@/hooks/use-sessions";
+import { sendJson } from "@/lib/queries";
 import { errorMessage } from "@/lib/utils";
 
 /** Resolves a CSS color token (any syntax the browser knows, e.g. oklch) to rgb() for canvas and WebGL consumers. */
@@ -41,13 +41,6 @@ function decode(base64: string) {
   return bytes;
 }
 
-export function listTerminals(projectId: string) {
-  return fetchJson<{ terminals: TerminalSummary[] }>(
-    `/api/projects/${projectId}/terminals`,
-    "Could not list terminals",
-  );
-}
-
 async function openTerminal(
   projectId: string,
   id: string | undefined,
@@ -70,10 +63,7 @@ async function openTerminal(
   return created.id;
 }
 
-/**
- * An interactive shell on the session's machine. The shell lives in the workspace, so closing this view
- * (or reloading) keeps it running; reopening replays its scrollback.
- */
+// Hiding or reloading preserves a shell. Closing its tab terminates it.
 export function TerminalView({
   projectId,
   terminalId,
@@ -106,9 +96,7 @@ export function TerminalView({
   useEffect(() => {
     if (!started) return;
     let disposed = false;
-    let events: EventSource | null = null;
-    let observer: ResizeObserver | null = null;
-    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+    let disconnect: (() => void) | undefined;
     let input: Promise<unknown> = Promise.resolve();
 
     (async () => {
@@ -140,15 +128,17 @@ export function TerminalView({
       idRef.current = id;
       onTerminalId(id);
 
+      const events = new EventSource(`${base}/${id}`);
       const post = (body: unknown) => {
         input = input
-          .then(() =>
-            fetch(`${base}/${id}`, {
+          .then(() => {
+            if (disposed || events.readyState === EventSource.CLOSED) return;
+            return fetch(`${base}/${id}`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify(body),
-            }),
-          )
+            });
+          })
           .catch(() => undefined);
       };
       const syncSize = () => {
@@ -157,29 +147,35 @@ export function TerminalView({
         post({ resize: { cols: term.cols, rows: term.rows } });
       };
       postResizeRef.current = syncSize;
-      term.onData((data) => post({ input: data }));
+      const listener = term.onData((data) => post({ input: data }));
       post({ resize: { cols: term.cols, rows: term.rows } });
 
-      events = new EventSource(`${base}/${id}`);
+      let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+      const observer = new ResizeObserver(() => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(syncSize, 120);
+      });
+      observer.observe(container.current);
+      disconnect = () => {
+        events.close();
+        listener.dispose();
+        clearTimeout(resizeTimer);
+        observer.disconnect();
+        postResizeRef.current = null;
+      };
       events.onopen = () => setState("ready");
       events.onmessage = (event) => term.write(decode(event.data));
       events.onerror = () => {
-        if (disposed || events?.readyState !== EventSource.CLOSED) return;
-        events.close();
+        if (disposed || events.readyState !== EventSource.CLOSED) return;
+        disconnect?.();
         setError("The terminal connection closed.");
         setState("error");
       };
       events.addEventListener("exit", () => {
         term.write("\r\n\x1b[2m[process exited]\x1b[0m\r\n");
         setState("exited");
-        events?.close();
+        disconnect?.();
       });
-
-      observer = new ResizeObserver(() => {
-        clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(syncSize, 120);
-      });
-      observer.observe(container.current);
     })().catch((cause: unknown) => {
       if (disposed) return;
       setError(errorMessage(cause, "Could not open a terminal"));
@@ -188,11 +184,8 @@ export function TerminalView({
 
     return () => {
       disposed = true;
-      postResizeRef.current = null;
+      disconnect?.();
       fitRef.current = null;
-      clearTimeout(resizeTimer);
-      observer?.disconnect();
-      events?.close();
       terminal.current?.dispose();
       terminal.current = null;
     };

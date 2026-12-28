@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { repositoryReader } from "./app.server";
+import { listInstallations, repositoryReader } from "./app.server";
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock("server-only", () => ({}));
@@ -56,4 +56,19 @@ it.each([
   request.mockResolvedValueOnce({ data });
   await expect(repositoryReader("owner", "acme/app")).rejects.toMatchObject({ status: 403 });
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("includes installations on subsequent GitHub pages", async () => {
+  request
+    .mockResolvedValueOnce({
+      data: { installations: [{ id: 1, account: { login: "first" } }] },
+      headers: new Headers({ link: '<https://api.github.com/user/installations?page=2>; rel="next"' }),
+    })
+    .mockResolvedValueOnce({
+      data: { installations: [{ id: 2, account: { login: "second" } }] },
+      headers: new Headers(),
+    });
+  const accounts = await listInstallations("owner");
+  expect(accounts.map((account) => account.accountLogin)).toEqual(["first", "second"]);
+  expect(request.mock.calls[1][1]).toContain("page=2");
 });

@@ -62,14 +62,13 @@ const userInputRequestSchema = z
 const answerSchema = z
   .strictObject({
     questionId: questionIdSchema,
-    selectedOptionId: z.string().max(48).optional(),
+    selectedOptionId: optionSchema.shape.id.optional(),
     text: z.string().trim().min(1).max(2_000).optional(),
   })
-  .superRefine((answer, ctx) => {
-    if (!answer.selectedOptionId && !answer.text) {
-      ctx.addIssue({ code: "custom", message: "An answer is required" });
-    }
-  });
+  .refine(
+    ({ selectedOptionId, text }) => (selectedOptionId === undefined) !== (text === undefined),
+    "Provide either an option or a text answer",
+  );
 
 const userInputResponseSchema = z.strictObject({
   answers: z.array(answerSchema).min(1).max(3),
@@ -106,10 +105,9 @@ export function validateUserInputResponse(input: UserInputRequest, output: unkno
   return response;
 }
 
-export const requestUserInput = () =>
-  tool({
-    description:
-      "Ask the user up to three questions and wait for the answers. Use it only for missing access or a choice that changes the result and that the user hasn't made; otherwise pick and say what you picked. " +
-      "Call it alone, before acting on the choice. Put the recommended option first and give each option's tradeoff.",
-    inputSchema: userInputRequestSchema,
-  });
+export const requestUserInput = tool({
+  description:
+    "Ask the user up to three questions and wait for the answers. Use it only for missing access or a choice that changes the result and that the user hasn't made; otherwise pick and say what you picked. " +
+    "Call it alone, before acting on the choice. Put the recommended option first and give each option's tradeoff.",
+  inputSchema: userInputRequestSchema,
+});

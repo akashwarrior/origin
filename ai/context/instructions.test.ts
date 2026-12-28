@@ -21,6 +21,8 @@ describe("repositoryName", () => {
   it("reads owner/name from https and ssh remotes", () => {
     expect(repositoryName("https://github.com/acme/app.git")).toBe("acme/app");
     expect(repositoryName("git@github.com:acme/lib.git\n")).toBe("acme/lib");
+    expect(repositoryName("ssh://git@github.com/acme/lib.git")).toBe("acme/lib");
+    expect(repositoryName("https://notgithub.com/acme/app.git")).toBeNull();
     expect(repositoryName("https://gitlab.com/acme/app")).toBeNull();
   });
 });

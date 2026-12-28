@@ -1,9 +1,5 @@
-function insertText(
-  element: HTMLTextAreaElement,
-  text: string,
-  start = element.selectionStart,
-  end = element.selectionEnd,
-) {
+function insertText(element: HTMLTextAreaElement, text: string) {
+  const { selectionStart: start, selectionEnd: end } = element;
   element.focus();
   element.setSelectionRange(start, end);
   let inserted = false;
@@ -22,21 +18,6 @@ function isImeEnter(event: KeyboardEvent) {
   return event.isComposing || event.keyCode === 229;
 }
 
-function matchesAccept(file: File, accept?: string) {
-  if (!accept) return true;
-  const name = file.name.toLowerCase();
-  const type = file.type.toLowerCase();
-  return accept
-    .split(",")
-    .map((token) => token.trim().toLowerCase())
-    .filter(Boolean)
-    .some((token) => {
-      if (token.startsWith(".")) return name.endsWith(token);
-      if (token.endsWith("/*")) return type.startsWith(token.slice(0, -1));
-      return type === token;
-    });
-}
-
 function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB"];
@@ -53,4 +34,4 @@ function countLines(text: string) {
   return text.split("\n").length;
 }
 
-export { countLines, formatBytes, insertText, isImeEnter, matchesAccept };
+export { countLines, formatBytes, insertText, isImeEnter };

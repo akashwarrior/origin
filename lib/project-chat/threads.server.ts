@@ -25,6 +25,7 @@ export const threadSelect = {
   status: true,
   report: true,
   reportDeliveredAt: true,
+  reportId: true,
   branchedFrom: true,
 } satisfies Prisma.ThreadSelect;
 
@@ -58,14 +59,9 @@ export function reportStatus(status: ThreadStatus): "done" | "stopped" | "failed
 }
 
 /** The session's main thread, created with the session. */
-export async function mainThread(
-  projectId: string,
-  db: Prisma.TransactionClient = prisma,
-): Promise<ThreadRef> {
-  return db.thread.upsert({
+export function mainThread(projectId: string): Promise<ThreadRef> {
+  return prisma.thread.findUniqueOrThrow({
     where: { projectId_path: { projectId, path: "" } },
-    create: { projectId, kind: "MAIN", path: "" },
-    update: {},
     select: threadSelect,
   });
 }
@@ -83,19 +79,16 @@ export function threadParam(request: Request) {
 }
 
 /** Every thread below `threadId`, deepest last. */
-export async function descendants(
-  threadId: string,
-  db: Prisma.TransactionClient = prisma,
-): Promise<ThreadRef[]> {
-  const found: ThreadRef[] = [];
+export async function descendantIds(threadId: string, db: Prisma.TransactionClient) {
+  const found: string[] = [];
   let frontier = [threadId];
   while (frontier.length) {
     const children = await db.thread.findMany({
       where: { parentId: { in: frontier }, kind: { in: [...SUBAGENT_KINDS] } },
-      select: threadSelect,
+      select: { id: true },
     });
-    found.push(...children);
     frontier = children.map((child) => child.id);
+    found.push(...frontier);
   }
   return found;
 }

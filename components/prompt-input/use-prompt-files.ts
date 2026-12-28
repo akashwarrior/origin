@@ -2,7 +2,8 @@
 
 import * as React from "react";
 
-import { countLines, formatBytes, matchesAccept } from "./text";
+import { isSupportedChatAttachmentType } from "@/lib/assets";
+import { countLines, formatBytes } from "./text";
 
 type PromptFileState = "uploading" | "done" | "error";
 
@@ -28,7 +29,6 @@ type UploadOptions = {
 type PromptUpload = (file: File, options: UploadOptions) => Promise<unknown>;
 
 type PromptFileOptions = {
-  accept?: string;
   maxFiles?: number;
   maxFileSize?: number;
   upload?: PromptUpload;
@@ -58,7 +58,7 @@ function revoke(entry: PromptFile) {
   } catch {}
 }
 
-function usePromptFiles({ accept, maxFiles = 10, maxFileSize, upload, onReject }: PromptFileOptions) {
+function usePromptFiles({ maxFiles = 10, maxFileSize, upload, onReject }: PromptFileOptions) {
   const [files, setFiles] = React.useState<PromptFile[]>([]);
   const filesRef = React.useRef(files);
   const controllers = React.useRef(new Map<string, AbortController>());
@@ -130,7 +130,8 @@ function usePromptFiles({ accept, maxFiles = 10, maxFileSize, upload, onReject }
           size: file.size,
         };
         let reason: string | null = null;
-        if (!matchesAccept(file, accept)) reason = "This file type isn’t supported";
+        if (!isSupportedChatAttachmentType(file.type.toLowerCase()))
+          reason = "This file type isn’t supported";
         else if (maxFileSize !== undefined && file.size > maxFileSize) {
           reason = `Larger than ${formatBytes(maxFileSize)}`;
         } else if (room <= 0) {
@@ -157,7 +158,7 @@ function usePromptFiles({ accept, maxFiles = 10, maxFileSize, upload, onReject }
       for (const entry of accepted) start(entry);
       return { accepted };
     },
-    [accept, maxFiles, maxFileSize, start],
+    [maxFiles, maxFileSize, start],
   );
 
   const remove = React.useCallback((id: string) => {

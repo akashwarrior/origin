@@ -451,6 +451,24 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
               </Button>
             </div>
           )}
+          {createInlineComment.isError &&
+            summary &&
+            createInlineComment.variables.commitSha !== summary.head.sha && (
+              <div role="alert" className="flex items-center gap-3 border-b px-4 py-2 text-sm">
+                <details className="min-w-0 flex-1">
+                  <summary className="cursor-pointer">
+                    The PR changed. Show your unsent comment on {createInlineComment.variables.path}:
+                    {createInlineComment.variables.line}
+                  </summary>
+                  <p className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere select-all">
+                    {createInlineComment.variables.body}
+                  </p>
+                </details>
+                <Button size="xs" variant="outline" onClick={createInlineComment.reset}>
+                  Dismiss
+                </Button>
+              </div>
+            )}
           <ReviewScrollArea
             viewportRef={scrollContainerRef}
             label="Pull request review"
@@ -459,6 +477,7 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
             {summary ? (
               <CommentDrafts>
                 <PrOverview
+                  indexByPath={filesQuery.indexByPath}
                   summary={summary}
                   activity={activity}
                   loadingActivity={activityQuery.isPending}

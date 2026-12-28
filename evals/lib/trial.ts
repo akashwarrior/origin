@@ -76,7 +76,7 @@ export async function runTrial(
       },
     } as unknown as TraceLogger;
   }
-  const machine = await startMachine();
+  let machine: Awaited<ReturnType<typeof startMachine>> | undefined;
   const result: TrialResult = {
     task: task.id,
     variant,
@@ -85,7 +85,7 @@ export async function runTrial(
     passed: false,
     checks: {},
     checksPassed: 0,
-    checksTotal: 0,
+    checksTotal: task.checks,
     compactions: 0,
     prunes: 0,
     steered: [],
@@ -96,6 +96,7 @@ export async function runTrial(
     toolFailures: [],
   };
   try {
+    machine = await startMachine();
     await machine.copyIn(path.join(task.dir, "setup.sh"), "/tmp/setup.sh");
     const setup = await machine.sh("bash -e /tmp/setup.sh && rm /tmp/setup.sh");
     if (setup.exitCode !== 0) throw new Error(`Setup failed: ${setup.output.slice(-500)}`);
@@ -159,17 +160,17 @@ export async function runTrial(
 
     // The graders arrive only now, so the agent never saw them.
     await machine.copyIn(path.join(task.dir, "grade"), "/grader");
+    await machine.copyIn(path.join(import.meta.dirname, "regression.sh"), "/grader/regression.sh");
     const graded = await machine.sh("bash /grader/grade.sh");
     if (graded.exitCode !== 0)
       throw new Error(`Grader exited ${graded.exitCode}: ${graded.output.slice(-500)}`);
     result.checks = parseChecks(graded.output, task.checks);
-    result.checksTotal = task.checks;
     result.checksPassed = Object.values(result.checks).filter(Boolean).length;
     result.passed = result.checksPassed === result.checksTotal;
   } catch (error) {
     result.error = errorMessage(error, String(error));
   } finally {
-    await machine.remove();
+    await machine?.remove();
   }
 
   result.stepUsage = events

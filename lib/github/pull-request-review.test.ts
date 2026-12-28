@@ -31,19 +31,13 @@ it("uses the same lifecycle for GitHub search, session sync and REST review deta
 });
 
 describe("parsePullRequestInput", () => {
-  it("parses GitHub PR URLs with or without protocol or subpaths", () => {
-    expect(parsePullRequestInput("https://github.com/acme/web/pull/42")).toEqual({
-      owner: "acme",
-      repo: "web",
-      number: 42,
-    });
-    expect(parsePullRequestInput("github.com/acme/web/pull/42/files#diff-123")).toEqual({
-      owner: "acme",
-      repo: "web",
-      number: 42,
-    });
-    expect(parsePullRequestInput("acme/web#42")).toEqual({ owner: "acme", repo: "web", number: 42 });
-    expect(parsePullRequestInput("acme/web/pull/42")).toEqual({ owner: "acme", repo: "web", number: 42 });
+  it.each([
+    "https://github.com/acme/web/pull/42",
+    "github.com/acme/web/pull/42/files#diff-123",
+    "acme/web#42",
+    "acme/web/pull/42",
+  ])("parses %s", (input) => {
+    expect(parsePullRequestInput(input)).toEqual({ owner: "acme", repo: "web", number: 42 });
   });
 
   it("rejects invalid inputs", () => {
@@ -58,7 +52,6 @@ describe("patchLineText & enrichWithContents", () => {
   const file: PullRequestFile = {
     path: "src/app.ts",
     previousPath: null,
-    sha: "abc1234",
     status: "modified",
     additions: 1,
     deletions: 1,
@@ -99,7 +92,6 @@ describe("isLargeOrGeneratedFile", () => {
   const base: PullRequestFile = {
     path: "src/index.ts",
     previousPath: null,
-    sha: "abc",
     status: "modified",
     additions: 5,
     deletions: 2,
@@ -121,7 +113,6 @@ describe("buildFileTree", () => {
   const mkFile = (path: string): PullRequestFile => ({
     path,
     previousPath: null,
-    sha: "abc",
     status: "modified",
     additions: 1,
     deletions: 0,

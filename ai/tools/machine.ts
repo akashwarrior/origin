@@ -1,7 +1,7 @@
 import { tool } from "@/ai/tools/tool";
 import { z } from "zod";
 
-import type { AgentEnvironment } from "@/ai/environment";
+import { BACKGROUND_NAME, type AgentEnvironment } from "@/ai/environment";
 import { applyEdits } from "@/ai/tools/edit-match";
 import { cleanOutput, headTail } from "@/ai/tools/output";
 import { toolFailure } from "@/ai/tools/failure";
@@ -83,7 +83,7 @@ export const shell = (env: AgentEnvironment, signal: AbortSignal) =>
         .strictObject({
           name: z
             .string()
-            .regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
+            .regex(BACKGROUND_NAME)
             .describe("Short name, e.g. 'dev-server'. Reusing a name restarts that process."),
         })
         .optional()

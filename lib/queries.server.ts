@@ -16,11 +16,6 @@ import {
   sessionsQuery,
 } from "@/lib/queries";
 
-/**
- * Server-side prefetching: each helper fills the same key a client hook reads, from the database
- * directly, so pages render with data and the client cache starts warm.
- */
-
 /** One QueryClient per request, shared by every server component that renders in it. */
 const getServerQueryClient = cache(makeQueryClient);
 

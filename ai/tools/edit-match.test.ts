@@ -27,6 +27,24 @@ describe("applyEdit", () => {
     });
   });
 
+  it.each([
+    ["aaa", "aa", "xa"],
+    ["a  \na  \na  \n", "a\na\n", "xa  \n"],
+  ])("rejects overlapping starts in %j unless replacing all", (content, oldString, expected) => {
+    const edit = { oldString, newString: "x" };
+    expect(applyEdit(content, edit)).toMatchObject({ code: "AMBIGUOUS_MATCH" });
+    expect(applyEdit(content, { ...edit, replaceAll: true })).toMatchObject({
+      content: expected,
+      replacements: 1,
+    });
+  });
+
+  it("consumes only the separators in a fuzzy match", () => {
+    const edit = { oldString: "a\n", newString: "x", replaceAll: true };
+    expect(applyEdit("a  \r\nb\r\na  \r\nc", edit)).toMatchObject({ content: "xb\r\nxc", replacements: 2 });
+    expect(applyEdit("a  \nb", { ...edit, newString: "x\n" })).toMatchObject({ content: "x\nb" });
+  });
+
   it("forgives trailing whitespace and typographic quotes", () => {
     const result = applyEdit(source, {
       oldString: "  const label = ‘Total’;\n  return items.length;",

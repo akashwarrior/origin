@@ -7,7 +7,7 @@ import prisma from "@/lib/prisma";
 import { userToken } from "./app.server";
 import { githubGraphql } from "./client.server";
 import { graphPullState } from "./pull-state";
-import { parseCheck, type CheckContext } from "./checks";
+import { checkNodes, parseCheck, type CheckContext } from "./checks";
 import type { PullRequestListItem } from "./pull-request-review";
 
 // Only the head commit is relevant. Avoid loading diffs, comments and commit history.
@@ -20,11 +20,7 @@ const QUERY = `query SessionPull($owner: String!, $repo: String!, $number: Int!)
         statusCheckRollup {
           state
           contexts(first: 100) {
-            totalCount nodes {
-              __typename
-              ... on CheckRun { name status conclusion detailsUrl }
-              ... on StatusContext { context state targetUrl }
-            }
+            totalCount ${checkNodes}
           }
         }
       } } }

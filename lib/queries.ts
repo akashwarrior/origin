@@ -167,7 +167,6 @@ export const pullsQuery = (repos: string[], state: "open" | "closed") =>
       );
     },
     getNextPageParam: (page) => page.nextCursor,
-    staleTime: 30_000,
     retry: false,
   });
 
@@ -198,7 +197,7 @@ export const usageQuery = () =>
       ),
   });
 
-export type AgentSettings = { compactAt: number; custom: boolean; subagentDepth: number };
+export type AgentSettings = { compactAt: number; subagentDepth: number };
 
 export const agentSettingsQuery = () =>
   queryOptions({

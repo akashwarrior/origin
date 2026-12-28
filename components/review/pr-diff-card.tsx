@@ -2,8 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
 import { processFile, Virtualizer, type DiffLineAnnotation, type SelectedLineRange } from "@pierre/diffs";
-import { FileDiff, VirtualizerContext, WorkerPoolContext, useVirtualizer } from "@pierre/diffs/react";
-import { getOrCreateWorkerPoolSingleton } from "@pierre/diffs/worker";
+import { FileDiff, VirtualizerContext, WorkerPoolContextProvider, useVirtualizer } from "@pierre/diffs/react";
 import {
   ArrowUpRightIcon,
   ChevronDownIcon,
@@ -46,19 +45,6 @@ const highlighterOptions = {
   maxLineDiffLength: 600,
 };
 
-/**
- * Strict-Mode-safe worker pool provider: `@pierre/diffs`'s built-in `WorkerPoolContextProvider`
- * terminates the singleton on React 19 Strict Mode's dev double-unmount while keeping the dead
- * reference in state, leaving diffs blank. Keeping one living singleton avoids that completely.
- */
-function getSharedWorkerPool() {
-  if (typeof window === "undefined") return undefined;
-  return getOrCreateWorkerPoolSingleton({
-    poolOptions: workerPoolOptions,
-    highlighterOptions,
-  });
-}
-
 export function DiffWorkerPool({
   children,
   scrollContainerRef,
@@ -66,7 +52,6 @@ export function DiffWorkerPool({
   children: ReactNode;
   scrollContainerRef: RefObject<HTMLDivElement | null>;
 }) {
-  const [pool] = useState(getSharedWorkerPool);
   const [virtualizer] = useState(() => new Virtualizer());
 
   useEffect(() => {
@@ -77,9 +62,9 @@ export function DiffWorkerPool({
   }, [scrollContainerRef, virtualizer]);
 
   return (
-    <WorkerPoolContext.Provider value={pool}>
+    <WorkerPoolContextProvider poolOptions={workerPoolOptions} highlighterOptions={highlighterOptions}>
       <VirtualizerContext.Provider value={virtualizer}>{children}</VirtualizerContext.Provider>
-    </WorkerPoolContext.Provider>
+    </WorkerPoolContextProvider>
   );
 }
 
@@ -213,7 +198,7 @@ const DiffBody = memo(function DiffBody({
   const [plain, setPlain] = useState(deferHighlight);
   if (plain && !deferHighlight) setPlain(false);
 
-  // The worker pool is shared across reviews. A file's blob SHA alone doesn't identify its diff.
+  // The same blob can have different diffs against different bases.
   const baseDiff = useMemo(() => {
     if (file.renderability !== "patch" || !patch) return null;
     return processFile(toGitPatch(file, patch), {

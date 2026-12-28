@@ -23,7 +23,7 @@ import { parseTarget, previewOrigin, type PreviewConfig, type Target } from "./t
 export type Dependencies = {
   config: PreviewConfig;
   store: () => Promise<PreviewStore>;
-  active: (grant: Grant) => Promise<boolean>;
+  active: (grant: Grant) => Promise<{ sandboxId: string | null } | null>;
 };
 
 type LocalDependencies = Dependencies & {
@@ -188,20 +188,23 @@ export async function authorizeRequest(deps: Dependencies, req: PreviewRequest, 
     const grant = await readGrant(store, config, target, key);
     return grant && (await deps.active(grant));
   };
-  if (!(await allowed())) {
+  const project = await allowed();
+  if (!project) {
     if (!navigation) return fail(401, "Sign in to Origin to open this preview.");
     const challenge = await beginPreview(store, config, target, path);
     return redirect(challenge.location, [challenge.cookie]);
   }
 
+  const { sandboxId } = project;
   // A stream or live reload connection can outlast the original login.
   function monitor(close: () => void) {
     const timer = setInterval(async () => {
-      if (!(await allowed().catch(() => false))) close();
+      const current = await allowed().catch(() => null);
+      if (current?.sandboxId !== sandboxId) close();
     }, 15_000);
     return () => clearInterval(timer);
   }
-  return { target, path, url, monitor, headers: upstreamHeaders(req, target, url, upgrade) };
+  return { target, sandboxId, path, url, monitor, headers: upstreamHeaders(req, target, url, upgrade) };
 }
 
 function previewAgent(deps: LocalDependencies) {

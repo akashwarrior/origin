@@ -2,13 +2,13 @@ import { after } from "next/server";
 import { z } from "zod";
 
 import { HttpError, parseJson, parseSearchParams, route } from "@/lib/http.server";
-import { FileConflict } from "@/lib/sessions/container";
+import { FileConflict, MAX_READ_BYTES, readFile } from "@/lib/sessions/container";
 import { requireProject } from "@/lib/projects/access.server";
 import {
   backupWorkspace,
   listMachineFiles,
   machineGitStatus,
-  readMachineFile,
+  runningMachine,
   readMachineFileBytes,
   searchMachineFiles,
   writeMachineFile,
@@ -16,16 +16,26 @@ import {
 } from "@/lib/sessions/machine.server";
 import { errorMessage } from "@/lib/utils";
 
-const querySchema = z.strictObject({
-  path: z.string().max(1_000).optional(),
-  raw: z.literal("1").optional(),
-  q: z.string().max(200).optional(),
-});
+const filePath = z
+  .string()
+  .min(1)
+  .max(1_000)
+  .refine((path) => !path.includes("\0") && !path.startsWith("/") && !path.split("/").includes(".."));
+const querySchema = z.union([
+  z.strictObject({}),
+  z.strictObject({ path: filePath, raw: z.literal("1").optional() }),
+  z.strictObject({
+    q: z
+      .string()
+      .max(200)
+      .refine((q) => Boolean(q.trim()) && !q.includes("\0")),
+  }),
+]);
 
 const saveSchema = z.strictObject({
-  path: z.string().min(1).max(1_000),
+  path: filePath,
   revision: z.string().regex(/^[0-9a-f]{64}$/),
-  content: z.string().max(5 * 1024 * 1024),
+  content: z.string().refine((value) => Buffer.byteLength(value) <= MAX_READ_BYTES),
 });
 
 const IMAGE_TYPES: Record<string, string> = {
@@ -40,13 +50,6 @@ const IMAGE_TYPES: Record<string, string> = {
   bmp: "image/bmp",
 };
 
-/** A /workspace-relative path, refusing anything that climbs out of /workspace. */
-function workspacePath(path: string) {
-  const clean = path.replace(/^\/workspace\/?/, "").replace(/^\/+/, "");
-  if (!clean || clean.split("/").includes("..")) throw new HttpError(400, "Invalid file path");
-  return `${WORKSPACE}/${clean}`;
-}
-
 /**
  * The machine's /workspace: the tree with git status (no params), one file's text (`path`), its bytes
  * for previews (`path` + `raw=1`), or a text search (`q`). Reads only a running machine; it never boots one.
@@ -56,20 +59,21 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
   const project = await requireProject(request, (await params).id);
   const noStore = { "Cache-Control": "private, no-store" };
 
-  if (project.machineState !== "RUNNING") {
-    if (query.path || query.q) throw new HttpError(409, "The machine is asleep. Wake it to browse files.");
+  const machine = project.machineState === "RUNNING" ? await runningMachine(project.id) : null;
+  if (!machine) {
+    if ("path" in query || "q" in query)
+      throw new HttpError(409, "The machine is asleep. Wake it to browse files.");
     return Response.json({ available: false, files: [], status: {} });
   }
-  if (query.q !== undefined) {
-    if (!query.q.trim()) return Response.json({ matches: [], truncated: false });
-    return Response.json(await searchMachineFiles(project.id, query.q, request.signal), { headers: noStore });
+  if ("q" in query) {
+    return Response.json(await searchMachineFiles(machine, query.q, request.signal), { headers: noStore });
   }
-  if (query.path) {
-    const path = workspacePath(query.path);
+  if ("path" in query) {
+    const path = query.path;
     try {
       if (query.raw) {
         const extension = path.split(".").pop()?.toLowerCase() ?? "";
-        const bytes = await readMachineFileBytes(project.id, path, request.signal);
+        const bytes = await readMachineFileBytes(machine, path, request.signal);
         return new Response(new Uint8Array(bytes), {
           headers: {
             ...noStore,
@@ -80,7 +84,7 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
           },
         });
       }
-      const file = await readMachineFile(project.id, path, request.signal);
+      const file = await readFile(machine, path, request.signal);
       return Response.json(
         { path: query.path, content: file.content, revision: file.revision },
         { headers: noStore },
@@ -90,8 +94,8 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
     }
   }
   const [files, status] = await Promise.all([
-    listMachineFiles(project.id, request.signal),
-    machineGitStatus(project.id, request.signal),
+    listMachineFiles(machine, request.signal),
+    machineGitStatus(machine, request.signal),
   ]);
   return Response.json({ available: true, files, status }, { headers: noStore });
 });
@@ -101,7 +105,13 @@ export const PUT = route(async (request, { params }: RouteContext<"/api/projects
   if (project.machineState !== "RUNNING") throw new HttpError(409, "The machine is asleep. Wake it to save.");
   const { path, content, revision } = await parseJson(request, saveSchema);
   try {
-    const saved = await writeMachineFile(project.id, workspacePath(path), content, request.signal, revision);
+    const saved = await writeMachineFile(
+      project.id,
+      WORKSPACE + "/" + path,
+      content,
+      request.signal,
+      revision,
+    );
     after(() => backupWorkspace(project.id));
     return Response.json({ revision: saved.revision });
   } catch (error) {

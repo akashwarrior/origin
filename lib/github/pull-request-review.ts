@@ -59,7 +59,6 @@ export type ConversationComment = {
   author: GitHubActor | null;
   body: string;
   createdAt: string;
-  githubUrl: string;
 };
 
 export type ConversationVerdict = "approved" | "changes-requested" | "commented" | "dismissed";
@@ -67,12 +66,9 @@ export type ConversationVerdict = "approved" | "changes-requested" | "commented"
 export type ConversationReview = {
   id: string;
   author: GitHubActor | null;
-  isBot: boolean;
   verdict: ConversationVerdict;
   body: string;
   submittedAt: string;
-  githubUrl: string;
-  commentCount: number;
 };
 
 type ReviewComment = {
@@ -117,7 +113,7 @@ export type ReviewEvent = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
 export type MergeMethod = "squash" | "merge" | "rebase";
 
 export type PullRequestSummary = {
-  repository: { owner: string; name: string; fullName: string; url: string };
+  repository: { fullName: string };
   number: number;
   title: string;
   body: string;
@@ -136,15 +132,12 @@ export type PullRequestSummary = {
   assignees: GitHubActor[];
   labels: Array<{ name: string; color: string }>;
   createdAt: string;
-  updatedAt: string;
   mergedAt: string | null;
   githubUrl: string;
 };
 
 export type PullRequestActivity = {
-  id: string;
   mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
-  mergeStateStatus: string;
   viewerCanUpdate: boolean;
   reviewers: Array<GitHubActor & { state: "PENDING" | "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" }>;
   checks: PullRequestCheck[];
@@ -162,7 +155,6 @@ export type PullRequestDetails = PullRequestSummary & PullRequestActivity;
 export type PullRequestFile = {
   path: string;
   previousPath: string | null;
-  sha: string;
   status: "added" | "modified" | "deleted" | "renamed" | "copied" | "unknown";
   additions: number;
   deletions: number;
@@ -177,7 +169,6 @@ export const MAX_GITHUB_FILE_PAGES = 30;
 export type PullRequestFilesPayload = {
   files: PullRequestFile[];
   patches: Record<string, string>;
-  page: number;
   nextPage: number | null;
   lastPage: number | null;
 };

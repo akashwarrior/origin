@@ -57,22 +57,21 @@ export function applyEdit(content: string, { oldString, newString, replaceAll = 
     fuzzy,
   });
 
-  const count = text.split(old).length - 1;
-  if (count > 1 && !replaceAll) {
-    return {
-      ok: false,
-      code: "AMBIGUOUS_MATCH",
-      message: `oldString occurs ${count} times`,
-      recovery: "Add surrounding lines to make it unique, or set replaceAll.",
-    };
-  }
-  if (count > 0) {
-    return done(
-      replaceAll ? text.split(old).join(replacement) : text.replace(old, () => replacement),
-      count,
-      text.indexOf(old),
-      false,
-    );
+  const ambiguous: EditResult = {
+    ok: false,
+    code: "AMBIGUOUS_MATCH",
+    message: "oldString matches multiple places",
+    recovery: "Add surrounding lines to make it unique, or set replaceAll.",
+  };
+  const first = text.indexOf(old);
+  if (first >= 0) {
+    if (replaceAll) {
+      const parts = text.split(old);
+      return done(parts.join(replacement), parts.length - 1, first, false);
+    }
+    if (text.indexOf(old, first + 1) >= 0) return ambiguous;
+    const next = text.slice(0, first) + replacement + text.slice(first + old.length);
+    return done(next, 1, first, false);
   }
 
   // Line by line, as whole lines: a trailing newline on oldString is not a line of its own.
@@ -81,22 +80,23 @@ export function applyEdit(content: string, { oldString, newString, replaceAll = 
   const wanted = (trailing ? old.slice(0, -1) : old).split("\n");
   const normalized = lines.map(normalizeLine);
   const target = wanted.map(normalizeLine);
-  const starts: number[] = [];
-  for (let start = 0; start + target.length <= lines.length; start++) {
-    if (target.every((line, i) => normalized[start + i] === line)) {
-      starts.push(start);
-      start += target.length - 1;
-    }
+  // A trailing newline consumes the separator after the last matched line.
+  const offsets = [0];
+  for (const line of lines) offsets.push(offsets.at(-1)! + line.length + 1);
+  let index = -1;
+  let cursor = 0;
+  let count = 0;
+  const parts: string[] = [];
+  for (let start = 0; start + target.length <= lines.length - Number(trailing); start++) {
+    if (!target.every((line, i) => normalized[start + i] === line)) continue;
+    if (index < 0) index = offsets[start];
+    else if (!replaceAll) return ambiguous;
+    parts.push(text.slice(cursor, offsets[start]), replacement);
+    cursor = offsets[start + target.length] - (trailing ? 0 : 1);
+    count++;
+    if (replaceAll) start += target.length - 1;
   }
-  if (starts.length > 1 && !replaceAll) {
-    return {
-      ok: false,
-      code: "AMBIGUOUS_MATCH",
-      message: `oldString matches ${starts.length} places (ignoring trailing whitespace and quote styles)`,
-      recovery: "Add surrounding lines to make it unique, or set replaceAll.",
-    };
-  }
-  if (!starts.length) {
+  if (!count) {
     const near = nearest(lines, wanted);
     return {
       ok: false,
@@ -107,14 +107,8 @@ export function applyEdit(content: string, { oldString, newString, replaceAll = 
         : "Read the file again and copy the exact text, including indentation.",
     };
   }
-  const newLines =
-    trailing && replacement === ""
-      ? []
-      : (trailing && replacement.endsWith("\n") ? replacement.slice(0, -1) : replacement).split("\n");
-  const next = [...lines];
-  for (const start of [...starts].reverse()) next.splice(start, target.length, ...newLines);
-  const index = lines.slice(0, starts[0]).join("\n").length + (starts[0] ? 1 : 0);
-  return done(next.join("\n"), starts.length, index, true);
+  parts.push(text.slice(cursor));
+  return done(parts.join(""), count, index, true);
 }
 
 /** Applies edits in order; all or nothing. */

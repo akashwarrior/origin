@@ -175,6 +175,27 @@ const MATRIX = [2.75, 7.58, 12.42, 17.25];
 /** The ring of the grid, clockwise from the top, and its centre (by index in the 4×4 grid). */
 const MATRIX_RING = [1, 2, 7, 11, 14, 13, 8, 4];
 const MATRIX_CENTRE = [5, 6, 9, 10];
+const DOT_CYCLE = 1.2;
+
+function pulsingDot(index: number, cx: number, cy: number, delay: number) {
+  return (
+    <motion.circle
+      key={index}
+      cx={cx}
+      cy={cy}
+      r={1.7}
+      initial={{ opacity: 0.25 }}
+      animate={{ opacity: [0.25, 1, 0.25, 0.25] }}
+      transition={{
+        duration: DOT_CYCLE,
+        times: [0, 0.15, 0.45, 1],
+        ease: "easeInOut",
+        repeat: Infinity,
+        delay,
+      }}
+    />
+  );
+}
 
 /**
  * Working: a 4×4 dot grid without its corners, the light stepping round its ring while the centre
@@ -182,7 +203,6 @@ const MATRIX_CENTRE = [5, 6, 9, 10];
  */
 export function WorkingDots({ className, ...props }: GlyphProps) {
   const reduce = useReducedMotionConfig();
-  const cycle = 1.2;
   return (
     <svg
       viewBox="0 0 20 20"
@@ -196,23 +216,7 @@ export function WorkingDots({ className, ...props }: GlyphProps) {
         const cy = MATRIX[Math.floor(index / 4)];
         const step = MATRIX_RING.indexOf(index);
         if (step === -1 || reduce) return <circle key={index} cx={cx} cy={cy} r={1.7} opacity={0.6} />;
-        return (
-          <motion.circle
-            key={index}
-            cx={cx}
-            cy={cy}
-            r={1.7}
-            initial={{ opacity: 0.25 }}
-            animate={{ opacity: [0.25, 1, 0.25, 0.25] }}
-            transition={{
-              duration: cycle,
-              times: [0, 0.15, 0.45, 1],
-              ease: "easeInOut",
-              repeat: Infinity,
-              delay: (step * cycle) / 8,
-            }}
-          />
-        );
+        return pulsingDot(index, cx, cy, (step * DOT_CYCLE) / MATRIX_RING.length);
       })}
     </svg>
   );
@@ -344,23 +348,7 @@ export function PulsingDots({ className, ...props }: GlyphProps) {
         const cx = MATRIX[index % 4];
         const cy = MATRIX[Math.floor(index / 4)];
         if (reduce) return <circle key={index} cx={cx} cy={cy} r={1.7} opacity={0.5} />;
-        return (
-          <motion.circle
-            key={index}
-            cx={cx}
-            cy={cy}
-            r={1.7}
-            initial={{ opacity: 0.25 }}
-            animate={{ opacity: [0.25, 1, 0.25, 0.25] }}
-            transition={{
-              duration: 1.2,
-              times: [0, 0.15, 0.45, 1],
-              ease: "easeInOut",
-              repeat: Infinity,
-              delay: MATRIX_CENTRE.includes(index) ? 0 : 0.19,
-            }}
-          />
-        );
+        return pulsingDot(index, cx, cy, MATRIX_CENTRE.includes(index) ? 0 : 0.19);
       })}
     </svg>
   );
