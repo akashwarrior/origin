@@ -17,6 +17,8 @@ const name = "agent-session-test";
 const sandbox = {
   name,
   id: "sandbox-id",
+  cpu: 2,
+  memory: 4,
   organizationId: "org",
   state: "started",
   labels: { origin: name },
@@ -74,7 +76,7 @@ it("mounts a GitHub secret by name, rotates its value, and removes both resource
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(empty());
   await setRepositorySecret(name, "reader-one");
-  const created = await createDaytona(name, { cpus: 2, memoryGb: 4 }, "FROM ubuntu:24.04", true);
+  const created = await createDaytona(name, { cpus: 2, memoryGb: 4 }, true);
   await startDaytona(created);
   await setRepositorySecret(name, "reader-two");
   await stopDaytona(name, true);
@@ -82,33 +84,45 @@ it("mounts a GitHub secret by name, rotates its value, and removes both resource
   expect(JSON.parse(String(calls[1][1]?.body))).toEqual({
     name,
     value: "reader-one",
-    hosts: ["github.com", "api.github.com"],
+    hosts: ["github.com"],
   });
-  expect(JSON.parse(String(calls[2][1]?.body))).toMatchObject({
+  const request = JSON.parse(String(calls[2][1]?.body));
+  expect(request).toMatchObject({
     name,
-    cpu: 2,
-    memory: 4,
-    disk: 10,
+    snapshot: "daytona-medium",
     autoArchiveInterval: 60,
     autoDeleteInterval: -1,
     public: false,
     secrets: [{ GH_TOKEN: name }],
     labels: { origin: name },
   });
+  for (const field of ["buildInfo", "cpu", "memory", "disk"]) expect(request).not.toHaveProperty(field);
   expect(String(calls[2][1]?.body)).not.toMatch(/reader-one|test-key/);
   expect(calls[4][1]?.method).toBe("PATCH");
-  expect(String(calls[4][1]?.body)).toContain("reader-two");
+  expect(JSON.parse(String(calls[4][1]?.body))).toEqual({
+    value: "reader-two",
+    hosts: ["github.com"],
+  });
   expect(calls.slice(-2).map(([url, options]) => [url, options?.method])).toEqual([
     ["https://app.daytona.io/api/sandbox/" + name, "DELETE"],
     ["https://app.daytona.io/api/secret/vault-id", "DELETE"],
   ]);
 });
 
-it("caps a saved machine size before provisioning a Daytona sandbox", async () => {
-  api.mockResolvedValueOnce(json(sandbox));
-  await createDaytona(name, { cpus: 8, memoryGb: 16 }, "FROM ubuntu:24.04", false);
-  expect(JSON.parse(String(api.mock.calls[0][1]?.body))).toMatchObject({ cpu: 4, memory: 4 });
-});
+it.each([
+  { snapshot: "daytona-small", cpus: 1, memoryGb: 1 },
+  { snapshot: "daytona-large", cpus: 4, memoryGb: 8 },
+])(
+  "restores $snapshot without resource overrides or repository credentials",
+  async ({ snapshot, cpus, memoryGb }) => {
+    api.mockResolvedValueOnce(json({ ...sandbox, cpu: cpus, memory: memoryGb }));
+    await createDaytona(name, { cpus, memoryGb }, false, undefined, "lost-id");
+    const body = JSON.parse(String(api.mock.calls[0][1]?.body));
+    expect(body).toMatchObject({ snapshot, labels: { origin: name, replaces: "lost-id" } });
+    for (const field of ["buildInfo", "cpu", "memory", "disk", "secrets"])
+      expect(body).not.toHaveProperty(field);
+  },
+);
 
 it("refuses unrelated or public machines and missing credentials", async () => {
   api
@@ -130,6 +144,7 @@ it("opens only a private controller port, without sending the API key to workspa
   expect(String(api.mock.calls[1][0])).toBe(
     "https://proxy.app.daytona.io/toolbox/sandbox-id/process/execute",
   );
+  expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toMatchObject({ cwd: "/", command: "start" });
   expect(String(api.mock.calls[1][1]?.body)).not.toContain("test-key");
   expect(api.mock.calls[2][0]).toContain("/ports/39001/signed-preview-url?expiresInSeconds=300");
 });
@@ -171,20 +186,20 @@ it("does not expose provider responses in errors", async () => {
   api.mockResolvedValueOnce(new Response("sensitive response", { status: 403 }));
   await expect(findSandbox(name)).rejects.toThrow(/failed \(403\)\.$/);
   api.mockResolvedValueOnce(new Response("sensitive response", { status: 400 }));
-  await expect(createDaytona(name, { cpus: 2, memoryGb: 2 }, "FROM ubuntu:24.04", true)).rejects.toThrow(
+  await expect(createDaytona(name, { cpus: 2, memoryGb: 4 }, true)).rejects.toThrow(
     "Daytona rejected the workspace request (HTTP 400). Check the Daytona audit log for the reason.",
   );
 });
 
 it("stops polling when startup runs out of time and reconnects to the existing sandbox on retry", async () => {
   const controller = new AbortController();
-  const size = { cpus: 2, memoryGb: 2 };
+  const size = { cpus: 2, memoryGb: 4 };
   const building = { ...sandbox, state: "creating" };
   api.mockResolvedValueOnce(json(building)).mockImplementationOnce(async () => {
     controller.abort(new Error("startup deadline"));
     return json(building);
   });
-  const created = await createDaytona(name, size, "FROM ubuntu:24.04", false, controller.signal);
+  const created = await createDaytona(name, size, false, controller.signal);
   await expect(startDaytona(created, controller.signal)).rejects.toThrow("startup deadline");
   api.mockResolvedValueOnce(json(sandbox));
   await startDaytona(building);

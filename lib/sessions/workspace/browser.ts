@@ -63,8 +63,7 @@ async function startContainerChromium(signal?: AbortSignal) {
   const launchScript = `
     set -e
     mkdir -p /tmp/agent/chrome-profile
-    CHROME=$(find /opt/pw-browsers -type f \\( -name chrome -o -name headless_shell \\) -executable 2>/dev/null | sort | head -n 1)
-    if [ -z "$CHROME" ]; then
+    if [ ! -x "$CHROME" ]; then
       CHROME=$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)
     fi
     if [ -z "$CHROME" ]; then
@@ -93,7 +92,11 @@ async function startContainerChromium(signal?: AbortSignal) {
         about:blank >/tmp/agent/chrome.log 2>&1 </dev/null &
     fi
   `;
-  const started = await runProcess("bash", ["-c", launchScript], { timeoutMs: 20_000, signal });
+  const started = await runProcess("bash", ["-c", launchScript], {
+    env: { CHROME: chromium.executablePath() },
+    timeoutMs: 20_000,
+    signal,
+  });
   if (started.exitCode !== 0) {
     throw new Error(started.stderr.trim() || "Failed to start Chromium inside the session machine.");
   }
@@ -657,7 +660,7 @@ const SENTINEL = "__ORIGIN_PW_RESULT__:";
     const result = await runProcess("node", ["-e", runner], {
       timeoutMs: RUN_TIMEOUT_MS,
       signal,
-      env: { PW_SCRIPT: script, NODE_PATH: "/usr/local/lib/node_modules" },
+      env: { PW_SCRIPT: script },
     });
     if (result.exitCode !== 0) {
       const detail = (result.stderr || result.stdout).trim();

@@ -96,7 +96,11 @@ export function GitHubSettings({ linkError }: { linkError: string | null }) {
             )
           }
           title={account.data?.login ?? "GitHub"}
-          description={account.data ? "git, gh and pull requests use this account." : "No connected account"}
+          description={
+            account.data
+              ? "Origin uses this account for repositories and pull requests."
+              : "No connected account"
+          }
         >
           {account.data ? (
             <Button variant="outline" onClick={() => void disconnect()} disabled={pending}>

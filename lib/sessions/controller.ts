@@ -1,38 +1,60 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { openDaytonaController } from "./daytona";
 import { docker } from "./docker";
+import { gitSetup, playwrightPackage, WORKSPACE } from "./machine-image";
 import { usesDaytona, workspaceCache } from "./machine-runtime";
 
 export const CONTROL_PORT = 39001;
 type Controller = { origin: string; headers: Record<string, string> };
 const connections = workspaceCache<Controller>(240_000);
 
+// Stock snapshots run as the Daytona user. Only creating /workspace needs root.
+function daytonaSetup() {
+  const install = `${gitSetup("global").join("\n     ")}
+     mkdir -p "$HOME/.local/bin"
+     corepack enable --install-directory "$HOME/.local/bin"
+     npm install -g --prefix "$HOME/.local" --no-audit --no-fund --ignore-scripts --fetch-retries=1 ${playwrightPackage}`;
+  const version = createHash("sha256").update(install).digest("hex");
+  return `if [ ! -d ${WORKSPACE} ]; then
+     sudo -n install -d -o "$(id -u)" -g "$(id -g)" ${WORKSPACE}
+   fi
+   export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+   export PATH="$HOME/.local/bin:$PATH"
+   export NODE_PATH="$HOME/.local/lib/node_modules"
+   marker="$HOME/.local/.origin-setup"
+   if [ "$(cat "$marker" 2>/dev/null || true)" != "${version}" ]; then
+     ${install}
+     echo "${version}" > "$marker"
+   fi`;
+}
+
 // Node runs these files inside the workspace. Only the source payload is shared across sessions.
 let workspaceSource: string | undefined;
 function bootstrap(key: string) {
-  workspaceSource ??= ["server.ts", "browser.ts", "terminals.ts", "process.ts"]
-    .map((name) => {
+  workspaceSource ??= [
+    usesDaytona ? daytonaSetup() : "",
+    ...["server.ts", "browser.ts", "terminals.ts", "process.ts"].map((name) => {
       const data = gzipSync(readFileSync(join(process.cwd(), "lib/sessions/workspace", name))).toString(
         "base64",
       );
       return `echo '${data}' | base64 -d | gzip -d > "$dir/${name}"`;
-    })
-    .join("\n   ");
+    }),
+  ].join("\n   ");
   return `set -eu
 mkdir -p /tmp/agent
 (
- flock -w 12 9
+ flock -w ${usesDaytona ? 55 : 12} 9
  ready() {
    curl -fsS --max-time 1 -H 'x-origin-control: ${key}' -d '{}' http://127.0.0.1:${CONTROL_PORT}/status >/dev/null 2>&1
  }
  if ! ready; then
    dir=$(mktemp -d)
    cd "$dir"
-   ln -s /usr/local/lib/node_modules "$dir/node_modules"
    ${workspaceSource}
+   ln -s "$NODE_PATH" "$dir/node_modules"
    ORIGIN_CONTROL=${key} setsid node "$dir/server.ts" ${CONTROL_PORT} 9>&- >/tmp/agent/controller.log 2>&1 </dev/null &
    for i in $(seq 1 80); do
      ready && exit 0

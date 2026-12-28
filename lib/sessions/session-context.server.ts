@@ -3,7 +3,6 @@ import "server-only";
 import { subagentId } from "@/ai/subagents";
 import type { ThreadStatus } from "@/generated/prisma/enums";
 
-import { listRepositories } from "@/lib/github/repositories.server";
 import prisma from "@/lib/prisma";
 import { SUBAGENT_KINDS } from "@/lib/project-chat/threads.server";
 import { errorMessage } from "@/lib/utils";
@@ -12,7 +11,6 @@ import { describeWorkspace, listActivePorts, machineSize, sessionCheckout } from
 import { getBrowser } from "./browser.server";
 import { capMachineSize, describeMachine } from "./machines";
 
-const REPOSITORIES_SHOWN = 20;
 const SUBAGENTS_SHOWN = 20;
 
 const SUBAGENT_STATUS: Record<ThreadStatus, string> = {
@@ -26,71 +24,58 @@ const SUBAGENT_STATUS: Record<ThreadStatus, string> = {
 
 /** The facts about this session the agent needs at the start of each turn. */
 export async function buildSessionContext(projectId: string, signal?: AbortSignal) {
-  const project = await prisma.project.findUniqueOrThrow({
-    where: { id: projectId },
-    select: {
-      userId: true,
-      machineSystem: true,
-      cpus: true,
-      memoryGb: true,
-      repository: true,
-      branch: true,
-      user: { select: { accounts: { where: { providerId: "github" }, select: { id: true } } } },
-      pullRequests: {
-        select: { repoFullName: true, number: true, url: true, branch: true },
-        orderBy: { createdAt: "asc" },
+  const [project, workspace, ports, currentBrowser] = await Promise.all([
+    prisma.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: {
+        machineSystem: true,
+        cpus: true,
+        memoryGb: true,
+        repository: true,
+        branch: true,
+        user: { select: { accounts: { where: { providerId: "github" }, select: { id: true } } } },
+        pullRequests: {
+          select: { repoFullName: true, number: true, url: true, branch: true },
+          orderBy: { createdAt: "asc" },
+        },
+        // The session agent's own subagents, newest first: the ones it can message instead of starting another.
+        threads: {
+          where: { depth: 1, kind: { in: [...SUBAGENT_KINDS] } },
+          select: { path: true, kind: true, status: true, title: true },
+          orderBy: { createdAt: "desc" },
+          take: SUBAGENTS_SHOWN,
+        },
       },
-      // The session agent's own subagents, newest first: the ones it can message instead of starting another.
-      threads: {
-        where: { depth: 1, kind: { in: [...SUBAGENT_KINDS] } },
-        select: { path: true, kind: true, status: true, title: true },
-        orderBy: { createdAt: "desc" },
-        take: SUBAGENTS_SHOWN,
-      },
-    },
-  });
-  const connected = project.user.accounts.length > 0;
-  const [workspace, page, size, ports, currentBrowser] = await Promise.all([
+    }),
     describeWorkspace(projectId, signal).catch(
       (error) => `(could not inspect: ${errorMessage(error, String(error))})`,
     ),
-    connected ? listRepositories(project.userId).catch(() => null) : { repositories: [], nextPage: null },
-    machineSize(project).catch(() => capMachineSize(project)),
     listActivePorts(projectId, signal).catch(() => []),
     getBrowser(projectId, signal),
   ]);
+  const connected = project.user.accounts.length > 0;
+  const size = await machineSize(project).catch(() => capMachineSize(project));
 
   const lines = [
     "# This session",
     `Machine: ${describeMachine({ system: project.machineSystem, ...size })}.`,
     usesDaytona ? "Docker and Docker Compose are disabled." : "Docker and Docker Compose are enabled.",
-    connected
-      ? usesDaytona && project.repository
-        ? "GitHub: git and gh have read-only access to the selected repository. Publish with openPullRequest."
-        : "GitHub: Origin handles checkout and publishing for the selected repository. Shell commands have no private GitHub access."
-      : "GitHub: not connected. Public repositories can be cloned. Connect GitHub in Settings to work with private repositories.",
   ];
+  if (!connected) {
+    lines.push("GitHub: not connected. Connect GitHub in Settings to work with private repositories.");
+  } else if (!project.repository) {
+    lines.push("GitHub: no repository selected. Start a new session with a repository to publish changes.");
+  } else {
+    lines.push(
+      usesDaytona
+        ? "GitHub: read-only Git access to the selected repository. Publish with openPullRequest."
+        : "GitHub: Origin handles checkout and publishing. Shell commands have no private GitHub access.",
+    );
+  }
   if (project.repository) {
     lines.push(
       `Repository for this session: ${project.repository}, branch ${project.branch}, cloned to ${sessionCheckout(project.repository)} when the machine was created.`,
     );
-  }
-  if (page === null) {
-    lines.push("", "Repositories: GitHub couldn't be reached.");
-  } else if (page.repositories.length) {
-    const { repositories } = page;
-    lines.push(
-      "",
-      "Repositories available for new sessions (only the selected repository is authorized for this session):",
-    );
-    for (const repo of repositories.slice(0, REPOSITORIES_SHOWN)) {
-      lines.push(
-        `- ${repo.fullName} (default branch ${repo.defaultBranch})${repo.description ? `: ${repo.description.slice(0, 120)}` : ""}`,
-      );
-    }
-    if (page.nextPage) lines.push("- More repositories are available in the session picker.");
-    else if (repositories.length > REPOSITORIES_SHOWN)
-      lines.push(`- and ${repositories.length - REPOSITORIES_SHOWN} more`);
   }
   lines.push("", "Currently in /workspace:", workspace || "- (empty: nothing cloned yet)");
   if (ports.length || (currentBrowser && currentBrowser.url && currentBrowser.url !== "about:blank")) {

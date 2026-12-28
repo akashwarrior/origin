@@ -54,9 +54,7 @@ pnpm dev
 
 Open [localhost:3000](http://localhost:3000) and sign up with email. Docker builds the workspace image on your first task.
 
-Development sessions use privileged Docker containers so the agent can run Docker Compose. Only run trusted code on your development host. Production sessions use Daytona.
-
-New sessions default to 2 vCPUs and 2 GB of RAM. Choose **Cloud** below the composer to change the size, up to 4 vCPUs and 4 GB. Origin remembers your choice in this browser.
+Development sessions use privileged Docker containers so the agent can run Docker Compose. Only run trusted code on your development host. Local sessions default to 2 vCPUs and 2 GB of RAM and support up to 4 vCPUs and 4 GB. Choose **Cloud** below the composer to change the size. Origin remembers your choice in this browser.
 
 ### Try the demo
 
@@ -78,13 +76,25 @@ Use Node.js 24, Fluid compute and `pnpm build`. The [Vercel configuration](verce
 - Set `BETTER_AUTH_URL` to the public app URL. Set `PREVIEW_ORIGIN` to a separate HTTPS origin such as `https://preview.example.com` and attach `*.preview.example.com` to the same Vercel project. Keep the wildcard out of the variable. Use a separate registrable domain for untrusted previews when available.
 - Set `DAYTONA_API_KEY` and generate an independent `CRON_SECRET` with `openssl rand -hex 32`. Use a shared Redis instance with TCP and Pub/Sub support. See [`.env.example`](.env.example) for integration settings.
 - `MONTHLY_USAGE_LIMIT_USD` defaults to $50 per user per UTC calendar month. It covers model costs and Daytona sandbox charges. Delayed charges and work in progress can take the total over the limit.
-- The Vercel build packages Git for the queue worker so GitHub write credentials stay outside the workspace.
+- Daytona workspaces get read-only Git access to the selected repository. The queue worker pushes branches and opens pull requests. GitHub write credentials stay on the server.
 - Workers hand off long runs between steps. Foreground shell commands get up to two minutes, depending on the remaining invocation time. Use a background process for longer work. An interrupted step requires a manual retry to avoid replaying writes.
 - GitHub webhooks trigger PR refreshes. While the session list is active, Origin checks for maintenance work at most once a minute. The daily cron also handles cleanup when nobody is online.
 
-### Workspace recovery
+### Hosted workspaces
+
+Production sessions use Daytona’s [prebuilt snapshots](https://www.daytona.io/docs/snapshots/). Choose a size under **Cloud** in the composer.
+
+| Size             | vCPUs |  RAM |  Disk |
+| ---------------- | ----: | ---: | ----: |
+| Small            |     1 | 1 GB |  3 GB |
+| Medium (default) |     2 | 4 GB |  8 GB |
+| Large            |     4 | 8 GB | 10 GB |
+
+Origin uses the snapshot’s Chromium and Corepack. On first startup it creates `/workspace`, enables pnpm and Yarn, and installs Playwright Core under the sandbox user’s home directory. Setup changes take effect on the next controller start.
 
 In [Daytona Webhooks](https://www.daytona.io/docs/en/webhooks/), register `https://<your-host>/daytona/webhook` for `sandbox.created` and `sandbox.state.updated`. Set `DAYTONA_WEBHOOK_SECRET` to the endpoint’s signing secret. Workers keep active runs awake. By default Daytona stops an idle workspace after 10 minutes and archives it after an hour stopped.
+
+### Workspace recovery
 
 If Daytona loses a sandbox, choose **Restore backup** in the workspace panel. Origin takes a source snapshot after a run, after an editor save and before a manual stop. Terminal changes made after the last snapshot can be lost. A normal wake uses the existing Daytona filesystem.
 

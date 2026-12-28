@@ -25,7 +25,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it("requests only read permissions for the exact repository the user can access", async () => {
+it("limits sandbox access to reading the selected repository's contents", async () => {
   request
     .mockResolvedValueOnce({ data: { id: 42, full_name: "Acme/app", permissions: { pull: true } } })
     .mockResolvedValueOnce({ data: { id: 7 } })
@@ -38,13 +38,7 @@ it("requests only read permissions for the exact repository the user can access"
   expect(options.method).toBe("POST");
   expect(JSON.parse(options.body)).toEqual({
     repository_ids: [42],
-    permissions: {
-      contents: "read",
-      issues: "read",
-      pull_requests: "read",
-      checks: "read",
-      statuses: "read",
-    },
+    permissions: { contents: "read" },
   });
 });
 

@@ -1,32 +1,32 @@
 import { createHash } from "node:crypto";
 
+import { dependencies } from "@/package.json";
 import { BRAND } from "@/lib/brand";
 import { docker, dockerFailure } from "./docker";
 
-/**
- * The image every session machine runs: Ubuntu with the common toolchains. Tagged by a hash of its
- * Dockerfile, so a change builds a new one. No database here, so evals build the same machine.
- */
-
 export const WORKSPACE = "/workspace";
-const GIT_NAME = BRAND.name;
-const GIT_EMAIL = `${BRAND.slug}-agent@users.noreply.github.com`;
+export const playwrightPackage = `playwright-core@${dependencies["playwright-core"]}`;
 
-export const WORKSPACE_DOCKERFILE = `
+export function gitSetup(scope: "system" | "global") {
+  return [
+    `user.name "${BRAND.name}"`,
+    `user.email "${BRAND.slug}-agent@users.noreply.github.com"`,
+    "init.defaultBranch main",
+    "--replace-all safe.directory '*'",
+    "advice.detachedHead false",
+  ].map((setting) => `git config --${scope} ${setting}`);
+}
+
+// Local development and evals share this image, tagged by the hash of its Dockerfile.
+const DOCKERFILE = `
 FROM node:24-bookworm-slim AS node
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \\
  && apt-get install -y --no-install-recommends \\
-    ca-certificates curl wget gnupg git openssh-client build-essential pkg-config file \\
+    ca-certificates curl wget git openssh-client build-essential pkg-config file \\
     python3 python3-pip python3-venv python-is-python3 \\
-    ripgrep fd-find jq less procps psmisc lsof unzip zip tree sudo locales tzdata nano socat \\
-    postgresql-client redis-tools \\
- && mkdir -p -m 755 /etc/apt/keyrings \\
- && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \\
- && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \\
- && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \\
- && apt-get update && apt-get install -y --no-install-recommends gh \\
+    ripgrep fd-find jq less procps psmisc lsof unzip zip tree sudo tzdata \\
  && ln -s /usr/bin/fdfind /usr/local/bin/fd \\
  && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
@@ -36,25 +36,16 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \\
  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \\
  && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \\
  && corepack enable \\
- && npm install -g playwright-core@1.65.2 \\
- && playwright-core install --with-deps chromium \\
+ && npm install -g ${playwrightPackage} \\
+ && playwright-core install --with-deps --no-shell chromium \\
  && rm -rf /var/lib/apt/lists/* /root/.npm \\
- && git config --system user.name "${GIT_NAME}" \\
- && git config --system user.email "${GIT_EMAIL}" \\
- && git config --system init.defaultBranch main \\
- && git config --system --add safe.directory '*' \\
- && git config --system advice.detachedHead false \\
+ && ${gitSetup("system").join(" \\\n && ")} \\
  && mkdir -p ${WORKSPACE} /tmp/agent
 ENV LANG=C.UTF-8 TERM=xterm-256color PIP_BREAK_SYSTEM_PACKAGES=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 PNPM_HOME=/root/.local/share/pnpm PATH=/root/.local/share/pnpm:/root/.local/bin:$PATH
 WORKDIR ${WORKSPACE}
-`;
 
-// Local sessions have their own Docker daemon. Start it only when a command needs it.
-const DOCKERFILE =
-  WORKSPACE_DOCKERFILE +
-  `
 RUN apt-get update \\
- && apt-get install -y --no-install-recommends docker.io docker-compose-v2 iptables fuse-overlayfs \\
+ && apt-get install -y --no-install-recommends docker.io docker-compose-v2 iptables \\
  && rm -rf /var/lib/apt/lists/* \\
  && mkdir -p /etc/docker \\
  && echo '{"storage-driver":"overlay2"}' > /etc/docker/daemon.json

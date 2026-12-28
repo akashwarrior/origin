@@ -1,38 +1,66 @@
 import { z } from "zod";
 
-const SYSTEM = "ubuntu-24.04";
-const MAX_CPUS = 4;
-const MAX_MEMORY_GB = 4;
+import { usesDaytona } from "./machine-runtime.ts";
 
-export const machineConfigSchema = z.strictObject({
-  system: z.literal(SYSTEM),
-  cpus: z.number().int().min(1).max(MAX_CPUS),
-  memoryGb: z.number().int().min(2).max(MAX_MEMORY_GB),
-});
-
-/** A session's machine: its system, vCPUs and memory. Shared by the composer and the server. */
-export type MachineConfig = z.infer<typeof machineConfigSchema>;
+export type MachineConfig = { system: string; cpus: number; memoryGb: number };
 export type MachineSize = Pick<MachineConfig, "cpus" | "memoryGb">;
 
-/** Apply the same resource ceiling to stored sizes and provider requests. */
-export function capMachineSize({ cpus, memoryGb }: MachineSize): MachineSize {
-  return {
-    cpus: Math.min(cpus, MAX_CPUS),
-    memoryGb: Math.min(memoryGb, MAX_MEMORY_GB),
-  };
-}
-
-export const DEFAULT_MACHINE: MachineConfig = { system: SYSTEM, cpus: 2, memoryGb: 2 };
-
-export const MACHINE_PRESETS: readonly MachineConfig[] = [
-  { ...DEFAULT_MACHINE, cpus: 1, memoryGb: 2 },
-  DEFAULT_MACHINE,
-  { ...DEFAULT_MACHINE, memoryGb: MAX_MEMORY_GB },
-  { ...DEFAULT_MACHINE, cpus: MAX_CPUS, memoryGb: MAX_MEMORY_GB },
+const dockerDefault = { system: "ubuntu-24.04", cpus: 2, memoryGb: 2 };
+const dockerPresets = [
+  { ...dockerDefault, cpus: 1 },
+  dockerDefault,
+  { ...dockerDefault, memoryGb: 4 },
+  { ...dockerDefault, cpus: 4, memoryGb: 4 },
 ];
 
-export const systemLabel = (system: string) => (system === SYSTEM ? "Ubuntu 24.04" : system);
+// Ordered smallest first so a restore can use the smallest snapshot that fits.
+const snapshots = {
+  "daytona-small": { system: "debian-13", cpus: 1, memoryGb: 1 },
+  "daytona-medium": { system: "debian-13", cpus: 2, memoryGb: 4 },
+  "daytona-large": { system: "debian-13", cpus: 4, memoryGb: 8 },
+};
 
-/** "Ubuntu 24.04 · 2 vCPU · 2 GB" */
-export const describeMachine = (machine: { system: string; cpus: number; memoryGb: number }) =>
+export const DEFAULT_MACHINE = usesDaytona ? snapshots["daytona-medium"] : dockerDefault;
+export const MACHINE_PRESETS: readonly MachineConfig[] = usesDaytona
+  ? Object.values(snapshots)
+  : dockerPresets;
+
+export function daytonaSnapshot(size: MachineSize) {
+  for (const [name, preset] of Object.entries(snapshots)) {
+    if (size.cpus <= preset.cpus && size.memoryGb <= preset.memoryGb) return name;
+  }
+  throw new Error("Requested machine size exceeds the available Daytona snapshots.");
+}
+
+export function machinePreset(machine: MachineConfig) {
+  return MACHINE_PRESETS.find(
+    (preset) =>
+      preset.system === machine?.system &&
+      preset.cpus === machine.cpus &&
+      preset.memoryGb === machine.memoryGb,
+  );
+}
+
+export const machineConfigSchema = z
+  .strictObject({
+    system: z.string(),
+    cpus: z.number(),
+    memoryGb: z.number(),
+  })
+  .refine(machinePreset, "Choose an available machine size.");
+
+const maxCpus = Math.max(...MACHINE_PRESETS.map((preset) => preset.cpus));
+const maxMemoryGb = Math.max(...MACHINE_PRESETS.map((preset) => preset.memoryGb));
+
+export function capMachineSize({ cpus, memoryGb }: MachineSize): MachineSize {
+  return { cpus: Math.min(cpus, maxCpus), memoryGb: Math.min(memoryGb, maxMemoryGb) };
+}
+
+export function systemLabel(system: string) {
+  if (system === "ubuntu-24.04") return "Ubuntu 24.04";
+  if (system === "debian-13") return "Debian 13";
+  return system;
+}
+
+export const describeMachine = (machine: MachineConfig) =>
   `${systemLabel(machine.system)} · ${machine.cpus} vCPU · ${machine.memoryGb} GB`;

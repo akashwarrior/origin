@@ -13,7 +13,13 @@ import {
   SelectLabel,
   SelectTrigger,
 } from "@/components/ui/select";
-import { DEFAULT_MACHINE, MACHINE_PRESETS, systemLabel, type MachineConfig } from "@/lib/sessions/machines";
+import {
+  DEFAULT_MACHINE,
+  MACHINE_PRESETS,
+  machinePreset,
+  systemLabel,
+  type MachineConfig,
+} from "@/lib/sessions/machines";
 
 const machineAtom = atomWithStorage("machine", DEFAULT_MACHINE);
 
@@ -28,11 +34,7 @@ function sizeLabel(machine: MachineConfig) {
 /** Only use saved sizes that are offered in the picker. */
 export function useMachineChoice() {
   const [stored, setMachine] = useAtom(machineAtom);
-  const machine = MACHINE_PRESETS.find(
-    (preset) =>
-      preset.system === stored?.system && preset.cpus === stored.cpus && preset.memoryGb === stored.memoryGb,
-  );
-  return [machine ?? DEFAULT_MACHINE, setMachine] as const;
+  return [machinePreset(stored) ?? DEFAULT_MACHINE, setMachine] as const;
 }
 
 export function CloudMachinePicker({

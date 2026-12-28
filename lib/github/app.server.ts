@@ -217,13 +217,7 @@ export async function repositoryReader(userId: string, fullName: string) {
       method: "POST",
       body: JSON.stringify({
         repository_ids: [repo.id],
-        permissions: {
-          contents: "read",
-          issues: "read",
-          pull_requests: "read",
-          checks: "read",
-          statuses: "read",
-        },
+        permissions: { contents: "read" },
       }),
     },
   );

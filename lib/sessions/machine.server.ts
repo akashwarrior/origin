@@ -14,9 +14,9 @@ import { sessionBusy } from "@/lib/project-chat/runs.server";
 import prisma from "@/lib/prisma";
 import * as container from "./container";
 import { docker, dockerFailure } from "./docker";
-import { ensureImage, IMAGE, WORKSPACE, WORKSPACE_DOCKERFILE } from "./machine-image";
+import { ensureImage, IMAGE, WORKSPACE } from "./machine-image";
 import { IDLE_SLEEP_MS, machineName, readyKey, usesDaytona } from "./machine-runtime";
-import { capMachineSize, type MachineSize } from "./machines";
+import { capMachineSize, DEFAULT_MACHINE, type MachineSize } from "./machines";
 import { repositoryReader, userToken } from "@/lib/github/app.server";
 import {
   SandboxCreationError,
@@ -28,7 +28,7 @@ import {
   stopDaytona,
 } from "./daytona";
 import { dockerCheckout, repositoryUrl } from "./git.server";
-import { CONTROL_PORT, forgetController } from "./controller";
+import { CONTROL_PORT, forgetController, workspaceController } from "./controller";
 import type { ActivePort, RepoDiff } from "./session-types";
 
 /** Lifecycle for private Daytona machines and local Docker workspaces. */
@@ -138,15 +138,16 @@ async function prepareCheckout(
   if (!repository || !branch) return;
   const url = repositoryUrl(repository);
   const path = sessionCheckout(repository);
-  const exists = await container.exec(machine, `test -d ${container.shellQuote(path)}/.git`, {
-    signal,
-    timeoutMs: 15_000,
-  });
-  if (exists.exitCode === 0) return;
-  if (!machine.remote) return dockerCheckout(machine, repository, branch, path, await userToken(userId));
+  const check = `test -d ${container.shellQuote(path)}/.git`;
+  if (!machine.remote) {
+    const exists = await container.exec(machine, check, { signal, timeoutMs: 15_000 });
+    if (exists.exitCode === 0) return;
+    return dockerCheckout(machine, repository, branch, path, await userToken(userId));
+  }
   const result = await container.exec(
     machine,
-    `${GIT_CREDENTIALS}
+    `${check} && exit 0
+${GIT_CREDENTIALS}
 staging=$(mktemp -d .checkout-XXXXXXXX)
 trap 'rm -rf -- "$staging"' EXIT
 GIT_TERMINAL_PROMPT=0 git clone --branch ${container.shellQuote(branch)} -- ${container.shellQuote(url)} "$staging/repo"
@@ -185,10 +186,9 @@ async function bootRemote(projectId: string, machine: container.Container, resto
     name,
     async (store) => {
       if (!restore && (await store.get(readyKey(name)))) return machine;
-      const project = await machineProject(projectId);
+      const [project, existing] = await Promise.all([machineProject(projectId), findSandbox(name, signal)]);
       if (project.machineState === "STOPPING")
         throw new HttpError(409, "The workspace is stopping. Try again shortly.");
-      const existing = await findSandbox(name, signal);
       // Creation can finish at Daytona before we record the replacement ID.
       const replacement = restore && project.sandboxId && existing?.labels.replaces === project.sandboxId;
       const missing =
@@ -227,18 +227,18 @@ async function bootRemote(projectId: string, machine: container.Container, resto
         await reserveMachine(projectId, inspectForQuota);
       }
       try {
-        const reader = "origin:machine:reader:" + name;
+        const reader = "origin:machine:git-reader:" + name;
         if (project.repository && (starting || !(await store.get(reader)))) {
           repositoryUrl(project.repository);
           await setRepositorySecret(name, await repositoryReader(project.userId, project.repository), signal);
           await store.set(reader, "1", { EX: 45 * 60 });
         }
+        const start = Date.now();
         const sandbox =
           existing ??
           (await createDaytona(
             name,
             project,
-            WORKSPACE_DOCKERFILE,
             !!project.repository,
             signal,
             restore ? (project.sandboxId ?? undefined) : undefined,
@@ -249,10 +249,20 @@ async function bootRemote(projectId: string, machine: container.Container, resto
             prisma.daytonaSandbox.upsert({ where: owner, create: owner, update: {} }),
             prisma.project.update({
               where: { id: projectId },
-              data: { sandboxId: sandbox.id, restorePending: restore },
+              data: {
+                sandboxId: sandbox.id,
+                restorePending: restore,
+                ...((!existing || replacement || !project.sandboxId) && {
+                  machineSystem: DEFAULT_MACHINE.system,
+                  cpus: sandbox.cpu,
+                  memoryGb: sandbox.memory,
+                }),
+              },
             }),
           ]);
           await startDaytona(sandbox, signal);
+          const ready = Date.now();
+          await workspaceController(name);
           if (restore && project.backupAt) {
             if (project.repository) {
               const auth = await container.exec(machine, GIT_CREDENTIALS, { signal, timeoutMs: 15_000 });
@@ -262,6 +272,12 @@ async function bootRemote(projectId: string, machine: container.Container, resto
           } else {
             await prepareCheckout(machine, project, signal);
           }
+          console.info("Workspace startup", {
+            projectId,
+            action: restore ? "restore" : existing ? "wake" : "create",
+            waitForDaytonaMs: ready - start,
+            setupMs: Date.now() - ready,
+          });
           await prisma.project.update({
             where: { id: projectId, sandboxId: sandbox.id },
             data: {

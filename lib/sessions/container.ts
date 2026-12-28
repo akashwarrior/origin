@@ -80,7 +80,11 @@ export async function runCommand(
   try {
     const result = await exec(
       container,
-      `mkdir -p /tmp/agent; exec setsid -w bash -c 'echo $$ > ${pidFile}; exec bash -lc "$AGENT_CMD" 2>&1'`,
+      `mkdir -p /tmp/agent
+setsid -w bash -c 'echo $$ > ${pidFile}; exec bash -lc "$AGENT_CMD" 2>&1'
+status=$?
+rm -f ${pidFile}
+exit "$status"`,
       {
         cwd: options.cwd,
         env: { ...options.env, AGENT_CMD: command },
@@ -91,7 +95,6 @@ export async function runCommand(
     );
     // Killing the docker client (a timeout or a stop) leaves the command running in the container.
     if (result.timedOut || options.signal?.aborted) await kill();
-    else await exec(container, `rm -f ${pidFile}`, { timeoutMs: 10_000 }).catch(() => undefined);
     const output = (result.stdout + result.stderr).slice(-OUTPUT_LIMIT);
     return { exitCode: result.exitCode, output, timedOut: result.timedOut, truncated: result.truncated };
   } catch (error) {

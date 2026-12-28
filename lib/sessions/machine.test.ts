@@ -181,6 +181,16 @@ it("does not inject user credentials into agent commands", async () => {
   expect(command?.[1]?.env).toEqual({ GIT_TERMINAL_PROMPT: "0", AGENT_CMD: "git status" });
 });
 
+it("preserves the exit status and cleans up the shell PID in one execution", async () => {
+  const result = await runOnMachine(project, "echo failure >&2; exit 17", { timeoutMs: 5000 });
+  expect(result).toMatchObject({ exitCode: 17, output: "failure\n", timedOut: false });
+  const commands = vi.mocked(docker).mock.calls.filter(([args]) => args[0] === "exec");
+  expect(commands).toHaveLength(1);
+  const pidFile = commands[0][0].at(-1)?.match(/\/tmp\/agent\/cmd-[\w-]+\.pid/)?.[0];
+  expect(pidFile).toBeDefined();
+  expect(() => statSync(pidFile!)).toThrow(/ENOENT/);
+});
+
 it("keeps literal Git filenames and consumes the source path of a rename", async () => {
   git("init", "-q");
   writeFileSync(join(workspace, "original"), "a");

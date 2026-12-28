@@ -1,12 +1,14 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import { capMachineSize, type MachineSize } from "./machines.ts";
+import { daytonaSnapshot, type MachineSize } from "./machines.ts";
 import { IDLE_SLEEP_MS, workspaceCache } from "./machine-runtime.ts";
 
 export type Sandbox = {
   autoArchiveInterval?: number;
   toolboxProxyUrl?: string;
   id: string;
+  cpu: number;
+  memory: number;
   organizationId: string;
   name: string;
   state: string;
@@ -139,10 +141,10 @@ async function secretId(name: string, signal?: AbortSignal) {
   } while (cursor);
 }
 
-// Mount just the one-repository, read-only installation token. Git and gh use the proxy placeholder.
+// The proxy substitutes this repository's read-only token for Git over HTTPS.
 export async function setRepositorySecret(name: string, value: string, signal?: AbortSignal) {
   const id = await secretId(name, signal);
-  const hosts = ["github.com", "api.github.com"];
+  const hosts = ["github.com"];
   if (id) {
     await api("/secret/" + encodeURIComponent(id), "PATCH", { value, hosts }, { signal });
   } else {
@@ -154,13 +156,11 @@ export async function setRepositorySecret(name: string, value: string, signal?: 
 export async function createDaytona(
   name: string,
   requested: MachineSize,
-  dockerfile: string,
   github: boolean,
   signal = AbortSignal.timeout(200_000),
   replaces?: string,
 ) {
   signal.throwIfAborted();
-  const size = capMachineSize(requested);
   return api<Sandbox>(
     "/sandbox",
     "POST",
@@ -168,11 +168,7 @@ export async function createDaytona(
       name,
       public: false,
       labels: { origin: name, ...(replaces && { replaces }) },
-      user: "root",
-      buildInfo: { dockerfileContent: dockerfile },
-      cpu: size.cpus,
-      memory: size.memoryGb,
-      disk: 10,
+      snapshot: daytonaSnapshot(requested),
       autoStopInterval: Math.max(1, Math.ceil(IDLE_SLEEP_MS / 60_000)),
       autoArchiveInterval: ARCHIVE_MINUTES,
       autoDeleteInterval: -1,
@@ -188,14 +184,15 @@ export async function startDaytona({ id, name, state }: Sandbox, signal = AbortS
     await api(pathFor(name) + "/start", "POST", undefined, { signal });
   } else if (state === "started") return;
 
-  while (true) {
-    await delay(2000, undefined, { signal });
+  // Back off while an archived workspace is being restored.
+  for (let waitMs = 500; ; waitMs = Math.min(waitMs * 2, 2_000)) {
+    await delay(waitMs, undefined, { signal });
     signal.throwIfAborted();
     const sandbox = await findSandbox(name, signal);
     if (sandbox && sandbox.id !== id) throw new Error("Daytona sandbox changed during startup.");
     if (sandbox?.state === "started") return;
     if (sandbox && ["error", "build_failed", "destroyed"].includes(sandbox.state)) {
-      throw new Error("Daytona failed to start the machine. Check the sandbox build logs.");
+      throw new Error("Daytona failed to start the machine. Check the sandbox logs.");
     }
   }
 }
@@ -234,12 +231,12 @@ export async function openDaytonaController(name: string, port: number, command:
     method: "POST",
     redirect: "error",
     cache: "no-store",
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(65_000),
     headers: {
       Authorization: "Bearer " + process.env.DAYTONA_API_KEY!.trim(),
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ command, cwd: "/workspace", timeout: 15 }),
+    body: JSON.stringify({ command, cwd: "/", timeout: 60 }),
   });
   if (!response.ok) throw new Error(`Daytona toolbox failed (${response.status}).`);
   const result = await response.json();
