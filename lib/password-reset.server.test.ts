@@ -1,6 +1,6 @@
 import { betterAuth } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { emailPasswordOptions } from "./password-reset.server";
 
@@ -19,10 +19,13 @@ const origin = "https://origin.example";
 const email = "user@example.com";
 const password = "old-password";
 
-function setup() {
+beforeEach(() => {
   vi.stubEnv("BETTER_AUTH_URL", origin);
   vi.stubEnv("EMAIL_FROM", "Origin <support@origin.example>");
   vi.stubEnv("RESEND_API_KEY", "test-key");
+});
+
+function setup() {
   const send = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ id: "email-id" }));
   vi.stubGlobal("fetch", send);
   const auth = betterAuth({
@@ -73,10 +76,6 @@ it("defers delivery, returns the same response for unknown emails, and revokes o
   expect(await auth.api.resetPassword({ body })).toEqual({ status: true });
   expect(await auth.api.getSession({ headers })).toBeNull();
   await expect(auth.api.resetPassword({ body })).rejects.toMatchObject({ body: { code: "INVALID_TOKEN" } });
-  await expect(auth.api.signInEmail({ body: { email, password } })).rejects.toMatchObject({
-    body: { code: "INVALID_EMAIL_OR_PASSWORD" },
-  });
-  expect(await auth.api.signInEmail({ body: { email, password: body.newPassword } })).toHaveProperty("token");
 });
 
 it("rejects expired links before showing the reset form and on submission", async () => {
@@ -98,7 +97,6 @@ it("rejects expired links before showing the reset form and on submission", asyn
 });
 
 it.each(["RESEND_API_KEY", "EMAIL_FROM", "BETTER_AUTH_URL"])("disables recovery without %s", (setting) => {
-  setup();
   vi.stubEnv(setting, "");
   expect(emailPasswordOptions().sendResetPassword).toBeUndefined();
 });

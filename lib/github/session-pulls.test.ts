@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   after: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
+vi.mock("node:timers/promises", () => ({ setTimeout: async () => undefined }));
 vi.mock("next/server", async (original) => ({
   ...(await original<typeof import("next/server")>()),
   after: mocks.after,
