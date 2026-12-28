@@ -227,7 +227,19 @@ function SessionRow({ session, active }: { session: SessionSummary; active: bool
   );
 }
 
-function SessionList() {
+export function SessionListSkeleton() {
+  return (
+    <SidebarGroup>
+      <SidebarMenu>
+        {Array.from({ length: 5 }, (_, index) => (
+          <SidebarMenuSkeleton key={index} showIcon />
+        ))}
+      </SidebarMenu>
+    </SidebarGroup>
+  );
+}
+
+export function SessionList() {
   const { id: activeId } = useParams<{ id?: string }>();
   const sessions = useSessions();
 
@@ -239,16 +251,7 @@ function SessionList() {
     groups.at(-1)!.sessions.push(session);
   }
 
-  if (sessions.isLoading)
-    return (
-      <SidebarGroup>
-        <SidebarMenu>
-          {Array.from({ length: 5 }, (_, index) => (
-            <SidebarMenuSkeleton key={index} showIcon />
-          ))}
-        </SidebarMenu>
-      </SidebarGroup>
-    );
+  if (sessions.isLoading) return <SessionListSkeleton />;
 
   if (sessions.isSuccess && !groups.length)
     return (
@@ -344,7 +347,7 @@ function SettingsNavigation() {
  * One column: the brand and the toggle, navigation, the sessions by recency, and the account at
  * the foot; in Settings, its pages instead. Hidden, it slides away entirely; on mobile it is a sheet.
  */
-export function AppSidebar({ user }: { user: SignedInUser }) {
+export function AppSidebar({ user, sessions }: { user: SignedInUser; sessions: React.ReactNode }) {
   const pathname = usePathname();
   const { setOpenMobile } = useSidebar();
   useEffect(() => setOpenMobile(false), [pathname, setOpenMobile]);
@@ -352,7 +355,7 @@ export function AppSidebar({ user }: { user: SignedInUser }) {
   const warmReview = () => {
     if (pathname !== "/review") void prefetchReview(client);
   };
-  const [commandOpen, setCommandOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState<boolean>();
 
   const openSearch = () => {
     setOpenMobile(false);
@@ -410,9 +413,7 @@ export function AppSidebar({ user }: { user: SignedInUser }) {
               </SidebarMenu>
             </SidebarGroup>
 
-            <SidebarContent className="pb-4 scroll-fade-y">
-              <SessionList />
-            </SidebarContent>
+            <SidebarContent className="pb-4 scroll-fade-y">{sessions}</SidebarContent>
           </>
         )}
         <SidebarFooter>
@@ -420,7 +421,7 @@ export function AppSidebar({ user }: { user: SignedInUser }) {
         </SidebarFooter>
       </Sidebar>
 
-      <CommandMenu open={commandOpen} onOpenChange={setCommandOpen} />
+      {commandOpen !== undefined && <CommandMenu open={commandOpen} onOpenChange={setCommandOpen} />}
     </>
   );
 }

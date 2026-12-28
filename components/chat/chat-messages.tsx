@@ -735,16 +735,12 @@ function ChatStatusLine({
       current &&
       "state" in current &&
       (current.state === "input-streaming" || current.state === "input-available");
-    const label =
-      current?.type === "reasoning" && current.state === "streaming"
-        ? "Thinking"
-        : current?.type === "text"
-          ? "Writing"
-          : running
-            ? isToolActivityPart(current)
-              ? TOOLS[current.type].doing
-              : "Working"
-            : "Deciding what to do next";
+    let label = "Deciding what to do next";
+    if (last?.role !== "assistant") label = "Starting agent";
+    else if (parts.at(-1)?.type === "data-activity" && !current) label = "Preparing workspace";
+    else if (current?.type === "reasoning" && current.state === "streaming") label = "Thinking";
+    else if (current?.type === "text") label = "Writing";
+    else if (running) label = isToolActivityPart(current) ? TOOLS[current.type].doing : "Working";
     return (
       <TraceLine status="running" className="mt-4 text-foreground">
         <TraceIcon>{label === "Thinking" ? <ThinkingMark /> : <WorkingMark />}</TraceIcon>

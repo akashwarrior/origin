@@ -87,7 +87,7 @@ vi.mock("@/lib/sessions/machine.server", () => ({
   backupWorkspace: mocks.backupWorkspace,
   writeMachineFile: mocks.write,
   WORKSPACE: "/workspace",
-  ensureMachine: vi.fn(),
+  ensureMachine: async () => ({ name: "test", workspace: "/workspace" }),
   touchMachine: vi.fn(),
 }));
 vi.mock("@/lib/sessions/agent-environment.server", () => ({

@@ -17,14 +17,14 @@ export default async function SessionPage({ params }: PageProps<"/sessions/[id]"
   if (!project) {
     notFound();
   }
-  await prefetch.session(project.id);
+  const [thread] = await Promise.all([mainThread(project.id), prefetch.session(project.id)]);
 
   return (
     <HydrationBoundary state={dehydratedState()}>
       <SessionView
         key={project.id}
         sessionId={project.id}
-        initialMessages={mainThread(project.id).then((thread) => getThreadMessages(thread.id))}
+        initialMessages={getThreadMessages(thread.id)}
         // The right pane as it was left in this session, like the left sidebar's cookie.
         pane={parsePaneState(cookieStore.get(paneCookieName(project.id))?.value)}
         paneWidth={parsePaneWidth(cookieStore.get(PANE_WIDTH_COOKIE)?.value)}

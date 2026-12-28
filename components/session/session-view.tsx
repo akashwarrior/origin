@@ -1,6 +1,7 @@
 "use client";
 
 import { sendJson } from "@/lib/queries";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -19,7 +20,6 @@ import { PageHeader } from "@/components/shell/app-shell";
 import { RightPane } from "@/components/session/right-pane";
 import { SubagentsProvider, useSubagentsValue } from "@/components/chat/subagents";
 import { TooltipButton } from "@/components/common/tooltip-button";
-import { WorkspacePane } from "@/components/session/workspace-tabs";
 import { SessionChat, SessionChatFallback, type ThreadChatHandle } from "@/components/chat/thread-chat";
 import {
   DeleteSessionDialog,
@@ -137,6 +137,13 @@ function SessionHeader({
     </PageHeader>
   );
 }
+
+const WorkspacePane = dynamic(
+  () => import("@/components/session/workspace-tabs").then((m) => m.WorkspacePane),
+  {
+    loading: PaneSkeleton,
+  },
+);
 
 const NO_SUBAGENTS: SubagentSummary[] = [];
 
@@ -307,7 +314,7 @@ export function SessionView({
           </div>
 
           <RightPane open={panelOpen} expanded={expanded} initialWidth={paneWidth}>
-            {session.data ? (
+            {!panelOpen && !tabs.length ? null : session.data ? (
               <WorkspacePane
                 session={session.data}
                 workspace={workspace}

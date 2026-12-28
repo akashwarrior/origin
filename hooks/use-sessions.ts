@@ -78,7 +78,10 @@ export function useCreateSession() {
   return useMutation({
     mutationFn: (input: { machine: MachineConfig; repository?: { fullName: string; branch: string } }) =>
       sendJson<{ id: string }>("/api/projects", "POST", input, "Failed to start a session"),
-    onSuccess: () => client.invalidateQueries({ queryKey: keys.sessions() }),
+    onSuccess: () => {
+      // Opening the session doesn't depend on the sidebar having refreshed.
+      void client.invalidateQueries({ queryKey: keys.sessions() });
+    },
   });
 }
 

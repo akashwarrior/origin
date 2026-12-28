@@ -120,10 +120,13 @@ export async function startProjectChat(
   const id = thread.projectId;
   const { requestId } = parsedBody;
   await recoverInterruptedRuns(id);
-  const existing = await prisma.chatRun.findUnique({
-    where: { threadId_requestId: { threadId: thread.id, requestId } },
-    select: { id: true, status: true },
-  });
+  const [existing, active] = await Promise.all([
+    prisma.chatRun.findUnique({
+      where: { threadId_requestId: { threadId: thread.id, requestId } },
+      select: { id: true, status: true },
+    }),
+    getActiveChatRunId(thread.id),
+  ]);
   if (existing) {
     if (existing.status === "RUNNING") {
       try {
@@ -137,7 +140,7 @@ export async function startProjectChat(
       runId: existing.id,
     });
   }
-  if (await getActiveChatRunId(thread.id)) return workspaceBusy();
+  if (active) return workspaceBusy();
 
   let body: ChatSubmission;
   if ("retryRunId" in parsedBody) {
@@ -670,6 +673,7 @@ async function execute({
     ? AbortSignal.any([run.controller.signal, AbortSignal.timeout(Math.max(0, deadline - Date.now()))])
     : run.controller.signal;
   const continuation = trigger.kind === "user" && trigger.continuation ? trigger.message : null;
+  if (!checkpoint) void logger.write("worker.started", { durationMs: Date.now() - startedAt.getTime() });
   const responseId = checkpoint?.responseId ?? continuation?.id ?? crypto.randomUUID();
   const builder = new UIMessageBuilder(continuation ? (continuation.parts as UIPart[]) : []);
   // The reply's text is held back until it is saved, then sent whole (so a reload never shows a reply that was lost).
@@ -819,6 +823,7 @@ async function prepareContext(
   logger: TraceLogger,
   target: MessageBoundary | null,
 ) {
+  const start = Date.now();
   const continuation = trigger.kind === "user" && trigger.continuation ? trigger.message : null;
   const checkpoint = await prisma.contextCheckpoint.findUnique({
     where: { threadId: thread.id },
@@ -832,14 +837,11 @@ async function prepareContext(
   // A continuation rewrites the checkpointed reply's ending, so its checkpoint no longer holds.
   const usable =
     checkpoint && (!continuation || checkpoint.throughMessageId !== continuation.id) ? checkpoint : null;
-  const { rows, messages: history } = await getModelMessages(thread.id, {
-    after: usable?.throughMessage,
-    through: target,
-  });
-  const messages: ModelMessage[] = [
-    ...(usable ? await checkpointMessages(usable, env.assets) : []),
-    ...history,
-  ];
+  const [{ rows, messages: history }, prior] = await Promise.all([
+    getModelMessages(thread.id, { after: usable?.throughMessage, through: target }),
+    usable ? checkpointMessages(usable, env.assets) : [],
+  ]);
+  const messages: ModelMessage[] = [...prior, ...history];
   let storedModelParts: ModelMessage[] = [];
   if (continuation) {
     const last = rows.at(-1);
@@ -851,36 +853,39 @@ async function prepareContext(
       storedModelParts = [...storedModelParts, answers];
     }
   }
-  // Boot or wake the session's machine before the agent starts, so the first tool call does not pay for it.
-  await ensureMachine(thread.projectId, signal);
   const latestUser = rows.findLast((row) => row.role !== ChatMessageRole.ASSISTANT);
-  // A new message from the person gets this turn's context, stored with it so later turns resend the same history.
-  let currentTurnContext: string | undefined;
-  // The session's own turns only: a side chat reads the session, it doesn't change it.
-  // Skip when retrying a message that already stored its turn context (rowModelMessages already included it).
-  if (
+  // A retry already includes its original turn context in history.
+  const needsContext =
     trigger.kind === "user" &&
     !trigger.continuation &&
     thread.kind === "MAIN" &&
-    !(latestUser?.id === trigger.message.id && latestUser.modelContext)
-  ) {
-    currentTurnContext = turnContext(await buildSessionContext(thread.projectId, signal));
+    !(latestUser?.id === trigger.message.id && latestUser.modelContext);
+  const ready = ensureMachine(thread.projectId, signal);
+  const [instructions, settings, context] = await Promise.all([
+    ready.then(() => instructionsFor(thread, env, signal)),
+    prisma.project.findUniqueOrThrow({
+      where: { id: thread.projectId },
+      select: { compactAt: true, user: { select: { compactAt: true } } },
+    }),
+    needsContext ? ready.then(() => buildSessionContext(thread.projectId, signal)) : undefined,
+  ]);
+  const currentTurnContext = context === undefined ? undefined : turnContext(context);
+  if (needsContext) {
     await prisma.chatMessage.update({
       where: { id: trigger.message.id },
       data: { modelContext: currentTurnContext },
     });
   }
-  const settings = await prisma.project.findUniqueOrThrow({
-    where: { id: thread.projectId },
-    select: { compactAt: true, user: { select: { compactAt: true } } },
-  });
   const compactAt = resolveCompactAt(settings.compactAt, settings.user.compactAt);
-  await logger.write("generation.prepared", { messageCount: messages.length });
+  await logger.write("generation.prepared", {
+    messageCount: messages.length,
+    durationMs: Date.now() - start,
+  });
   return {
     messages,
     storedModelParts,
     checkpointed: Boolean(usable),
-    instructions: await instructionsFor(thread, env, signal),
+    instructions,
     turnContext: currentTurnContext,
     requiredAssetIds: latestUser
       ? messageAssetIds([{ parts: latestUser.parts as ProjectChatMessage["parts"] }])

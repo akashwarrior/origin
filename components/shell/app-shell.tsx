@@ -26,17 +26,19 @@ export function useUser() {
 export function AppShell({
   user,
   sidebarOpen,
+  sessions,
   children,
 }: {
   user: SignedInUser;
   sidebarOpen: boolean;
+  sessions: React.ReactNode;
   children: React.ReactNode;
 }) {
   useDraftWarning();
   return (
     <UserContext value={user}>
       <SidebarProvider defaultOpen={sidebarOpen} style={{ "--sidebar-width": "18rem" } as CSSProperties}>
-        <AppSidebar user={user} />
+        <AppSidebar user={user} sessions={sessions} />
 
         <SidebarInset className="h-svh overflow-hidden md:h-[calc(100svh-1rem)]">{children}</SidebarInset>
       </SidebarProvider>

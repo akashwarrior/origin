@@ -149,7 +149,7 @@ export function useThreadChat({
     id: threadId ?? projectId,
     messages: initialMessages,
     transport: connection.transport,
-    resume: true,
+    resume: initialMessages?.length !== 0,
     sendAutomaticallyWhen: ({ messages }) => connection.continues() && answeredUserInput(messages),
     onData(part) {
       if (part.type !== "data-run") return;
@@ -248,7 +248,8 @@ export function useThreadChat({
         setMessages(confirmed.current);
         loadedRef.current = true;
         setLoaded(true);
-        if (result.run?.status !== "RUNNING") void refreshSession(client, projectId);
+        if (result.run?.status !== "RUNNING" && (receipt || result.run || previous.length))
+          void refreshSession(client, projectId);
       }
       return result.run;
     },
