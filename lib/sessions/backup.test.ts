@@ -44,9 +44,9 @@ function workspace({ onTestFinished, expect }: TestContext) {
   }
 
   async function restore(input: Buffer, repo = "", remote = "") {
-    const task = run("python3", ["-I", script, "restore", repo, remote], { cwd: restored });
-    task.child.stdin!.end(input);
-    await task;
+    const file = join(root, "workspace.zip");
+    writeFileSync(file, input);
+    await run("python3", ["-I", script, "restore", repo, remote, file], { cwd: restored });
   }
 
   return { expect, root, source, restored, backup, restore };

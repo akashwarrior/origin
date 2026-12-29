@@ -7,6 +7,7 @@ import prisma from "@/lib/prisma";
 import { saveProjectAsset } from "@/lib/projects/uploads.server";
 import { getAssetObjectBytes } from "@/lib/storage";
 import { deleteMemoryNote, notesFor, saveMemoryNote } from "./memory.server";
+import { readFile, readFileBytes } from "./container";
 import { sessionBrowserHost } from "./browser.server";
 import { publishBranch, repositoryUrl } from "./git.server";
 import { withSessionLink } from "./pr-body";
@@ -14,7 +15,6 @@ import { createPullRequest, requirePushAccess, updatePullRequest } from "@/lib/g
 import {
   ensureMachine,
   inspectMachine,
-  readMachineFile,
   runOnMachine,
   startBackground,
   WORKSPACE,
@@ -36,7 +36,9 @@ export function sessionEnvironment(
     run: (command, options) => runOnMachine(projectId, command, options, deadline),
     startBackground: (name, command, options) => startBackground(projectId, name, command, options),
     inspect: (script, options) => inspectMachine(projectId, script, options),
-    readFile: (path, signal) => readMachineFile(projectId, path, signal),
+    readFile: async (path, signal) => readFile(await ensureMachine(projectId, signal), path, signal),
+    readFileBytes: async (path, limit, signal) =>
+      readFileBytes(await ensureMachine(projectId, signal), path, limit, signal),
     writeFile: (path, content, signal, revision) =>
       writeMachineFile(projectId, path, content, signal, revision),
 

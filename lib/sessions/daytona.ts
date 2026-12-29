@@ -290,6 +290,42 @@ class Toolbox {
     const result = await response.json();
     return result.exitCode ?? result.code;
   }
+
+  async download(path: string, limit: number, signal?: AbortSignal) {
+    const response = await this.#request("/files/download?" + new URLSearchParams({ path }), 30_000, {
+      signal,
+    });
+    if (!response.body) throw new Error("Daytona returned no file.");
+    if (Number(response.headers.get("content-length")) > limit) {
+      await response.body.cancel();
+      return null;
+    }
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > limit) return null;
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks, size);
+  }
+
+  async upload(path: string, bytes: Uint8Array, signal: AbortSignal) {
+    const body = new FormData();
+    body.append("file", new Blob([new Uint8Array(bytes)]), path.split("/").at(-1));
+    const response = await this.#request("/files/upload-v2?" + new URLSearchParams({ path }), 120_000, {
+      signal,
+      body,
+    });
+    await response.body?.cancel();
+  }
+
+  async remove(path: string) {
+    const response = await this.#request("/files?" + new URLSearchParams({ path }), 5_000, {
+      method: "DELETE",
+    });
+    await response.body?.cancel();
+  }
 }
 
 export async function openDaytonaController(name: string, port: number, command: string) {

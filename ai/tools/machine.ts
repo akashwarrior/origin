@@ -29,7 +29,6 @@ const IMAGE_TYPES: Record<string, string> = {
   webp: "image/webp",
 };
 const MAX_IMAGE_BYTES = 5_000_000;
-const MAX_IMAGE_BASE64_BYTES = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 1024;
 
 /** The tools that read and change files by path (the shell can too, but its paths are unknown). */
 export const FILE_READ_TOOLS = new Set(["readFile"]);
@@ -142,25 +141,13 @@ export const readFile = (env: AgentEnvironment, signal: AbortSignal, attachImage
       try {
         const mediaType = IMAGE_TYPES[path.split(".").pop()?.toLowerCase() ?? ""];
         if (mediaType && attachImage) {
-          const { stdout, exitCode } = await env.inspect(
-            `[ -f "$READ_PATH" ] && [ "$(stat -Lc %s -- "$READ_PATH")" -le ${MAX_IMAGE_BYTES} ] && base64 -w0 -- "$READ_PATH"`,
-            { signal, cwd: env.workspace, env: { READ_PATH: path }, outputLimit: MAX_IMAGE_BASE64_BYTES },
-          );
-          const encoded = stdout.trim();
-          if (exitCode !== 0 || !encoded || encoded.length % 4 !== 0) {
-            return toolFailure(
-              "READ_FAILED",
-              `${path} is missing or larger than ${MAX_IMAGE_BYTES / 1e6} MB`,
-              "Check the path, or resize the image.",
-            );
-          }
+          const bytes = await env.readFileBytes(path, MAX_IMAGE_BYTES, signal);
+          if (!bytes.length) return toolFailure("READ_FAILED", "Image is empty", "Check the image path.");
           const filename = path.split("/").pop() || "image";
           const saved = env.assets?.save
-            ? await env.assets
-                .save({ filename, mediaType, bytes: Buffer.from(encoded, "base64") })
-                .catch(() => undefined)
+            ? await env.assets.save({ filename, mediaType, bytes }).catch(() => undefined)
             : undefined;
-          attachImage({ path, mediaType, base64: encoded, assetId: saved?.id });
+          attachImage({ path, mediaType, base64: bytes.toString("base64"), assetId: saved?.id });
           if (env.assets?.save && !saved) {
             return {
               path,

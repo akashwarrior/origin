@@ -317,7 +317,7 @@ describe("runAgent steering", () => {
       streamed({ text: "The button is red." }),
     ]);
     await runAgent({
-      env: fakeEnv({ inspect: () => "iVBORw0KGgo=" }),
+      env: { ...fakeEnv(), readFileBytes: async () => Buffer.from("iVBORw0KGgo=", "base64") },
       messages: [{ role: "user", content: "Look at shot.png" }],
       instructions: "",
       signal,
@@ -929,7 +929,8 @@ it("keeps a saved image by reference in both the turn and its checkpoint", async
   ]);
   const outcome = await run([{ role: "user", content: "Show the screenshot." }], {
     env: {
-      ...fakeEnv({ inspect: () => bytes.toString("base64") }),
+      ...fakeEnv(),
+      readFileBytes: async () => bytes,
       assets: {
         save: async () => ({ id: "shot", url: "/api/assets/shot" }),
         read,

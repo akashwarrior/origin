@@ -70,6 +70,7 @@ export type AgentEnvironment = {
     script: string,
     options?: { cwd?: string; signal?: AbortSignal; env?: Record<string, string>; outputLimit?: number },
   ): Promise<{ exitCode: number; stdout: string; stderr: string }>;
+  readFileBytes(path: string, limit: number, signal?: AbortSignal): Promise<Buffer>;
   readFile(path: string, signal?: AbortSignal): Promise<{ path: string; content: string; revision?: string }>;
   writeFile(
     path: string,

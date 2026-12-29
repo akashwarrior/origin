@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import prisma from "@/lib/prisma";
 import { deleteStoredObjects, getAssetObjectBytes, listStoredObjects, putAssetObject } from "@/lib/storage";
-import { exec, shellQuote, type Container } from "./container";
+import { shellQuote, type Container } from "./container";
+import { daytonaToolbox } from "./daytona";
 import { workspaceRequest } from "./controller";
 import { repositoryUrl } from "./git.server";
 
@@ -106,28 +107,18 @@ export async function restoreBackup(
   signal: AbortSignal,
 ) {
   const bytes = await getAssetObjectBytes(backupKey(projectId, backupAt), signal);
+  if (bytes.byteLength > maxSize) throw new BackupTooLarge();
   verifyArchive(bytes);
+  const toolbox = await daytonaToolbox(machine.name);
   const file = "/tmp/" + crypto.randomUUID() + ".zip";
-  const chunk = 1024 * 1024;
   try {
-    // Use the authenticated controller. No storage credentials or download URLs enter the sandbox.
-    for (let offset = 0; offset < bytes.length; offset += chunk) {
-      const result = await exec(machine, "umask 077; cat >> " + file, {
-        stdin: Buffer.from(bytes.subarray(offset, offset + chunk)),
-        signal,
-        timeoutMs: 15_000,
-      });
-      if (result.exitCode) throw new Error("Could not transfer workspace backup.");
-    }
-    const result = await exec(machine, command("restore", repository) + " < " + file, {
-      signal,
-      timeoutMs: 180_000,
-    });
-    if (result.exitCode)
+    await toolbox.upload(file, bytes, signal);
+    const restore = `cd ${shellQuote(machine.workspace)} && ${command("restore", repository)} ${shellQuote(file)}`;
+    if ((await toolbox.execute(restore, 180, signal)) !== 0)
       throw new Error(
         "Could not verify the restored workspace. Your backup is still saved. Retry from the workspace panel.",
       );
   } finally {
-    await exec(machine, "unlink " + file, { timeoutMs: 5_000 }).catch(() => undefined);
+    await toolbox.remove(file).catch(() => undefined);
   }
 }

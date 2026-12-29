@@ -199,6 +199,11 @@ export function fakeEnv(
         stderr: "",
       };
     },
+    async readFileBytes(path, limit) {
+      const content = files.get(path);
+      if (content === undefined || Buffer.byteLength(content) > limit) throw new Error("Cannot read file");
+      return Buffer.from(content);
+    },
     async readFile(path) {
       log.push(`read:${path}`);
       const content = files.get(path);

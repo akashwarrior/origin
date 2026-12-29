@@ -318,20 +318,33 @@ def restore(archive, primary, remote, root):
         # Publication may have succeeded just before the controller or database disconnected.
         verify(root, manifest)
         return
-    with tempfile.TemporaryDirectory(dir=root.parent) as directory:
+    # On Daytona the sandbox user owns /workspace, but cannot create a sibling under /.
+    parent = root.parent
+    if root == Path("/workspace") and not os.access(parent, os.W_OK):
+        # Keep staging on the same filesystem even when /tmp is a separate mount.
+        parent = Path("/.origin-restore")
+        subprocess.run(
+            ["sudo", "-n", "/usr/bin/install", "-d", "-m", "700", "-o", str(os.getuid()), parent],
+            check=True,
+        )
+    with tempfile.TemporaryDirectory(dir=parent) as directory:
         stage = Path(directory)
         unpack(archive, stage, manifest["repos"], primary, remote)
         verify(stage, manifest)
         stage.chmod(root.stat().st_mode & 0o777)
-        os.replace(stage, root)
+        if parent != root.parent:
+            # Refuse a cross-device copy that could publish a partial workspace.
+            subprocess.run(["sudo", "-n", "/usr/bin/mv", "--no-copy", "-T", stage, root], check=True)
+        else:
+            os.replace(stage, root)
 
 
 if __name__ == "__main__":
-    action, primary, remote = sys.argv[1:]
-    with tempfile.TemporaryDirectory() as directory:
-        temp = Path(directory)
-        target = temp / "workspace.zip"
-        if action == "save":
+    action, primary, remote = sys.argv[1:4]
+    if action == "save":
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            target = temp / "workspace.zip"
             with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
                 save(archive, temp, primary)
                 # The ZIP comment holds the SHA-256 of everything preceding it.
@@ -348,12 +361,13 @@ if __name__ == "__main__":
                 source.write(digest.encode())
                 source.seek(0)
                 shutil.copyfileobj(source, sys.stdout.buffer)
-        elif action == "restore":
-            with target.open("wb") as dest:
-                shutil.copyfileobj(sys.stdin.buffer, dest)
-            with target.open("rb") as source:
-                digest = hashlib.sha256(source.read(target.stat().st_size - 64)).hexdigest()
-                if source.read() != digest.encode():
-                    raise ValueError("Corrupt workspace backup")
-            with zipfile.ZipFile(target) as archive:
+    elif action == "restore":
+        with Path(sys.argv[4]).open("rb") as source:
+            size = os.fstat(source.fileno()).st_size
+            if not 86 <= size <= LIMIT:
+                raise ValueError("Invalid backup size")
+            digest = hashlib.sha256(source.read(size - 64)).hexdigest()
+            if source.read() != digest.encode():
+                raise ValueError("Corrupt workspace backup")
+            with zipfile.ZipFile(source) as archive:
                 restore(archive, primary, remote, ROOT)

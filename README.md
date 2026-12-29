@@ -90,7 +90,7 @@ Production sessions use Daytona’s [prebuilt snapshots](https://www.daytona.io/
 | Medium (default) |     2 | 4 GB |  8 GB |
 | Large            |     4 | 8 GB | 10 GB |
 
-Origin uses the snapshot’s Chromium and Corepack. On first startup it creates `/workspace` and enables pnpm and Yarn. Playwright Core installs under the sandbox user’s home directory the first time someone opens the browser. Setup changes take effect on the next controller start.
+Origin uses the snapshot’s Chromium and Corepack. On first startup it creates `/workspace` and enables pnpm and Yarn. Playwright Core installs under the sandbox user’s home directory the first time someone opens the browser. Daytona handles file reads and backup uploads during recovery.
 
 In [Daytona Webhooks](https://www.daytona.io/docs/en/webhooks/), register `https://<your-host>/daytona/webhook` for `sandbox.created` and `sandbox.state.updated`. Set `DAYTONA_WEBHOOK_SECRET` to the endpoint’s signing secret. Workers keep active runs awake. By default Daytona stops an idle workspace after 10 minutes and archives it after an hour stopped.
 

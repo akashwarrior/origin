@@ -3,13 +3,12 @@ import { z } from "zod";
 
 import { HttpError, parseJson, parseSearchParams, route } from "@/lib/http.server";
 import { machineGitStatus } from "@/lib/sessions/changes.server";
-import { FileConflict, MAX_READ_BYTES, readFile } from "@/lib/sessions/container";
+import { FileConflict, MAX_READ_BYTES, readFile, readFileBytes } from "@/lib/sessions/container";
 import { requireProject } from "@/lib/projects/access.server";
 import {
   backupWorkspace,
   listMachineFiles,
   runningMachine,
-  readMachineFileBytes,
   searchMachineFiles,
   writeMachineFile,
   WORKSPACE,
@@ -73,7 +72,7 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
     try {
       if (query.raw) {
         const extension = path.split(".").pop()?.toLowerCase() ?? "";
-        const bytes = await readMachineFileBytes(machine, path, request.signal);
+        const bytes = await readFileBytes(machine, path, 15 * 1024 * 1024, request.signal);
         return new Response(new Uint8Array(bytes), {
           headers: {
             ...noStore,

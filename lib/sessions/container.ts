@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path/posix";
 
 import { BACKGROUND_NAME, type ShellOptions } from "@/ai/environment";
+import { daytonaToolbox } from "./daytona";
 import { workspaceJson } from "./controller";
 import type { ProcessOptions, ProcessResult } from "./workspace/process";
 import { docker } from "./docker";
@@ -164,27 +165,47 @@ export async function stopBackground(container: Container, name: string) {
   );
 }
 
-export async function readFile(container: Container, target: string, signal?: AbortSignal) {
+export async function readFileBytes(
+  container: Container,
+  target: string,
+  limit: number,
+  signal?: AbortSignal,
+) {
   const file = resolvePath(container, target);
+  const tooLarge = () => new Error(`File exceeds ${limit} bytes. Read it in parts or resize it.`);
+  if (container.remote) {
+    const toolbox = await daytonaToolbox(container.name);
+    const bytes = await toolbox.download(file, limit, signal);
+    if (!bytes) throw tooLarge();
+    return bytes;
+  }
+
+  // Docker's command transport is text-only.
   const result = await exec(
     container,
-    `f="$AGENT_PATH"; [ -f "$f" ] || { echo "No such file: $f" >&2; exit 2; }; size=$(stat -Lc %s "$f"); ` +
-      `if [ "$size" -gt ${MAX_READ_BYTES} ]; then echo "File is $size bytes; read it in parts with sed -n." >&2; exit 3; fi; ` +
-      `if [ "$size" -eq 0 ] || grep -qI '^' "$f"; then sha256sum < "$f" | cut -d' ' -f1; cat "$f"; else echo "Binary file ($size bytes)" >&2; exit 4; fi`,
-    { env: { AGENT_PATH: file }, timeoutMs: 30_000, signal, outputLimit: MAX_READ_BYTES + 1024 },
+    `f="$AGENT_PATH"; [ -f "$f" ] || exit 2; [ "$(stat -Lc %s "$f")" -le ${limit} ] || exit 3; base64 -w0 "$f"`,
+    { env: { AGENT_PATH: file }, signal, timeoutMs: 30_000, outputLimit: Math.ceil(limit / 3) * 4 },
   );
-  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || `Could not read ${file}`);
-  if (result.truncated) throw new Error("The file changed while it was being read. Try again.");
-  const newline = result.stdout.indexOf("\n");
-  const header = newline === 64 ? result.stdout.slice(0, 64) : "";
-  const validHash = /^[0-9a-f]{64}$/.test(header);
-  const content = validHash ? result.stdout.slice(65) : result.stdout;
-  return { path: file, content, revision: validHash ? header : revisionOf(content) };
+  if (result.exitCode === 3 || result.truncated) throw tooLarge();
+  if (result.exitCode !== 0) throw new Error(`Could not read ${file}`);
+  const bytes = Buffer.from(result.stdout, "base64");
+  if (bytes.length > limit) throw tooLarge();
+  return bytes;
+}
+
+export async function readFile(container: Container, target: string, signal?: AbortSignal) {
+  const bytes = await readFileBytes(container, target, MAX_READ_BYTES, signal);
+  if (bytes.includes(0)) throw new Error(`Binary file (${bytes.length} bytes)`);
+  return {
+    path: resolvePath(container, target),
+    content: bytes.toString("utf8"),
+    revision: revisionOf(bytes),
+  };
 }
 
 export class FileConflict extends Error {}
 
-const revisionOf = (content: string) => createHash("sha256").update(content).digest("hex");
+const revisionOf = (content: string | Buffer) => createHash("sha256").update(content).digest("hex");
 
 /** Serialize cooperating writers and replace only a complete file at the expected revision. */
 export async function writeFile(

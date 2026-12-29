@@ -50,6 +50,7 @@ export async function startMachine(): Promise<EvalMachine> {
       });
       return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
     },
+    readFileBytes: (path, limit, signal) => container.readFileBytes(c, path, limit, signal),
     readFile: (path, signal) => container.readFile(c, path, signal),
     writeFile: (path, content, signal) => container.writeFile(c, path, content, signal),
   };

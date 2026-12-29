@@ -661,10 +661,6 @@ export async function startBackground(
   });
 }
 
-export async function readMachineFile(projectId: string, target: string, signal?: AbortSignal) {
-  return container.readFile(await ensureMachine(projectId, signal), target, signal);
-}
-
 export async function writeMachineFile(
   projectId: string,
   target: string,
@@ -750,24 +746,6 @@ export async function listMachineFiles(machine: container.Container, signal?: Ab
     .slice(result.truncated ? 1 : 0)
     .filter(Boolean)
     .sort();
-}
-
-/** A file's bytes, base64-encoded on the machine so binary content survives the trip. */
-export async function readMachineFileBytes(
-  machine: container.Container,
-  target: string,
-  signal?: AbortSignal,
-) {
-  const file = container.resolvePath(machine, target);
-  const result = await container.exec(
-    machine,
-    `f="$AGENT_PATH"; [ -f "$f" ] || exit 2; [ "$(stat -Lc %s "$f")" -le 15728640 ] || exit 3; base64 -w0 "$f"`,
-    { env: { AGENT_PATH: file }, signal, timeoutMs: 30_000, outputLimit: 21 * 1024 * 1024 },
-  );
-  if (result.exitCode === 3 || result.truncated || result.stdout.length > 20 * 1024 * 1024)
-    throw new Error("The file is larger than 15 MB.");
-  if (result.exitCode !== 0) throw new Error(`Could not read ${file}`);
-  return Buffer.from(result.stdout.trim(), "base64");
 }
 
 type SearchMatch = { path: string; line: number; text: string };

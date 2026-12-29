@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { machineDiff, machineFileDiff, machineGitStatus } from "./changes.server";
-import { FileConflict, readFile, startBackground, writeFile } from "./container";
+import { FileConflict, readFile, readFileBytes, startBackground, writeFile } from "./container";
 import { docker } from "./docker";
 import { reserveMachine } from "./limits.server";
 import { describeWorkspace } from "./session-context.server";
@@ -27,7 +27,6 @@ import {
   listMachineFiles,
   searchMachineFiles,
   ensureMachine,
-  readMachineFileBytes,
   removeMachine,
   sleepMachine,
 } from "./machine.server";
@@ -201,7 +200,7 @@ it("checks the size of the symlink target before encoding a preview", async () =
   truncateSync(target, 16 * 1024 * 1024);
   const link = join(workspace, "link");
   symlinkSync(target, link);
-  await expect(readMachineFileBytes(machine, link)).rejects.toThrow("larger than 15 MB");
+  await expect(readFileBytes(machine, link, 15 * 1024 * 1024)).rejects.toThrow("File exceeds");
 });
 
 it("bounds shell work by the remaining worker time and refuses a late command", async () => {

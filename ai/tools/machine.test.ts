@@ -71,7 +71,8 @@ describe("shell", () => {
 
 describe("readFile", () => {
   it("still attaches the image and reports a failed save without exposing storage errors", async () => {
-    const env = fakeEnv({ inspect: () => "iVBORw0KGgo=" });
+    const env = fakeEnv();
+    env.readFileBytes = async () => Buffer.from("iVBORw0KGgo=", "base64");
     env.assets = {
       describe: async () => [],
       read: async () => new Uint8Array(),
@@ -151,12 +152,11 @@ describe("readFile limits", () => {
   });
 
   it("attaches images instead of returning text and returns a shareable URL when asset storage is available", async () => {
-    const seen: Array<{ script: string; env?: Record<string, string>; outputLimit?: number }> = [];
     const saved: Array<{ filename: string; mediaType: string; size: number }> = [];
     const env = fakeEnv();
-    env.inspect = async (script, opts) => {
-      seen.push({ script, env: opts?.env, outputLimit: opts?.outputLimit });
-      return { exitCode: 0, stdout: "iVBORw0KGgo=", stderr: "" };
+    env.readFileBytes = async (path) => {
+      expect(path).toBe("/w/$(shot).png");
+      return Buffer.from("iVBORw0KGgo=", "base64");
     };
     env.assets = {
       describe: async () => [],
@@ -172,9 +172,6 @@ describe("readFile limits", () => {
       options,
     );
     expect(result).toMatchObject({ status: "success", imageUrl: "/api/assets/asset-1" });
-    expect(seen[0].script).not.toContain("$(shot)");
-    expect(seen[0].env?.READ_PATH).toBe("/w/$(shot).png");
-    expect(seen[0].outputLimit).toBeGreaterThanOrEqual(6_666_668);
     expect(attached).toEqual([
       { assetId: "asset-1", path: "/w/$(shot).png", mediaType: "image/png", base64: "iVBORw0KGgo=" },
     ]);

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readFile, readFileBytes } from "./container";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   createDaytona,
@@ -210,4 +212,43 @@ it("stops polling when startup runs out of time and reconnects to the existing s
   api.mockResolvedValueOnce(json(sandbox));
   await startDaytona(building);
   expect(api.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+});
+
+it("reads exact file bytes and text revisions without executing paths or starting the controller", async () => {
+  const machine = { name, workspace: "/workspace", remote: true };
+  const file = "a b/# ?&+.ts";
+  const data = Buffer.from("const café = 1;\r\n");
+  api
+    .mockResolvedValueOnce(json({ ...sandbox, toolboxProxyUrl: "https://proxy.app.daytona.io/toolbox" }))
+    .mockResolvedValueOnce(new Response(data))
+    .mockResolvedValueOnce(new Response(new Uint8Array([0, 255])));
+  const text = await readFile(machine, file);
+  expect(text).toEqual({
+    path: "/workspace/" + file,
+    content: data.toString(),
+    revision: createHash("sha256").update(data).digest("hex"),
+  });
+  expect(await readFileBytes(machine, "binary", 2)).toEqual(Buffer.from([0, 255]));
+  const url = new URL(String(api.mock.calls[1][0]));
+  expect(url.pathname).toBe("/toolbox/sandbox-id/files/download");
+  expect(url.searchParams.get("path")).toBe(text.path);
+  expect(api).toHaveBeenCalledTimes(3);
+});
+
+it("cancels oversized downloads even when Daytona omits Content-Length", async () => {
+  const cancel = vi.fn();
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1, 2]));
+      controller.enqueue(new Uint8Array([3]));
+    },
+    cancel,
+  });
+  api
+    .mockResolvedValueOnce(json({ ...sandbox, toolboxProxyUrl: "https://proxy.app.daytona.io/toolbox" }))
+    .mockResolvedValueOnce(new Response(stream));
+  await expect(readFileBytes({ name, workspace: "/workspace", remote: true }, "large", 2)).rejects.toThrow(
+    "File exceeds",
+  );
+  expect(cancel).toHaveBeenCalledOnce();
 });
