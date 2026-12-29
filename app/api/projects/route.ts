@@ -20,7 +20,6 @@ const createSchema = z.strictObject({
   prompt: z.string().trim().min(1).max(200_000).optional(),
   title: z.string().trim().min(1).max(120).optional(),
   machine: machineConfigSchema.default(DEFAULT_MACHINE),
-  /** The repository to start from: cloned on this branch when the session's machine is created. */
   repository: z
     .strictObject({
       fullName: z
@@ -46,19 +45,28 @@ export const GET = route(async (request) => {
 });
 
 export const POST = route(async (request) => {
+  const start = performance.now();
   const userId = await requireUserId(request);
   const { title = UNTITLED_SESSION, machine, repository, prompt } = await parseJson(request, createSchema);
+  const authenticated = performance.now();
   await checkFrequency(userId, "sessions");
-  await checkUsageLimit(userId);
-  if (prompt) await checkFrequency(userId, "runs");
-  return Response.json(
-    await createSession(userId, {
-      title,
-      prompt,
-      machine,
-      repository: repository?.fullName ?? null,
-      branch: repository?.branch ?? null,
-    }),
-    { status: 201 },
-  );
+  await Promise.all([checkUsageLimit(userId), prompt && checkFrequency(userId, "runs")]);
+  const admitted = performance.now();
+  const session = await createSession(userId, {
+    title,
+    prompt,
+    machine,
+    repository: repository?.fullName ?? null,
+    branch: repository?.branch ?? null,
+  });
+  return Response.json(session, {
+    status: 201,
+    headers: {
+      "Server-Timing": [
+        `auth;dur=${Math.round(authenticated - start)}`,
+        `limits;dur=${Math.round(admitted - authenticated)}`,
+        `create;dur=${Math.round(performance.now() - admitted)}`,
+      ].join(", "),
+    },
+  });
 });

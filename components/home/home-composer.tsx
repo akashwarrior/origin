@@ -1,5 +1,6 @@
 "use client";
 
+import { useSetAtom } from "jotai";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
@@ -14,6 +15,7 @@ import {
   SquareIcon,
   XIcon,
 } from "@/components/common/contour";
+import { OpeningPrompt, openingPromptAtom, type PromptPreview } from "@/components/chat/opening-prompt";
 import { CloudMachinePicker, useMachineChoice } from "@/components/home/machine-picker";
 import { RepositoryPicker, type RepositoryChoice } from "@/components/home/repository-picker";
 import { PromptInputDictation } from "@/components/prompt-input/prompt-controls";
@@ -28,7 +30,7 @@ import {
   usePromptInput,
   type PromptMessage,
 } from "@/components/prompt-input/prompt-input";
-import { useUser } from "@/components/shell/app-shell";
+import { PageHeader, useUser } from "@/components/shell/app-shell";
 import { SidebarOpenToggle } from "@/components/shell/sidebar-toggle";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { TooltipButton } from "@/components/common/tooltip-button";
@@ -94,7 +96,6 @@ function Signature({ className }: { className?: string }) {
   );
 }
 
-/** The home page (Silk): the woven signature mark, greeting, and composer that starts a session. */
 export function HomeComposer() {
   const router = useRouter();
   const user = useUser();
@@ -102,15 +103,18 @@ export function HomeComposer() {
   const [repository, setRepository] = useState<RepositoryChoice>(null);
   const create = useCreateSession();
   const remove = useDeleteSession();
-  const [sending, setSending] = useState(false);
+  const [pending, setPending] = useState<PromptPreview | null>(null);
+  const setOpeningPrompt = useSetAtom(openingPromptAtom);
   const [navigating, navigate] = useTransition();
-  const busy = sending || navigating;
+  const busy = pending !== null || navigating;
   const firstName = user.name.trim().split(/\s+/)[0] || user.name;
 
   // Text starts with the session. Attachments need a session ID before they can be uploaded.
-  const submit = async ({ text: raw, files }: PromptMessage) => {
-    const text = raw.trim();
-    setSending(true);
+  const submit = async ({ text, files }: PromptMessage) => {
+    const preview = { text, filenames: files.map(({ file }) => file.name) };
+    setPending(preview);
+    // Load the chat code while the server persists the prompt and queues the run.
+    void import("@/components/session/session-view").catch(() => {});
     try {
       const session = await create.mutateAsync({
         machine,
@@ -129,17 +133,32 @@ export function HomeComposer() {
           throw error;
         }
       }
-      navigate(() => router.push(`/sessions/${session.id}`));
-    } finally {
-      setSending(false);
+      setOpeningPrompt({ ...preview, projectId: session.id });
+      navigate(() => {
+        router.push(`/sessions/${session.id}`);
+        setPending(null);
+      });
+    } catch (error) {
+      setPending(null);
+      throw error;
     }
   };
 
   return (
     <ScrollArea className="min-h-0 flex-1" viewportProps={{ className: "flex flex-col" }}>
-      <SidebarOpenToggle className="absolute top-3 left-3 z-10" />
+      {pending ? (
+        <>
+          <PageHeader />
+          <OpeningPrompt
+            prompt={pending}
+            uploading={pending.filenames.length > 0 && create.isSuccess && !navigating}
+          />
+        </>
+      ) : (
+        <SidebarOpenToggle className="absolute top-3 left-3 z-10" />
+      )}
 
-      <div className="m-auto flex w-full max-w-180 flex-col gap-8 px-6 py-20">
+      <div className={cn("m-auto flex w-full max-w-180 flex-col gap-8 px-6 py-20", busy && "hidden")}>
         <div className="flex flex-col items-center gap-4 text-center">
           <Signature className="size-17 transition-transform duration-300 ease-out" />
           <h1 className="text-4xl font-normal tracking-tight text-balance">What’s next, {firstName}?</h1>

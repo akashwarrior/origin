@@ -299,7 +299,7 @@ export function SessionView({
 
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col items-center">
               <ChatSessionErrorBoundary>
-                <Suspense fallback={<SessionChatFallback />}>
+                <Suspense fallback={<SessionChatFallback projectId={sessionId} />}>
                   <SessionChat
                     projectId={sessionId}
                     initialMessages={initialMessages}

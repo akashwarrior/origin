@@ -20,7 +20,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useAtomValue } from "jotai";
+import { useAtomValue, useSetAtom } from "jotai";
 import { toast } from "sonner";
 
 import type { ReplyTo } from "@/ai/message/metadata";
@@ -28,6 +28,7 @@ import { GitHubMark } from "@/components/common/github-mark";
 import { Loading, Placeholder } from "@/components/common/states";
 import { TooltipButton } from "@/components/common/tooltip-button";
 import { isActive, SUBAGENT_STATUS_LABEL, SubagentChip, useSubagents } from "@/components/chat/subagents";
+import { OpeningPrompt, openingPromptAtom } from "@/components/chat/opening-prompt";
 import { ChatMessages } from "@/components/chat/chat-messages";
 import { ContextMeter } from "@/components/chat/context-meter";
 import {
@@ -511,10 +512,16 @@ export function SessionChat({
   onSideQuestion: (question: string, branchLabel?: string) => void;
   chatRef?: RefObject<ThreadChatHandle | null>;
 }) {
+  const messages = use(initialMessages);
+  const setOpeningPrompt = useSetAtom(openingPromptAtom);
+  useEffect(() => {
+    setOpeningPrompt((prompt) => (prompt?.projectId === projectId ? null : prompt));
+  }, [projectId, setOpeningPrompt]);
+
   return (
     <ThreadChat
       projectId={projectId}
-      initialMessages={use(initialMessages)}
+      initialMessages={messages}
       takePendingMessage={() => readFirstPrompt(projectId)}
       onSideQuestion={onSideQuestion}
       chatRef={chatRef}
@@ -527,7 +534,9 @@ export function SessionChat({
   );
 }
 
-export function SessionChatFallback() {
+export function SessionChatFallback({ projectId }: { projectId: string }) {
+  const prompt = useAtomValue(openingPromptAtom);
+  if (prompt?.projectId === projectId) return <OpeningPrompt prompt={prompt} />;
   return (
     <>
       <div className="flex w-full max-w-177 flex-1 flex-col gap-5 p-4 pt-8">

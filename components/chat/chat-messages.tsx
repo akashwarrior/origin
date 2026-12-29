@@ -1014,7 +1014,12 @@ export const ChatMessages = memo(function ChatMessages({
           >
             <MessageScrollerContent className="mx-auto w-full max-w-177 gap-0 px-4 pt-4 pb-10">
               {messages.map((message, index) => (
-                <MessageScrollerItem key={message.id} messageId={message.id} data-message-id={message.id}>
+                <MessageScrollerItem
+                  key={message.id}
+                  messageId={message.id}
+                  data-message-id={message.id}
+                  className={messages.length === 1 ? "[content-visibility:visible]" : undefined}
+                >
                   <ChatMessageItem
                     projectId={projectId}
                     message={message}
