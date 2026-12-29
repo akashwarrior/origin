@@ -1,40 +1,56 @@
-import Link from "next/link";
-import type { PullState } from "@/generated/prisma/enums";
-import { PrStatusIcon } from "@/components/review/pr-badges";
-import { ChevronRightIcon } from "@/components/common/contour";
-import { Button } from "@/components/ui/button";
 import type { PublishedPullRequest } from "@/ai/message/data-part";
-import { pullRequestPath } from "@/lib/github/pull-request-review";
+import { ResultChip } from "@/components/common/result-chip";
+import { PrStatusIcon } from "@/components/review/pr-badges";
+import { ChevronDownIcon } from "@/components/common/contour";
+import { CollapsibleTrigger } from "@/components/ui/collapsible";
+import type { SessionPullRequest } from "@/lib/sessions/session-types";
+import { pullAttention, pullDescription } from "@/lib/sessions/session-outcome";
 
-type Props = { state?: PullState } & (
-  { pull: PublishedPullRequest } | { title: string; number: number; onClick: () => void }
-);
+type Props =
+  | { pull: PublishedPullRequest; current?: SessionPullRequest }
+  | { title: string; number: number; onClick: () => void };
 
-/** The public demo opens a local patch. A real session links directly to the PR in Review. */
+/** The public demo opens a local patch. In a session the entire chip toggles the PR details. */
 export function PullRequestChip(props: Props) {
   const pull = "pull" in props ? props.pull : null;
-  const { title, number } = "pull" in props ? props.pull : props;
-  const updated = pull?.status === "updated";
-  const label = pull
-    ? `${updated ? "Updated" : "Opened"} ${pull.owner}/${pull.repo}#${number} · ${title}`
-    : `View example pull request #${number} · ${title}`;
+  const current = "pull" in props ? props.current : undefined;
+  const { number, title } = "pull" in props ? props.pull : props;
+  const heading = current?.title ?? title;
+  const description = current
+    ? pullDescription(current)
+    : pull?.status === "updated"
+      ? "Pull request updated"
+      : "Pull request opened";
+  const attention = current && pullAttention(current);
+  const reference = pull ? `${pull.owner}/${pull.repo}#${number}` : `#${number}`;
+  const actionLabel = pull ? "Toggle details and checks" : "View example changes";
 
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="w-fit max-w-full gap-2 font-normal"
-      aria-label={label}
-      title={label}
-      {...("pull" in props
-        ? { nativeButton: false, render: <Link href={pullRequestPath(props.pull)} prefetch={false} /> }
-        : { onClick: props.onClick })}
+    <ResultChip
+      icon={<PrStatusIcon state={current?.state ?? "OPEN"} />}
+      heading={<span className="line-clamp-2 wrap-anywhere whitespace-normal">{heading}</span>}
+      detail={
+        <span className="text-pretty whitespace-normal">
+          {pull && (
+            <span className="mr-1 inline-block max-w-[calc(100%-4rem)] truncate align-bottom">
+              {pull.repo}
+            </span>
+          )}
+          #{number} · {attention ? <span className="text-destructive">{attention}</span> : description}
+        </span>
+      }
+      aria-label={`${actionLabel} · ${reference} · ${heading} · ${description}`}
+      tooltip={
+        <>
+          <span className="block font-medium">{actionLabel}</span>
+          {reference} · {heading}
+        </>
+      }
+      {...("pull" in props ? { render: <CollapsibleTrigger /> } : { onClick: props.onClick })}
     >
-      <PrStatusIcon state={props.state ?? "OPEN"} />
-      <span className="truncate">{title}</span>
-      <span className="text-muted-foreground">#{number}</span>
-      {updated && <span className="text-xs text-muted-foreground">Updated</span>}
-      <ChevronRightIcon className="size-3.5 text-muted-foreground" />
-    </Button>
+      {pull && (
+        <ChevronDownIcon className="mr-2 ml-auto size-4 text-muted-foreground transition-transform group-aria-expanded/button:rotate-180" />
+      )}
+    </ResultChip>
   );
 }

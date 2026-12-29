@@ -404,7 +404,12 @@ export function SubagentChip({ threadId, all = false }: { threadId: string | und
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <Button type="button" size="xs" variant="outline" className="mx-auto mb-2 flex rounded-full" />
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className="mx-auto mb-2 flex h-7 gap-1.5 rounded-md"
+          />
         }
       >
         <PulsingDots data-icon="inline-start" className="text-primary" />

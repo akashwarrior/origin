@@ -87,6 +87,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { BRAND } from "@/lib/brand";
 import { BrandMark } from "@/components/common/logo";
 import { pullRequestPath } from "@/lib/github/pull-request-review";
+import { ResultChip } from "@/components/common/result-chip";
 import { PublishedPull } from "@/components/chat/published-pull";
 import type { SessionPullRequest } from "@/lib/sessions/session-types";
 import { conversationSegments, type ChatPart, type ConversationSegment } from "@/lib/project-chat/activity";
@@ -434,23 +435,12 @@ function ShellOutput({
 
 function BrowserPreviewChip({ part }: { part: Extract<ToolActivityPart, { type: "tool-browser" }> }) {
   const openPreview = use(ChatWorkspaceContext)?.openPreview;
-  const input = part.input as { url?: string; port?: number; title?: string } | undefined;
-  const output =
-    part.state === "output-available"
-      ? (part.output as
-          | {
-              url?: string;
-              title?: string;
-              port?: number;
-              previewUrl?: string;
-              error?: string;
-            }
-          | undefined)
-      : undefined;
+  const input = part.input;
+  const output = part.state === "output-available" ? part.output : undefined;
   const error =
     part.state === "output-error" || part.state === "output-denied"
       ? "Preview could not be opened"
-      : output?.error;
+      : output && "error" in output && output.error;
 
   if (error) {
     return (
@@ -464,44 +454,50 @@ function BrowserPreviewChip({ part }: { part: Extract<ToolActivityPart, { type: 
   }
 
   const loading = part.state !== "output-available";
-  const url = output?.url ?? input?.url ?? (input?.port ? `http://localhost:${input.port}` : "");
-  const port = output?.port ?? input?.port;
-  const title = output?.title || input?.title || (port ? `Preview :${port}` : "Preview");
-  const externalUrl = output?.previewUrl;
+  const preview = output && "url" in output ? output : undefined;
+  const url = preview?.url ?? input?.url ?? (input?.port ? `http://localhost:${input.port}` : "");
+  const host = URL.parse(url)?.host;
+  const title = input?.title?.trim() || (preview?.title !== url && preview?.title) || "Preview";
+  const externalUrl = preview && "previewUrl" in preview ? preview.previewUrl : undefined;
 
   return (
-    <div className="my-1 inline-flex w-fit items-center overflow-hidden rounded-lg border border-border/80 bg-card text-xs shadow-2xs">
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={loading || !url || !openPreview}
-        onClick={() => url && openPreview?.(url, title)}
-        className="gap-2 rounded-none text-xs"
-      >
-        {loading ? (
-          <Spinner className="size-3.5 text-muted-foreground" />
-        ) : (
-          <GlobeIcon className="size-3.5 text-blue-400" />
-        )}
-        <span className="max-w-52 truncate">{title}</span>
-        {port ? (
-          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground">
-            :{port}
-          </span>
-        ) : null}
-      </Button>
-      {externalUrl ? (
-        <a
-          href={externalUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={`Open ${title} in a new tab`}
-          aria-label={`Open ${title} in a new tab`}
-          className="flex h-full items-center border-l border-border/80 px-2 py-1.5 text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
-        >
-          <ArrowUpRightIcon className="size-3.5" />
-        </a>
-      ) : null}
+    <div className="my-1">
+      <ResultChip
+        icon={loading ? <Spinner /> : <GlobeIcon className="size-4" strokeWidth={1.75} />}
+        heading={title}
+        detail={host || (loading ? "Opening…" : url)}
+        nativeButton={!externalUrl}
+        render={
+          externalUrl ? (
+            <a href={externalUrl} role="link" target="_blank" rel="noopener noreferrer" />
+          ) : undefined
+        }
+        disabled={!externalUrl && (loading || !url || !openPreview)}
+        onClick={(event) => {
+          if (!openPreview || !url) return;
+          if (
+            externalUrl &&
+            (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          )
+            return;
+          event.preventDefault();
+          openPreview(url, title);
+        }}
+        action={
+          externalUrl ? (
+            <a
+              href={externalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`Open ${title} in a new tab`}
+              aria-label={`Open ${title} in a new tab`}
+              className="relative grid w-11 shrink-0 place-items-center rounded-r-lg text-muted-foreground transition-colors before:absolute before:inset-y-1/5 before:left-0 before:w-px before:bg-border hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:hover:bg-muted"
+            >
+              <ArrowUpRightIcon className="size-4" />
+            </a>
+          ) : null
+        }
+      />
     </div>
   );
 }
