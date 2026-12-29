@@ -41,16 +41,17 @@ export async function authorizePreview(
   canOpen: (target: Target) => Promise<boolean>,
 ) {
   if (!isPreviewId(id)) return null;
-  const raw = await store.get("preview:request:" + id);
+  const key = "preview:request:" + id;
+  const raw = await store.get(key);
   if (!raw) return null;
   const { target, path, verifier }: Challenge = JSON.parse(raw);
   const origin = previewOrigin(target, config);
-  if (!(await canOpen(target)) || !(await store.getDel("preview:request:" + id))) return null;
+  if (!(await canOpen(target)) || !(await store.getDel(key))) return null;
   const code = opaqueId();
   await store.set(`preview:code:${origin}:${verifier}:${code}`, JSON.stringify({ sessionId, path }), {
     EX: 60,
   });
-  return `${origin}${callbackPath}?code=${code}`;
+  return { location: `${origin}${callbackPath}?code=${code}`, target };
 }
 
 export async function redeemPreview(

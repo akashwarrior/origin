@@ -7,9 +7,8 @@ import { runLoop } from "@/ai/loop";
 import type { ModelMessage } from "@/ai/model/messages";
 import { tool, type ToolSet } from "@/ai/tools/tool";
 import { sseStream, UI_STREAM_HEADERS, type UIChunk } from "@/ai/ui-stream";
-import { HttpError } from "@/lib/http.server";
 import { checkFrequency } from "@/lib/sessions/limits.server";
-import { checkpointUsage, recordUsage, usageLimitReached } from "@/lib/sessions/usage.server";
+import { checkpointUsage, recordUsage, checkUsageLimit } from "@/lib/sessions/usage.server";
 import { BRAND } from "@/lib/brand";
 import { errorMessage } from "@/lib/utils";
 
@@ -149,8 +148,7 @@ export async function streamPrChat(
   history: Array<{ role: "user" | "assistant"; text: string }>,
   signal: AbortSignal,
 ) {
-  const overLimit = await usageLimitReached(userId);
-  if (overLimit) throw new HttpError(429, overLimit);
+  await checkUsageLimit(userId);
   await checkFrequency(userId, "reviews");
   const summary = getPullRequestSummary(userId, ref);
   const [pull, activity, filesPayload] = await Promise.all([

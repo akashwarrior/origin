@@ -1,5 +1,7 @@
 import type { ResponseStreamEvent } from "openai/resources/responses/responses";
+import { onTestFinished, vi } from "vitest";
 
+import * as config from "@/ai/config";
 import type { ModelClient, ModelRequest } from "@/ai/config";
 import type { AgentEnvironment, MemoryNote, MemoryStore } from "@/ai/environment";
 import type { ModelMessage } from "@/ai/model/messages";
@@ -118,7 +120,7 @@ export type Reply =
   | ((request: ModelRequest, signal?: AbortSignal) => ResponseStreamEvent[] | Promise<ResponseStreamEvent[]>);
 
 /** Records each request and returns the next reply (repeating the last), or one chosen by the callback. */
-export function fakeModel(replies: Reply[] | ((request: ModelRequest) => Reply)) {
+export function mockModel(replies: Reply[] | ((request: ModelRequest) => Reply)) {
   const calls: ModelRequest[] = [];
   let next = 0;
   const client: ModelClient & { calls: ModelRequest[] } = {
@@ -136,6 +138,8 @@ export function fakeModel(replies: Reply[] | ((request: ModelRequest) => Reply))
       })();
     },
   };
+  const spy = vi.spyOn(config, "modelClient").mockReturnValue(client);
+  onTestFinished(() => spy.mockRestore());
   return client;
 }
 

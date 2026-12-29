@@ -1,20 +1,16 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { setModelClient } from "@/ai/config";
 import { compactContext } from "@/ai/context/compact";
 import { estimateTokens } from "@/ai/context/estimate";
 import { pruneToolOutputs } from "@/ai/context/prune";
 import { messageText as textOf, type ModelMessage } from "@/ai/model/messages";
-import { fakeEnv, fakeModel, sent, streamed, text, toolStep, type Reply } from "@/ai/test/fakes";
+import { fakeEnv, mockModel, sent, streamed, text, toolStep, type Reply } from "@/ai/test/fakes";
 
 vi.mock("node:timers/promises", () => ({ setTimeout: async () => undefined }));
 
-afterEach(() => setModelClient(undefined));
 /** A summary model answering with `replies` in turn. */
 function model(...replies: Reply[]) {
-  const fake = fakeModel(replies);
-  setModelClient(fake);
-  return fake;
+  return mockModel(replies);
 }
 
 const SUMMARY = "## Goal\nFix the cart total.\n\n## Next Steps\n1. Run the tests.";

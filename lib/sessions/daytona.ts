@@ -71,11 +71,15 @@ export function daytonaPrices(organizationId: string, since: Date) {
 
 export async function findSandbox(name: string, signal?: AbortSignal) {
   const sandbox = await api<Sandbox | null>(pathFor(name), "GET", undefined, { missing: true, signal });
-  if (sandbox && (sandbox.public !== false || sandbox.name !== name || sandbox.labels?.origin !== name)) {
+  return sandbox === null ? null : verifySandbox(name, sandbox);
+}
+
+function verifySandbox(name: string, sandbox: Sandbox) {
+  if (!sandbox?.id || !sandbox.organizationId || !sandbox.state)
+    throw new Error("Incomplete Daytona sandbox response.");
+  if (sandbox.public !== false || sandbox.name !== name || sandbox.labels?.origin !== name) {
     throw new Error("Refusing to use a public or unrelated Daytona sandbox.");
   }
-  if (sandbox !== null && (!sandbox?.id || !sandbox.organizationId || !sandbox.state))
-    throw new Error("Incomplete Daytona sandbox response.");
   return sandbox;
 }
 
@@ -142,8 +146,8 @@ async function secretId(name: string, signal?: AbortSignal) {
 }
 
 // The proxy substitutes this repository's read-only token for Git over HTTPS.
-export async function setRepositorySecret(name: string, value: string, signal?: AbortSignal) {
-  const id = await secretId(name, signal);
+export async function setRepositorySecret(name: string, reader: Promise<string>, signal?: AbortSignal) {
+  const [id, value] = await Promise.all([secretId(name, signal), reader]);
   const hosts = ["github.com"];
   if (id) {
     await api("/secret/" + encodeURIComponent(id), "PATCH", { value, hosts }, { signal });
@@ -161,7 +165,7 @@ export async function createDaytona(
   replaces?: string,
 ) {
   signal.throwIfAborted();
-  return api<Sandbox>(
+  const sandbox = await api<Sandbox>(
     "/sandbox",
     "POST",
     {
@@ -176,13 +180,15 @@ export async function createDaytona(
     },
     { signal },
   );
+  return verifySandbox(name, sandbox);
 }
 
-export async function startDaytona({ id, name, state }: Sandbox, signal = AbortSignal.timeout(200_000)) {
+export async function startDaytona(current: Sandbox, signal = AbortSignal.timeout(200_000)) {
+  const { id, name, state } = current;
   signal.throwIfAborted();
   if (["stopped", "archived", "paused"].includes(state)) {
     await api(pathFor(name) + "/start", "POST", undefined, { signal });
-  } else if (state === "started") return;
+  } else if (state === "started") return current;
 
   // Back off while an archived workspace is being restored.
   for (let waitMs = 500; ; waitMs = Math.min(waitMs * 2, 2_000)) {
@@ -190,7 +196,7 @@ export async function startDaytona({ id, name, state }: Sandbox, signal = AbortS
     signal.throwIfAborted();
     const sandbox = await findSandbox(name, signal);
     if (sandbox && sandbox.id !== id) throw new Error("Daytona sandbox changed during startup.");
-    if (sandbox?.state === "started") return;
+    if (sandbox?.state === "started") return sandbox;
     if (sandbox && ["error", "build_failed", "destroyed"].includes(sandbox.state)) {
       throw new Error("Daytona failed to start the machine. Check the sandbox logs.");
     }
@@ -212,8 +218,8 @@ export async function stopDaytona(name: string, remove: boolean, current?: Sandb
 
 // Use the toolbox only to start the controller. All subsequent traffic is scoped to a single
 // private port, with no organization key or sandbox-wide preview token on that connection.
-export async function openDaytonaController(name: string, port: number, command: string) {
-  const sandbox = await findSandbox(name);
+export async function openDaytonaController(name: string, port: number, command: string, ready?: Sandbox) {
+  const sandbox = ready ? verifySandbox(name, ready) : await findSandbox(name);
   if (sandbox?.state !== "started") throw new Error("The Daytona machine is not running.");
   const path = pathFor(sandbox.id);
   const proxy = sandbox.toolboxProxyUrl || (await api<{ url: string }>(path + "/toolbox-proxy-url")).url;

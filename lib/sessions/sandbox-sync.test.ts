@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Webhook } from "svix";
 import type { NextRequest } from "next/server";
+
 import { POST } from "@/app/daytona/webhook/route";
-import { backupWorkspace, sleepMachine } from "./machine.server";
+import { prepareRepositoryReader } from "@/lib/github/app.server";
+import { HttpError } from "@/lib/http.server";
 import { saveBackup } from "./backup.server";
+import { reserveMachine } from "./limits.server";
+import { backupWorkspace, ensureMachine, sleepMachine } from "./machine.server";
 import { keepRunAwake, syncSandbox } from "./sandbox-sync.server";
+import { checkUsageLimit } from "./usage.server";
 
 const db = vi.hoisted(() => ({
   project: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), updateMany: vi.fn() },
@@ -13,6 +18,9 @@ const db = vi.hoisted(() => ({
   acquire: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/github/app.server", () => ({ prepareRepositoryReader: vi.fn() }));
+vi.mock("./usage.server", () => ({ checkUsageLimit: vi.fn() }));
+vi.mock("./limits.server", () => ({ reserveMachine: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ auth: {} }));
 vi.mock("./backup.server", () => ({ saveBackup: vi.fn(), BackupTooLarge: class extends Error {} }));
 vi.mock("@/lib/prisma", () => ({ default: db }));
@@ -21,7 +29,9 @@ vi.mock("./machine-runtime", async (original) => ({
   usesDaytona: true,
 }));
 vi.mock("@/lib/project-chat/streams.server", () => ({
-  chatStreams: async () => ({ redis: { del: db.invalidate, set: db.acquire, eval: async () => 1 } }),
+  chatStreams: async () => ({
+    redis: { get: async () => null, del: db.invalidate, set: db.acquire, eval: async () => 1 },
+  }),
 }));
 
 const api = vi.fn<typeof fetch>();
@@ -81,6 +91,29 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+it("checks repository access during the budget lookup without issuing credentials for a blocked wake", async () => {
+  db.project.findUniqueOrThrow.mockResolvedValue({
+    ...project,
+    machineState: "SLEEPING",
+    userId: "owner",
+    repository: "acme/app",
+  });
+  api.mockResolvedValueOnce(sandbox("stopped"));
+  const budget = Promise.withResolvers<void>();
+  vi.mocked(checkUsageLimit).mockReturnValueOnce(budget.promise);
+  const issueToken = vi.fn();
+  vi.mocked(prepareRepositoryReader).mockImplementationOnce(async () => {
+    budget.reject(new HttpError(429, "Monthly limit reached"));
+    return issueToken;
+  });
+  await expect(ensureMachine(project.id)).rejects.toMatchObject({ status: 429 });
+  expect(prepareRepositoryReader).toHaveBeenCalledWith("owner", "acme/app");
+  expect(checkUsageLimit).toHaveBeenCalledWith("owner");
+  expect(issueToken).not.toHaveBeenCalled();
+  expect(reserveMachine).not.toHaveBeenCalled();
+  expect(api).toHaveBeenCalledTimes(1);
 });
 
 it("rejects forged deliveries and ignores sandboxes outside the account mapping", async () => {

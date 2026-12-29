@@ -1,5 +1,6 @@
 import "server-only";
 
+import type { MachineState } from "@/generated/prisma/enums";
 import { HttpError } from "@/lib/http.server";
 import prisma from "@/lib/prisma";
 import { chatStreams } from "@/lib/project-chat/streams.server";
@@ -23,13 +24,16 @@ export async function checkFrequency(userId: string, action: keyof typeof limits
 
 function tryReserve(projectId: string, max: number) {
   return prisma.$transaction(async (tx) => {
-    const { userId } = await tx.project.findUniqueOrThrow({
-      where: { id: projectId },
-      select: { userId: true },
-    });
-    await tx.$queryRaw`SELECT id FROM "user" WHERE id = ${userId} FOR UPDATE`;
+    const [owner] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "user" WHERE id = (SELECT "userId" FROM "Project" WHERE id = ${projectId}) FOR UPDATE
+    `;
+    if (!owner) throw new HttpError(404, "Project not found.");
     const active = await tx.project.findMany({
-      where: { userId, id: { not: projectId }, machineState: { in: ["RUNNING", "BOOTING", "STOPPING"] } },
+      where: {
+        userId: owner.id,
+        id: { not: projectId },
+        machineState: { in: ["RUNNING", "BOOTING", "STOPPING"] },
+      },
       select: { id: true, machineState: true, bootStartedAt: true, sandboxId: true },
     });
     if (active.length >= max) return active;
@@ -45,7 +49,7 @@ const BOOT_GRACE_MS = 40 * 60_000;
 
 export async function reserveMachine(
   projectId: string,
-  inspect: (id: string) => Promise<"running" | "stopped" | "archived" | "missing" | "unknown">,
+  inspect: (id: string) => Promise<MachineState | null>,
 ) {
   const max = Number(process.env.MAX_ACTIVE_MACHINES || 3);
   if (!Number.isSafeInteger(max) || max < 1) throw new Error("Invalid MAX_ACTIVE_MACHINES.");
@@ -61,19 +65,17 @@ export async function reserveMachine(
         Date.now() - machine.bootStartedAt.getTime() < BOOT_GRACE_MS
       )
         return;
-      const state = await inspect(machine.id).catch(() => "unknown");
-      if (state !== "stopped" && state !== "archived" && state !== "missing") return;
+      const state = await inspect(machine.id).catch(() => null);
+      if (state !== "SLEEPING" && state !== "ARCHIVED" && state !== "MISSING") return;
       const incomplete = machine.machineState === "BOOTING" && machine.bootStartedAt && machine.sandboxId;
-      let machineState: "FAILED" | "ARCHIVED" | "SLEEPING" | "MISSING";
+      let machineState: MachineState = state;
       let machineError = null;
-      if (state === "missing") {
+      if (state === "MISSING") {
         machineState = machine.sandboxId ? "MISSING" : "FAILED";
         machineError = "The machine is missing.";
       } else if (incomplete) {
         machineState = "FAILED";
         machineError = "Workspace setup was interrupted. Try starting it again.";
-      } else {
-        machineState = state === "archived" ? "ARCHIVED" : "SLEEPING";
       }
       await prisma.project.updateMany({
         where: machine,

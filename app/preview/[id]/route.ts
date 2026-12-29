@@ -2,6 +2,7 @@ import { auth } from "@/lib/auth";
 import { route } from "@/lib/http.server";
 import { authorizePreview, isPreviewId } from "@/lib/preview/access";
 import { previewStore } from "@/lib/preview/redis";
+import { previewTiming } from "@/lib/preview/timing.server";
 import { previewConfig } from "@/lib/preview/target";
 import { getOwnedProject } from "@/lib/projects/access.server";
 import { listActivePorts } from "@/lib/sessions/machine.server";
@@ -16,9 +17,12 @@ export const GET = route(async (request, { params }: RouteContext<"/preview/[id]
     new Response("Preview unavailable. Open it again from your Origin session.", { status: 404, headers });
   if (!isPreviewId(id)) return unavailable();
   const config = previewConfig();
+  const start = performance.now();
   const session = await auth.api.getSession({ headers: request.headers });
   if (!session) return redirect(new URL("/login?preview=" + id, config.app).href);
-  const location = await authorizePreview(
+  const signedIn = performance.now();
+  let portMs = 0;
+  const grant = await authorizePreview(
     await previewStore(),
     config,
     id,
@@ -26,9 +30,21 @@ export const GET = route(async (request, { params }: RouteContext<"/preview/[id]
     async ({ projectId, port }) => {
       const project = await getOwnedProject(projectId, session.user.id);
       if (project?.machineState !== "RUNNING") return false;
+      const checking = performance.now();
       const ports = await listActivePorts(projectId, request.signal);
+      portMs = performance.now() - checking;
       return ports.some((entry) => entry.port === port);
     },
   );
-  return location ? redirect(location) : unavailable();
+  if (!grant) return unavailable();
+  const response = redirect(grant.location);
+  response.headers.set(
+    "server-timing",
+    previewTiming(request, grant.target, "access", {
+      session: signedIn - start,
+      grant: performance.now() - signedIn - portMs,
+      port: portMs,
+    }),
+  );
+  return response;
 });

@@ -23,13 +23,18 @@ import prisma from "@/lib/prisma";
 import { errorMessage } from "@/lib/utils";
 import { sessionEnvironment } from "@/lib/sessions/agent-environment.server";
 import { keepRunAwake } from "@/lib/sessions/sandbox-sync.server";
-import { ensureMachine, touchMachine, backupWorkspace } from "@/lib/sessions/machine.server";
+import {
+  ensureMachine,
+  touchMachine,
+  backupWorkspace,
+  type WorkspaceStartup,
+} from "@/lib/sessions/machine.server";
 import { buildSessionContext } from "@/lib/sessions/session-context.server";
 import { titleSessionFromMessage, UNTITLED_SESSION } from "@/lib/sessions/session-title.server";
 import { sideChatInstructions } from "@/lib/sessions/side-chat.server";
 import type { MachineConfig } from "@/lib/sessions/machines";
 import { checkFrequency } from "@/lib/sessions/limits.server";
-import { checkpointUsage, recordUsage, usageLimitReached } from "@/lib/sessions/usage.server";
+import { checkpointUsage, recordUsage, checkUsageLimit } from "@/lib/sessions/usage.server";
 
 import { failedRunActivity, stepCount, type ActivityMarker } from "./activity";
 import { checkpointForStorage, checkpointMessages } from "./checkpoint.server";
@@ -263,34 +268,6 @@ export async function startBackgroundRun(thread: ThreadRef): Promise<void> {
   });
 }
 
-/** Redis must accept the stream before we claim a queued thread or start any tools. */
-async function openRunStream(id: string) {
-  const { context } = await chatStreams();
-  let output: ReadableStreamDefaultController<UIChunk> | undefined;
-  const stream = await context.createNewResumableStream(id, () => {
-    const chunks = new ReadableStream<UIChunk>({
-      start(controller) {
-        output = controller;
-      },
-      cancel() {
-        output = undefined;
-      },
-    });
-    return sseStream(chunks);
-  });
-  if (!stream) return null;
-  return {
-    stream,
-    write(chunk: UIChunk) {
-      output?.enqueue(chunk);
-    },
-    close() {
-      output?.close();
-      output = undefined;
-    },
-  };
-}
-
 async function startRun({
   thread,
   requestId,
@@ -306,8 +283,7 @@ async function startRun({
     where: { id: thread.projectId },
     select: { userId: true },
   });
-  const overLimit = await usageLimitReached(userId);
-  if (overLimit) throw new HttpError(429, overLimit);
+  await checkUsageLimit(userId);
   await checkFrequency(userId, "runs");
   const message = trigger.kind === "user" ? trigger.message : null;
   const newMessage = trigger.kind === "user" && !trigger.continuation ? trigger.message : null;
@@ -502,36 +478,58 @@ async function launchRun(
     };
     void produce(local, params, leaseExpiresAt).catch(console.error);
     if (newSession || trigger.kind === "background") {
-      void local.feed.stream.pipeTo(new WritableStream()).catch(console.error);
+      void local.stream.pipeTo(new WritableStream()).catch(console.error);
       return { projectId, stream: null };
     }
-    return { projectId, stream: local.feed.stream };
+    return { projectId, stream: local.stream };
   } finally {
-    if (!started && local) {
-      local.feed.close();
-      local.unregister();
-    }
+    if (!started) local?.close();
   }
 }
 
 async function openLocalRun(threadId: string, streamId: string) {
   const registered = registerChatRun(threadId);
   if (!registered) throw new HttpError(409, "The thread is busy. Try again when the current run finishes.");
-  const feed = await openRunStream(streamId).catch((error) => {
+  let output: ReadableStreamDefaultController<UIChunk> | undefined;
+  try {
+    const { context, redis } = await chatStreams();
+    const stream = await context.createNewResumableStream(streamId, () =>
+      sseStream(
+        new ReadableStream<UIChunk>({
+          start(controller) {
+            output = controller;
+          },
+          cancel() {
+            output = undefined;
+          },
+        }),
+      ),
+    );
+    if (!stream) throw new Error("Chat stream unavailable");
+    return {
+      run: registered.run,
+      redis,
+      stream,
+      write(chunk: UIChunk) {
+        output?.enqueue(chunk);
+      },
+      close() {
+        registered.unregister();
+        output?.close();
+        output = undefined;
+      },
+    };
+  } catch (error) {
+    registered.unregister();
     console.error("Could not open chat stream", error);
     return null;
-  });
-  if (!feed) {
-    registered.unregister();
-    return null;
   }
-  return { ...registered, feed };
 }
 
 type Producer = NonNullable<Awaited<ReturnType<typeof openLocalRun>>>;
 type Execution = Omit<Parameters<typeof execute>[0], "run" | "write">;
 
-async function produce({ run, unregister, feed }: Producer, params: Execution, lease: Date) {
+async function produce({ run, write, close }: Producer, params: Execution, lease: Date) {
   run.startHeartbeat(params.runId, lease);
   const { thread, trigger, startedAt, runId } = params;
   const title =
@@ -541,16 +539,15 @@ async function produce({ run, unregister, feed }: Producer, params: Execution, l
   const stopKeepAlive = keepRunAwake(thread.projectId, run.controller.signal);
   let end;
   try {
-    end = await execute({ ...params, run, write: feed.write });
+    end = await execute({ ...params, run, write });
   } catch (error) {
     console.error("Chat generation failed", error);
-    feed.write({ type: "error", errorText: "The run was interrupted. You can retry it." });
+    write({ type: "error", errorText: "The run was interrupted. You can retry it." });
     await settleFailedRun(runId, "The run was interrupted. You can retry it.");
     end = { status: "failed" as const, text: errorMessage(error, "The run was interrupted."), startedAt };
   } finally {
     stopKeepAlive?.();
-    feed.close();
-    unregister();
+    close();
   }
   let handedOff = false;
   try {
@@ -575,7 +572,7 @@ async function produce({ run, unregister, feed }: Producer, params: Execution, l
 export async function consumeAgentJob(ticket: string) {
   // Allow 20s for in-flight calls to settle and 30s for persistence and the 25s workspace backup.
   const now = Date.now();
-  const worker = { pauseAt: now + 250_000, deadline: now + 270_000 };
+  const worker = { invokedAt: now, pauseAt: now + 250_000, deadline: now + 270_000 };
   const job = await claim(ticket);
   if (!job) return;
   const { runId, checkpoint } = job;
@@ -605,21 +602,26 @@ export async function consumeAgentJob(ticket: string) {
       ? { kind: "user", message, continuation: message.role === "assistant" ? startedAt : null }
       : { kind: "background" };
     const logger = new TraceLogger(path.join(process.cwd(), "logs", thread.projectId));
-    const { redis } = await chatStreams();
-    const local = await openLocalRun(thread.id, ticket);
-    if (!local) throw new Error("Chat stream unavailable");
-    const drained = local.feed.stream.pipeTo(new WritableStream()).catch(console.error);
     const lease = nextChatRunLease();
-    try {
-      const claimed = await prisma.chatRun.updateMany({
+    // Both operations must settle so a lost lease cannot leave a late stream registered.
+    const [stream, claimed] = await Promise.allSettled([
+      openLocalRun(thread.id, ticket),
+      prisma.chatRun.updateMany({
         where: { id: runId, ...liveRun(), stopRequestedAt: null },
         data: { leaseExpiresAt: lease },
-      });
-      if (!claimed.count) throw new Error("Run stopped before starting.");
-      await redis.set("origin:agent:stream:" + runId, ticket, { EX: 3600 });
+      }),
+    ]);
+    if (stream.status === "rejected") throw stream.reason;
+    const local = stream.value;
+    if (!local) throw new Error("Chat stream unavailable");
+    const drained = local.stream.pipeTo(new WritableStream()).catch(console.error);
+    try {
+      if (claimed.status === "rejected") throw claimed.reason;
+      if (!claimed.value.count || Date.now() >= lease.getTime())
+        throw new Error("Run stopped before starting.");
+      await local.redis.set("origin:agent:stream:" + runId, ticket, { EX: 3600 });
     } catch (error) {
-      local.feed.close();
-      local.unregister();
+      local.close();
       throw error;
     }
     started = true;
@@ -736,10 +738,12 @@ async function storeUserMessage(
 }
 
 type RunScorecard = AgentOutcome["scorecard"] & {
-  /** Elapsed from run creation, except workspaceMs which measures the machine wait itself. */
+  /** Elapsed from run creation. Workspace timings measure the shared boot and this run's wait. */
   startup?: {
+    workerInvokedMs?: number;
     workerStartedMs: number;
     workspaceMs?: number;
+    workspace?: WorkspaceStartup;
     agentStartedMs?: number;
     firstOutputMs?: number;
   };
@@ -777,7 +781,7 @@ async function execute({
   logger: TraceLogger;
   write: (chunk: UIChunk) => void;
   checkpoint?: RunCheckpoint;
-  worker?: { pauseAt: number; deadline: number };
+  worker?: { invokedAt: number; pauseAt: number; deadline: number };
 }) {
   const deadline = worker?.deadline;
   const signal = deadline
@@ -787,7 +791,10 @@ async function execute({
   const scorecard: RunScorecard = checkpoint?.agent.scorecard ?? emptyScorecard();
   const elapsed = () => Date.now() - startedAt.getTime();
   if (!checkpoint) {
-    scorecard.startup = { workerStartedMs: elapsed() };
+    scorecard.startup = {
+      ...(worker && { workerInvokedMs: worker.invokedAt - startedAt.getTime() }),
+      workerStartedMs: elapsed(),
+    };
     void logger.write("worker.started", { durationMs: scorecard.startup.workerStartedMs });
   }
   const responseId = checkpoint?.responseId ?? continuation?.id ?? crypto.randomUUID();
@@ -967,8 +974,10 @@ async function prepareContext(
         where: { id: thread.projectId },
         select: { compactAt: true, user: { select: { compactAt: true } } },
       }),
-      ensureMachine(thread.projectId, signal).then(() => {
-        if (scorecard.startup) scorecard.startup.workspaceMs = Date.now() - start;
+      ensureMachine(thread.projectId, signal).then((machine) => {
+        if (!scorecard.startup) return;
+        scorecard.startup.workspaceMs = Date.now() - start;
+        if (machine.startup) scorecard.startup.workspace = machine.startup;
       }),
     ]);
   const [instructions, context] = await Promise.all([

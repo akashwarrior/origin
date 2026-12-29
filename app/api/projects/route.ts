@@ -1,9 +1,9 @@
 import { after } from "next/server";
 import { z } from "zod";
 
-import { HttpError, parseJson, parseSearchParams, requireUserId, route } from "@/lib/http.server";
+import { parseJson, parseSearchParams, requireUserId, route } from "@/lib/http.server";
 import { checkFrequency } from "@/lib/sessions/limits.server";
-import { usageLimitReached } from "@/lib/sessions/usage.server";
+import { checkUsageLimit } from "@/lib/sessions/usage.server";
 import { DEFAULT_MACHINE, machineConfigSchema } from "@/lib/sessions/machines";
 import { createSession } from "@/lib/project-chat/run.server";
 import { listSessions } from "@/lib/sessions/sessions.server";
@@ -49,8 +49,7 @@ export const POST = route(async (request) => {
   const userId = await requireUserId(request);
   const { title = UNTITLED_SESSION, machine, repository, prompt } = await parseJson(request, createSchema);
   await checkFrequency(userId, "sessions");
-  const overLimit = await usageLimitReached(userId);
-  if (overLimit) throw new HttpError(429, overLimit);
+  await checkUsageLimit(userId);
   if (prompt) await checkFrequency(userId, "runs");
   return Response.json(
     await createSession(userId, {

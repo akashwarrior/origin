@@ -9,7 +9,7 @@ import { BRAND } from "@/lib/brand";
 import { HttpError } from "@/lib/http.server";
 import { localPreview, previewOrigin, previewablePort } from "@/lib/preview/target";
 import { reserveMachine } from "./limits.server";
-import { usageLimitReached } from "./usage.server";
+import { checkUsageLimit } from "./usage.server";
 import { sessionBusy } from "@/lib/project-chat/runs.server";
 import prisma from "@/lib/prisma";
 import * as container from "./container";
@@ -17,7 +17,7 @@ import { docker, dockerFailure } from "./docker";
 import { ensureImage, IMAGE, WORKSPACE } from "./machine-image";
 import { IDLE_SLEEP_MS, machineName, readyKey, usesDaytona } from "./machine-runtime";
 import { capMachineSize, DEFAULT_MACHINE, type MachineSize } from "./machines";
-import { repositoryReader, userToken } from "@/lib/github/app.server";
+import { prepareRepositoryReader, userToken } from "@/lib/github/app.server";
 import {
   SandboxCreationError,
   sandboxState,
@@ -40,45 +40,50 @@ const FIND_REPOS = `find . -maxdepth 3 -name node_modules -prune -o -type d -nam
 /** Dedicated ext4/host volume for `/var/lib/docker` so nested overlay2 works natively and pulled images survive sleep. */
 const dockerVolumeName = (projectId: string) => `agent-docker-${projectId}`;
 
+export type WorkspaceStartup = {
+  action: "create" | "wake" | "restore";
+  lookupMs: number;
+  checksMs: number;
+  credentialMs: number;
+  waitForDaytonaMs: number;
+  controllerMs: number;
+  checkoutOrRestoreMs: number;
+};
+
+type SessionMachine = container.Container & { startup?: WorkspaceStartup };
+
 /** The session's container. It exists only once `ensureMachine` has booted it. */
-const sessionContainer = (projectId: string): container.Container => ({
+const sessionContainer = (projectId: string): SessionMachine => ({
   name: machineName(projectId),
   workspace: WORKSPACE,
   remote: usesDaytona,
 });
 
 const local = globalThis as typeof globalThis & {
-  machineBoots?: Map<string, Promise<container.Container>>;
+  machineBoots?: Map<string, Promise<SessionMachine>>;
   machineIdleTimers?: Map<string, ReturnType<typeof setTimeout>>;
   hostCapacity?: Promise<MachineSize>;
 };
 const boots = (local.machineBoots ??= new Map());
 const idleTimers = (local.machineIdleTimers ??= new Map());
 
-async function containerState(name: string) {
+async function containerState(name: string): Promise<MachineState | null> {
+  if (usesDaytona) return sandboxState((await findSandbox(name))?.state);
   // --type container: the machine's volume has the same name.
-  if (usesDaytona) {
-    const remote = await findSandbox(name);
-    if (remote === null || remote?.state === "destroyed") return "missing";
-    if (remote?.state === "started") return "running";
-    if (remote.state === "archived") return "archived";
-    if (["stopped", "paused"].includes(remote.state)) return "stopped";
-    return "unknown";
-  }
   const result = await docker(["inspect", "--type", "container", "--format", "{{.State.Running}}", name], {
     timeoutMs: 15_000,
   });
   if (result.exitCode !== 0) {
-    if (!result.timedOut && /no such (object|container)/i.test(result.stderr)) return "missing";
+    if (!result.timedOut && /no such (object|container)/i.test(result.stderr)) return "MISSING";
     throw dockerFailure("Inspecting the session machine", result);
   }
-  if (result.stdout.trim() === "true") return "running";
-  if (result.stdout.trim() === "false") return "stopped";
+  if (result.stdout.trim() === "true") return "RUNNING";
+  if (result.stdout.trim() === "false") return "SLEEPING";
   throw new Error("Unexpected Docker machine state.");
 }
 
 async function inspectForQuota(projectId: string) {
-  if (boots.has(projectId)) return "unknown" as const;
+  if (boots.has(projectId)) return null;
   return containerState(machineName(projectId));
 }
 
@@ -177,7 +182,13 @@ function machineProject(projectId: string) {
   });
 }
 
-async function bootRemote(projectId: string, machine: container.Container, restore = false) {
+async function reserveRemote(projectId: string, userId: string) {
+  await checkUsageLimit(userId);
+  await reserveMachine(projectId, inspectForQuota);
+}
+
+async function bootRemote(projectId: string, machine: SessionMachine, restore = false) {
+  const bootStarted = Date.now();
   const signal = AbortSignal.timeout(200_000);
   const { name } = machine;
   const { redis } = await chatStreams();
@@ -220,17 +231,23 @@ async function bootRemote(projectId: string, machine: container.Container, resto
       )
         throw new HttpError(409, "The workspace is changing state. Try again shortly.");
       const starting = existing?.state !== "started";
-      if (starting) {
-        const overLimit = await usageLimitReached(project.userId);
-        if (overLimit) throw new HttpError(429, overLimit);
-        forgetController(name);
-        await reserveMachine(projectId, inspectForQuota);
-      }
+      const reader = "origin:machine:git-reader:" + name;
+      const repository =
+        project.repository && (starting || !(await store.get(reader))) ? project.repository : null;
+      if (repository) repositoryUrl(repository);
+      if (starting) forgetController(name);
+      const checksStarted = Date.now();
+      // A failed reservation leaves the machine untouched. If only GitHub fails, release the slot below.
+      const [reservation, access] = await Promise.allSettled([
+        starting ? reserveRemote(projectId, project.userId) : undefined,
+        repository ? prepareRepositoryReader(project.userId, repository) : undefined,
+      ]);
+      if (reservation.status === "rejected") throw reservation.reason;
+      const checked = Date.now();
       try {
-        const reader = "origin:machine:git-reader:" + name;
-        if (project.repository && (starting || !(await store.get(reader)))) {
-          repositoryUrl(project.repository);
-          await setRepositorySecret(name, await repositoryReader(project.userId, project.repository), signal);
+        if (access.status === "rejected") throw access.reason;
+        if (access.value) {
+          await setRepositorySecret(name, access.value(), signal);
           await store.set(reader, "1", { EX: 45 * 60 });
         }
         const start = Date.now();
@@ -260,9 +277,10 @@ async function bootRemote(projectId: string, machine: container.Container, resto
               },
             }),
           ]);
-          await startDaytona(sandbox, signal);
+          const running = await startDaytona(sandbox, signal);
           const ready = Date.now();
-          await workspaceController(name);
+          await workspaceController(name, running);
+          const connected = Date.now();
           if (restore && project.backupAt) {
             if (project.repository) {
               const auth = await container.exec(machine, GIT_CREDENTIALS, { signal, timeoutMs: 15_000 });
@@ -272,12 +290,16 @@ async function bootRemote(projectId: string, machine: container.Container, resto
           } else {
             await prepareCheckout(machine, project, signal);
           }
-          console.info("Workspace startup", {
-            projectId,
+          machine.startup = {
             action: restore ? "restore" : existing ? "wake" : "create",
+            lookupMs: checksStarted - bootStarted,
+            checksMs: checked - checksStarted,
+            credentialMs: start - checked,
             waitForDaytonaMs: ready - start,
-            setupMs: Date.now() - ready,
-          });
+            controllerMs: connected - ready,
+            checkoutOrRestoreMs: Date.now() - connected,
+          };
+          console.info("Workspace startup", { projectId, ...machine.startup });
           await prisma.project.update({
             where: { id: projectId, sandboxId: sandbox.id },
             data: {
@@ -366,12 +388,12 @@ async function boot(projectId: string) {
   const machine = sessionContainer(projectId);
   if (machine.remote) return bootRemote(projectId, machine);
   const state = await containerState(machine.name);
-  if (state === "running") {
+  if (state === "RUNNING") {
     await setState(projectId, "RUNNING");
     return machine;
   }
   await reserveMachine(projectId, inspectForQuota);
-  if (state === "stopped") {
+  if (state === "SLEEPING") {
     const started = await docker(["start", machine.name], { timeoutMs: 60_000 });
     if (started.exitCode !== 0) throw dockerFailure("Waking the session machine", started);
     await setState(projectId, "RUNNING");
@@ -478,7 +500,7 @@ function waitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T
 }
 
 /** Creates, wakes or returns the session's machine. Concurrent callers share one boot. */
-export async function ensureMachine(projectId: string, signal?: AbortSignal): Promise<container.Container> {
+export async function ensureMachine(projectId: string, signal?: AbortSignal): Promise<SessionMachine> {
   signal?.throwIfAborted();
   touchMachine(projectId);
   let pending = boots.get(projectId);
@@ -562,7 +584,7 @@ export async function sleepMachine(projectId: string, claimIdleStop?: () => Prom
         }
       } else if (state && state !== "BOOTING") await setState(projectId, state);
     });
-  } else if ((await containerState(name)) === "running") {
+  } else if ((await containerState(name)) === "RUNNING") {
     const stopped = await docker(["stop", "--time", "5", name], { timeoutMs: 60_000 });
     if (stopped.exitCode !== 0) throw dockerFailure("Putting the machine to sleep", stopped);
   }
@@ -721,14 +743,14 @@ export async function writeMachineFile(
 /** The agent's background processes (servers, watchers), without waking a sleeping machine. */
 export async function listBackgroundProcesses(projectId: string, signal?: AbortSignal) {
   const machine = sessionContainer(projectId);
-  if ((await containerState(machine.name)) !== "running") return [];
+  if ((await containerState(machine.name)) !== "RUNNING") return [];
   return container.listBackground(machine, signal);
 }
 
 /** Stops one of the agent's background processes; nothing to do while the machine sleeps. */
 export async function stopBackgroundProcess(projectId: string, name: string) {
   const machine = sessionContainer(projectId);
-  if ((await containerState(machine.name)) === "running") await container.stopBackground(machine, name);
+  if ((await containerState(machine.name)) === "RUNNING") await container.stopBackground(machine, name);
 }
 
 /** A read-only helper command on the machine (search, git checks). */
@@ -750,7 +772,7 @@ export async function inspectMachine(
 /** Browsing can extend an active session but must never create or wake it. */
 export async function runningMachine(projectId: string) {
   const machine = sessionContainer(projectId);
-  if ((await containerState(machine.name)) !== "running") return null;
+  if ((await containerState(machine.name)) !== "RUNNING") return null;
   touchMachine(projectId);
   return machine;
 }

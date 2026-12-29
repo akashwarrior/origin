@@ -3,7 +3,7 @@ import { checkFrequency, reserveMachine } from "./limits.server";
 
 const mocks = vi.hoisted(() => ({
   evaluate: vi.fn(),
-  lock: vi.fn(),
+  lock: vi.fn().mockResolvedValue([{ id: "owner" }]),
   findMany: vi.fn(),
   update: vi.fn(),
   updateMany: vi.fn(),
@@ -20,7 +20,6 @@ vi.mock("@/lib/prisma", () => ({
       fn({
         $queryRaw: mocks.lock,
         project: {
-          findUniqueOrThrow: async () => ({ userId: "owner" }),
           findMany: mocks.findMany,
           update: mocks.update,
         },
@@ -69,7 +68,7 @@ it("reserves under the account lock without inspecting providers below quota", a
 it("reclaims stopped machines and abandoned boots, matching each original reservation", async () => {
   vi.stubEnv("MAX_ACTIVE_MACHINES", "2");
   const crashed = { id: "crashed", machineState: "BOOTING", bootStartedAt: new Date(0) };
-  const inspect = vi.fn().mockResolvedValueOnce("stopped").mockResolvedValueOnce("missing");
+  const inspect = vi.fn().mockResolvedValueOnce("SLEEPING").mockResolvedValueOnce("MISSING");
   mocks.findMany.mockResolvedValueOnce([running, crashed]).mockResolvedValueOnce([]);
   await reserveMachine("project", inspect);
   expect(mocks.updateMany).toHaveBeenCalledWith({
@@ -95,8 +94,8 @@ it("keeps long builds, running machines and uncertain provider states against qu
   mocks.findMany.mockResolvedValue(active);
   const inspect = vi
     .fn()
-    .mockResolvedValueOnce("running")
-    .mockResolvedValueOnce("unknown")
+    .mockResolvedValueOnce("RUNNING")
+    .mockResolvedValueOnce(null)
     .mockRejectedValueOnce(new Error("timeout"));
   await expect(reserveMachine("project", inspect)).rejects.toMatchObject({ status: 429 });
   expect(inspect).not.toHaveBeenCalledWith("building");
@@ -108,7 +107,7 @@ it("rechecks quota under lock if a different boot claims the slot during inspect
   vi.stubEnv("MAX_ACTIVE_MACHINES", "1");
   const abandoned = { id: "old", machineState: "BOOTING", bootStartedAt: null };
   mocks.findMany.mockResolvedValueOnce([abandoned]).mockResolvedValueOnce([running]);
-  await expect(reserveMachine("project", vi.fn().mockResolvedValue("missing"))).rejects.toMatchObject({
+  await expect(reserveMachine("project", vi.fn().mockResolvedValue("MISSING"))).rejects.toMatchObject({
     status: 429,
   });
   expect(mocks.updateMany).toHaveBeenCalledOnce();

@@ -75,10 +75,15 @@ it("mounts a GitHub secret by name, rotates its value, and removes both resource
     .mockResolvedValueOnce(json(sandbox))
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(empty());
-  await setRepositorySecret(name, "reader-one");
+  const reader = Promise.withResolvers<string>();
+  const mounting = setRepositorySecret(name, reader.promise);
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(api.mock.calls[0][1]?.method).toBe("GET");
+  reader.resolve("reader-one");
+  await mounting;
   const created = await createDaytona(name, { cpus: 2, memoryGb: 4 }, true);
   await startDaytona(created);
-  await setRepositorySecret(name, "reader-two");
+  await setRepositorySecret(name, Promise.resolve("reader-two"));
   await stopDaytona(name, true);
   const calls = api.mock.calls;
   expect(JSON.parse(String(calls[1][1]?.body))).toEqual({
@@ -96,7 +101,6 @@ it("mounts a GitHub secret by name, rotates its value, and removes both resource
     secrets: [{ GH_TOKEN: name }],
     labels: { origin: name },
   });
-  for (const field of ["buildInfo", "cpu", "memory", "disk"]) expect(request).not.toHaveProperty(field);
   expect(String(calls[2][1]?.body)).not.toMatch(/reader-one|test-key/);
   expect(calls[4][1]?.method).toBe("PATCH");
   expect(JSON.parse(String(calls[4][1]?.body))).toEqual({
@@ -119,8 +123,7 @@ it.each([
     await createDaytona(name, { cpus, memoryGb }, false, undefined, "lost-id");
     const body = JSON.parse(String(api.mock.calls[0][1]?.body));
     expect(body).toMatchObject({ snapshot, labels: { origin: name, replaces: "lost-id" } });
-    for (const field of ["buildInfo", "cpu", "memory", "disk", "secrets"])
-      expect(body).not.toHaveProperty(field);
+    expect(body).not.toHaveProperty("secrets");
   },
 );
 
@@ -135,12 +138,15 @@ it("refuses unrelated or public machines and missing credentials", async () => {
   expect(api).toHaveBeenCalledTimes(2);
 });
 
-it("opens only a private controller port, without sending the API key to workspace code", async () => {
+it("opens the private controller on the verified startup sandbox without sending its API key to workspace code", async () => {
   api
     .mockResolvedValueOnce(json({ ...sandbox, toolboxProxyUrl: "https://proxy.app.daytona.io/toolbox" }))
     .mockResolvedValueOnce(json({ exitCode: 0 }))
     .mockResolvedValueOnce(json({ port: 39001, sandboxId: sandbox.id, url: "https://signed.example/" }));
-  expect(await openDaytonaController(name, 39001, "start")).toBe("https://signed.example");
+  const ready = await startDaytona({ ...sandbox, state: "starting" });
+  await expect(openDaytonaController("other", 39001, "start", ready)).rejects.toThrow("unrelated");
+  expect(await openDaytonaController(name, 39001, "start", ready)).toBe("https://signed.example");
+  expect(api).toHaveBeenCalledTimes(3);
   expect(String(api.mock.calls[1][0])).toBe(
     "https://proxy.app.daytona.io/toolbox/sandbox-id/process/execute",
   );

@@ -88,7 +88,7 @@ function narration(parts: ChatPart[]) {
   return narrated;
 }
 
-export function segmentParts(parts: ChatPart[]): Segment[] {
+function segmentParts(parts: ChatPart[]): Segment[] {
   const narrated = narration(parts);
   const segments: Segment[] = [];
   let runId = "";

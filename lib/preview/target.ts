@@ -12,19 +12,21 @@ export function previewablePort(port: number) {
 export type Target = { projectId: string; port: number };
 export type PreviewConfig = { app: URL; domain: URL };
 
-export function localPreview() {
-  return (
-    (!process.env.PREVIEW_ORIGIN || new URL(process.env.PREVIEW_ORIGIN).hostname === "localhost") &&
-    ["localhost", "127.0.0.1"].includes(
-      new URL(process.env.BETTER_AUTH_URL || "http://localhost:3000").hostname,
-    )
-  );
+function previewUrls() {
+  return {
+    app: new URL(process.env.BETTER_AUTH_URL || "http://localhost:3000"),
+    domain: new URL(process.env.PREVIEW_ORIGIN || "http://localhost:3101"),
+  };
+}
+
+export function localPreview({ app, domain } = previewUrls()) {
+  return domain.hostname === "localhost" && ["localhost", "127.0.0.1"].includes(app.hostname);
 }
 
 export function previewConfig(): PreviewConfig {
-  const app = new URL(process.env.BETTER_AUTH_URL || "http://localhost:3000");
-  const domain = new URL(process.env.PREVIEW_ORIGIN || "http://localhost:3101");
-  const local = domain.hostname === "localhost" && ["localhost", "127.0.0.1"].includes(app.hostname);
+  const config = previewUrls();
+  const { app, domain } = config;
+  const local = localPreview(config);
   if (
     app.username ||
     app.password ||
@@ -43,7 +45,7 @@ export function previewConfig(): PreviewConfig {
       "Set PREVIEW_ORIGIN to an isolated HTTPS preview domain. Use http://localhost:3101 for local development.",
     );
   }
-  return { app, domain };
+  return config;
 }
 
 // Project ids are lowercase Prisma cuids. A separate host per port isolates cookies and browser storage.

@@ -37,7 +37,7 @@ import {
 const updateProject = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("./limits.server", () => ({ reserveMachine: vi.fn() }));
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/github/app.server", () => ({ userToken: vi.fn(), repositoryReader: vi.fn() }));
+vi.mock("@/lib/github/app.server", () => ({ userToken: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({
   default: {
     project: {
@@ -121,9 +121,9 @@ it("distinguishes inactive containers from inspection failures while reclaiming 
     return { ...success, stdout: "false" };
   });
   vi.mocked(reserveMachine).mockImplementationOnce(async (_, inspect) => {
-    expect(await inspect(project)).toBe("unknown");
-    expect(await inspect("asleep")).toBe("stopped");
-    expect(await inspect("gone")).toBe("missing");
+    expect(await inspect(project)).toBeNull();
+    expect(await inspect("asleep")).toBe("SLEEPING");
+    expect(await inspect("gone")).toBe("MISSING");
     await expect(inspect("unavailable")).rejects.toThrow("daemon unavailable");
     await expect(inspect("invalid")).rejects.toThrow("Unexpected Docker machine state");
   });
@@ -174,18 +174,13 @@ it("reports Docker failures and tolerates missing resources on a retry", async (
   await expect(removeMachine(project)).resolves.toBeUndefined();
 });
 
-it("does not inject user credentials into agent commands", async () => {
-  vi.mocked(docker).mockResolvedValue({ ...success, stdout: "true" });
-  await runOnMachine(project, "git status", { timeoutMs: 5000 });
-  const command = vi.mocked(docker).mock.calls.find(([, opts]) => opts?.env?.AGENT_CMD);
-  expect(command?.[1]?.env).toEqual({ GIT_TERMINAL_PROMPT: "0", AGENT_CMD: "git status" });
-});
-
 it("preserves the exit status and cleans up the shell PID in one execution", async () => {
-  const result = await runOnMachine(project, "echo failure >&2; exit 17", { timeoutMs: 5000 });
+  const command = "echo failure >&2; exit 17";
+  const result = await runOnMachine(project, command, { timeoutMs: 5000 });
   expect(result).toMatchObject({ exitCode: 17, output: "failure\n", timedOut: false });
   const commands = vi.mocked(docker).mock.calls.filter(([args]) => args[0] === "exec");
   expect(commands).toHaveLength(1);
+  expect(commands[0][1]?.env).toEqual({ GIT_TERMINAL_PROMPT: "0", AGENT_CMD: command });
   const pidFile = commands[0][0].at(-1)?.match(/\/tmp\/agent\/cmd-[\w-]+\.pid/)?.[0];
   expect(pidFile).toBeDefined();
   expect(() => statSync(pidFile!)).toThrow(/ENOENT/);
@@ -229,11 +224,6 @@ it("never wakes a stopped container for a read even if the session still says ru
   expect(reserveMachine).not.toHaveBeenCalled();
 });
 
-it("keeps embedded newlines intact when listing workspace files", async () => {
-  writeFileSync(join(workspace, "a\nb"), "content");
-  expect(await listMachineFiles(machine)).toEqual(["a\nb"]);
-});
-
 it("uses distinct process files for valid names with trailing or consecutive hyphens", async () => {
   for (const name of ["dev", "dev-", "dev--server"]) {
     const { logFile, output } = await startBackground(machine, name, "serve", {
@@ -258,6 +248,7 @@ it("preserves repository and file names containing line breaks and search delimi
   const file = "example:42:input\n.txt";
   const path = repo + "/" + file;
   writeFileSync(join(workspace, path), "hit:12:text\n");
+  expect(await listMachineFiles(machine)).toContain(path);
   expect((await machineGitStatus(machine))[path]).toBe("U");
   expect((await machineDiff(machine)).repos).toMatchObject([{ repo, files: [{ path: file }] }]);
   expect((await searchMachineFiles(machine, "hit")).matches).toEqual([

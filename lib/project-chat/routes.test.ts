@@ -1,4 +1,3 @@
-import { gzipSync } from "node:zlib";
 import { NextRequest } from "next/server";
 import { createResumableStreamContext } from "resumable-stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -33,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   createThread: vi.fn(),
   queued: false,
   enqueue: vi.fn(),
+  claim: vi.fn(),
   createRun: vi.fn(),
   changeRuns: vi.fn(),
   lookupRun: vi.fn(),
@@ -100,7 +100,7 @@ vi.mock("@/lib/sessions/agent-environment.server", () => ({
 vi.mock("@/lib/sessions/session-context.server", () => ({ buildSessionContext: vi.fn() }));
 vi.mock("@/lib/sessions/limits.server", () => ({ checkFrequency: vi.fn() }));
 vi.mock("@/lib/sessions/usage.server", () => ({
-  usageLimitReached: async () => null,
+  checkUsageLimit: vi.fn(),
   recordUsage: async () => {},
 }));
 vi.mock("@/ai/agent", () => ({ runAgent: mocks.runAgent, emptyScorecard: () => ({}) }));
@@ -117,6 +117,7 @@ vi.mock("./queue.server", async (original) => ({
     return mocks.queued;
   },
   enqueue: mocks.enqueue,
+  claim: mocks.claim,
 }));
 vi.mock("./streams.server", () => ({ chatStreams: mocks.chatStreams }));
 
@@ -227,28 +228,53 @@ it("rejects a user message presented as a subagent report", async () => {
 });
 
 it("backs up the previous worker's edits when a run is stopped between workers", async () => {
-  const payload = gzipSync(JSON.stringify({ runId: id, checkpoint: {} })).toString("base64");
-  const getDel = vi.fn().mockResolvedValueOnce(payload).mockResolvedValue(null);
-  mocks.chatStreams.mockResolvedValue({ redis: { getDel } });
+  mocks.claim.mockResolvedValueOnce({ runId: id, checkpoint: {} });
   mocks.active.mockResolvedValueOnce({
     thread: { id: "main", kind: "MAIN", projectId: "project" },
     createdAt: new Date(),
     stopRequestedAt: new Date(),
   });
   await consumeAgentJob("ticket");
-  await consumeAgentJob("ticket");
   expect(mocks.runAgent).not.toHaveBeenCalled();
   expect(mocks.backupWorkspace).toHaveBeenCalledExactlyOnceWith("project");
 });
 
+it("closes a late chat stream if the worker loses its lease during startup", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  mocks.claim.mockResolvedValueOnce({ runId: id });
+  const redis = { set: vi.fn() };
+  const opening = Promise.withResolvers<void>();
+  const context = {
+    async createNewResumableStream(_: string, create: () => ReadableStream<string>) {
+      await opening.promise;
+      return create();
+    },
+  };
+  mocks.chatStreams.mockResolvedValue({ redis, context });
+  mocks.active.mockResolvedValueOnce({
+    thread: { id: "main", kind: "MAIN", projectId: "project", project: { userId: "user" } },
+    createdAt: new Date(),
+  });
+  const claimed = Promise.withResolvers<void>();
+  mocks.changeRuns.mockImplementationOnce(async () => {
+    claimed.resolve();
+    return { count: 0 };
+  });
+  const worker = consumeAgentJob("ticket");
+  await claimed.promise;
+  expect(activeChatRun("main")).toBeDefined();
+  opening.resolve();
+  await worker;
+  expect(activeChatRun("main")).toBeUndefined();
+  expect(redis.set).not.toHaveBeenCalled();
+  expect(mocks.runAgent).not.toHaveBeenCalled();
+});
+
 it("ends a claimed job when the initial run lookup fails without replaying its tools", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const payload = gzipSync(JSON.stringify({ runId: id })).toString("base64");
-  const getDel = vi.fn().mockResolvedValueOnce(payload).mockResolvedValue(null);
-  mocks.chatStreams.mockResolvedValue({ redis: { getDel } });
+  mocks.claim.mockResolvedValueOnce({ runId: id });
   mocks.active.mockRejectedValueOnce(new Error("transient DB failure"));
   mocks.lookupRun.mockResolvedValue({ thread: { id: "main", kind: "MAIN" }, createdAt: new Date() });
-  await consumeAgentJob("ticket");
   await consumeAgentJob("ticket");
   expect(mocks.changeRuns).toHaveBeenCalledWith(
     expect.objectContaining({

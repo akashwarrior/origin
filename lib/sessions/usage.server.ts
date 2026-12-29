@@ -25,14 +25,16 @@ async function daytonaCost(userId: string, since: Date) {
     where: { userId },
     select: { id: true, organizationId: true },
   });
-  let cost = 0;
-  for (const [org, owned] of Map.groupBy(sandboxes, (sandbox) => sandbox.organizationId)) {
-    const prices = await daytonaPrices(org, since).catch(() => {
-      throw new HttpError(503, "Could not verify Daytona usage. Try again shortly.");
-    });
-    for (const { id } of owned) cost += prices.get(id) ?? 0;
-  }
-  return cost;
+  const groups = Map.groupBy(sandboxes, (sandbox) => sandbox.organizationId);
+  const costs = await Promise.all(
+    Array.from(groups, async ([org, owned]) => {
+      const prices = await daytonaPrices(org, since).catch(() => {
+        throw new HttpError(503, "Could not verify Daytona usage. Try again shortly.");
+      });
+      return owned.reduce((total, { id }) => total + (prices.get(id) ?? 0), 0);
+    }),
+  );
+  return costs.reduce((total, cost) => total + cost, 0);
 }
 
 /** Count completed steps toward the user's monthly limit before starting the next model call. */
@@ -45,8 +47,7 @@ export async function checkpointUsage(
 ) {
   if (!card.steps) return;
   await recordUsage(userId, projectId, runId, startedAt, card);
-  const reached = await usageLimitReached(userId);
-  if (reached) throw new HttpError(429, reached);
+  await checkUsageLimit(userId);
 }
 
 /** Saves what a run cost to the user's ledger, which outlives the session. */
@@ -143,4 +144,9 @@ export async function usageLimitReached(userId: string) {
   return costUsd >= limit
     ? `You've reached your monthly usage limit of $${limit.toFixed(2)}. It resets on the 1st (UTC).`
     : null;
+}
+
+export async function checkUsageLimit(userId: string) {
+  const reached = await usageLimitReached(userId);
+  if (reached) throw new HttpError(429, reached);
 }

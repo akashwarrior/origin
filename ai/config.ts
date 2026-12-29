@@ -98,7 +98,7 @@ export function requestSettings(
 
 export type ModelRequest = Omit<ResponseCreateParamsStreaming, "stream">;
 
-/** Streams one model response. Tests swap in a fake (ai/test/fakes.ts). */
+/** Streams one model response. */
 export type ModelClient = {
   stream(request: ModelRequest, signal?: AbortSignal): Promise<AsyncIterable<ResponseStreamEvent>>;
 };
@@ -118,9 +118,4 @@ export function modelClient(): ModelClient {
     stream: (request, signal) => openai.responses.create({ ...request, stream: true }, { signal }),
   };
   return client;
-}
-
-/** For tests: use `fake` for every model call until reset with `undefined`. */
-export function setModelClient(fake: ModelClient | undefined) {
-  client = fake;
 }

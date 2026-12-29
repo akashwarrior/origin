@@ -19,9 +19,8 @@ export const queueLease = () => new Date(Date.now() + ticketSeconds * 1000);
 // Replaying an interrupted shell command or PR operation could cause duplicate side effects.
 export async function enqueue(job: Job) {
   const ticket = crypto.randomUUID();
-  const { redis } = await chatStreams();
-  const payload = (await compress(JSON.stringify(job))).toString("base64");
-  await redis.set(key(ticket), payload, { EX: ticketSeconds });
+  const [{ redis }, payload] = await Promise.all([chatStreams(), compress(JSON.stringify(job))]);
+  await redis.set(key(ticket), payload.toString("base64"), { EX: ticketSeconds });
   try {
     await send("origin-agent", { ticket }, { idempotencyKey: ticket, retentionSeconds });
   } catch (error) {

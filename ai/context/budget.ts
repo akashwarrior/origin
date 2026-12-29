@@ -6,20 +6,7 @@ import { z } from "zod";
  * whole context, so a smaller one is fewer tokens on every step (even cached ones), and models work
  * worse deep into long contexts. Tune these with the scorecard (`generation.scorecard` in the trace).
  */
-export const CONTEXT_BUDGET: Readonly<{
-  pruneAt: number;
-  keepToolOutputTokens: number;
-  minPruneGain: number;
-  compactAt: number;
-  keepRecentTokens: number;
-  userMessageTokens: number;
-  attachments: number;
-  textAttachmentBytes: number;
-  summaryOutputTokens: number;
-  memoryCharacters: number;
-  guidanceFileBytes: number;
-  guidanceCharacters: number;
-}> = {
+const defaults = {
   /** Stage 1: clear old tool output from here on. */
   pruneAt: 160_000,
   /** Stage 1 keeps this much of the newest tool output untouched. */
@@ -45,7 +32,8 @@ export const CONTEXT_BUDGET: Readonly<{
   guidanceCharacters: 32_000,
 };
 
-export type ContextBudget = typeof CONTEXT_BUDGET;
+export type ContextBudget = Readonly<typeof defaults>;
+export const CONTEXT_BUDGET: ContextBudget = defaults;
 
 /** Muse Ember 1.1's context window, in tokens (https://dev.meta.ai/docs/muse-ember). */
 export const MODEL_CONTEXT_WINDOW = 1_048_576;

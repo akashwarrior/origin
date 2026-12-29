@@ -38,10 +38,8 @@ async function visit(server: Server, path: string, cookie = "", hostname = host,
   };
 }
 
-function setup() {
-  const store = memoryStore();
-  const active = vi.fn(async (): Promise<{ sandboxId: string } | null> => ({ sandboxId: "one" }));
-  const sandbox = createServer((req, res) => {
+function echoServer() {
+  return createServer((req, res) => {
     res.setHeader("Set-Cookie", [
       "__Host-origin-preview=stolen",
       "bad=1; Domain=originpreview.example",
@@ -49,6 +47,11 @@ function setup() {
     ]);
     res.end(JSON.stringify({ path: req.url, cookie: req.headers.cookie, host: req.headers.host }));
   });
+}
+
+function setup(sandbox = echoServer()) {
+  const store = memoryStore();
+  const active = vi.fn(async (): Promise<{ sandboxId: string } | null> => ({ sandboxId: "one" }));
   const connect = vi.fn(() => {
     const client = connection(sandbox);
     return Duplex.from({ readable: client, writable: client });
@@ -61,10 +64,10 @@ function setup() {
     expect(start.raw).toContain("HttpOnly; SameSite=Lax; Max-Age=600; Secure");
     const id = start.location.split("/").pop()!;
     const owner = vi.fn(async () => true);
-    const location = await authorizePreview(store, config, id, "auth-session", owner);
+    const grant = await authorizePreview(store, config, id, "auth-session", owner);
     expect(owner).toHaveBeenCalledWith(target);
     expect(await authorizePreview(store, config, id, "auth-session", owner)).toBeNull();
-    return { path: location!.slice(url.origin.length), verifier: start.cookie };
+    return { path: grant!.location.slice(url.origin.length), verifier: start.cookie };
   }
 
   async function grant() {
@@ -192,7 +195,7 @@ describe("private previews", () => {
 
 async function hostedSetup(sandbox = createServer()) {
   const { hostedPreview } = await import("./hosted");
-  const { grant, store, active } = setup();
+  const { grant, store, active } = setup(sandbox);
   sandbox.listen(0, "127.0.0.1");
   await once(sandbox, "listening");
   onTestFinished(() => {
@@ -239,8 +242,7 @@ it("forwards hosted live reload directly to the preview port after authenticatio
 });
 
 it("serves Vercel preview requests with the same owner grant and strips platform headers", async () => {
-  const { sandbox } = setup();
-  const { serve, grant, endpoint, active, upstream } = await hostedSetup(sandbox);
+  const { serve, grant, endpoint, sandbox, upstream } = await hostedSetup(echoServer());
   const visit = (headers: Record<string, string>) =>
     serve(new Request(url, { headers: { host, "x-origin-path": "/assets/app.js?test=1", ...headers } }));
   expect((await visit({ host: "origin.example" })).status).toBe(404);
@@ -255,8 +257,30 @@ it("serves Vercel preview requests with the same owner grant and strips platform
   expect(JSON.stringify(seen.mock.calls)).not.toContain("private");
   expect(response.headers.getSetCookie()).toEqual(["app=test; HttpOnly"]);
   expect(response.headers.get("cache-control")).toBe("private, no-store");
+});
+
+it("shares an in-flight login check across preview assets but checks again after logout", async () => {
+  const { serve, grant, active, endpoint } = await hostedSetup(echoServer());
+  const cookie = await grant();
+  const asset = (path: string, value = cookie) =>
+    serve(
+      new Request(url, {
+        headers: { host, cookie: value, "x-origin-path": path, "sec-fetch-mode": "cors" },
+      }),
+    );
+  const pending = Promise.withResolvers<{ sandboxId: string }>();
+  active.mockReturnValueOnce(pending.promise);
+  const requests = Array.from({ length: 16 }, (_, i) => asset(`/module-${i}.js`));
+  await vi.waitFor(() => expect(active).toHaveBeenCalledTimes(1));
+  expect((await asset("/private.js", "")).status).toBe(401);
+  expect(endpoint).not.toHaveBeenCalled();
+  pending.resolve({ sandboxId: "one" });
+  const results = await Promise.all(requests.map(async (request) => (await request).json()));
+  expect(results.map((item) => item.path)).toEqual(requests.map((_, i) => `/module-${i}.js`));
+  expect(active).toHaveBeenCalledTimes(1);
   active.mockResolvedValue(null);
-  expect((await visit({ cookie, "sec-fetch-mode": "cors" })).status).toBe(401);
+  expect((await asset("/private.js")).status).toBe(401);
+  expect(active).toHaveBeenCalledTimes(2);
 });
 
 it("streams writes to the app and keeps absolute redirects on the authenticated host", async () => {

@@ -1,14 +1,11 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { setModelClient } from "@/ai/config";
 import { Inbox, runLoop, type LoopOptions } from "@/ai/loop";
-import { fakeModel, sent, streamed } from "@/ai/test/fakes";
+import { mockModel, sent, streamed } from "@/ai/test/fakes";
 import { tool } from "@/ai/tools/tool";
 
 vi.mock("node:timers/promises", () => ({ setTimeout: async () => undefined }));
-
-afterEach(() => setModelClient(undefined));
 
 function run(overrides: Partial<LoopOptions> = {}) {
   return runLoop({
@@ -23,9 +20,7 @@ function run(overrides: Partial<LoopOptions> = {}) {
 }
 
 it("rejects inherited tool names and lets the model recover", async () => {
-  setModelClient(
-    fakeModel([streamed({ toolName: "constructor", input: {} }), streamed({ text: "Recovered." })]),
-  );
+  mockModel([streamed({ toolName: "constructor", input: {} }), streamed({ text: "Recovered." })]);
   const result = await run({ maxSteps: 2 });
   expect(result.responseMessages[1]).toMatchObject({
     role: "tool",
@@ -35,8 +30,7 @@ it("rejects inherited tool names and lets the model recover", async () => {
 });
 
 it("reads interrupts that arrived during a worker handoff before calling the model", async () => {
-  const model = fakeModel([streamed({ text: "Understood." })]);
-  setModelClient(model);
+  const model = mockModel([streamed({ text: "Understood." })]);
   const inbox = new Inbox();
   inbox.steer("live", { role: "user", content: "New report" });
   inbox.restore(new Inbox().snapshot());
@@ -51,7 +45,7 @@ it("reads interrupts that arrived during a worker handoff before calling the mod
 });
 
 it("leaves a waiting message unread when no step is left to answer it", async () => {
-  setModelClient(fakeModel([streamed({ text: "Done." })]));
+  mockModel([streamed({ text: "Done." })]);
   const inbox = new Inbox();
   inbox.queue("check", { role: "user", content: "Check your work." });
   const result = await run({ inbox });
@@ -65,64 +59,41 @@ it("lets the model recover when a client tool receives invalid input", async () 
     description: "Ask the user",
     inputSchema: z.strictObject({ question: z.string().min(1) }),
   });
-  setModelClient(
-    fakeModel([
-      streamed({ toolName: "ask", input: { question: "" } }),
-      streamed({ toolName: "ask", input: { question: "Which DB?" } }),
-    ]),
-  );
+  mockModel([
+    streamed({ toolName: "ask", input: { question: "" } }),
+    streamed({ toolName: "ask", input: { question: "Which DB?" } }),
+  ]);
   const result = await run({ tools: { ask }, maxSteps: 3 });
   expect(result.steps).toHaveLength(2);
   expect(result.awaitingClient).toBe(true);
 });
 
 it("retries a transient mid-stream failure before any tools or text ran", async () => {
-  let calls = 0;
-  setModelClient({
-    async stream() {
-      calls += 1;
-      if (calls === 1) {
-        return (async function* () {
-          yield {
-            type: "error",
-            code: null,
-            message: "Upstream stream reset",
-            param: null,
-            sequence_number: 0,
-          } as never;
-        })();
-      }
-      return (async function* () {
-        for (const event of streamed({ text: "Recovered." })) yield event;
-      })();
-    },
-  });
-  const result = await run();
-  expect(calls).toBe(2);
-  expect(result.text).toBe("Recovered.");
+  const model = mockModel([
+    [{ type: "error", code: null, message: "Upstream stream reset", param: null, sequence_number: 0 }],
+    streamed({ text: "Recovered." }),
+  ]);
+  expect((await run()).text).toBe("Recovered.");
+  expect(model.calls).toHaveLength(2);
 });
 
 it("does not retry non-retryable 4xx API errors", async () => {
-  let calls = 0;
-  setModelClient({
-    async stream() {
-      calls += 1;
-      throw Object.assign(new Error("Bad request"), { status: 400 });
-    },
+  const model = mockModel(() => {
+    throw Object.assign(new Error("Bad request"), { status: 400 });
   });
   await expect(run()).rejects.toThrow("Bad request");
-  expect(calls).toBe(1);
+  expect(model.calls).toHaveLength(1);
 });
 
 it("rejects a stream that ends without a terminal response event", async () => {
-  setModelClient(fakeModel([streamed({ text: "Partial" }).slice(0, -1)]));
+  mockModel([streamed({ text: "Partial" }).slice(0, -1)]);
   await expect(run()).rejects.toThrow("ended before completion");
 });
 
 it("resumes a timed-out model request after a completed step without repeating the tool", async () => {
   const controller = new AbortController();
   const clock = vi.spyOn(Date, "now").mockReturnValue(100);
-  const model = fakeModel([
+  const model = mockModel([
     streamed({ toolName: "check", input: {} }),
     () => {
       clock.mockReturnValue(270_000);
@@ -131,7 +102,6 @@ it("resumes a timed-out model request after a completed step without repeating t
     },
     streamed({ text: "Done." }),
   ]);
-  setModelClient(model);
   const execute = vi.fn(async () => "checked");
   const tools = { check: tool({ description: "Check", inputSchema: z.strictObject({}), execute }) };
   try {
@@ -149,11 +119,10 @@ it("resumes a timed-out model request after a completed step without repeating t
 it("does not requeue an interrupted model response once a tool has started", async () => {
   const controller = new AbortController();
   const clock = vi.spyOn(Date, "now").mockReturnValue(100);
-  const model = fakeModel([
+  const model = mockModel([
     streamed({ toolName: "write", input: {}, toolCallId: "first" }),
     streamed({ toolName: "write", input: {}, toolCallId: "second" }),
   ]);
-  setModelClient(model);
   const write = tool({
     description: "Write",
     inputSchema: z.strictObject({}),

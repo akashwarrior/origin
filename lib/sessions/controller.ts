@@ -2,7 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { openDaytonaController } from "./daytona";
+import { openDaytonaController, type Sandbox } from "./daytona";
 import { docker } from "./docker";
 import { gitSetup, playwrightPackage, WORKSPACE } from "./machine-image";
 import { usesDaytona, workspaceCache } from "./machine-runtime";
@@ -65,7 +65,7 @@ mkdir -p /tmp/agent
 ) 9>/tmp/agent/controller.lock`;
 }
 
-async function connect(name: string): Promise<Controller> {
+async function connect(name: string, ready?: Sandbox): Promise<Controller> {
   const secret = process.env.BETTER_AUTH_SECRET;
   if (!secret) throw new Error("BETTER_AUTH_SECRET is required.");
   const key = createHmac("sha256", secret)
@@ -73,7 +73,8 @@ async function connect(name: string): Promise<Controller> {
     .digest("hex");
   const headers = { "x-origin-control": key, "x-daytona-skip-preview-warning": "true" };
   const command = bootstrap(key);
-  if (usesDaytona) return { origin: await openDaytonaController(name, CONTROL_PORT, command), headers };
+  if (usesDaytona)
+    return { origin: await openDaytonaController(name, CONTROL_PORT, command, ready), headers };
   const mapping = await docker(["port", name, CONTROL_PORT + "/tcp"], { timeoutMs: 5000 });
   const port = /^127\.0\.0\.1:(\d+)$/m.exec(mapping.stdout)?.[1];
   if (!port) throw new Error("The local workspace has no control port.");
@@ -84,8 +85,8 @@ async function connect(name: string): Promise<Controller> {
 
 export const forgetController = connections.forget;
 
-export function workspaceController(name: string) {
-  return connections.get(name, () => connect(name));
+export function workspaceController(name: string, ready?: Sandbox) {
+  return connections.get(name, () => connect(name, ready));
 }
 
 export async function workspaceRequest(name: string, path: string, body: unknown, signal?: AbortSignal) {

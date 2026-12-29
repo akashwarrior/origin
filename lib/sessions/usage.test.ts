@@ -86,22 +86,6 @@ it("blocks both background runs and PR chat before doing any model work at the c
   expect(ledger.aggregate).toHaveBeenCalledTimes(2);
 });
 
-it("writes usage idempotently without needing a surviving project", async () => {
-  const start = new Date();
-  await recordUsage("user", "deleted", "run", start, { ...emptyScorecard(), inputTokens: 100 });
-  expect(ledger.upsert).toHaveBeenCalledWith({
-    where: { runId_createdAt: { runId: "run", createdAt: start } },
-    update: expect.objectContaining({ inputTokens: 100 }),
-    create: expect.objectContaining({
-      projectId: "deleted",
-      runId: "run",
-      userId: "user",
-      createdAt: start,
-      inputTokens: 100,
-    }),
-  });
-});
-
 it("allows a long run until the user's combined monthly usage reaches the limit", async () => {
   vi.stubEnv("MONTHLY_USAGE_LIMIT_USD", "10");
   const start = new Date();
@@ -118,6 +102,13 @@ it("allows a long run until the user's combined monthly usage reaches the limit"
   expect(ledger.upsert).toHaveBeenCalledWith(
     expect.objectContaining({
       where: { runId_createdAt: { runId: "r", createdAt: start } },
+      create: expect.objectContaining({
+        userId: "u",
+        projectId: "p",
+        runId: "r",
+        createdAt: start,
+        costUsd: 7,
+      }),
       update: expect.objectContaining({ costUsd: 7 }),
     }),
   );

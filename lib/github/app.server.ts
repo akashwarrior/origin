@@ -199,8 +199,8 @@ export async function getGitHubAccount(userId: string): Promise<GitHubAccount | 
   return { login, avatarUrl: avatar_url, installations: installations.value, installUrl: url.value };
 }
 
-/** Check the human's current access before granting the machine read access to a single installation repo. */
-export async function repositoryReader(userId: string, fullName: string) {
+/** Verify access during quota checks. Only issue the credential after the machine is reserved. */
+export async function prepareRepositoryReader(userId: string, fullName: string) {
   const { data: repo } = await github<{ id: number; full_name: string; permissions?: { pull?: boolean } }>(
     await userToken(userId),
     "/repos/" + fullName,
@@ -210,16 +210,18 @@ export async function repositoryReader(userId: string, fullName: string) {
   }
   const jwt = appJwt();
   const { data: installation } = await github<{ id: number }>(jwt, `/repos/${fullName}/installation`);
-  const { data } = await github<{ token: string }>(
-    jwt,
-    `/app/installations/${installation.id}/access_tokens`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        repository_ids: [repo.id],
-        permissions: { contents: "read" },
-      }),
-    },
-  );
-  return data.token;
+  return async function issueToken() {
+    const { data } = await github<{ token: string }>(
+      jwt,
+      `/app/installations/${installation.id}/access_tokens`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          repository_ids: [repo.id],
+          permissions: { contents: "read" },
+        }),
+      },
+    );
+    return data.token;
+  };
 }

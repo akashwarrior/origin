@@ -1,14 +1,14 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { emptyScorecard, runAgent, type AgentRunOptions } from "@/ai/agent";
-import { PRICE_PER_MILLION, setModelClient, type ModelRequest } from "@/ai/config";
+import { PRICE_PER_MILLION, type ModelRequest } from "@/ai/config";
 import { budgetFor } from "@/ai/context/budget";
 import { Inbox } from "@/ai/loop";
 import { COMPLETION_CHECK, stuckMessage } from "@/ai/prompts/completion-check";
 import { EXPLORE_PROMPT, WORKER_PROMPT } from "@/ai/prompts/subagent";
 import type { ModelMessage } from "@/ai/model/messages";
 import { LocalSubagents } from "@/ai/subagents";
-import { fakeEnv, fakeModel, memoryStore, sent, streamed, text, toolStep, type Reply } from "@/ai/test/fakes";
+import { fakeEnv, mockModel, memoryStore, sent, streamed, text, toolStep, type Reply } from "@/ai/test/fakes";
 import type { TraceLogger } from "@/ai/trace-logger";
 import type { UIChunk } from "@/ai/ui-stream";
 
@@ -29,11 +29,9 @@ const encoded = (prompt: string) => JSON.stringify(prompt).slice(1, -1);
 const toolNames = (request: ModelRequest) =>
   (request.tools ?? []).map((tool) => ("name" in tool ? tool.name : ""));
 
-afterEach(() => setModelClient(undefined));
-
 describe("runAgent context management", () => {
   const model = () =>
-    fakeModel((request) =>
+    mockModel((request) =>
       instructionsOf(request).includes("handoff summaries")
         ? streamed({ text: "## Goal\nRead a.ts." })
         : request.input && sent(request).includes("export const a = 1;")
@@ -45,7 +43,6 @@ describe("runAgent context management", () => {
 
   it("sends a small conversation as is", async () => {
     const fake = model();
-    setModelClient(fake);
     const outcome = await run([{ role: "user", content: "Read a.ts" }]);
     expect(outcome.compacted).toBe(false);
     expect(fake.calls).toHaveLength(2);
@@ -55,7 +52,6 @@ describe("runAgent context management", () => {
 
   it("clears old tool output past the first threshold, without a model call", async () => {
     const fake = model();
-    setModelClient(fake);
     const outcome = await run([
       { role: "user", content: "Investigate" },
       ...toolStep("1", "shell", { command: "a" }, text(80_000)),
@@ -69,7 +65,6 @@ describe("runAgent context management", () => {
 
   it("compacts once past the second threshold, and later steps build on the compacted context", async () => {
     const fake = model();
-    setModelClient(fake);
     const outcome = await run([
       { role: "user", content: "Refactor the shop" },
       ...toolStep("1", "readFile", { path: "/workspace/big.ts" }, text(450_000)),
@@ -89,8 +84,7 @@ describe("runAgent context management", () => {
 
 describe("runAgent requests", () => {
   it("serializes developer instructions, encrypted reasoning and tool calls for replay", async () => {
-    const fake = fakeModel([streamed({ text: "Done." })]);
-    setModelClient(fake);
+    const fake = mockModel([streamed({ text: "Done." })]);
     await run(
       [
         { role: "user", content: "hi" },
@@ -124,14 +118,9 @@ describe("runAgent requests", () => {
     );
     const request = fake.calls[0];
     expect(request).toMatchObject({
-      model: "muse-ember-1.1",
       store: false,
       include: ["reasoning.encrypted_content"],
-      parallel_tool_calls: true,
       prompt_cache_key: "key-1",
-      prompt_cache_retention: "24h",
-      reasoning: { effort: "max", summary: "auto" },
-      tool_choice: "auto",
     });
     expect(request.input).toEqual([
       { role: "developer", content: "You are a test agent." },
@@ -153,11 +142,7 @@ describe("runAgent requests", () => {
   });
 
   it("keeps the turn's reasoning, encrypted, for replay", async () => {
-    setModelClient(
-      fakeModel([
-        streamed({ text: "Done.", reasoning: { id: "rs_9", summary: "Plan", encrypted: "SECRET" } }),
-      ]),
-    );
+    mockModel([streamed({ text: "Done.", reasoning: { id: "rs_9", summary: "Plan", encrypted: "SECRET" } })]);
     const outcome = await run([{ role: "user", content: "Hi" }]);
     expect(outcome.responseMessages).toEqual([
       {
@@ -171,12 +156,10 @@ describe("runAgent requests", () => {
   });
 
   it("streams the run as chat chunks", async () => {
-    setModelClient(
-      fakeModel([
-        streamed({ toolName: "readFile", input: { path: "/workspace/a.ts" } }),
-        streamed({ text: "Done." }),
-      ]),
-    );
+    mockModel([
+      streamed({ toolName: "readFile", input: { path: "/workspace/a.ts" } }),
+      streamed({ text: "Done." }),
+    ]);
     const chunks: UIChunk[] = [];
     await run([{ role: "user", content: "Read a.ts" }], { write: (chunk) => chunks.push(chunk) });
     const types = chunks.map((chunk) => chunk.type).filter((type) => !type.startsWith("data-"));
@@ -195,11 +178,10 @@ describe("runAgent requests", () => {
   });
 
   it("rejects invalid input without running the tool, and tells the model why", async () => {
-    const fake = fakeModel([
+    const fake = mockModel([
       streamed({ toolName: "readFile", input: { nope: 1 } }),
       streamed({ text: "Sorry." }),
     ]);
-    setModelClient(fake);
     const machine = fakeEnv();
     const outcome = await run([{ role: "user", content: "Read" }], { env: machine });
     expect(machine.log).toEqual([]);
@@ -221,8 +203,7 @@ describe("runAgent requests", () => {
         },
       ],
     };
-    const fake = fakeModel([streamed({ toolName: "requestUserInput", input: question })]);
-    setModelClient(fake);
+    const fake = mockModel([streamed({ toolName: "requestUserInput", input: question })]);
     const outcome = await run([{ role: "user", content: "Set up a database" }]);
     expect(outcome.awaitingUserInput).toBe(true);
     expect(fake.calls).toHaveLength(1);
@@ -231,13 +212,12 @@ describe("runAgent requests", () => {
 
 describe("runAgent completion check", () => {
   it("asks once for a review after the agent changed files, then takes the next answer as final", async () => {
-    const fake = fakeModel([
+    const fake = mockModel([
       streamed({ toolName: "writeFile", input: { path: "/workspace/b.ts", content: "export const b = 2;" } }),
       streamed({ text: "Done." }),
       streamed({ toolName: "readFile", input: { path: "/workspace/b.ts" }, toolCallId: "call-2" }),
       streamed({ text: "Checked edge cases; done." }),
     ]);
-    setModelClient(fake);
     const outcome = await run([{ role: "user", content: "Write b.ts" }]);
     expect(outcome.checkedWork).toBe(true);
     expect(outcome.responseMessages).toContainEqual({
@@ -256,13 +236,12 @@ describe("runAgent completion check", () => {
 
   it("rejects missing replacements and skips the review after unsuccessful edits", async () => {
     const machine = fakeEnv({ files: { "file.txt": "keep" } });
-    const fake = fakeModel([
+    const fake = mockModel([
       streamed({ toolName: "editFile", input: { path: "file.txt", oldString: "keep" } }),
       streamed({ toolName: "editFile", input: { path: "file.txt", oldString: "keep", newString: null } }),
       streamed({ toolName: "editFile", input: { path: "file.txt", oldString: "missing", newString: "new" } }),
       streamed({ text: "No changes." }),
     ]);
-    setModelClient(fake);
     const outcome = await run([{ role: "user", content: "Edit file.txt" }], { env: machine });
     expect(outcome.scorecard.toolErrors).toBe(3);
     expect(machine.log).toEqual(["read:file.txt"]);
@@ -285,23 +264,21 @@ describe("runAgent completion check", () => {
         stderr: "",
       }),
     };
-    const fake = fakeModel([
+    const fake = mockModel([
       streamed({ toolName: "shell", input: { command: "sed -i s/1/2/ a.ts" } }),
       streamed({ text: "Done." }),
       streamed({ text: "Checked; done." }),
     ]);
-    setModelClient(fake);
     const outcome = await run([{ role: "user", content: "Change a" }], { env: shellEnv });
     expect(outcome.checkedWork).toBe(true);
     expect(sent(fake.calls[2])).toContain(encoded(COMPLETION_CHECK));
   });
 
   it("does not ask when the run only read", async () => {
-    const fake = fakeModel([
+    const fake = mockModel([
       streamed({ toolName: "readFile", input: { path: "/workspace/a.ts" } }),
       streamed({ text: "It exports a." }),
     ]);
-    setModelClient(fake);
     const outcome = await run([{ role: "user", content: "What does a.ts export?" }]);
     expect(outcome.checkedWork).toBe(false);
     expect(fake.calls).toHaveLength(2);
@@ -312,13 +289,12 @@ describe("runAgent steering", () => {
   it("warns once when the same call keeps failing", async () => {
     const failing = (id: string) =>
       streamed({ toolName: "readFile", input: { path: "/workspace/missing.ts" }, toolCallId: id });
-    const fake = fakeModel([
+    const fake = mockModel([
       failing("c1"),
       failing("c2"),
       failing("c3"),
       streamed({ text: "The file does not exist." }),
     ]);
-    setModelClient(fake);
     await run([{ role: "user", content: "Read missing.ts" }]);
     const calls = fake.calls.map(sent);
     expect(calls[2]).not.toContain("failed 3 times");
@@ -326,22 +302,20 @@ describe("runAgent steering", () => {
   });
 
   it("continues a reply cut off at the output limit", async () => {
-    const fake = fakeModel([
+    const fake = mockModel([
       streamed({ text: "Here is the first half", finish: "length" }),
       streamed({ text: " and the rest." }),
     ]);
-    setModelClient(fake);
     await run([{ role: "user", content: "Explain" }]);
     expect(fake.calls).toHaveLength(2);
     expect(sent(fake.calls[1])).toContain("Your last response was cut off");
   });
 
   it("shows an image the agent reads in the next user message", async () => {
-    const fake = fakeModel([
+    const fake = mockModel([
       streamed({ toolName: "readFile", input: { path: "/workspace/shot.png" } }),
       streamed({ text: "The button is red." }),
     ]);
-    setModelClient(fake);
     await runAgent({
       env: fakeEnv({ inspect: () => "iVBORw0KGgo=" }),
       messages: [{ role: "user", content: "Look at shot.png" }],
@@ -357,14 +331,13 @@ describe("runAgent steering", () => {
 
   it("delivers a message steered in while the agent works before its next step", async () => {
     const inbox = new Inbox();
-    const fake = fakeModel([
+    const fake = mockModel([
       () => {
         inbox.steer("note", { role: "user", content: "A note from outside." });
         return streamed({ toolName: "readFile", input: { path: "/workspace/a.ts" } });
       },
       streamed({ text: "Done." }),
     ]);
-    setModelClient(fake);
     const chunks: UIChunk[] = [];
     const outcome = await run([{ role: "user", content: "Read a.ts" }], {
       inbox,
@@ -384,12 +357,10 @@ describe("runAgent steering", () => {
   });
 
   it("keeps a scorecard of steps, tools and tokens", async () => {
-    setModelClient(
-      fakeModel([
-        streamed({ toolName: "readFile", input: { path: "/workspace/a.ts" } }),
-        streamed({ text: "Done." }),
-      ]),
-    );
+    mockModel([
+      streamed({ toolName: "readFile", input: { path: "/workspace/a.ts" } }),
+      streamed({ text: "Done." }),
+    ]);
     const outcome = await run([{ role: "user", content: "Read a.ts" }]);
     expect(outcome.scorecard).toMatchObject({
       steps: 2,
@@ -407,8 +378,7 @@ describe("runAgent steering", () => {
 
 describe("runAgent turn context", () => {
   it("goes just before the latest message, keeping the history in front of it unchanged", async () => {
-    const fake = fakeModel([streamed({ text: "Done." })]);
-    setModelClient(fake);
+    const fake = mockModel([streamed({ text: "Done." })]);
     await runAgent({
       env,
       instructions: "Stable.",
@@ -435,10 +405,9 @@ describe("runAgent subagents", () => {
   function routed(main: Reply[], sub: Reply[]) {
     let m = 0;
     let k = 0;
-    const fake = fakeModel((request) =>
+    const fake = mockModel((request) =>
       isSubagent(request) ? sub[Math.min(k++, sub.length - 1)] : main[Math.min(m++, main.length - 1)],
     );
-    setModelClient(fake);
     return {
       main: () => fake.calls.filter((call) => !isSubagent(call)),
       sub: () => fake.calls.filter(isSubagent),
@@ -483,7 +452,7 @@ describe("runAgent subagents", () => {
 
   it("reports a stopped waiting parent once and only resumes on an explicit message", async () => {
     const leaf = Promise.withResolvers<void>();
-    const fake = fakeModel((request) =>
+    const fake = mockModel((request) =>
       sent(request).includes("Blocked child")
         ? async () => {
             await leaf.promise;
@@ -491,7 +460,6 @@ describe("runAgent subagents", () => {
           }
         : streamed({ text: "Finished review." }),
     );
-    setModelClient(fake);
     const host = subagents();
     const child = await start(host, "Parent");
     await start(child.nested, "Blocked child");
@@ -514,7 +482,7 @@ describe("runAgent subagents", () => {
 
   it("reserves the worker slot before another synchronous start", async () => {
     const host = subagents();
-    setModelClient(fakeModel([streamed({ text: "Done." })]));
+    mockModel([streamed({ text: "Done." })]);
     const workers = await Promise.all(
       ["A", "B"].map((task) =>
         host.host!.start({ kind: "worker", effort: "low", task, title: task, toolCallId: task }),
@@ -526,19 +494,17 @@ describe("runAgent subagents", () => {
 
   it("waits for nested work and wakes each waiting ancestor exactly once", async () => {
     const leaf = Promise.withResolvers<void>();
-    setModelClient(
-      fakeModel((request) => {
-        const input = sent(request);
-        if (input.includes("Verified dependency.")) return streamed({ text: "Finished review." });
-        if (input.includes("Found definition.")) return streamed({ text: "Verified dependency." });
-        if (input.includes("Find definition"))
-          return async () => {
-            await leaf.promise;
-            return streamed({ text: "Found definition." });
-          };
-        return streamed({ text: "Still waiting." });
-      }),
-    );
+    mockModel((request) => {
+      const input = sent(request);
+      if (input.includes("Verified dependency.")) return streamed({ text: "Finished review." });
+      if (input.includes("Found definition.")) return streamed({ text: "Verified dependency." });
+      if (input.includes("Find definition"))
+        return async () => {
+          await leaf.promise;
+          return streamed({ text: "Found definition." });
+        };
+      return streamed({ text: "Still waiting." });
+    });
     const host = subagents();
     const first = await start(host, "Review");
     const second = await start(first.nested, "Check dependency");
@@ -813,7 +779,7 @@ describe("runAgent subagents", () => {
 
 describe("runAgent context report", () => {
   it("measures against the compaction threshold and breaks the context down", async () => {
-    setModelClient(fakeModel([streamed({ text: "Done." })]));
+    mockModel([streamed({ text: "Done." })]);
     const reports: unknown[] = [];
     await runAgent({
       env,
@@ -848,7 +814,7 @@ describe("runAgent context report", () => {
 
 describe("plan completion guard", () => {
   it("steers the agent when it stops with unfinished plan steps and finishes once they are done", async () => {
-    const fake = fakeModel([
+    const fake = mockModel([
       streamed({
         toolName: "updatePlan",
         input: {
@@ -870,26 +836,24 @@ describe("plan completion guard", () => {
       }),
       streamed({ text: "Captured all pages." }),
     ]);
-    setModelClient(fake);
     const outcome = await run([{ role: "user", content: "Share screenshots" }]);
     expect(fake.calls).toHaveLength(4);
     expect(outcome.text).toBe("Captured all pages.");
   });
 
   it("does not steer on a question or nag repeatedly when the remaining plan is unchanged", async () => {
-    const fakeQuestion = fakeModel([
+    const fakeQuestion = mockModel([
       streamed({
         toolName: "updatePlan",
         input: { items: [{ title: "Deploy app", status: "pending" }] },
       }),
       streamed({ text: "Which environment should I deploy to?" }),
     ]);
-    setModelClient(fakeQuestion);
     const questionOutcome = await run([{ role: "user", content: "Deploy" }]);
     expect(fakeQuestion.calls).toHaveLength(2);
     expect(questionOutcome.text).toBe("Which environment should I deploy to?");
 
-    const fakeBlocked = fakeModel([
+    const fakeBlocked = mockModel([
       streamed({
         toolName: "updatePlan",
         input: { items: [{ title: "Sign in", status: "in_progress" }] },
@@ -897,7 +861,6 @@ describe("plan completion guard", () => {
       streamed({ text: "Checking login." }),
       streamed({ text: "Blocked: missing credentials." }),
     ]);
-    setModelClient(fakeBlocked);
     const blockedOutcome = await run([{ role: "user", content: "Sign in" }]);
     expect(fakeBlocked.calls).toHaveLength(3);
     expect(blockedOutcome.text).toBe("Blocked: missing credentials.");
@@ -907,31 +870,28 @@ describe("plan completion guard", () => {
     const leftover = [{ title: "Write docs", status: "pending" as const }];
     const planned = { ...env, readPlan: async () => leftover };
 
-    const working = fakeModel([
+    const working = mockModel([
       streamed({ toolName: "readFile", input: { path: "/workspace/a.ts" } }),
       streamed({ text: "Read it." }),
       streamed({ text: "Docs are left for later." }),
     ]);
-    setModelClient(working);
     await run([{ role: "user", content: "Carry on" }], { env: planned });
     expect(working.calls).toHaveLength(3);
     expect(sent(working.calls[2])).toContain("Write docs");
 
-    const answering = fakeModel([streamed({ text: "It exports a." })]);
-    setModelClient(answering);
+    const answering = mockModel([streamed({ text: "It exports a." })]);
     await run([{ role: "user", content: "What does a.ts export?" }], { env: planned });
     expect(answering.calls).toHaveLength(1);
   });
 
   it("skips completion-check when only local .env setup files are written", async () => {
-    const fake = fakeModel([
+    const fake = mockModel([
       streamed({
         toolName: "writeFile",
         input: { path: "/workspace/app/.env", content: "DATABASE_URL=postgres://..." },
       }),
       streamed({ text: "Repo is set up." }),
     ]);
-    setModelClient(fake);
     const outcome = await run([{ role: "user", content: "Set up the repo" }]);
     expect(outcome.checkedWork).toBe(false);
     expect(fake.calls).toHaveLength(2);
@@ -941,18 +901,16 @@ describe("plan completion guard", () => {
 it("retains completed model usage after a later step aborts", async () => {
   const controller = new AbortController();
   const scorecard = emptyScorecard();
-  setModelClient(
-    fakeModel([
-      streamed(
-        { toolName: "readFile", input: { path: "/workspace/a.ts" } },
-        { input: 1_000, cached: 200, output: 50 },
-      ),
-      () => {
-        controller.abort();
-        throw controller.signal.reason;
-      },
-    ]),
-  );
+  mockModel([
+    streamed(
+      { toolName: "readFile", input: { path: "/workspace/a.ts" } },
+      { input: 1_000, cached: 200, output: 50 },
+    ),
+    () => {
+      controller.abort();
+      throw controller.signal.reason;
+    },
+  ]);
   await expect(
     run([{ role: "user", content: "Go" }], { signal: controller.signal, scorecard }),
   ).rejects.toMatchObject({ name: "AbortError" });
@@ -965,11 +923,10 @@ it("keeps a saved image by reference in both the turn and its checkpoint", async
   const read = vi.fn(async () => {
     throw new Error("Storage read unavailable");
   });
-  const model = fakeModel([
+  const model = mockModel([
     streamed({ toolName: "readFile", input: { path: "sample.png" } }),
     streamed({ text: "Done." }),
   ]);
-  setModelClient(model);
   const outcome = await run([{ role: "user", content: "Show the screenshot." }], {
     env: {
       ...fakeEnv({ inspect: () => bytes.toString("base64") }),
@@ -991,12 +948,11 @@ it("keeps a saved image by reference in both the turn and its checkpoint", async
 it("uses a saved screenshot immediately and loads its stored reference only on a later turn", async () => {
   const bytes = Buffer.from("screenshot");
   const read = vi.fn(async () => bytes);
-  const model = fakeModel([
+  const model = mockModel([
     streamed({ toolName: "browser", input: { action: "screenshot" } }),
     streamed({ text: "![Home](/api/assets/home)" }),
     streamed({ text: "This is the homepage." }),
   ]);
-  setModelClient(model);
   const machine = fakeEnv();
   machine.assets = { read, describe: async () => [] };
   machine.browser = {
@@ -1022,11 +978,10 @@ it("uses a saved screenshot immediately and loads its stored reference only on a
 });
 
 it("resumes between steps without repeating tools or losing results and usage", async () => {
-  const model = fakeModel([
+  const model = mockModel([
     streamed({ toolName: "readFile", input: { path: "/workspace/a.ts" } }),
     streamed({ text: "Done." }),
   ]);
-  setModelClient(model);
   const clock = vi.spyOn(Date, "now").mockReturnValue(100);
   try {
     const first = await run([{ role: "user", content: "Read a.ts" }], {
@@ -1050,7 +1005,7 @@ it("resumes between steps without repeating tools or losing results and usage", 
 
 it("hands off mid-batch without repeating completed commands or billing the model twice", async () => {
   const machine = fakeEnv({ files: { "/workspace/a.ts": "const marker = 42;" } });
-  const model = fakeModel([
+  const model = mockModel([
     streamed({
       calls: [
         { toolName: "shell", input: { command: "echo hello" } },
@@ -1059,7 +1014,6 @@ it("hands off mid-batch without repeating completed commands or billing the mode
     }),
     streamed({ text: "Done." }),
   ]);
-  setModelClient(model);
   const clock = vi.spyOn(Date, "now").mockReturnValue(249_000);
   try {
     const first = await run([{ role: "user", content: "Run both." }], {

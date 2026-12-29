@@ -4,20 +4,37 @@ import https from "node:https";
 import { Readable } from "node:stream";
 import { WebSocket } from "ws";
 import { authorizeRequest, browserHeaders, type Dependencies } from "./proxy";
+import { previewTiming } from "./timing.server";
 import type { Target } from "./target";
 
 type HostedDependencies = Dependencies & { endpoint: (target: Target, sandboxId: string) => Promise<URL> };
-const agent = new https.Agent({ keepAlive: true, maxSockets: 8, maxTotalSockets: 128, timeout: 30_000 });
+const agent = new https.Agent({ keepAlive: true, maxSockets: 16, maxTotalSockets: 128, timeout: 30_000 });
 const unavailable = () =>
   new Response("Preview unavailable", { status: 502, headers: { "cache-control": "no-store" } });
 
 // Vercel owns the listener. Each invocation authorizes one request, including live reload.
 export function hostedPreview(deps: HostedDependencies) {
+  // A page can request dozens of modules together. Each still needs a valid grant,
+  // but concurrent checks of the same login and target can share one database query.
+  const pending = new Map<string, ReturnType<Dependencies["active"]>>();
+  const auth: Dependencies = {
+    ...deps,
+    active(grant) {
+      const { projectId, port } = grant.target;
+      const key = `${projectId}:${port}:${grant.sessionId}`;
+      const current = pending.get(key);
+      if (current) return current;
+      const check = deps.active(grant).finally(() => pending.delete(key));
+      pending.set(key, check);
+      return check;
+    },
+  };
   return async function serve(req: Request) {
+    const start = performance.now();
     const headers = Object.fromEntries(req.headers);
     const upgrade = headers.upgrade?.toLowerCase() === "websocket";
     const result = await authorizeRequest(
-      deps,
+      auth,
       { headers, method: req.method, url: headers["x-origin-path"] },
       upgrade,
     );
@@ -37,6 +54,7 @@ export function hostedPreview(deps: HostedDependencies) {
     }
     const { target, path, url, monitor, headers: out } = result;
     if (!result.sandboxId) return unavailable();
+    const authorized = performance.now();
     const endpoint = await deps.endpoint(target, result.sandboxId).catch(() => null);
     if (!endpoint) return unavailable();
     // Daytona routes by host. Keep the browser on the authenticated Origin host.
@@ -72,6 +90,8 @@ export function hostedPreview(deps: HostedDependencies) {
       });
     }
 
+    const located = performance.now();
+    let socketAt = located;
     return new Promise<Response>((resolve) => {
       const fail = () => resolve(unavailable());
       const secure = endpoint.protocol === "https:";
@@ -95,6 +115,15 @@ export function hostedPreview(deps: HostedDependencies) {
                 headers.append(name, part.replaceAll(endpoint.host, url.host));
               }
             }
+            headers.set(
+              "server-timing",
+              previewTiming(req, target, "page", {
+                auth: authorized - start,
+                endpoint: located - authorized,
+                socketWait: socketAt - located,
+                upstream: performance.now() - socketAt,
+              }),
+            );
             const status = response.statusCode ?? 502;
             const empty = req.method === "HEAD" || [204, 205, 304].includes(status);
             if (empty) response.resume();
@@ -110,6 +139,9 @@ export function hostedPreview(deps: HostedDependencies) {
           }
         },
       );
+      upstream.once("socket", () => {
+        socketAt = performance.now();
+      });
       const timeout = setTimeout(() => upstream.destroy(new Error("Preview timed out")), 60000);
       const cleanup = monitor(() => upstream.destroy());
       upstream.once("close", () => {

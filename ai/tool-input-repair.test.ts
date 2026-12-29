@@ -2,17 +2,6 @@ import { expect, it } from "vitest";
 
 import { repairToolInput } from "@/ai/tool-input-repair";
 
-it("turns a single top-level edit into an edits list", () => {
-  const repaired = repairToolInput(JSON.stringify({ path: "/w/a.ts", oldString: "a", newString: "b" }), {
-    path: {},
-    edits: { type: "array" },
-  });
-  expect(repaired).toEqual({
-    path: "/w/a.ts",
-    edits: [{ oldString: "a", newString: "b", replaceAll: false }],
-  });
-});
-
 it("leaves valid input alone and drops unknown keys", () => {
   expect(
     repairToolInput(JSON.stringify({ path: "/w/a.ts", edits: [] }), { path: {}, edits: { type: "array" } }),
@@ -28,7 +17,6 @@ it("unwraps a list sent as a string even when its code has raw line breaks", () 
       newString: 'cur.execute("SELECT ?", (a,))\n    return x',
     },
   ]).replaceAll("\\n", "\n");
-  expect(edits).toContain("\n    return x");
   const repaired = repairToolInput(JSON.stringify({ path: "/w/a.py", edits }), {
     path: {},
     edits: { type: "array" },
@@ -59,7 +47,7 @@ it("requires an explicit replacement and preserves JSON source as text", () => {
   for (const newString of [undefined, null, false]) {
     expect(repairToolInput(JSON.stringify({ ...input, newString }), properties)).toBeNull();
   }
-  for (const newString of ["", "[1,2]"]) {
+  for (const newString of ["new value", "", "[1,2]"]) {
     expect(repairToolInput(JSON.stringify({ ...input, newString }), properties)).toEqual({
       path: input.path,
       edits: [{ oldString: input.oldString, newString, replaceAll: false }],

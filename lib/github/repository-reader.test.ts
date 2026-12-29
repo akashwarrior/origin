@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { listInstallations, repositoryReader } from "./app.server";
+import { listInstallations, prepareRepositoryReader } from "./app.server";
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock("server-only", () => ({}));
@@ -30,7 +30,9 @@ it("limits sandbox access to reading the selected repository's contents", async 
     .mockResolvedValueOnce({ data: { id: 42, full_name: "Acme/app", permissions: { pull: true } } })
     .mockResolvedValueOnce({ data: { id: 7 } })
     .mockResolvedValueOnce({ data: { token: "scoped-reader" } });
-  await expect(repositoryReader("owner", "acme/app")).resolves.toBe("scoped-reader");
+  const issueToken = await prepareRepositoryReader("owner", "acme/app");
+  expect(request).toHaveBeenCalledTimes(2);
+  await expect(issueToken()).resolves.toBe("scoped-reader");
   expect(request.mock.calls[0]).toEqual(["server-user-token", "/repos/acme/app"]);
   const [jwt, endpoint, options] = request.mock.calls[2];
   expect(jwt).toMatch(/\.test-signature$/);
@@ -48,7 +50,7 @@ it.each([
   { full_name: "acme/app" },
 ])("stops before minting a token when access is not confirmed for %j", async (data) => {
   request.mockResolvedValueOnce({ data });
-  await expect(repositoryReader("owner", "acme/app")).rejects.toMatchObject({ status: 403 });
+  await expect(prepareRepositoryReader("owner", "acme/app")).rejects.toMatchObject({ status: 403 });
   expect(request).toHaveBeenCalledTimes(1);
 });
 
