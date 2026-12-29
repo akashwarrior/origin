@@ -2,12 +2,12 @@ import { after } from "next/server";
 import { z } from "zod";
 
 import { HttpError, parseJson, parseSearchParams, route } from "@/lib/http.server";
+import { machineGitStatus } from "@/lib/sessions/changes.server";
 import { FileConflict, MAX_READ_BYTES, readFile } from "@/lib/sessions/container";
 import { requireProject } from "@/lib/projects/access.server";
 import {
   backupWorkspace,
   listMachineFiles,
-  machineGitStatus,
   runningMachine,
   readMachineFileBytes,
   searchMachineFiles,

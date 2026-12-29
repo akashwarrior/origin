@@ -10,6 +10,8 @@ import { Transform } from "node:stream";
 import { promisify } from "node:util";
 import { once } from "node:events";
 
+import { userToken } from "@/lib/github/app.server";
+import { HttpError } from "@/lib/http.server";
 import { BRAND } from "@/lib/brand";
 import { gitAuthHeader } from "@/lib/github/client.server";
 import { exec, shellQuote as quote, type Container } from "./container";
@@ -114,35 +116,74 @@ async function transfer(
   }
 }
 
-export async function dockerCheckout(
+export function checkoutPath(workspace: string, repository: string) {
+  return workspace + "/" + repository.split("/")[1];
+}
+
+// Only the main agent prepares a checkout. A retry must preserve the user's current branch and edits.
+export async function checkoutRepository(
   machine: Container,
-  repo: string,
-  branch: string,
-  path: string,
-  token: string,
+  repository: string,
+  branch: string | null,
+  userId: string,
+  signal: AbortSignal,
 ) {
-  const url = repositoryUrl(repo);
+  const url = repositoryUrl(repository);
+  if (!branch) throw new HttpError(409, "The selected repository has no branch.");
+  const path = checkoutPath(machine.workspace, repository);
+  const existing = `test -d ${quote(path)}/.git`;
+  const stage = `exec 9<.
+flock -w 150 9
+${existing} && exit 0
+test ! -e ${quote(path)}
+staging=$(mktemp -d .checkout-XXXXXXXX)
+trap 'rm -rf -- "$staging"' EXIT`;
+
+  if (machine.remote) {
+    const result = await exec(
+      machine,
+      `set -eu
+${existing} && exit 0
+${stage}
+GIT_TERMINAL_PROMPT=0 git clone --branch ${quote(branch)} -- ${quote(url)} "$staging/repo"
+mv -T -- "$staging/repo" ${quote(path)}`,
+      { signal, timeoutMs: 180_000 },
+    );
+    signal.throwIfAborted();
+    if (result.exitCode !== 0)
+      throw new HttpError(
+        409,
+        "Could not check out the selected repository. Check the branch, GitHub access and workspace path.",
+      );
+    return;
+  }
+
+  const check = await exec(machine, existing, { signal, timeoutMs: 15_000 });
+  if (!check.exitCode) return;
+  const token = await userToken(userId);
   await withBareRepo(async (dir) => {
     const file = join(dir, "checkout.bundle");
     await hostGit(dir, ["check-ref-format", "--branch", branch]);
-    const head = await hostGit(dir, ["ls-remote", "--symref", url, "HEAD"], token);
+    const head = await hostGit(dir, ["ls-remote", "--symref", url, "HEAD"], token, signal);
     const defaultBranch = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(head)?.[1];
     if (!defaultBranch) throw new Error("Could not determine the repository's default branch.");
     const refs = [...new Set([branch, defaultBranch])].map((name) => "refs/heads/" + name);
-    await hostGit(dir, ["fetch", "--no-tags", url, ...refs.map((ref) => ref + ":" + ref)], token);
+    await hostGit(dir, ["fetch", "--no-tags", url, ...refs.map((ref) => ref + ":" + ref)], token, signal);
     await hostGit(dir, ["symbolic-ref", "HEAD", "refs/heads/" + defaultBranch]);
     await hostGit(dir, ["bundle", "create", file, "HEAD", ...refs]);
     await transfer(
       machine,
       `set -eu
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
-cat > "$tmp"
-git clone --quiet --branch ${quote(branch)} "$tmp" ${quote(path)}
-git -C ${quote(path)} remote set-url origin ${quote(url)}
-git -C ${quote(path)} remote set-head origin ${quote(defaultBranch)}`,
+cd -- ${quote(machine.workspace)}
+${stage}
+cat > "$staging/checkout.bundle"
+git clone --quiet --branch ${quote(branch)} "$staging/checkout.bundle" "$staging/repo"
+git -C "$staging/repo" remote set-url origin ${quote(url)}
+git -C "$staging/repo" remote set-head origin ${quote(defaultBranch)}
+mv -T -- "$staging/repo" ${quote(path)}`,
       file,
       true,
+      signal,
     );
   });
 }

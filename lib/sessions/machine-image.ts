@@ -7,7 +7,7 @@ import { docker, dockerFailure } from "./docker";
 export const WORKSPACE = "/workspace";
 export const playwrightPackage = `playwright-core@${dependencies["playwright-core"]}`;
 
-export function gitSetup(scope: "system" | "global") {
+function gitSetup(scope: "system" | "global") {
   return [
     `user.name "${BRAND.name}"`,
     `user.email "${BRAND.slug}-agent@users.noreply.github.com"`,
@@ -15,6 +15,28 @@ export function gitSetup(scope: "system" | "global") {
     "--replace-all safe.directory '*'",
     "advice.detachedHead false",
   ].map((setting) => `git config --${scope} ${setting}`);
+}
+
+// Stock snapshots run as the Daytona user. Only creating /workspace needs root.
+export function daytonaSetup() {
+  const install = `${gitSetup("global").join("\n     ")}
+     mkdir -p "$HOME/.local/bin"
+     corepack enable --install-directory "$HOME/.local/bin"
+     if [ -n "\${GH_TOKEN:-}" ]; then
+       git config --global --replace-all credential.https://github.com.helper '!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=$GH_TOKEN"; fi; }; f'
+     fi`;
+  const version = createHash("sha256").update(install).digest("hex");
+  return `set -eu
+   if [ ! -d ${WORKSPACE} ]; then
+     sudo -n install -d -o "$(id -u)" -g "$(id -g)" ${WORKSPACE}
+   fi
+   export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+   export PATH="$HOME/.local/bin:$PATH"
+   marker="$HOME/.local/.origin-setup"
+   if [ "$(cat "$marker" 2>/dev/null || true)" != "${version}" ]; then
+     ${install}
+     echo "${version}" > "$marker"
+   fi`;
 }
 
 // Local development and evals share this image, tagged by the hash of its Dockerfile.

@@ -3,6 +3,8 @@ import {
   createDaytona,
   daytonaPrices,
   daytonaPreview,
+  daytonaToolbox,
+  forgetToolbox,
   findSandbox,
   setRepositorySecret,
   openDaytonaController,
@@ -32,6 +34,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", api);
 });
 afterEach(() => {
+  forgetToolbox(name);
   api.mockReset();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -144,8 +147,9 @@ it("opens the private controller on the verified startup sandbox without sending
     .mockResolvedValueOnce(json({ exitCode: 0 }))
     .mockResolvedValueOnce(json({ port: 39001, sandboxId: sandbox.id, url: "https://signed.example/" }));
   const ready = await startDaytona({ ...sandbox, state: "starting" });
-  await expect(openDaytonaController("other", 39001, "start", ready)).rejects.toThrow("unrelated");
-  expect(await openDaytonaController(name, 39001, "start", ready)).toBe("https://signed.example");
+  await expect(daytonaToolbox("other", ready)).rejects.toThrow("unrelated");
+  await daytonaToolbox(name, ready);
+  expect(await openDaytonaController(name, 39001, "start")).toBe("https://signed.example");
   expect(api).toHaveBeenCalledTimes(3);
   expect(String(api.mock.calls[1][0])).toBe(
     "https://proxy.app.daytona.io/toolbox/sandbox-id/process/execute",

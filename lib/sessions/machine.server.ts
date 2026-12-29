@@ -14,29 +14,27 @@ import { sessionBusy } from "@/lib/project-chat/runs.server";
 import prisma from "@/lib/prisma";
 import * as container from "./container";
 import { docker, dockerFailure } from "./docker";
-import { ensureImage, IMAGE, WORKSPACE } from "./machine-image";
+import { daytonaSetup, ensureImage, IMAGE, WORKSPACE } from "./machine-image";
 import { IDLE_SLEEP_MS, machineName, readyKey, usesDaytona } from "./machine-runtime";
 import { capMachineSize, DEFAULT_MACHINE, type MachineSize } from "./machines";
-import { prepareRepositoryReader, userToken } from "@/lib/github/app.server";
+import { prepareRepositoryReader } from "@/lib/github/app.server";
 import {
   SandboxCreationError,
   sandboxState,
   createDaytona,
+  daytonaToolbox,
   findSandbox,
   setRepositorySecret,
   startDaytona,
   stopDaytona,
 } from "./daytona";
-import { dockerCheckout, repositoryUrl } from "./git.server";
+import { repositoryUrl } from "./git.server";
 import { CONTROL_PORT, forgetController, workspaceController } from "./controller";
-import type { ActivePort, RepoDiff } from "./session-types";
+import type { ActivePort } from "./session-types";
 
 /** Lifecycle for private Daytona machines and local Docker workspaces. */
 export { WORKSPACE };
 const MACHINE_LABEL = "agent.session";
-/** Prints each git repository under /workspace (at most 3 levels down), relative to it; "." for /workspace itself. */
-const FIND_REPOS = `find . -maxdepth 3 -name node_modules -prune -o -type d -name .git -print0 2>/dev/null | sed -z 's#/\\.git$##; s#^\\./##' | head -z -n 20`;
-
 /** Dedicated ext4/host volume for `/var/lib/docker` so nested overlay2 works natively and pulled images survive sleep. */
 const dockerVolumeName = (projectId: string) => `agent-docker-${projectId}`;
 
@@ -46,8 +44,7 @@ export type WorkspaceStartup = {
   checksMs: number;
   credentialMs: number;
   waitForDaytonaMs: number;
-  controllerMs: number;
-  checkoutOrRestoreMs: number;
+  setupMs: number;
 };
 
 type SessionMachine = container.Container & { startup?: WorkspaceStartup };
@@ -100,7 +97,7 @@ async function setState(projectId: string, machineState: MachineState, machineEr
 type MachineStore = Awaited<ReturnType<typeof chatStreams>>["redis"];
 
 // A terminal, browser and agent can all hit a cold workspace on different functions.
-// Serialize provisioning and teardown, including the repository secret and initial clone.
+// Serialize provisioning and teardown, including the repository secret.
 async function withMachineLease<T>(
   name: string,
   work: (redis: MachineStore) => Promise<T>,
@@ -126,45 +123,6 @@ async function withMachineLease<T>(
   }
 }
 
-const GIT_CREDENTIALS = `set -eu
-test -n "$GH_TOKEN"
-git config --global credential.https://github.com.helper '!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=$GH_TOKEN"; fi; }; f'`;
-
-async function prepareCheckout(
-  machine: container.Container,
-  project: {
-    userId: string;
-    repository: string | null;
-    branch: string | null;
-  },
-  signal?: AbortSignal,
-) {
-  const { repository, branch, userId } = project;
-  if (!repository || !branch) return;
-  const url = repositoryUrl(repository);
-  const path = sessionCheckout(repository);
-  const check = `test -d ${container.shellQuote(path)}/.git`;
-  if (!machine.remote) {
-    const exists = await container.exec(machine, check, { signal, timeoutMs: 15_000 });
-    if (exists.exitCode === 0) return;
-    return dockerCheckout(machine, repository, branch, path, await userToken(userId));
-  }
-  const result = await container.exec(
-    machine,
-    `${check} && exit 0
-${GIT_CREDENTIALS}
-staging=$(mktemp -d .checkout-XXXXXXXX)
-trap 'rm -rf -- "$staging"' EXIT
-GIT_TERMINAL_PROMPT=0 git clone --branch ${container.shellQuote(branch)} -- ${container.shellQuote(url)} "$staging/repo"
-mv -T -- "$staging/repo" ${container.shellQuote(path)}`,
-    { timeoutMs: 180_000, signal },
-  );
-  if (result.exitCode)
-    throw new Error(
-      "Daytona could not check out the selected branch. Verify the GitHub installation and Secrets mount.",
-    );
-}
-
 function machineProject(projectId: string) {
   return prisma.project.findUniqueOrThrow({
     where: { id: projectId },
@@ -172,7 +130,6 @@ function machineProject(projectId: string) {
       cpus: true,
       memoryGb: true,
       repository: true,
-      branch: true,
       userId: true,
       machineState: true,
       sandboxId: true,
@@ -279,25 +236,21 @@ async function bootRemote(projectId: string, machine: SessionMachine, restore = 
           ]);
           const running = await startDaytona(sandbox, signal);
           const ready = Date.now();
-          await workspaceController(name, running);
-          const connected = Date.now();
-          if (restore && project.backupAt) {
-            if (project.repository) {
-              const auth = await container.exec(machine, GIT_CREDENTIALS, { signal, timeoutMs: 15_000 });
-              if (auth.exitCode) throw new Error("Could not set up repository access.");
-            }
+          const toolbox = await daytonaToolbox(name, running);
+          const [code] = await Promise.all([
+            toolbox.execute(daytonaSetup(), 60, signal),
+            workspaceController(name),
+          ]);
+          if (code !== 0) throw new Error("Daytona workspace setup failed.");
+          if (restore && project.backupAt)
             await restoreBackup(projectId, project.backupAt, machine, project.repository, signal);
-          } else {
-            await prepareCheckout(machine, project, signal);
-          }
           machine.startup = {
             action: restore ? "restore" : existing ? "wake" : "create",
             lookupMs: checksStarted - bootStarted,
             checksMs: checked - checksStarted,
             credentialMs: start - checked,
             waitForDaytonaMs: ready - start,
-            controllerMs: connected - ready,
-            checkoutOrRestoreMs: Date.now() - connected,
+            setupMs: Date.now() - ready,
           };
           console.info("Workspace startup", { projectId, ...machine.startup });
           await prisma.project.update({
@@ -309,6 +262,8 @@ async function bootRemote(projectId: string, machine: SessionMachine, restore = 
               machineCheckedAt: new Date(),
             },
           });
+        } else if (sandbox.toolboxProxyUrl) {
+          await daytonaToolbox(name, sandbox);
         }
       } catch (error) {
         forgetController(name);
@@ -436,13 +391,6 @@ async function boot(projectId: string) {
     { timeoutMs: 2 * 60_000 },
   );
   if (created.exitCode !== 0) throw dockerFailure("Creating the session machine", created);
-  try {
-    await prepareCheckout(machine, project);
-  } catch (error) {
-    // Preserve the volume and allow a clean retry after reconnecting GitHub.
-    await docker(["rm", "--force", machine.name], { timeoutMs: 60_000 });
-    throw error;
-  }
   await setState(projectId, "RUNNING");
   return machine;
 }
@@ -473,11 +421,6 @@ export async function machineSize(requested: MachineSize) {
     cpus: Math.min(size.cpus, host.cpus),
     memoryGb: Math.max(1, Math.min(size.memoryGb, host.memoryGb)),
   };
-}
-
-/** Where the session's repository ("owner/name") is cloned. */
-export function sessionCheckout(repository: string) {
-  return `${WORKSPACE}/${repository.split("/")[1]}`;
 }
 
 function waitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -772,12 +715,16 @@ export async function inspectMachine(
 /** Browsing can extend an active session but must never create or wake it. */
 export async function runningMachine(projectId: string) {
   const machine = sessionContainer(projectId);
-  if ((await containerState(machine.name)) !== "RUNNING") return null;
+  if (machine.remote) {
+    const sandbox = await findSandbox(machine.name);
+    if (sandbox?.state !== "started") return null;
+    await daytonaToolbox(machine.name, sandbox);
+  } else if ((await containerState(machine.name)) !== "RUNNING") return null;
   touchMachine(projectId);
   return machine;
 }
 
-const PRUNED = [
+export const PRUNED = [
   "node_modules",
   ".git",
   ".venv",
@@ -803,38 +750,6 @@ export async function listMachineFiles(machine: container.Container, signal?: Ab
     .slice(result.truncated ? 1 : 0)
     .filter(Boolean)
     .sort();
-}
-
-/** Git status of every repository under /workspace: path (relative to /workspace) → "M" | "A" | "D" | "U". */
-export async function machineGitStatus(machine: container.Container, signal?: AbortSignal) {
-  const result = await container.exec(
-    machine,
-    `
-${FIND_REPOS} | while IFS= read -r -d '' repo; do
-  printf '%s\\0' "$repo"
-  git -C "$repo" status --porcelain=v1 -z -uall 2>/dev/null
-  printf '\\0'
-done`,
-    { signal, timeoutMs: 30_000, outputLimit: 4 * 1024 * 1024 },
-  );
-  const status: Record<string, string> = Object.create(null);
-  if (result.truncated) return status;
-  const entries = result.stdout.split("\0");
-  let repo = "";
-  for (let index = 0; index < entries.length; index++) {
-    const entry = entries[index];
-    if (!repo || !entry) {
-      repo = entry;
-      continue;
-    }
-    const code = entry.slice(0, 2);
-    const file = entry.slice(3);
-    // In porcelain -z, a rename or copy is followed by the old name.
-    if (/[RC]/.test(code)) index++;
-    const path = repo === "." ? file : `${repo}/${file}`;
-    status[path] = code === "??" ? "U" : code.includes("D") ? "D" : code.includes("A") ? "A" : "M";
-  }
-  return status;
 }
 
 /** A file's bytes, base64-encoded on the machine so binary content survives the trip. */
@@ -874,97 +789,4 @@ export async function searchMachineFiles(
     ([, path, line, text]) => ({ path, line: Number(line), text }),
   );
   return { matches: matches.slice(0, 500), truncated: result.truncated || matches.length > 500 };
-}
-
-const DIFF_BASE = `def=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
-base=$(git merge-base HEAD "$def" 2>/dev/null || git rev-parse --verify --quiet HEAD || git hash-object -t tree /dev/null)`;
-
-/** Keep the file index independent of patch sizes. NUL-delimited paths can contain tabs and quotes. */
-export async function machineDiff(
-  machine: container.Container,
-  signal?: AbortSignal,
-): Promise<{ repos: RepoDiff[]; truncated: boolean }> {
-  const result = await container.exec(
-    machine,
-    `set -e
-${FIND_REPOS} | while IFS= read -r -d '' repo; do
-  cd "${WORKSPACE}/$repo" || continue
-  ${DIFF_BASE}
-  printf 'R%s\\0%s\\0%s\\0' "$repo" "$(git branch --show-current)" "\${def:-HEAD}"
-  git diff --numstat --no-renames --no-ext-diff -z "$base" | sed -z 's/^/F/'
-  git ls-files --others --exclude-standard -z | sed -z 's/^/U/'
-done`,
-    { signal, outputLimit: 4 * 1024 * 1024, timeoutMs: 60_000 },
-  );
-  if (result.exitCode) throw new Error("Could not list repository changes.");
-  const repos: RepoDiff[] = [];
-  const fields = result.stdout.split("\0");
-  let current: RepoDiff | undefined;
-  // Docker keeps a tail on overflow. Skip the possibly partial record and flag the view as incomplete.
-  for (let i = result.truncated ? 1 : 0; i < fields.length; i++) {
-    const entry = fields[i];
-    if (entry.startsWith("R")) {
-      current = { repo: entry.slice(1), branch: fields[++i] || "HEAD", base: fields[++i], files: [] };
-      repos.push(current);
-    } else if (current && entry.startsWith("U")) {
-      current.files.push({ path: entry.slice(1), untracked: true, added: 0, removed: 0 });
-    } else if (current && entry.startsWith("F")) {
-      const [, added, removed, path] = /^F(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(entry) ?? [];
-      if (path) current.files.push({ path, added: Number(added) || 0, removed: Number(removed) || 0 });
-    }
-  }
-  return { repos: repos.filter(({ files }) => files.length), truncated: result.truncated };
-}
-
-/** A bounded preview of one literal changed path, fetched only when its row is expanded. */
-export async function machineFileDiff(
-  machine: container.Container,
-  repo: string,
-  path: string,
-  signal?: AbortSignal,
-) {
-  const limit = 256 * 1024;
-  const result = await container.exec(
-    machine,
-    `set -eo pipefail
-cd -- "$REPO"
-[ -d .git ]
-${DIFF_BASE}
-if git --literal-pathspecs ls-files --others --exclude-standard -- "$FILE" | grep -q .; then
-  git diff --no-ext-diff --no-color --no-index -- /dev/null "$FILE" | head -c ${limit + 1} || { code=$?; [ "$code" = 1 ] || [ "$code" = 141 ]; }
-else
-  git --literal-pathspecs diff --no-ext-diff --no-color --no-renames "$base" -- "$FILE" | head -c ${limit + 1} || [ "$?" = 141 ]
-fi`,
-    { signal, env: { REPO: repo, FILE: path }, outputLimit: limit + 1024, timeoutMs: 30_000 },
-  );
-  if (result.exitCode) throw new Error("Could not load the file diff.");
-  const lines = result.stdout.split("\n", 2_001);
-  return {
-    chunk: lines.slice(0, 2_000).join("\n"),
-    truncated: lines.length > 2_000 || Buffer.byteLength(result.stdout) > limit,
-  };
-}
-
-/** What is on the machine now, for the agent's context at the start of a turn. */
-export async function describeWorkspace(projectId: string, signal?: AbortSignal) {
-  const result = await inspectMachine(
-    projectId,
-    `
-shopt -s nullglob dotglob
-for d in *; do
-  case "$d" in ${PRUNED.join("|")}) continue ;; esac
-  if [ -d "$d/.git" ]; then
-    echo "- ${WORKSPACE}/$d (git: $(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null), $(git -C "$d" status --porcelain 2>/dev/null | wc -l) uncommitted changes)"
-  else
-    echo "- ${WORKSPACE}/$d"
-  fi
-done 2>/dev/null | head -n 30
-for f in /tmp/agent/bg-*.pid; do
-  n=$(basename "$f" .pid); p=$(cat "$f"); kill -0 -- -"$p" 2>/dev/null && echo "- background process '\${n#bg-}' is running (log /tmp/agent/$n.log)"
-done
-true`,
-    { signal, timeoutMs: 20_000 },
-  );
-  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || "Could not inspect the session machine");
-  return result.stdout.trim();
 }

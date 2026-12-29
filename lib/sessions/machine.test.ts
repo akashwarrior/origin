@@ -15,20 +15,18 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { machineDiff, machineFileDiff, machineGitStatus } from "./changes.server";
 import { FileConflict, readFile, startBackground, writeFile } from "./container";
 import { docker } from "./docker";
 import { reserveMachine } from "./limits.server";
+import { describeWorkspace } from "./session-context.server";
 import { machineName } from "./machine-runtime";
 import {
   runOnMachine,
-  describeWorkspace,
   runningMachine,
   listMachineFiles,
   searchMachineFiles,
   ensureMachine,
-  machineDiff,
-  machineFileDiff,
-  machineGitStatus,
   readMachineFileBytes,
   removeMachine,
   sleepMachine,
@@ -42,7 +40,7 @@ vi.mock("@/lib/prisma", () => ({
   default: {
     project: {
       update: updateProject,
-      findUniqueOrThrow: async () => ({ cpus: 8, memoryGb: 16 }),
+      findUniqueOrThrow: async () => ({ cpus: 8, memoryGb: 16, repository: "acme/app", branch: "main" }),
     },
   },
 }));
@@ -101,6 +99,7 @@ it("starts a size-limited local session with its own Docker storage", async () =
   expect(args).toContain(`type=volume,source=agent-docker-${project},target=/var/lib/docker`);
   expect(args.join(" ")).not.toContain("docker.sock");
   expect(args.join(" ")).not.toContain("GH_TOKEN");
+  expect(vi.mocked(docker).mock.calls.map(([args]) => args[0])).not.toContain("exec");
 });
 
 it("keeps machine reads and idle sleep separate from the session activity timestamp", async () => {

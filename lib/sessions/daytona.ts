@@ -20,6 +20,12 @@ const pathFor = (name: string) => "/sandbox/" + encodeURIComponent(name);
 
 export class SandboxCreationError extends Error {}
 
+function authorization() {
+  const key = process.env.DAYTONA_API_KEY?.trim();
+  if (!key) throw new Error("DAYTONA_API_KEY is required for Daytona machines.");
+  return "Bearer " + key;
+}
+
 // Daytona v0 control plane. Never forward API error bodies (they may contain submitted credentials).
 async function api<T>(
   path: string,
@@ -27,15 +33,13 @@ async function api<T>(
   body?: unknown,
   { missing, signal, analytics }: { missing?: boolean; signal?: AbortSignal; analytics?: boolean } = {},
 ): Promise<T> {
-  const key = process.env.DAYTONA_API_KEY?.trim();
-  if (!key) throw new Error("DAYTONA_API_KEY is required for Daytona machines.");
   const base = analytics ? "https://analytics.app.daytona.io" : "https://app.daytona.io/api";
   const response = await fetch(base + path, {
     method,
     redirect: "error",
     cache: "no-store",
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
-    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+    headers: { Authorization: authorization(), "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (missing && response.status === 404) return null as T;
@@ -216,38 +220,83 @@ export async function stopDaytona(name: string, remove: boolean, current?: Sandb
   }
 }
 
-// Use the toolbox only to start the controller. All subsequent traffic is scoped to a single
-// private port, with no organization key or sandbox-wide preview token on that connection.
-export async function openDaytonaController(name: string, port: number, command: string, ready?: Sandbox) {
-  const sandbox = ready ? verifySandbox(name, ready) : await findSandbox(name);
-  if (sandbox?.state !== "started") throw new Error("The Daytona machine is not running.");
-  const path = pathFor(sandbox.id);
-  const proxy = sandbox.toolboxProxyUrl || (await api<{ url: string }>(path + "/toolbox-proxy-url")).url;
-  const endpoint = new URL(
-    proxy.replace(/\/+$/, "") + "/" + encodeURIComponent(sandbox.id) + "/process/execute",
-  );
-  if (
-    endpoint.protocol !== "https:" ||
-    !endpoint.hostname.endsWith(".daytona.io") ||
-    endpoint.username ||
-    endpoint.password
-  )
-    throw new Error("Invalid Daytona toolbox URL.");
-  const response = await fetch(endpoint, {
-    method: "POST",
-    redirect: "error",
-    cache: "no-store",
-    signal: AbortSignal.timeout(65_000),
-    headers: {
-      Authorization: "Bearer " + process.env.DAYTONA_API_KEY!.trim(),
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ command, cwd: "/", timeout: 60 }),
+const toolboxes = workspaceCache<Toolbox>(240_000);
+export const forgetToolbox = toolboxes.forget;
+
+export async function daytonaToolbox(name: string, ready?: Sandbox) {
+  if (ready) {
+    verifySandbox(name, ready);
+    forgetToolbox(name);
+  }
+  return toolboxes.get(name, async () => {
+    const sandbox = ready ?? (await findSandbox(name));
+    if (sandbox?.state !== "started") throw new Error("The Daytona machine is not running.");
+    const { id, toolboxProxyUrl } = sandbox;
+    const proxy = toolboxProxyUrl || (await api<{ url: string }>(pathFor(id) + "/toolbox-proxy-url")).url;
+    return new Toolbox(id, proxy);
   });
-  if (!response.ok) throw new Error(`Daytona toolbox failed (${response.status}).`);
-  const result = await response.json();
-  if ((result.exitCode ?? result.code) !== 0) throw new Error("Could not start the workspace controller.");
-  return signedPort(sandbox.id, port);
+}
+
+// Bind the whole operation (including cleanup) to the same verified sandbox ID.
+class Toolbox {
+  readonly id: string;
+  readonly #base: string;
+
+  constructor(id: string, proxy: string) {
+    const endpoint = new URL(proxy);
+    if (
+      endpoint.protocol !== "https:" ||
+      !endpoint.hostname.endsWith(".daytona.io") ||
+      endpoint.username ||
+      endpoint.password ||
+      endpoint.search ||
+      endpoint.hash
+    )
+      throw new Error("Invalid Daytona toolbox URL.");
+    this.id = id;
+    this.#base = endpoint.href.replace(/\/+$/, "") + "/" + encodeURIComponent(id);
+  }
+
+  async #request(
+    path: string,
+    timeoutMs: number,
+    options: { signal?: AbortSignal; body?: string | FormData; method?: string } = {},
+  ) {
+    const { signal, body, method = body ? "POST" : "GET" } = options;
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const response = await fetch(this.#base + path, {
+      method,
+      redirect: "error",
+      cache: "no-store",
+      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      headers: {
+        Authorization: authorization(),
+        ...(typeof body === "string" && { "Content-Type": "application/json" }),
+      },
+      body,
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Daytona toolbox ${path.split("?")[0]} failed (${response.status}).`);
+    }
+    return response;
+  }
+
+  async execute(command: string, timeout: number, signal?: AbortSignal) {
+    const response = await this.#request("/process/execute", (timeout + 5) * 1000, {
+      signal,
+      body: JSON.stringify({ command, cwd: "/", timeout }),
+    });
+    const result = await response.json();
+    return result.exitCode ?? result.code;
+  }
+}
+
+export async function openDaytonaController(name: string, port: number, command: string) {
+  const toolbox = await daytonaToolbox(name);
+  const [code, origin] = await Promise.all([toolbox.execute(command, 60), signedPort(toolbox.id, port)]);
+  if (code !== 0) throw new Error("Could not start the workspace controller.");
+  return origin;
 }
 
 async function signedPort(id: string, port: number) {

@@ -30,7 +30,7 @@ export async function syncSandbox(project: Observation) {
   )
     return;
   // If the worker exited before registering a sandbox, the next explicit
-  // start must finish provisioning and checkout before it is usable.
+  // start must finish provisioning before it is usable.
   if (!project.sandboxId) {
     if (project.machineState === "BOOTING")
       await prisma.project.updateMany({
@@ -56,7 +56,7 @@ export async function syncSandbox(project: Observation) {
     Date.now() - project.machineCheckedAt.getTime() < 60_000
   )
     return;
-  // Even a sandbox that reappears after a 404 can have an unfinished checkout.
+  // Even a sandbox that reappears after a 404 can have unfinished machine setup.
   // An explicit retry must verify setup before exposing it.
   const interrupted =
     state !== "MISSING" &&

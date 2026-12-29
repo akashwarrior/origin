@@ -21,6 +21,7 @@ import { AssetStatus, ChatMessageRole } from "@/generated/prisma/enums";
 import { HttpError } from "@/lib/http.server";
 import prisma from "@/lib/prisma";
 import { errorMessage } from "@/lib/utils";
+import { checkoutRepository } from "@/lib/sessions/git.server";
 import { sessionEnvironment } from "@/lib/sessions/agent-environment.server";
 import { keepRunAwake } from "@/lib/sessions/sandbox-sync.server";
 import {
@@ -743,6 +744,7 @@ type RunScorecard = AgentOutcome["scorecard"] & {
     workerInvokedMs?: number;
     workerStartedMs: number;
     workspaceMs?: number;
+    checkoutMs?: number;
     workspace?: WorkspaceStartup;
     agentStartedMs?: number;
     firstOutputMs?: number;
@@ -967,19 +969,33 @@ async function prepareContext(
   scorecard: RunScorecard,
 ) {
   const start = Date.now();
-  const [{ messages, storedModelParts, checkpointed, latestUser, contextMessageId }, settings] =
+  const [{ messages, storedModelParts, checkpointed, latestUser, contextMessageId }, settings, machine] =
     await Promise.all([
       prepareHistory(thread, trigger, env, target),
       prisma.project.findUniqueOrThrow({
         where: { id: thread.projectId },
-        select: { compactAt: true, user: { select: { compactAt: true } } },
+        select: {
+          userId: true,
+          repository: true,
+          branch: true,
+          compactAt: true,
+          user: { select: { compactAt: true } },
+        },
       }),
       ensureMachine(thread.projectId, signal).then((machine) => {
-        if (!scorecard.startup) return;
-        scorecard.startup.workspaceMs = Date.now() - start;
-        if (machine.startup) scorecard.startup.workspace = machine.startup;
+        if (scorecard.startup) {
+          scorecard.startup.workspaceMs = Date.now() - start;
+          if (machine.startup) scorecard.startup.workspace = machine.startup;
+        }
+        return machine;
       }),
     ]);
+  // Repository instructions must come from the selected checkout. Side chats and subagents share it.
+  if (thread.kind === "MAIN" && settings.repository) {
+    const checkoutStarted = Date.now();
+    await checkoutRepository(machine, settings.repository, settings.branch, settings.userId, signal);
+    if (scorecard.startup) scorecard.startup.checkoutMs = Date.now() - checkoutStarted;
+  }
   const [instructions, context] = await Promise.all([
     instructionsFor(thread, env, signal),
     contextMessageId ? buildSessionContext(thread.projectId, signal) : undefined,

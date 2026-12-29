@@ -7,7 +7,8 @@ import prisma from "@/lib/prisma";
 import { SUBAGENT_KINDS } from "@/lib/project-chat/threads.server";
 import { errorMessage } from "@/lib/utils";
 import { usesDaytona } from "./machine-runtime";
-import { describeWorkspace, listActivePorts, machineSize, sessionCheckout } from "./machine.server";
+import { checkoutPath } from "./git.server";
+import { inspectMachine, listActivePorts, machineSize, PRUNED, WORKSPACE } from "./machine.server";
 import { getBrowser } from "./browser.server";
 import { capMachineSize, describeMachine } from "./machines";
 
@@ -74,7 +75,7 @@ export async function buildSessionContext(projectId: string, signal?: AbortSigna
   }
   if (project.repository) {
     lines.push(
-      `Repository for this session: ${project.repository}, branch ${project.branch}, cloned to ${sessionCheckout(project.repository)} when the machine was created.`,
+      `Repository for this session: ${project.repository}, starting branch ${project.branch}, checkout path ${checkoutPath(WORKSPACE, project.repository)}.`,
     );
   }
   lines.push("", "Currently in /workspace:", workspace || "- (empty: nothing cloned yet)");
@@ -105,4 +106,28 @@ export async function buildSessionContext(projectId: string, signal?: AbortSigna
     }
   }
   return lines.join("\n");
+}
+
+/** What is on the machine now, for the agent's context at the start of a turn. */
+export async function describeWorkspace(projectId: string, signal?: AbortSignal) {
+  const result = await inspectMachine(
+    projectId,
+    `
+shopt -s nullglob dotglob
+for d in *; do
+  case "$d" in ${PRUNED.join("|")}) continue ;; esac
+  if [ -d "$d/.git" ]; then
+    echo "- ${WORKSPACE}/$d (git: $(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null), $(git -C "$d" status --porcelain 2>/dev/null | wc -l) uncommitted changes)"
+  else
+    echo "- ${WORKSPACE}/$d"
+  fi
+done 2>/dev/null | head -n 30
+for f in /tmp/agent/bg-*.pid; do
+  n=$(basename "$f" .pid); p=$(cat "$f"); kill -0 -- -"$p" 2>/dev/null && echo "- background process '\${n#bg-}' is running (log /tmp/agent/$n.log)"
+done
+true`,
+    { signal, timeoutMs: 20_000 },
+  );
+  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || "Could not inspect the session machine");
+  return result.stdout.trim();
 }

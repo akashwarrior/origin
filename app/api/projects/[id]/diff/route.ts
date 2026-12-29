@@ -2,7 +2,8 @@ import { z } from "zod";
 
 import { HttpError, parseSearchParams, route } from "@/lib/http.server";
 import { requireProject } from "@/lib/projects/access.server";
-import { machineDiff, machineFileDiff, runningMachine } from "@/lib/sessions/machine.server";
+import { machineDiff, machineFileDiff } from "@/lib/sessions/changes.server";
+import { runningMachine } from "@/lib/sessions/machine.server";
 
 export const maxDuration = 120;
 

@@ -1,11 +1,13 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { importCommits, repositoryUrl, withBareRepo } from "./git.server";
+import { workspaceJson } from "./controller";
+import { checkoutRepository, importCommits, repositoryUrl, withBareRepo } from "./git.server";
 
+vi.mock("./controller", () => ({ workspaceJson: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ auth: {} }));
 
@@ -65,5 +67,64 @@ it("transfers new commits twice without copying sandbox config, hooks or working
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("retries a failed agent checkout without resetting the working branch or local edits", async () => {
+  const home = mkdtempSync(join(tmpdir(), "origin-checkout-"));
+  try {
+    const remote = join(home, "source");
+    const workspace = join(home, "workspace");
+    mkdirSync(workspace);
+    const repo = join(workspace, "app");
+    const branch = "topic/it's-ready";
+    git(home, "init", "-q", "-b", branch, remote);
+    git(
+      remote,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.org",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "initial",
+    );
+    const machine = { name: "test", remote: true, workspace };
+    const checkout = (ref: string) =>
+      checkoutRepository(machine, "acme/app", ref, "owner", AbortSignal.timeout(5000));
+    vi.mocked(workspaceJson).mockImplementation(async (_name, _route, body) => {
+      const { script, options } = body as { script: string; options: { cwd: string } };
+      const result = spawnSync("bash", ["-c", script], {
+        cwd: options.cwd,
+        encoding: "utf8",
+        timeout: 5000,
+        env: {
+          NODE_ENV: "test",
+          HOME: home,
+          PATH: process.env.PATH,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_ALLOW_PROTOCOL: "file",
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "url.file://" + remote + ".insteadOf",
+          GIT_CONFIG_VALUE_0: "https://github.com/acme/app.git",
+        },
+      });
+      if (result.error) throw result.error;
+      return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr };
+    });
+    await expect(checkout("missing")).rejects.toThrow("Could not check out");
+    expect(readdirSync(workspace)).toEqual([]);
+    await checkout(branch);
+    expect(git(repo, "branch", "--show-current")).toBe(branch);
+    git(repo, "switch", "-c", "agent/changes");
+    writeFileSync(join(repo, "draft"), "unsaved work");
+    await checkout(branch);
+    expect(git(repo, "branch", "--show-current")).toBe("agent/changes");
+    expect(readFileSync(join(repo, "draft"), "utf8")).toBe("unsaved work");
+  } finally {
+    vi.mocked(workspaceJson).mockReset();
+    rmSync(home, { recursive: true, force: true });
   }
 });

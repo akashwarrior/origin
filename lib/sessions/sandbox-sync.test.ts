@@ -165,7 +165,7 @@ it("keeps a background worker alive without browser activity and stops pinging a
   expect(api).toHaveBeenCalledTimes(count);
 });
 
-it("leaves a boot alone until the worker deadline and requires checkout on a late start", async () => {
+it("leaves a boot alone until the worker deadline and requires setup on a late start", async () => {
   const starting = { ...project, machineState: "BOOTING" as const, bootStartedAt: new Date() };
   expect(await syncSandbox(starting)).toBeUndefined();
   expect(api).not.toHaveBeenCalled();
