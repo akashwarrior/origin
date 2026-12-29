@@ -267,13 +267,9 @@ async function signedPort(id: string, port: number) {
 
 const previews = workspaceCache<URL>(240_000);
 
-export function daytonaPreview(name: string, port: number, sandboxId: string) {
-  return previews.get(sandboxId + ":" + port, async () => {
-    const sandbox = await findSandbox(name);
-    if (sandbox?.state !== "started" || sandbox.id !== sandboxId)
-      throw new Error("The Daytona machine is not running.");
-    return new URL(await signedPort(sandbox.id, port));
-  });
+// Use the authenticated project's sandbox ID. signedPort checks both ID and port in Daytona's reply.
+export function daytonaPreview(sandboxId: string, port: number) {
+  return previews.get(sandboxId + ":" + port, async () => new URL(await signedPort(sandboxId, port)));
 }
 
 export async function keepDaytonaActive(id: string) {

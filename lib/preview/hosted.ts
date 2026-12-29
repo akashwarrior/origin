@@ -5,9 +5,8 @@ import { Readable } from "node:stream";
 import { WebSocket } from "ws";
 import { authorizeRequest, browserHeaders, type Dependencies } from "./proxy";
 import { previewTiming } from "./timing.server";
-import type { Target } from "./target";
 
-type HostedDependencies = Dependencies & { endpoint: (target: Target, sandboxId: string) => Promise<URL> };
+type HostedDependencies = Dependencies & { endpoint: (sandboxId: string, port: number) => Promise<URL> };
 const agent = new https.Agent({ keepAlive: true, maxSockets: 16, maxTotalSockets: 128, timeout: 30_000 });
 const unavailable = () =>
   new Response("Preview unavailable", { status: 502, headers: { "cache-control": "no-store" } });
@@ -55,7 +54,7 @@ export function hostedPreview(deps: HostedDependencies) {
     const { target, path, url, monitor, headers: out } = result;
     if (!result.sandboxId) return unavailable();
     const authorized = performance.now();
-    const endpoint = await deps.endpoint(target, result.sandboxId).catch(() => null);
+    const endpoint = await deps.endpoint(result.sandboxId, target.port).catch(() => null);
     if (!endpoint) return unavailable();
     // Daytona routes by host. Keep the browser on the authenticated Origin host.
     out.host = endpoint.host;

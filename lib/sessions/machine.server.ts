@@ -610,7 +610,7 @@ export async function removeMachine(projectId: string) {
   }
 }
 
-/** A bookmarkable address. The proxy authorizes the visitor before opening any connection. */
+/** The browser gets an Origin URL. Daytona credentials stay on the server. */
 export function getPreviewUrl(projectId: string, port: number) {
   if (!previewablePort(port) || (!process.env.PREVIEW_ORIGIN && !localPreview())) return undefined;
   return previewOrigin({ projectId, port });

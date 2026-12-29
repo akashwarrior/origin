@@ -160,26 +160,22 @@ it("shares a signed link across assets on one port and refreshes it before expir
   const link = (port: number, token: string) =>
     json({ sandboxId: sandbox.id, port, url: "https://" + token + ".example/" });
   api
-    .mockResolvedValueOnce(json(sandbox))
     .mockResolvedValueOnce(link(3000, "first"))
-    .mockResolvedValueOnce(json(sandbox))
     .mockResolvedValueOnce(link(3000, "wrong-port"))
-    .mockResolvedValueOnce(json(sandbox))
     .mockResolvedValueOnce(link(4000, "second"))
-    .mockResolvedValueOnce(json(sandbox))
-    .mockResolvedValueOnce(link(3000, "renewed"));
-  const assets = await Promise.all(Array.from({ length: 12 }, () => daytonaPreview(name, 3000, sandbox.id)));
-  expect(assets.every((url) => url.hostname === "first.example")).toBe(true);
-  expect(api).toHaveBeenCalledTimes(2);
-  expect(api.mock.calls[1][0]).toContain("/ports/3000/signed-preview-url");
-  await expect(daytonaPreview(name, 4000, sandbox.id)).rejects.toThrow("Invalid Daytona preview URL");
-  expect((await daytonaPreview(name, 4000, sandbox.id)).hostname).toBe("second.example");
-  api
-    .mockResolvedValueOnce(json({ ...sandbox, id: "restored" }))
+    .mockResolvedValueOnce(link(3000, "renewed"))
+    .mockResolvedValueOnce(link(3000, "wrong-sandbox"))
     .mockResolvedValueOnce(json({ sandboxId: "restored", port: 3000, url: "https://restored.example/" }));
+  const assets = await Promise.all(Array.from({ length: 12 }, () => daytonaPreview(sandbox.id, 3000)));
+  expect(assets.every((url) => url.hostname === "first.example")).toBe(true);
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(api.mock.calls[0][0]).toContain("/sandbox/sandbox-id/ports/3000/signed-preview-url");
+  await expect(daytonaPreview(sandbox.id, 4000)).rejects.toThrow("Invalid Daytona preview URL");
+  expect((await daytonaPreview(sandbox.id, 4000)).hostname).toBe("second.example");
   vi.setSystemTime(Date.now() + 245_000);
-  expect((await daytonaPreview(name, 3000, sandbox.id)).hostname).toBe("renewed.example");
-  expect((await daytonaPreview(name, 3000, "restored")).hostname).toBe("restored.example");
+  expect((await daytonaPreview(sandbox.id, 3000)).hostname).toBe("renewed.example");
+  await expect(daytonaPreview("restored", 3000)).rejects.toThrow("Invalid Daytona preview URL");
+  expect((await daytonaPreview("restored", 3000)).hostname).toBe("restored.example");
 });
 
 it("refuses to send the provider key to an insecure toolbox", async () => {

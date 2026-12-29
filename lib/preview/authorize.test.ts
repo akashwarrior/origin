@@ -7,6 +7,7 @@ import { beginPreview } from "./access";
 import { previewConfig } from "./target";
 
 const mocks = vi.hoisted(() => ({
+  hosted: false,
   getSession: vi.fn(),
   project: vi.fn(),
   ports: vi.fn(),
@@ -16,6 +17,11 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession: mocks.getSession } } }));
 vi.mock("@/lib/prisma", () => ({ default: { project: { findFirst: mocks.project } } }));
 vi.mock("@/lib/sessions/machine.server", () => ({ listActivePorts: mocks.ports }));
+vi.mock("@/lib/sessions/machine-runtime", () => ({
+  get usesDaytona() {
+    return mocks.hosted;
+  },
+}));
 vi.mock("@/lib/preview/redis", () => ({ previewStore: mocks.store }));
 
 const target = { projectId: "project1", port: 3000 };
@@ -35,6 +41,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  mocks.hosted = false;
   vi.resetAllMocks();
   vi.unstubAllEnvs();
 });
@@ -70,10 +77,19 @@ it("denies another account before inspecting the sandbox", async () => {
   expect(mocks.ports).not.toHaveBeenCalled();
 });
 
-it("does not wake sleeping machines or issue grants for closed ports", async () => {
+it("only authorizes a running Daytona workspace owned by the user, without executing a port scan", async () => {
+  mocks.hosted = true;
+  mocks.project.mockResolvedValueOnce(null);
+  expect((await authorize()).status).toBe(404);
   mocks.project.mockResolvedValueOnce({ id: target.projectId, machineState: "SLEEPING" });
   expect((await authorize()).status).toBe(404);
+  const response = await authorize();
+  expect(response.status).toBe(303);
+  expect(response.headers.get("location")).toContain("/.origin/authorize?code=");
   expect(mocks.ports).not.toHaveBeenCalled();
+});
+
+it("denies a closed Docker port", async () => {
   mocks.ports.mockResolvedValue([{ port: 4000 }]);
   expect((await authorize()).status).toBe(404);
 });

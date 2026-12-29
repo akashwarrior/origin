@@ -232,7 +232,7 @@ it("forwards hosted live reload directly to the preview port after authenticatio
     const reply = once(client, "message", { signal: AbortSignal.timeout(2000) });
     client.send("reload");
     expect(String((await reply)[0])).toBe("/hmr|vite-hmr||reload");
-    expect(endpoint).toHaveBeenCalledWith(target, "one");
+    expect(endpoint).toHaveBeenCalledWith("one", target.port);
   } finally {
     client.terminate();
     for (const peer of upstream.clients) peer.terminate();

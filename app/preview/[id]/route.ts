@@ -5,7 +5,7 @@ import { previewStore } from "@/lib/preview/redis";
 import { previewTiming } from "@/lib/preview/timing.server";
 import { previewConfig } from "@/lib/preview/target";
 import { getOwnedProject } from "@/lib/projects/access.server";
-import { listActivePorts } from "@/lib/sessions/machine.server";
+import { usesDaytona } from "@/lib/sessions/machine-runtime";
 
 const headers = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" };
 const redirect = (location: string) => new Response(null, { status: 303, headers: { ...headers, location } });
@@ -21,7 +21,6 @@ export const GET = route(async (request, { params }: RouteContext<"/preview/[id]
   const session = await auth.api.getSession({ headers: request.headers });
   if (!session) return redirect(new URL("/login?preview=" + id, config.app).href);
   const signedIn = performance.now();
-  let portMs = 0;
   const grant = await authorizePreview(
     await previewStore(),
     config,
@@ -30,9 +29,10 @@ export const GET = route(async (request, { params }: RouteContext<"/preview/[id]
     async ({ projectId, port }) => {
       const project = await getOwnedProject(projectId, session.user.id);
       if (project?.machineState !== "RUNNING") return false;
-      const checking = performance.now();
+      // Daytona routes the requested port directly. Only local Docker needs discovery here.
+      if (usesDaytona) return true;
+      const { listActivePorts } = await import("@/lib/sessions/machine.server");
       const ports = await listActivePorts(projectId, request.signal);
-      portMs = performance.now() - checking;
       return ports.some((entry) => entry.port === port);
     },
   );
@@ -42,8 +42,7 @@ export const GET = route(async (request, { params }: RouteContext<"/preview/[id]
     "server-timing",
     previewTiming(request, grant.target, "access", {
       session: signedIn - start,
-      grant: performance.now() - signedIn - portMs,
-      port: portMs,
+      grant: performance.now() - signedIn,
     }),
   );
   return response;

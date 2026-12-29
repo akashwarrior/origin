@@ -2,7 +2,6 @@ import { route } from "@/lib/http.server";
 import { hostedPreview } from "@/lib/preview/hosted";
 import { previewDependencies } from "@/lib/preview/service";
 import { daytonaPreview } from "@/lib/sessions/daytona";
-import { machineName } from "@/lib/sessions/machine-runtime";
 
 export const maxDuration = 300;
 let serve: ReturnType<typeof hostedPreview>;
@@ -11,10 +10,7 @@ let serve: ReturnType<typeof hostedPreview>;
 export const GET = route(async (request) => {
   if (!process.env.PREVIEW_ORIGIN || !request.headers.has("x-origin-path"))
     return new Response(null, { status: 404 });
-  serve ??= hostedPreview({
-    ...previewDependencies(),
-    endpoint: ({ projectId, port }, sandboxId) => daytonaPreview(machineName(projectId), port, sandboxId),
-  });
+  serve ??= hostedPreview({ ...previewDependencies(), endpoint: daytonaPreview });
   return serve(request);
 });
 
