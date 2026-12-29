@@ -118,3 +118,59 @@ it("rejects a stream that ends without a terminal response event", async () => {
   setModelClient(fakeModel([streamed({ text: "Partial" }).slice(0, -1)]));
   await expect(run()).rejects.toThrow("ended before completion");
 });
+
+it("resumes a timed-out model request after a completed step without repeating the tool", async () => {
+  const controller = new AbortController();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100);
+  const model = fakeModel([
+    streamed({ toolName: "check", input: {} }),
+    () => {
+      clock.mockReturnValue(270_000);
+      controller.abort(new DOMException("Worker deadline", "TimeoutError"));
+      return streamed({ text: "Lost" });
+    },
+    streamed({ text: "Done." }),
+  ]);
+  setModelClient(model);
+  const execute = vi.fn(async () => "checked");
+  const tools = { check: tool({ description: "Check", inputSchema: z.strictObject({}), execute }) };
+  try {
+    const first = await run({ maxSteps: 2, tools, signal: controller.signal, pauseAt: 250_000 });
+    expect(first.paused).toBe(true);
+    const resumed = await run({ maxSteps: 2, tools, progress: first });
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(sent(model.calls[2])).toContain("checked");
+    expect(resumed.text).toBe("Done.");
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("does not requeue an interrupted model response once a tool has started", async () => {
+  const controller = new AbortController();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100);
+  const model = fakeModel([
+    streamed({ toolName: "write", input: {}, toolCallId: "first" }),
+    streamed({ toolName: "write", input: {}, toolCallId: "second" }),
+  ]);
+  setModelClient(model);
+  const write = tool({
+    description: "Write",
+    inputSchema: z.strictObject({}),
+    async execute(_, { toolCallId }) {
+      if (toolCallId === "second") {
+        clock.mockReturnValue(270_000);
+        controller.abort(new DOMException("Worker deadline", "TimeoutError"));
+      }
+      return "written";
+    },
+  });
+  try {
+    await expect(
+      run({ maxSteps: 2, tools: { write }, signal: controller.signal, pauseAt: 250_000 }),
+    ).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(model.calls).toHaveLength(2);
+  } finally {
+    clock.mockRestore();
+  }
+});

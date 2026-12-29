@@ -96,7 +96,13 @@ export class Inbox {
   }
 }
 
-export type LoopProgress = { messages: ModelMessage[]; responseMessages: ModelMessage[]; steps: LoopStep[] };
+export type LoopProgress = {
+  messages: ModelMessage[];
+  responseMessages: ModelMessage[];
+  steps: LoopStep[];
+  /** A complete model response with only the first N tool calls settled, in emission order. */
+  pending?: { step: LoopStep; results: (ToolResultPart | null)[] };
+};
 
 export type LoopOptions = {
   progress?: LoopProgress;
@@ -130,13 +136,8 @@ export type LoopOptions = {
   repairInput?: (toolName: string, input: unknown) => unknown;
 };
 
-type LoopResult = {
+type LoopResult = LoopProgress & {
   paused?: boolean;
-  /** The working context at the end (compacted, if it was). */
-  messages: ModelMessage[];
-  /** Everything this run added to the conversation, in order: for storing and replaying the turn. */
-  responseMessages: ModelMessage[];
-  steps: LoopStep[];
   finishReason: FinishReason;
   /** The last step's text: the reply. */
   text: string;
@@ -184,26 +185,93 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   let finishReason: FinishReason = "other";
   let awaitingClient = false;
   const firstStep = steps.length;
+  const timeToPause = () => options.pauseAt !== undefined && Date.now() >= options.pauseAt;
+  const pause = (pending?: LoopProgress["pending"]): LoopResult => ({
+    paused: true,
+    messages,
+    responseMessages,
+    steps,
+    pending,
+    finishReason,
+    text: "",
+    awaitingClient: false,
+  });
+
   for (let stepNumber = firstStep; stepNumber < options.maxSteps; stepNumber++) {
     signal.throwIfAborted();
-    // A handoff is safe only between steps, after every tool result has joined the conversation.
-    if (options.pauseAt !== undefined && Date.now() >= options.pauseAt) {
-      return {
-        paused: true,
-        messages,
-        responseMessages,
-        steps,
-        finishReason,
-        text: "",
-        awaitingClient: false,
-      };
+    const pending = stepNumber === firstStep ? options.progress?.pending : undefined;
+    if (timeToPause()) return pause(pending);
+    const executions: Promise<ToolResultPart | null>[] = [];
+    let deferred = false;
+    const start = (call: ToolCallPart) => {
+      if (deferred || timeToPause()) {
+        deferred = true;
+        return;
+      }
+      const run = execute(call);
+      // A tool can reject before the model finishes streaming its other calls.
+      run.catch(() => undefined);
+      executions.push(run);
+    };
+
+    let step: LoopStep | undefined;
+    if (pending) {
+      step = pending.step;
+      const calls = step.content.filter((part) => part.type === "tool-call");
+      for (const call of calls.slice(pending.results.length)) start(call);
+    } else {
+      if (stepNumber === firstStep) await inbox.refresh?.();
+      deliver(false);
+      try {
+        step = await modelStep(stepNumber, start);
+      } catch (error) {
+        await Promise.allSettled(executions);
+        // A timed-out model request can be retried on a fresh worker only before any tool ran.
+        // Require progress so one oversized request cannot requeue itself indefinitely.
+        if (
+          !executions.length &&
+          stepNumber > firstStep &&
+          timeToPause() &&
+          signal.reason?.name === "TimeoutError"
+        )
+          return pause();
+        throw error;
+      }
+      if (!step) return pause();
+      options.onUsage?.(step.usage);
     }
-    if (stepNumber === firstStep) await inbox.refresh?.();
-    deliver(false);
+    const settled = [...(pending?.results ?? []), ...(await Promise.all(executions))];
+    if (deferred) return pause({ step, results: settled });
+    const results = settled.filter((result) => result !== null);
+    write({ type: "finish-step" });
+
+    if (step.content.length) add({ role: "assistant", content: step.content });
+    if (results.length) add({ role: "tool", content: results });
+    steps.push(step);
+    finishReason = step.finishReason;
+    await options.onStepEnd?.(step);
+    await inbox.refresh?.();
+
+    // A call to a tool the client answers (a question for the user) ends the run until it does.
+    if (settled.includes(null)) {
+      awaitingClient = true;
+      break;
+    }
+    if (results.length) continue;
+    // A final answer: anything waiting in the inbox (a steered note, a queued review) goes first, if
+    // a step is left to answer it. Otherwise it stays unread (a report then wakes the thread later).
+    if (!inbox.pending || stepNumber + 1 >= options.maxSteps) break;
+    deliver(true);
+  }
+
+  const last = steps.at(-1);
+  return { messages, responseMessages, steps, finishReason, text: last?.text ?? "", awaitingClient };
+
+  async function modelStep(stepNumber: number, start: (call: ToolCallPart) => void) {
     const prepared = (await options.prepareStep?.({ messages, steps })) ?? {};
     if (prepared.messages) messages = prepared.messages;
 
-    write({ type: "start-step" });
+    if (timeToPause()) return;
     const input = await responsesInput(options.instructions, messages, {
       readAsset: options.readAsset,
       cache: assetCache,
@@ -219,78 +287,40 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       ...(options.maxOutputTokens && { max_output_tokens: options.maxOutputTokens }),
     };
 
-    const executions: Array<Promise<ToolResultPart | null>> = [];
-    let stepAwaitingClient = false;
-    let step!: LoopStep;
+    if (timeToPause()) return;
+    write({ type: "start-step" });
     for (let attempt = 0; ; attempt++) {
-      let emittedText = false;
+      let emittedOutput = false;
       let openReasoningId: string | null = null;
       const trackWrite = (chunk: UIChunk) => {
-        if (chunk.type === "text-delta") emittedText = true;
+        if (chunk.type === "text-delta") emittedOutput = true;
         else if (chunk.type === "reasoning-start") openReasoningId = chunk.id;
         else if (chunk.type === "reasoning-end" && openReasoningId === chunk.id) openReasoningId = null;
         write(chunk);
       };
       try {
         const events = await modelClient().stream(request, signal);
-        step = await readStep(events, stepNumber, trackWrite, (call) => {
-          const run = execute(call, () => {
-            stepAwaitingClient = true;
-          });
-          // Prevent unhandled rejections if a tool aborts before readStep finishes.
-          run.catch(() => undefined);
-          executions.push(run);
+        return await readStep(events, stepNumber, trackWrite, (call) => {
+          emittedOutput = true;
+          start(call);
         });
-        break;
       } catch (error) {
         if (openReasoningId) write({ type: "reasoning-end", id: openReasoningId });
-        if (
-          signal.aborted ||
-          attempt >= STREAM_RETRIES ||
-          executions.length > 0 ||
-          emittedText ||
-          !isRetryableStreamError(error)
-        ) {
-          await Promise.allSettled(executions);
+        if (signal.aborted || attempt >= STREAM_RETRIES || emittedOutput || !isRetryableStreamError(error)) {
           throw error;
         }
         try {
           await delay(1_000 * (attempt + 1), undefined, { signal });
+          if (timeToPause()) return;
         } catch (delayError) {
           signal.throwIfAborted();
           throw delayError;
         }
       }
     }
-    options.onUsage?.(step.usage);
-    const results = (await Promise.all(executions)).filter(
-      (result): result is ToolResultPart => result !== null,
-    );
-    write({ type: "finish-step" });
-
-    if (step.content.length) add({ role: "assistant", content: step.content });
-    if (results.length) add({ role: "tool", content: results });
-    steps.push(step);
-    finishReason = step.finishReason;
-    await options.onStepEnd?.(step);
-    await inbox.refresh?.();
-
-    // A call to a tool the client answers (a question for the user) ends the run until it does.
-    if (stepAwaitingClient) {
-      awaitingClient = true;
-      break;
-    }
-    if (executions.length) continue;
-    // A final answer: anything waiting in the inbox (a steered note, a queued review) goes first, if
-    // a step is left to answer it. Otherwise it stays unread (a report then wakes the thread later).
-    if (!inbox.pending || stepNumber + 1 >= options.maxSteps) break;
-    deliver(true);
   }
 
-  const last = steps.at(-1);
-  return { messages, responseMessages, steps, finishReason, text: last?.text ?? "", awaitingClient };
-
-  async function execute(call: ToolCallPart, onClientTool: () => void): Promise<ToolResultPart | null> {
+  async function execute(call: ToolCallPart): Promise<ToolResultPart | null> {
     const tool = Object.hasOwn(tools, call.toolName) ? tools[call.toolName] : undefined;
     const startedAt = Date.now();
     const reject = async (errorText: string) => {
@@ -334,10 +364,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       toolName: call.toolName,
       input: parsed.data,
     });
-    if (!tool.execute) {
-      onClientTool();
-      return null;
-    }
+    if (!tool.execute) return null;
 
     options.onToolStart?.(call);
     try {

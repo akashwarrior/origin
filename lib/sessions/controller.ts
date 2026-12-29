@@ -15,8 +15,7 @@ const connections = workspaceCache<Controller>(240_000);
 function daytonaSetup() {
   const install = `${gitSetup("global").join("\n     ")}
      mkdir -p "$HOME/.local/bin"
-     corepack enable --install-directory "$HOME/.local/bin"
-     npm install -g --prefix "$HOME/.local" --no-audit --no-fund --ignore-scripts --fetch-retries=1 ${playwrightPackage}`;
+     corepack enable --install-directory "$HOME/.local/bin"`;
   const version = createHash("sha256").update(install).digest("hex");
   return `if [ ! -d ${WORKSPACE} ]; then
      sudo -n install -d -o "$(id -u)" -g "$(id -g)" ${WORKSPACE}
@@ -24,6 +23,7 @@ function daytonaSetup() {
    export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
    export PATH="$HOME/.local/bin:$PATH"
    export NODE_PATH="$HOME/.local/lib/node_modules"
+   export ORIGIN_PLAYWRIGHT="${playwrightPackage}"
    marker="$HOME/.local/.origin-setup"
    if [ "$(cat "$marker" 2>/dev/null || true)" != "${version}" ]; then
      ${install}

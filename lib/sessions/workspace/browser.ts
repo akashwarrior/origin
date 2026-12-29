@@ -1,5 +1,5 @@
 import { runProcess } from "./process.ts";
-import { chromium, type Browser, type CDPSession, type Page } from "playwright-core";
+import type { Browser, CDPSession, Page } from "playwright-core";
 
 import type { BrowserHost, BrowserLogEntry, BrowserPageState, BrowserScreenshot } from "@/ai/environment";
 import type {
@@ -58,7 +58,7 @@ async function cdpReady() {
   }
 }
 
-async function startContainerChromium(signal?: AbortSignal) {
+async function startContainerChromium(executablePath: string, signal?: AbortSignal) {
   if (await cdpReady()) return;
   const launchScript = `
     set -e
@@ -93,7 +93,7 @@ async function startContainerChromium(signal?: AbortSignal) {
     fi
   `;
   const started = await runProcess("bash", ["-c", launchScript], {
-    env: { CHROME: chromium.executablePath() },
+    env: { CHROME: executablePath },
     timeoutMs: 20_000,
     signal,
   });
@@ -171,7 +171,26 @@ async function syncScreencast(session: SessionBrowser, restart = false) {
 }
 
 async function connectSessionBrowser(signal?: AbortSignal): Promise<SessionBrowser> {
-  await startContainerChromium(signal);
+  // Docker ships Playwright. Daytona only needs it when a browser is actually opened.
+  if (process.env.ORIGIN_PLAYWRIGHT) {
+    const setup = await runProcess(
+      "bash",
+      [
+        "-ec",
+        `
+      marker="$HOME/.local/.origin-playwright"
+      if [ "$(cat "$marker" 2>/dev/null || true)" != "$ORIGIN_PLAYWRIGHT" ] || [ ! -f "$NODE_PATH/playwright-core/package.json" ]; then
+        npm install -g --prefix "$HOME/.local" --no-audit --no-fund --ignore-scripts --fetch-retries=1 "$ORIGIN_PLAYWRIGHT"
+        echo "$ORIGIN_PLAYWRIGHT" > "$marker"
+      fi
+    `,
+      ],
+      { signal, timeoutMs: 45_000 },
+    );
+    if (setup.exitCode !== 0) throw new Error("Could not install Playwright in the workspace.");
+  }
+  const { chromium } = await import("playwright-core");
+  await startContainerChromium(chromium.executablePath(), signal);
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${INTERNAL_CDP_PORT}`, { timeout: 15_000 });
   const context = browser.contexts()[0] ?? (await browser.newContext({ viewport: BROWSER_VIEWPORT }));
   const page = context.pages()[0] ?? (await context.newPage());

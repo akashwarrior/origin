@@ -107,26 +107,27 @@ export function HomeComposer() {
   const busy = sending || navigating;
   const firstName = user.name.trim().split(/\s+/)[0] || user.name;
 
-  /**
-   * Attachments belong to a session, and there is none until this is sent: the composer holds the
-   * files, and sending creates the session, uploads them to it and hands it the first message with
-   * them. A failure deletes the half-made session; the rejection tells the composer to restore the text.
-   */
+  // Text starts with the session. Attachments need a session ID before they can be uploaded.
   const submit = async ({ text: raw, files }: PromptMessage) => {
     const text = raw.trim();
     setSending(true);
     try {
       const session = await create.mutateAsync({
         machine,
+        prompt: files.length ? undefined : text,
         repository: repository ?? undefined,
       });
-      try {
-        const uploaded = await Promise.all(files.map((entry) => uploadProjectAsset(session.id, entry.file)));
-        leaveFirstPrompt(session.id, { text, files: uploaded });
-      } catch (error) {
-        remove.mutate(session.id);
-        toast.error(errorMessage(error, "Could not upload the attachments"));
-        throw error;
+      if (files.length) {
+        try {
+          const uploaded = await Promise.all(
+            files.map((entry) => uploadProjectAsset(session.id, entry.file)),
+          );
+          leaveFirstPrompt(session.id, { text, files: uploaded });
+        } catch (error) {
+          remove.mutate(session.id);
+          toast.error(errorMessage(error, "Could not upload the attachments"));
+          throw error;
+        }
       }
       navigate(() => router.push(`/sessions/${session.id}`));
     } finally {

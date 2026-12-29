@@ -29,7 +29,6 @@ import type {
   ReviewEvent,
 } from "@/lib/github/pull-request-review";
 import { fetchJson, keys, sendJson } from "@/lib/queries";
-import { leaveFirstPrompt } from "@/lib/sessions/first-prompt";
 import { DEFAULT_MACHINE } from "@/lib/sessions/machines";
 
 export function usePullRequestSummary(ref: PullRequestRef) {
@@ -382,22 +381,16 @@ export function useOpenPullRequestInSession() {
         toast.error("The source repository for this pull request is unavailable.");
         return;
       }
+      const task =
+        prompt?.trim() ||
+        "Review the changes, inspect open review feedback and failing checks, and wait for my instructions.";
       mutate(
         {
           machine: DEFAULT_MACHINE,
           repository: { fullName, branch: pr.head.ref },
+          prompt: `${task}\n\nPR #${pr.number} ("${pr.title}", ${pr.githubUrl}) from ${fullName}:${pr.head.ref} targets ${pr.repository.fullName}:${pr.base.ref}. Use the GitHub PR diff or compare against the merge base with ${pr.base.sha}.`,
         },
-        {
-          onSuccess: (session) => {
-            const task =
-              prompt?.trim() ||
-              "Review the changes, inspect open review feedback and failing checks, and wait for my instructions.";
-            leaveFirstPrompt(session.id, {
-              text: `${task}\n\nPR #${pr.number} ("${pr.title}", ${pr.githubUrl}) from ${fullName}:${pr.head.ref} targets ${pr.repository.fullName}:${pr.base.ref}. Use the GitHub PR diff or compare against the merge base with ${pr.base.sha}.`,
-            });
-            router.push(`/sessions/${session.id}`);
-          },
-        },
+        { onSuccess: (session) => router.push(`/sessions/${session.id}`) },
       );
     },
     [mutate, router],

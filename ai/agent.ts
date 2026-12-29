@@ -545,6 +545,7 @@ export async function runAgent({
           messages: result.messages,
           responseMessages: result.responseMessages,
           steps: result.steps,
+          pending: result.pending,
         },
         inbox: inbox.snapshot(),
         scorecard,

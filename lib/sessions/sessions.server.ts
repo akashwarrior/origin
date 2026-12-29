@@ -7,7 +7,7 @@ import type { ThreadStatus } from "@/generated/prisma/enums";
 import { ACTIVE_STATUSES, SUBAGENT_KINDS } from "@/lib/project-chat/threads.server";
 import prisma from "@/lib/prisma";
 
-import { capMachineSize, type MachineConfig } from "./machines";
+import { capMachineSize } from "./machines";
 import { featuredPull, sessionOutcome } from "./session-outcome";
 import type {
   PlanItem,
@@ -132,21 +132,6 @@ export async function listSessions(
   });
   const page = rows.slice(0, limit);
   return { sessions: page.map(toSummary), nextCursor: rows.length > limit ? page.at(-1)!.id : null };
-}
-
-export async function createSession(
-  userId: string,
-  {
-    machine,
-    ...data
-  }: { title: string; machine: MachineConfig; repository: string | null; branch: string | null },
-) {
-  // Every session starts with its main thread: the conversation with the user.
-  const size = { machineSystem: machine.system, cpus: machine.cpus, memoryGb: machine.memoryGb };
-  return prisma.project.create({
-    data: { userId, ...data, ...size, threads: { create: { kind: "MAIN", path: "" } } },
-    select: { id: true },
-  });
 }
 
 export async function getSessionDetails(id: string): Promise<SessionDetails> {

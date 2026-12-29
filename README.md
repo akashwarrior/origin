@@ -77,7 +77,7 @@ Use Node.js 24, Fluid compute and `pnpm build`. The [Vercel configuration](verce
 - Set `DAYTONA_API_KEY` and generate an independent `CRON_SECRET` with `openssl rand -hex 32`. Use a shared Redis instance with TCP and Pub/Sub support. See [`.env.example`](.env.example) for integration settings.
 - `MONTHLY_USAGE_LIMIT_USD` defaults to $50 per user per UTC calendar month. It covers model costs and Daytona sandbox charges. Delayed charges and work in progress can take the total over the limit.
 - Daytona workspaces get read-only Git access to the selected repository. The queue worker pushes branches and opens pull requests. GitHub write credentials stay on the server.
-- Workers hand off long runs between steps. Foreground shell commands get up to two minutes, depending on the remaining invocation time. Use a background process for longer work. An interrupted step requires a manual retry to avoid replaying writes.
+- Vercel workers stop starting new steps and tools after 250 seconds. The next worker picks up any remaining calls from the checkpoint. Foreground shell commands get up to two minutes, depending on the remaining invocation time. Use a background process for longer work. If a worker times out during a tool call, retry manually to avoid replaying writes.
 - GitHub webhooks trigger PR refreshes. While the session list is active, Origin checks for maintenance work at most once a minute. The daily cron also handles cleanup when nobody is online.
 
 ### Hosted workspaces
@@ -90,7 +90,7 @@ Production sessions use Daytona’s [prebuilt snapshots](https://www.daytona.io/
 | Medium (default) |     2 | 4 GB |  8 GB |
 | Large            |     4 | 8 GB | 10 GB |
 
-Origin uses the snapshot’s Chromium and Corepack. On first startup it creates `/workspace`, enables pnpm and Yarn, and installs Playwright Core under the sandbox user’s home directory. Setup changes take effect on the next controller start.
+Origin uses the snapshot’s Chromium and Corepack. On first startup it creates `/workspace` and enables pnpm and Yarn. Playwright Core installs under the sandbox user’s home directory the first time someone opens the browser. Setup changes take effect on the next controller start.
 
 In [Daytona Webhooks](https://www.daytona.io/docs/en/webhooks/), register `https://<your-host>/daytona/webhook` for `sandbox.created` and `sandbox.state.updated`. Set `DAYTONA_WEBHOOK_SECRET` to the endpoint’s signing secret. Workers keep active runs awake. By default Daytona stops an idle workspace after 10 minutes and archives it after an hour stopped.
 

@@ -1031,8 +1031,8 @@ it("resumes between steps without repeating tools or losing results and usage", 
   try {
     const first = await run([{ role: "user", content: "Read a.ts" }], {
       pauseAt: 200,
-      checkBudget: async () => {
-        clock.mockReturnValue(201);
+      write(chunk) {
+        if (chunk.type === "tool-output-available") clock.mockReturnValue(201);
       },
     });
     expect(first.paused?.progress.steps).toHaveLength(1);
@@ -1043,6 +1043,45 @@ it("resumes between steps without repeating tools or losing results and usage", 
     expect(resumed.scorecard.steps).toBe(2);
     expect(resumed.scorecard.toolCalls).toBe(1);
     expect(resumed.responseMessages.filter((message) => message.role === "tool")).toHaveLength(1);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("hands off mid-batch without repeating completed commands or billing the model twice", async () => {
+  const machine = fakeEnv({ files: { "/workspace/a.ts": "const marker = 42;" } });
+  const model = fakeModel([
+    streamed({
+      calls: [
+        { toolName: "shell", input: { command: "echo hello" } },
+        { toolName: "readFile", input: { path: "/workspace/a.ts" } },
+      ],
+    }),
+    streamed({ text: "Done." }),
+  ]);
+  setModelClient(model);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(249_000);
+  try {
+    const first = await run([{ role: "user", content: "Run both." }], {
+      env: machine,
+      pauseAt: 250_000,
+      write(chunk) {
+        if (chunk.type === "tool-input-available") clock.mockReturnValue(250_000);
+      },
+    });
+    expect(machine.log).toEqual([expect.stringContaining("echo hello")]);
+    expect(first.paused?.scorecard).toMatchObject({ steps: 1, toolCalls: 1 });
+    const resumed = await run([], { env: machine, checkpoint: JSON.parse(JSON.stringify(first.paused)) });
+    expect(machine.log).toEqual([expect.stringContaining("echo hello"), "read:/workspace/a.ts"]);
+    expect(model.calls).toHaveLength(2);
+    expect(model.calls[1].input).toContainEqual({
+      type: "function_call_output",
+      call_id: "call-1",
+      output: expect.stringContaining("echo hello"),
+    });
+    expect(sent(model.calls[1])).toContain("const marker = 42;");
+    expect(resumed.scorecard).toMatchObject({ steps: 2, toolCalls: 2, inputTokens: 200 });
+    expect(resumed.text).toBe("Done.");
   } finally {
     clock.mockRestore();
   }

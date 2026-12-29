@@ -27,6 +27,7 @@ import { ensureMachine, touchMachine, backupWorkspace } from "@/lib/sessions/mac
 import { buildSessionContext } from "@/lib/sessions/session-context.server";
 import { titleSessionFromMessage, UNTITLED_SESSION } from "@/lib/sessions/session-title.server";
 import { sideChatInstructions } from "@/lib/sessions/side-chat.server";
+import type { MachineConfig } from "@/lib/sessions/machines";
 import { checkFrequency } from "@/lib/sessions/limits.server";
 import { checkpointUsage, recordUsage, usageLimitReached } from "@/lib/sessions/usage.server";
 
@@ -308,16 +309,11 @@ async function startRun({
   const overLimit = await usageLimitReached(userId);
   if (overLimit) throw new HttpError(429, overLimit);
   await checkFrequency(userId, "runs");
-  const runId = crypto.randomUUID();
-  const local = queuedRuns ? null : await openLocalRun(thread.id, runId);
-  if (!queuedRuns && !local) return null;
-  let started = false;
-  try {
-    const message = trigger.kind === "user" ? trigger.message : null;
-    // A new message is stored with the run; answers to the agent's questions update its stored reply instead.
-    const newMessage = trigger.kind === "user" && !trigger.continuation ? trigger.message : null;
-    const leaseExpiresAt = queuedRuns ? queueLease() : nextChatRunLease();
-    const runRecord = await prisma.$transaction(async (tx) => {
+  const message = trigger.kind === "user" ? trigger.message : null;
+  const newMessage = trigger.kind === "user" && !trigger.continuation ? trigger.message : null;
+  const launched = await launchRun(
+    { userId, threadId: thread.id, requestId, trigger, logger },
+    async (tx) => {
       const machineState = await lockWorkspace(tx, thread.projectId);
       if (machineState === "MISSING")
         throw new HttpError(409, "Workspace missing. Check the workspace panel for recovery options.");
@@ -366,7 +362,100 @@ async function startRun({
       if (trigger.kind === "user") {
         await tx.project.update({ where: { id: thread.projectId }, data: { updatedAt: new Date() } });
       }
-      return tx.chatRun.create({
+      return { thread, target };
+    },
+  );
+  return launched?.stream ?? null;
+}
+
+/** Save the first text prompt with the session so a reload or slow navigation cannot delay the run. */
+export async function createSession(
+  userId: string,
+  {
+    machine,
+    prompt,
+    ...data
+  }: {
+    title: string;
+    machine: MachineConfig;
+    repository: string | null;
+    branch: string | null;
+    prompt?: string;
+  },
+) {
+  const project = {
+    userId,
+    ...data,
+    machineSystem: machine.system,
+    cpus: machine.cpus,
+    memoryGb: machine.memoryGb,
+  };
+  if (!prompt) {
+    return prisma.project.create({
+      data: { ...project, threads: { create: { kind: "MAIN", path: "" } } },
+      select: { id: true },
+    });
+  }
+  const threadId = crypto.randomUUID();
+  const parts = [{ type: "text" as const, text: prompt }];
+  const message: ProjectChatMessage = { id: crypto.randomUUID(), role: "user", parts };
+  const result = await launchRun(
+    {
+      userId,
+      threadId,
+      requestId: crypto.randomUUID(),
+      newSession: true,
+      trigger: { kind: "user", message, continuation: null },
+    },
+    async (tx) => {
+      const thread = await tx.thread.create({
+        data: {
+          id: threadId,
+          kind: "MAIN",
+          path: "",
+          status: "RUNNING",
+          project: { create: project },
+          messages: { create: { id: message.id, role: "USER", parts } },
+        },
+        select: threadSelect,
+      });
+      return { thread, target: message.id };
+    },
+  );
+  if (!result) throw new HttpError(503, "Chat streaming is unavailable. Try again shortly.");
+  return { id: result.projectId };
+}
+
+async function launchRun(
+  {
+    userId,
+    threadId,
+    requestId,
+    trigger,
+    logger,
+    newSession = false,
+  }: {
+    userId: string;
+    threadId: string;
+    requestId: string;
+    trigger: Trigger;
+    logger?: TraceLogger;
+    newSession?: boolean;
+  },
+  reserve: (tx: Prisma.TransactionClient) => Promise<{ thread: ThreadRef; target: string | null } | null>,
+) {
+  const runId = crypto.randomUUID();
+  const local = queuedRuns ? null : await openLocalRun(threadId, runId);
+  if (!queuedRuns && !local) return null;
+  let started = false;
+  try {
+    const message = trigger.kind === "user" ? trigger.message : null;
+    const leaseExpiresAt = queuedRuns ? queueLease() : nextChatRunLease();
+    const reserved = await prisma.$transaction(async (tx) => {
+      const reservation = await reserve(tx);
+      if (!reservation) return null;
+      const { thread, target } = reservation;
+      const runRecord = await tx.chatRun.create({
         data: {
           id: runId,
           threadId: thread.id,
@@ -379,16 +468,26 @@ async function startRun({
         },
         select: { createdAt: true, targetMessage: { select: { id: true, createdAt: true } } },
       });
+      return { thread, runRecord };
     });
-    if (!runRecord) return null;
+    if (!reserved) return null;
+    const { thread, runRecord } = reserved;
+    const { projectId } = thread;
     if (!local) {
       try {
         await enqueue({ runId });
       } catch (error) {
         await settleFailedRun(runId, "Could not queue the agent. You can retry.");
-        throw error;
+        if (!newSession) throw error;
+        await afterThreadRun(thread, {
+          status: "failed",
+          startedAt: runRecord.createdAt,
+          text: "Could not queue the agent.",
+        });
+        // The session and prompt are already saved. Open them with the normal retry action.
+        console.error("Could not queue the first run", error);
       }
-      return runId;
+      return { projectId, stream: runId };
     }
     started = true;
     const params = {
@@ -399,14 +498,14 @@ async function startRun({
       trigger,
       startedAt: runRecord.createdAt,
       target: runRecord.targetMessage,
-      logger,
+      logger: logger ?? new TraceLogger(path.join(process.cwd(), "logs", projectId)),
     };
     void produce(local, params, leaseExpiresAt).catch(console.error);
-    if (trigger.kind === "background") {
+    if (newSession || trigger.kind === "background") {
       void local.feed.stream.pipeTo(new WritableStream()).catch(console.error);
-      return null;
+      return { projectId, stream: null };
     }
-    return local.feed.stream;
+    return { projectId, stream: local.feed.stream };
   } finally {
     if (!started && local) {
       local.feed.close();
@@ -474,8 +573,9 @@ async function produce({ run, unregister, feed }: Producer, params: Execution, l
 
 /** Only a ticket issued after the database transaction can start a worker. */
 export async function consumeAgentJob(ticket: string) {
-  // The 300s invocation needs time to cancel tools and persist the final result.
-  const deadline = Date.now() + 260_000;
+  // Allow 20s for in-flight calls to settle and 30s for persistence and the 25s workspace backup.
+  const now = Date.now();
+  const worker = { pauseAt: now + 250_000, deadline: now + 270_000 };
   const job = await claim(ticket);
   if (!job) return;
   const { runId, checkpoint } = job;
@@ -535,7 +635,7 @@ export async function consumeAgentJob(ticket: string) {
         trigger,
         logger,
         checkpoint,
-        deadline,
+        worker,
       },
       lease,
     );
@@ -635,6 +735,16 @@ async function storeUserMessage(
   if (newer) throw new HttpError(409, "This message already has a later turn");
 }
 
+type RunScorecard = AgentOutcome["scorecard"] & {
+  /** Elapsed from run creation, except workspaceMs which measures the machine wait itself. */
+  startup?: {
+    workerStartedMs: number;
+    workspaceMs?: number;
+    agentStartedMs?: number;
+    firstOutputMs?: number;
+  };
+};
+
 export type RunCheckpoint = {
   agent: AgentCheckpoint;
   responseId: string;
@@ -654,7 +764,7 @@ async function execute({
   logger,
   write: send,
   checkpoint,
-  deadline,
+  worker,
 }: {
   userId: string;
   thread: ThreadRef;
@@ -667,18 +777,32 @@ async function execute({
   logger: TraceLogger;
   write: (chunk: UIChunk) => void;
   checkpoint?: RunCheckpoint;
-  deadline?: number;
+  worker?: { pauseAt: number; deadline: number };
 }) {
+  const deadline = worker?.deadline;
   const signal = deadline
     ? AbortSignal.any([run.controller.signal, AbortSignal.timeout(Math.max(0, deadline - Date.now()))])
     : run.controller.signal;
   const continuation = trigger.kind === "user" && trigger.continuation ? trigger.message : null;
-  if (!checkpoint) void logger.write("worker.started", { durationMs: Date.now() - startedAt.getTime() });
+  const scorecard: RunScorecard = checkpoint?.agent.scorecard ?? emptyScorecard();
+  const elapsed = () => Date.now() - startedAt.getTime();
+  if (!checkpoint) {
+    scorecard.startup = { workerStartedMs: elapsed() };
+    void logger.write("worker.started", { durationMs: scorecard.startup.workerStartedMs });
+  }
   const responseId = checkpoint?.responseId ?? continuation?.id ?? crypto.randomUUID();
   const builder = new UIMessageBuilder(continuation ? (continuation.parts as UIPart[]) : []);
   // The reply's text is held back until it is saved, then sent whole (so a reload never shows a reply that was lost).
   const chunks: UIChunk[] = [];
   const write = (chunk: UIChunk) => {
+    const startup = scorecard.startup;
+    if (
+      startup &&
+      startup.firstOutputMs === undefined &&
+      (chunk.type === "tool-input-start" || chunk.type === "text-delta" || chunk.type === "reasoning-delta")
+    ) {
+      startup.firstOutputMs = elapsed();
+    }
     if (deadline) chunks.push(chunk);
     builder.apply(chunk);
     if (!chunk.type.startsWith("text-")) send(chunk);
@@ -695,19 +819,20 @@ async function execute({
 
   if (queuedRuns) run.inbox.refresh = () => receiveSteering(runId, run.inbox);
   const env = sessionEnvironment(thread.projectId, deadline);
-  const scorecard = checkpoint?.agent.scorecard ?? emptyScorecard();
   let outcome: AgentOutcome | undefined;
   let aborted = false;
   let failure = "The run ended before completion. You can retry it.";
   let saved: { reply: string; finishedAt: number; steps: number } | null = null;
   try {
-    const prepared =
-      checkpoint?.prepared ?? (await prepareContext(thread, trigger, env, signal, logger, target));
+    const [prepared, subagents] = await Promise.all([
+      checkpoint?.prepared ?? prepareContext(thread, trigger, env, signal, logger, target, scorecard),
+      subagentHost(thread, runId),
+    ]);
     signal.throwIfAborted();
+    if (scorecard.startup) scorecard.startup.agentStartedMs ??= elapsed();
     outcome = await runAgent({
       checkpoint: checkpoint?.agent,
-      // Finish the current step, then hand off before starting another model call.
-      pauseAt: deadline ? deadline - 150_000 : undefined,
+      pauseAt: worker?.pauseAt,
       checkBudget: async () => {
         try {
           await checkpointUsage(userId, thread.projectId, runId, startedAt, scorecard);
@@ -717,7 +842,7 @@ async function execute({
         }
       },
       scorecard,
-      env: { ...env, subagents: await subagentHost(thread, runId) },
+      env: { ...env, subagents },
       role: agentRole(thread),
       ...prepared,
       signal,
@@ -729,8 +854,18 @@ async function execute({
       inbox: run.inbox,
       write,
     });
+    if (outcome.paused) {
+      run.controller.signal.throwIfAborted();
+      // Discard partial UI from a model request that will be regenerated after handoff.
+      const lastStart = chunks.findLastIndex((chunk) => chunk.type === "start-step");
+      if (
+        !outcome.paused.progress.pending &&
+        lastStart > chunks.findLastIndex((chunk) => chunk.type === "finish-step")
+      )
+        chunks.length = lastStart;
+      return { paused: { agent: outcome.paused, prepared, responseId, chunks } };
+    }
     signal.throwIfAborted();
-    if (outcome.paused) return { paused: { agent: outcome.paused, prepared, responseId, chunks } };
     const finalText = outcome.text.trim();
     const complete =
       outcome.awaitingUserInput ||
@@ -822,8 +957,55 @@ async function prepareContext(
   signal: AbortSignal,
   logger: TraceLogger,
   target: MessageBoundary | null,
+  scorecard: RunScorecard,
 ) {
   const start = Date.now();
+  const [{ messages, storedModelParts, checkpointed, latestUser, contextMessageId }, settings] =
+    await Promise.all([
+      prepareHistory(thread, trigger, env, target),
+      prisma.project.findUniqueOrThrow({
+        where: { id: thread.projectId },
+        select: { compactAt: true, user: { select: { compactAt: true } } },
+      }),
+      ensureMachine(thread.projectId, signal).then(() => {
+        if (scorecard.startup) scorecard.startup.workspaceMs = Date.now() - start;
+      }),
+    ]);
+  const [instructions, context] = await Promise.all([
+    instructionsFor(thread, env, signal),
+    contextMessageId ? buildSessionContext(thread.projectId, signal) : undefined,
+  ]);
+  const currentTurnContext = context === undefined ? undefined : turnContext(context);
+  if (contextMessageId) {
+    await prisma.chatMessage.update({
+      where: { id: contextMessageId },
+      data: { modelContext: currentTurnContext },
+    });
+  }
+  const compactAt = resolveCompactAt(settings.compactAt, settings.user.compactAt);
+  await logger.write("generation.prepared", {
+    messageCount: messages.length,
+    durationMs: Date.now() - start,
+  });
+  return {
+    messages,
+    storedModelParts,
+    checkpointed,
+    instructions,
+    turnContext: currentTurnContext,
+    requiredAssetIds: latestUser
+      ? messageAssetIds([{ parts: latestUser.parts as ProjectChatMessage["parts"] }])
+      : [],
+    features: { budget: budgetFor(compactAt) },
+  };
+}
+
+async function prepareHistory(
+  thread: ThreadRef,
+  trigger: Trigger,
+  env: ReturnType<typeof sessionEnvironment>,
+  target: MessageBoundary | null,
+) {
   const continuation = trigger.kind === "user" && trigger.continuation ? trigger.message : null;
   const checkpoint = await prisma.contextCheckpoint.findUnique({
     where: { threadId: thread.id },
@@ -860,37 +1042,12 @@ async function prepareContext(
     !trigger.continuation &&
     thread.kind === "MAIN" &&
     !(latestUser?.id === trigger.message.id && latestUser.modelContext);
-  const ready = ensureMachine(thread.projectId, signal);
-  const [instructions, settings, context] = await Promise.all([
-    ready.then(() => instructionsFor(thread, env, signal)),
-    prisma.project.findUniqueOrThrow({
-      where: { id: thread.projectId },
-      select: { compactAt: true, user: { select: { compactAt: true } } },
-    }),
-    needsContext ? ready.then(() => buildSessionContext(thread.projectId, signal)) : undefined,
-  ]);
-  const currentTurnContext = context === undefined ? undefined : turnContext(context);
-  if (needsContext) {
-    await prisma.chatMessage.update({
-      where: { id: trigger.message.id },
-      data: { modelContext: currentTurnContext },
-    });
-  }
-  const compactAt = resolveCompactAt(settings.compactAt, settings.user.compactAt);
-  await logger.write("generation.prepared", {
-    messageCount: messages.length,
-    durationMs: Date.now() - start,
-  });
   return {
     messages,
     storedModelParts,
     checkpointed: Boolean(usable),
-    instructions,
-    turnContext: currentTurnContext,
-    requiredAssetIds: latestUser
-      ? messageAssetIds([{ parts: latestUser.parts as ProjectChatMessage["parts"] }])
-      : [],
-    features: { budget: budgetFor(compactAt) },
+    latestUser,
+    contextMessageId: needsContext ? trigger.message.id : null,
   };
 }
 

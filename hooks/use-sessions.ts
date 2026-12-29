@@ -76,8 +76,11 @@ export function useReadReceipt(session: SessionDetails | undefined) {
 export function useCreateSession() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { machine: MachineConfig; repository?: { fullName: string; branch: string } }) =>
-      sendJson<{ id: string }>("/api/projects", "POST", input, "Failed to start a session"),
+    mutationFn: (input: {
+      machine: MachineConfig;
+      prompt?: string;
+      repository?: { fullName: string; branch: string };
+    }) => sendJson<{ id: string }>("/api/projects", "POST", input, "Failed to start a session"),
     onSuccess: () => {
       // Opening the session doesn't depend on the sidebar having refreshed.
       void client.invalidateQueries({ queryKey: keys.sessions() });

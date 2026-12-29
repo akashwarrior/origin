@@ -5,7 +5,8 @@ import { HttpError, parseJson, parseSearchParams, requireUserId, route } from "@
 import { checkFrequency } from "@/lib/sessions/limits.server";
 import { usageLimitReached } from "@/lib/sessions/usage.server";
 import { DEFAULT_MACHINE, machineConfigSchema } from "@/lib/sessions/machines";
-import { createSession, listSessions } from "@/lib/sessions/sessions.server";
+import { createSession } from "@/lib/project-chat/run.server";
+import { listSessions } from "@/lib/sessions/sessions.server";
 import { UNTITLED_SESSION } from "@/lib/sessions/session-title.server";
 import { maintainWhileActive } from "@/lib/startup.server";
 
@@ -16,6 +17,7 @@ const listSchema = z.object({
 });
 
 const createSchema = z.strictObject({
+  prompt: z.string().trim().min(1).max(200_000).optional(),
   title: z.string().trim().min(1).max(120).optional(),
   machine: machineConfigSchema.default(DEFAULT_MACHINE),
   /** The repository to start from: cloned on this branch when the session's machine is created. */
@@ -45,13 +47,15 @@ export const GET = route(async (request) => {
 
 export const POST = route(async (request) => {
   const userId = await requireUserId(request);
-  const { title = UNTITLED_SESSION, machine, repository } = await parseJson(request, createSchema);
+  const { title = UNTITLED_SESSION, machine, repository, prompt } = await parseJson(request, createSchema);
   await checkFrequency(userId, "sessions");
   const overLimit = await usageLimitReached(userId);
   if (overLimit) throw new HttpError(429, overLimit);
+  if (prompt) await checkFrequency(userId, "runs");
   return Response.json(
     await createSession(userId, {
       title,
+      prompt,
       machine,
       repository: repository?.fullName ?? null,
       branch: repository?.branch ?? null,

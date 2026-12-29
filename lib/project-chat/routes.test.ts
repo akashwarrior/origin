@@ -30,6 +30,9 @@ const mocks = vi.hoisted(() => ({
   findThread: vi.fn(),
   claimThread: vi.fn(),
   updateThreads: vi.fn(),
+  createThread: vi.fn(),
+  queued: false,
+  enqueue: vi.fn(),
   createRun: vi.fn(),
   changeRuns: vi.fn(),
   lookupRun: vi.fn(),
@@ -55,6 +58,7 @@ vi.mock("@/lib/prisma", () => {
       delete: mocks.removeProject,
     },
     thread: {
+      create: mocks.createThread,
       findUniqueOrThrow: async () => ({ id: "main", kind: "MAIN", projectId: "project" }),
       findMany: mocks.findThreads,
       findUnique: mocks.findThread,
@@ -107,6 +111,13 @@ vi.mock("@/ai/trace-logger", () => ({
   },
 }));
 vi.mock("@/lib/storage", () => ({ deleteStoredObjects: mocks.deleteObjects, UPLOAD_RECHECK_MS: 360_000 }));
+vi.mock("./queue.server", async (original) => ({
+  ...(await original<typeof import("./queue.server")>()),
+  get queuedRuns() {
+    return mocks.queued;
+  },
+  enqueue: mocks.enqueue,
+}));
 vi.mock("./streams.server", () => ({ chatStreams: mocks.chatStreams }));
 
 const params = Promise.resolve({ id: "project" });
@@ -122,6 +133,7 @@ beforeEach(() => {
   mocks.assets.mockResolvedValue([{ objectKey: "project/image.jpg", createdAt: new Date(0) }]);
 });
 afterEach(() => {
+  mocks.queued = false;
   vi.resetAllMocks();
   vi.restoreAllMocks();
 });
@@ -132,6 +144,41 @@ it.each([
 ])("rejects oversized session requests %o", async (size) => {
   const response = await create(request("POST", { machine: { system: "ubuntu-24.04", ...size } }), {});
   expect(response.status).toBe(400);
+});
+
+it("queues the first text turn at session creation with a saved, retryable message", async () => {
+  mocks.queued = true;
+  mocks.createThread.mockImplementation(({ data }) => ({ ...data, projectId: "new-project" }));
+  mocks.createRun.mockResolvedValue({ createdAt: new Date() });
+  const response = await create(request("POST", { prompt: "Review the diff" }), {});
+  expect(response.status).toBe(201);
+  expect(await response.json()).toEqual({ id: "new-project" });
+  const { data: thread } = mocks.createThread.mock.calls[0][0];
+  const { data: run } = mocks.createRun.mock.calls[0][0];
+  expect(thread.project.create.userId).toBe("user");
+  expect(thread.messages.create.parts).toEqual([{ type: "text", text: "Review the diff" }]);
+  expect(run.threadId).toBe(thread.id);
+  expect(run.targetMessageId).toBe(thread.messages.create.id);
+  expect(run.submission.message).toEqual({ ...thread.messages.create, role: "user" });
+  expect(mocks.enqueue).toHaveBeenCalledExactlyOnceWith({ runId: run.id });
+});
+
+it("opens the saved session for retry when its first queue delivery fails", async () => {
+  mocks.queued = true;
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  mocks.createThread.mockImplementation(({ data }) => ({ ...data, projectId: "new-project" }));
+  mocks.createRun.mockResolvedValue({ createdAt: new Date() });
+  mocks.enqueue.mockRejectedValue(new Error("Queue unavailable"));
+  const response = await create(request("POST", { prompt: "Review the diff" }), {});
+  expect(response.status).toBe(201);
+  expect(await response.json()).toEqual({ id: "new-project" });
+  expect(mocks.changeRuns).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: expect.objectContaining({ id: mocks.createRun.mock.calls[0][0].data.id }),
+      data: expect.objectContaining({ status: "FAILED", leaseExpiresAt: null }),
+    }),
+  );
+  expect(mocks.updateThreads).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "IDLE" } }));
 });
 
 it("searches the user's sessions by title or ID and distinguishes queued main threads from running ones", async () => {
