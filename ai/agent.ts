@@ -194,7 +194,15 @@ function isSetupOnlyWrite(path: string): boolean {
  */
 async function workspaceState(env: AgentEnvironment, signal: AbortSignal) {
   const script = `find "$WORKSPACE" -maxdepth 3 -name .git -prune -printf '%h\\n' 2>/dev/null | sort | while IFS= read -r d; do
-  echo "$d $(git -C "$d" rev-parse HEAD 2>/dev/null) $({ git -C "$d" status --porcelain; git -C "$d" diff HEAD; } 2>/dev/null | md5sum)"
+  head=$(git -C "$d" rev-parse --verify HEAD 2>/dev/null)
+  state=changed
+  if [ -n "$head" ] && [ "$head" = "$(git -C "$d" rev-parse --verify '@{upstream}' 2>/dev/null)" ] && [ -z "$(git -C "$d" status --porcelain)" ]; then
+    state=clean
+    hash=""
+  else
+    hash=$({ git -C "$d" status --porcelain; git -C "$d" diff HEAD; } 2>/dev/null | md5sum)
+  fi
+  printf '%s\\t%s\\t%s\\t%s\\n' "$d" "$state" "$head" "$hash"
 done`;
   try {
     const { stdout } = await env.inspect(script, { signal, env: { WORKSPACE: env.workspace } });
@@ -202,6 +210,16 @@ done`;
   } catch {
     return null;
   }
+}
+
+// A fresh checkout at its upstream commit is setup. Keep checking edits, new commits and deletions.
+function changedCode(before: string, after: string) {
+  const previous = new Set(before.split("\n").map((line) => line.split("\t")[0]));
+  const relevant = after.split("\n").filter((line) => {
+    const [path, state] = line.split("\t");
+    return state !== "clean" || previous.has(path);
+  });
+  return before.trimEnd() !== relevant.join("\n").trimEnd();
 }
 
 export async function runAgent({
@@ -454,7 +472,7 @@ export async function runAgent({
         const finalAnswer = step.finishReason === "stop" && toolCalls === 0;
         if (finalAnswer && startState && usedShell && !outcome.checkedWork) {
           const [before, after] = await Promise.all([startState, workspaceState(env, signal)]);
-          if (before !== null && after !== null && before !== after) {
+          if (before !== null && after !== null && changedCode(before, after)) {
             queueCompletionCheck();
           }
         }

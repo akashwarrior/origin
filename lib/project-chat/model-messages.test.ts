@@ -1,9 +1,26 @@
 import { expect, it } from "vitest";
 
+import { requestsPullRequest } from "@/lib/project-chat/message";
 import { answeredQuestions, rowModelMessages } from "@/lib/project-chat/model-messages";
 import type { ProjectChatMessage } from "@/lib/project-chat/protocol";
 
 const parts = (value: unknown) => value as ProjectChatMessage["parts"];
+
+it("keeps publishing out of edit, push, review and informational requests", () => {
+  for (const text of [
+    "Fix the layout and push your changes",
+    "Review PR #123",
+    "Don't open a PR",
+    "How do I create a pull request?",
+    "Explain how to open a PR",
+    "Update the PR button styling without opening anything",
+    "Remove the instruction `open a PR`",
+  ]) {
+    expect(requestsPullRequest(text), text).toBe(false);
+  }
+  expect(requestsPullRequest("Fix the layout and open a draft PR explaining how it works.")).toBe(true);
+  expect(requestsPullRequest("Please update the existing pull request.")).toBe(true);
+});
 
 it("puts a user message's stored turn context just before it, and keeps attachments as references", () => {
   const messages = rowModelMessages({

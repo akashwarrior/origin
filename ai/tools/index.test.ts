@@ -105,6 +105,17 @@ describe("remember", () => {
   });
 });
 
+it("offers publishing only to the main agent with a publishing capability", () => {
+  const signal = new AbortController().signal;
+  const env = fakeEnv();
+  expect(agentTools(env, signal)).not.toHaveProperty("openPullRequest");
+  env.openPullRequest = async () => {
+    throw new Error("unexpected publish");
+  };
+  expect(agentTools(env, signal)).toHaveProperty("openPullRequest");
+  expect(agentTools(env, signal, "worker")).not.toHaveProperty("openPullRequest");
+});
+
 it("restricts side chats to local reads and keeps main-only actions out of worker sessions", () => {
   const env = { ...fakeEnv(), browser: {} as NonNullable<ReturnType<typeof fakeEnv>["browser"]> };
   const signal = new AbortController().signal;

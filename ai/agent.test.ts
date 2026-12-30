@@ -274,6 +274,26 @@ describe("runAgent completion check", () => {
     expect(sent(fake.calls[2])).toContain(encoded(COMPLETION_CHECK));
   });
 
+  it("does not repeat setup checks for a fresh clean clone", async () => {
+    let cloned = false;
+    const machine = fakeEnv();
+    machine.run = async () => {
+      cloned = true;
+      return { exitCode: 0, output: "", timedOut: false };
+    };
+    machine.inspect = async () => ({
+      exitCode: 0,
+      stdout: cloned ? "/workspace/app\tclean\tabc\t\n" : "",
+      stderr: "",
+    });
+    mockModel([
+      streamed({ toolName: "shell", input: { command: "git clone example app" } }),
+      streamed({ text: "Ready." }),
+    ]);
+    const outcome = await run([{ role: "user", content: "Set up the repo" }], { env: machine });
+    expect(outcome.checkedWork).toBe(false);
+  });
+
   it("does not ask when the run only read", async () => {
     const fake = mockModel([
       streamed({ toolName: "readFile", input: { path: "/workspace/a.ts" } }),

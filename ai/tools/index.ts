@@ -141,7 +141,7 @@ function mainTools(
     editFile,
     writeFile,
     ...browserTool,
-    openPullRequest: inOrder(openPullRequest(env, signal), true),
+    ...(env.openPullRequest && { openPullRequest: inOrder(openPullRequest(env, signal), true) }),
     remember: inOrder(remember(env), true),
     ...subagents,
     requestUserInput,
@@ -164,8 +164,9 @@ type WriteTools = {
 
 type MainTools = Omit<
   ReturnType<typeof mainTools>,
-  "browser" | "subagent" | "messageSubagent" | "stopSubagent"
+  "browser" | "openPullRequest" | "subagent" | "messageSubagent" | "stopSubagent"
 > & {
+  openPullRequest: ReturnType<typeof openPullRequest>;
   browser: ReturnType<typeof browser>;
   subagent: ReturnType<typeof subagent>;
   messageSubagent: ReturnType<typeof messageSubagent>;

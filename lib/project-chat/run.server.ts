@@ -39,7 +39,7 @@ import { checkpointUsage, recordUsage, checkUsageLimit } from "@/lib/sessions/us
 
 import { failedRunActivity, lastPublishedPull, stepCount, type ActivityMarker } from "./activity";
 import { checkpointMessages } from "./checkpoint.server";
-import { getMessageText } from "./message";
+import { getMessageText, requestsPullRequest } from "./message";
 import { normalizeSubmittedMessageAssets } from "./message-assets.server";
 import {
   getModelMessages,
@@ -969,7 +969,7 @@ async function execute({
         }
       },
       scorecard,
-      env: { ...env, subagents },
+      env: { ...env, subagents, openPullRequest: prepared.canPublish ? env.openPullRequest : undefined },
       role: agentRole(thread),
       ...prepared,
       signal,
@@ -1142,6 +1142,7 @@ async function prepareContext(
   if (scorecard.startup) {
     scorecard.startup.contextMs = Date.now() - checkoutStarted - (scorecard.startup.checkoutMs ?? 0);
   }
+  const parts = (latestUser?.parts ?? []) as ProjectChatMessage["parts"];
   const compactAt = resolveCompactAt(settings.compactAt, settings.user.compactAt);
   await logger.write("generation.prepared", {
     messageCount: messages.length,
@@ -1152,10 +1153,14 @@ async function prepareContext(
     storedModelParts,
     checkpointed,
     instructions,
+    canPublish:
+      thread.kind === "MAIN" &&
+      trigger.kind === "user" &&
+      !!settings.repository &&
+      latestUser?.role === ChatMessageRole.USER &&
+      requestsPullRequest(getMessageText({ parts })),
     turnContext: currentTurnContext,
-    requiredAssetIds: latestUser
-      ? messageAssetIds([{ parts: latestUser.parts as ProjectChatMessage["parts"] }])
-      : [],
+    requiredAssetIds: messageAssetIds([{ parts }]),
     features: { budget: budgetFor(compactAt) },
   };
 }

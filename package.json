@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "prebuild": "prisma generate && node scripts/bundle-git.mts",
+    "prebuild": "prisma generate",
     "build": "next build",
     "start": "next start",
     "format": "prettier --write .",

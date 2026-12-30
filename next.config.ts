@@ -1,18 +1,14 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  devIndicators: { position: "bottom-right" },
   serverExternalPackages: ["ws"],
-  outputFileTracingIncludes: {
-    "/jobs/agent": ["./generated/git/*"],
+  images: {
+    contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
   },
-  // Next traces the shared Git module into every machine route. Only the worker runs Git on Vercel.
-  outputFileTracingExcludes: {
-    "/api/**": ["./generated/git/**"],
-    "/preview/**": ["./generated/git/**"],
-    "/jobs/maintenance": ["./generated/git/**"],
-  },
-  // Preserve the actual Host through an internal rewrite, including preview assets under /_next.
-  async rewrites() {
+
+  // Preview apps must serve their own routes and assets, including /_next/*.
+  rewrites() {
     return {
       beforeFiles: [
         {
@@ -22,12 +18,6 @@ const nextConfig: NextConfig = {
         },
       ],
     };
-  },
-  // Bottom-left is where the account menu sits.
-  devIndicators: { position: "bottom-right" },
-  images: {
-    contentDispositionType: "attachment",
-    contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
   },
 };
 

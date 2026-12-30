@@ -10,6 +10,7 @@ import { Transform } from "node:stream";
 import { promisify } from "node:util";
 import { once } from "node:events";
 
+import { isRepositoryName } from "@/lib/github/repository-name";
 import { userToken } from "@/lib/github/app.server";
 import { HttpError } from "@/lib/http.server";
 import { BRAND } from "@/lib/brand";
@@ -18,7 +19,7 @@ import { exec, shellQuote as quote, type Container } from "./container";
 import { workspaceRequest } from "./controller";
 
 export function repositoryUrl(repo: string) {
-  if (!/^[a-zA-Z0-9-]+\/(?!\.{1,2}$)[a-zA-Z0-9_.-]+$/.test(repo)) {
+  if (!isRepositoryName(repo)) {
     throw new Error("Invalid GitHub repository.");
   }
   return `https://github.com/${repo}.git`;
@@ -39,11 +40,9 @@ export async function withBareRepo<T>(work: (dir: string) => Promise<T>) {
 }
 
 async function hostGit(cwd: string, args: string[], token?: string, signal?: AbortSignal) {
-  const bundle = process.env.VERCEL === "1" ? join(process.cwd(), "generated/git") : null;
   const env = {
     NODE_ENV: process.env.NODE_ENV,
-    PATH: bundle ?? process.env.PATH,
-    ...(bundle && { GIT_EXEC_PATH: bundle, LD_LIBRARY_PATH: bundle, GIT_SSL_CAINFO: join(bundle, "ca.pem") }),
+    PATH: process.env.PATH,
     HOME: cwd,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
@@ -68,8 +67,11 @@ async function hostGit(cwd: string, args: string[], token?: string, signal?: Abo
       },
     );
     return stdout.trim();
-  } catch {
+  } catch (error) {
     signal?.throwIfAborted();
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      throw new Error("Git is missing from the agent worker's PATH.");
+    }
     throw new Error(`Git ${args[0]} failed. Check the branch, GitHub permissions and remote history.`);
   }
 }

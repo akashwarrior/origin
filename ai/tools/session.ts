@@ -28,8 +28,8 @@ export const updatePlan = (env: AgentEnvironment) =>
 export const openPullRequest = (env: AgentEnvironment, signal: AbortSignal) =>
   tool({
     description:
-      "Publish the current agent/<topic> branch of the session’s selected repository and open a pull request, or update the title and description of the pull request already open for that branch. " +
-      "Uncommitted changes are not pushed. Call it again after more commits to update the description.",
+      "Only when the user explicitly requests a pull request, publish the committed agent/<topic> branch to the selected repository and open or update its pull request. " +
+      "A request to commit or push alone does not authorize this action.",
     inputSchema: z.strictObject({
       repoPath: z
         .string()
@@ -99,7 +99,7 @@ export const openPullRequest = (env: AgentEnvironment, signal: AbortSignal) =>
           ...pr,
           repository,
           ...(uncommitted.length && {
-            warning: `${uncommitted.length} uncommitted change(s) are not in the pull request: ${uncommitted.slice(0, 10).join(", ")}${uncommitted.length > 10 ? ", …" : ""}. Commit them and call again if they belong to it.`,
+            warning: `${uncommitted.length} uncommitted change(s) are not in the pull request: ${uncommitted.slice(0, 10).join(", ")}${uncommitted.length > 10 ? ", …" : ""}.`,
           }),
         };
       } catch (error) {
