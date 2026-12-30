@@ -25,16 +25,24 @@ const toLf = (text: string) => text.replace(/\r\n/g, "\n");
 /** The best partial match with two lines of context on each side, numbered. */
 function nearest(lines: string[], wanted: string[]) {
   const target = wanted.map((line) => line.trim()).filter(Boolean);
-  if (!target.length) return null;
+  if (!target.length) {
+    return null;
+  }
   let best = { start: -1, score: 0 };
   for (let start = 0; start < lines.length; start++) {
     let score = 0;
     for (let i = 0; i < wanted.length && start + i < lines.length; i++) {
-      if (lines[start + i].trim() === wanted[i].trim() && wanted[i].trim()) score++;
+      if (lines[start + i].trim() === wanted[i].trim() && wanted[i].trim()) {
+        score++;
+      }
     }
-    if (score > best.score) best = { start, score };
+    if (score > best.score) {
+      best = { start, score };
+    }
   }
-  if (best.start < 0) return null;
+  if (best.start < 0) {
+    return null;
+  }
   const from = Math.max(0, best.start - 2);
   const to = Math.min(lines.length, best.start + wanted.length + 2);
   return lines
@@ -69,7 +77,9 @@ export function applyEdit(content: string, { oldString, newString, replaceAll = 
       const parts = text.split(old);
       return done(parts.join(replacement), parts.length - 1, first, false);
     }
-    if (text.indexOf(old, first + 1) >= 0) return ambiguous;
+    if (text.indexOf(old, first + 1) >= 0) {
+      return ambiguous;
+    }
     const next = text.slice(0, first) + replacement + text.slice(first + old.length);
     return done(next, 1, first, false);
   }
@@ -82,19 +92,28 @@ export function applyEdit(content: string, { oldString, newString, replaceAll = 
   const target = wanted.map(normalizeLine);
   // A trailing newline consumes the separator after the last matched line.
   const offsets = [0];
-  for (const line of lines) offsets.push(offsets.at(-1)! + line.length + 1);
+  for (const line of lines) {
+    offsets.push(offsets.at(-1)! + line.length + 1);
+  }
   let index = -1;
   let cursor = 0;
   let count = 0;
   const parts: string[] = [];
   for (let start = 0; start + target.length <= lines.length - Number(trailing); start++) {
-    if (!target.every((line, i) => normalized[start + i] === line)) continue;
-    if (index < 0) index = offsets[start];
-    else if (!replaceAll) return ambiguous;
+    if (!target.every((line, i) => normalized[start + i] === line)) {
+      continue;
+    }
+    if (index < 0) {
+      index = offsets[start];
+    } else if (!replaceAll) {
+      return ambiguous;
+    }
     parts.push(text.slice(cursor, offsets[start]), replacement);
     cursor = offsets[start + target.length] - (trailing ? 0 : 1);
     count++;
-    if (replaceAll) start += target.length - 1;
+    if (replaceAll) {
+      start += target.length - 1;
+    }
   }
   if (!count) {
     const near = nearest(lines, wanted);
@@ -117,7 +136,9 @@ export function applyEdits(content: string, edits: Edit[]) {
   const applied: Array<{ line: number; replacements: number; fuzzy: boolean }> = [];
   for (const [index, edit] of edits.entries()) {
     const result = applyEdit(current, edit);
-    if (!result.ok) return { ...result, index };
+    if (!result.ok) {
+      return { ...result, index };
+    }
     current = result.content;
     applied.push({ line: result.line, replacements: result.replacements, fuzzy: result.fuzzy });
   }

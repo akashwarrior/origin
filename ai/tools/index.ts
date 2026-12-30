@@ -31,7 +31,9 @@ function callOrder() {
     changes: boolean,
   ): AgentTool<Input, Output> {
     const execute = tool.execute;
-    if (!execute) return tool;
+    if (!execute) {
+      return tool;
+    }
 
     return {
       ...tool,
@@ -39,7 +41,9 @@ function callOrder() {
         const turn = changes ? everything : lastChange;
         const { promise: settled, resolve: finish } = Promise.withResolvers<void>();
         everything = Promise.all([everything, settled]);
-        if (changes) lastChange = settled;
+        if (changes) {
+          lastChange = settled;
+        }
         const started = turn.then(() => execute(input, options) as Promise<Output> | Output);
         started.then(
           () => finish(),
@@ -101,14 +105,19 @@ export function agentTools(
         stopSubagent: stopSubagent(env.subagents),
       }
     : {};
-  if (role === "side")
+  if (role === "side") {
     return {
       readFile: read.readFile,
       searchCode: read.searchCode,
       findFiles: read.findFiles,
     } as AgentToolSet;
-  if (role === "explore") return { ...read, ...subagents } as AgentToolSet;
-  if (role === "worker") return { ...read, ...write, ...browserTool, ...subagents } as AgentToolSet;
+  }
+  if (role === "explore") {
+    return { ...read, ...subagents } as AgentToolSet;
+  }
+  if (role === "worker") {
+    return { ...read, ...write, ...browserTool, ...subagents } as AgentToolSet;
+  }
   return mainTools(env, signal, inOrder, read, write, browserTool, subagents) as AgentToolSet;
 }
 

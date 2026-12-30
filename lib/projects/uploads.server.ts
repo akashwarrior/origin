@@ -34,7 +34,9 @@ export async function discardProjectUpload(
     where: { ...where, status: asset.status, updatedAt: asset.updatedAt },
     data: { status: AssetStatus.DELETING },
   });
-  if (!reserved.count) return false;
+  if (!reserved.count) {
+    return false;
+  }
   await deleteStoredObjects([asset.objectKey]);
   // Keep the key until any upload still in flight has had time to finish.
   if (Date.now() - asset.updatedAt.getTime() >= UPLOAD_RECHECK_MS) {
@@ -59,8 +61,11 @@ export async function expireProjectUploads(projectId?: string) {
   });
   for (let i = 0; i < assets.length; i += 8) {
     const results = await Promise.allSettled(assets.slice(i, i + 8).map(discardProjectUpload));
-    for (const result of results)
-      if (result.status === "rejected") console.error("Upload cleanup failed", result.reason);
+    for (const result of results) {
+      if (result.status === "rejected") {
+        console.error("Upload cleanup failed", result.reason);
+      }
+    }
   }
 }
 
@@ -172,7 +177,9 @@ export async function finalizeProjectUploads(projectId: string, assetIds: string
       },
       data: { status: AssetStatus.READY },
     });
-    if (count !== pending.length) return null;
+    if (count !== pending.length) {
+      return null;
+    }
   }
 
   const byId = new Map(assets.map((asset) => [asset.id, asset]));

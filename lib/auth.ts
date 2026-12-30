@@ -66,6 +66,8 @@ export const getServerSession = cache(async () => auth.api.getSession({ headers:
 /** The signed-in user, for pages that need one; anyone else is sent to sign in. */
 export async function requireServerUser() {
   const session = await getServerSession();
-  if (!session) redirect("/login");
+  if (!session) {
+    redirect("/login");
+  }
   return session.user;
 }

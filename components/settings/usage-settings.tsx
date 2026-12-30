@@ -13,20 +13,22 @@ export function UsageSettings() {
   const usage = useUsage();
   const data = usage.data;
 
-  if (usage.isPending)
+  if (usage.isPending) {
     return (
       <SettingsPage title="Usage">
         <Skeleton className="h-24 w-full rounded-xl" />
         <Skeleton className="h-40 w-full rounded-xl" />
       </SettingsPage>
     );
+  }
 
-  if (!data)
+  if (!data) {
     return (
       <SettingsPage title="Usage">
         <SettingsLoadError title="Couldn’t load usage" query={usage} />
       </SettingsPage>
     );
+  }
 
   const month = new Date(data.since).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" });
   const tokens = [

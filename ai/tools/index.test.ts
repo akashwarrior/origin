@@ -12,7 +12,9 @@ describe("tool call ordering", () => {
     const gate = Promise.withResolvers<void>();
     const writes: string[] = [];
     env.savePlan = async ([item]) => {
-      if (item.title === "first") await gate.promise;
+      if (item.title === "first") {
+        await gate.promise;
+      }
       writes.push(item.title);
     };
     const { updatePlan } = agentTools(env, new AbortController().signal);
@@ -31,9 +33,13 @@ describe("tool call ordering", () => {
     const gate = Promise.withResolvers<void>();
     const read = env.readFile;
     env.readFile = async (path, signal) => {
-      if (path === "/workspace/a") await gate.promise;
+      if (path === "/workspace/a") {
+        await gate.promise;
+      }
       const result = await read(path, signal);
-      if (path === "/workspace/b") gate.resolve();
+      if (path === "/workspace/b") {
+        gate.resolve();
+      }
       return result;
     };
     const tools = agentTools(env, new AbortController().signal);

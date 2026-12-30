@@ -26,7 +26,9 @@ export function PasswordRecovery(props: RecoveryProps) {
 
   async function submit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending) {
+      return;
+    }
     const fields = new FormData(event.currentTarget);
     const newPassword = String(fields.get("password") ?? "");
     if (!request && newPassword !== fields.get("confirm")) {

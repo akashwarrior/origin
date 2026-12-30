@@ -59,8 +59,9 @@ function filteredHeaders(input: IncomingHttpHeaders) {
       /^(x-forwarded-|x-vercel-|x-middleware-|x-nextjs-|x-origin-|x-daytona-|next-router-|next-action$|rsc$)/i.test(
         key,
       )
-    )
+    ) {
       delete headers[key];
+    }
   }
   return headers;
 }
@@ -83,8 +84,11 @@ function cookieValue(req: PreviewRequest, name: string) {
 function upstreamHeaders(req: PreviewRequest, target: Target, url: URL, websocket: boolean) {
   const headers = filteredHeaders(req.headers);
   const cookies = cookiesOf(req).filter((part) => !reservedCookie.test(part.split("=")[0].trim()));
-  if (cookies.length) headers.cookie = cookies.join("; ");
-  else delete headers.cookie;
+  if (cookies.length) {
+    headers.cookie = cookies.join("; ");
+  } else {
+    delete headers.cookie;
+  }
   headers.host = `localhost:${target.port}`;
   headers["x-forwarded-host"] = url.host;
   headers["x-forwarded-proto"] = url.protocol.slice(0, -1);
@@ -134,11 +138,17 @@ function tunnel(client: Upgrade, response: IncomingMessage, remote: Duplex, head
   const { socket } = client;
   const headers = ["HTTP/1.1 101 Switching Protocols", "Connection: Upgrade", "Upgrade: websocket"];
   for (const key of ["sec-websocket-accept", "sec-websocket-protocol", "sec-websocket-extensions"]) {
-    if (response.headers[key]) headers.push(`${key}: ${response.headers[key]}`);
+    if (response.headers[key]) {
+      headers.push(`${key}: ${response.headers[key]}`);
+    }
   }
   socket.write(headers.join("\r\n") + "\r\n\r\n");
-  if (head.length) socket.write(head);
-  if (client.head.length) remote.write(client.head);
+  if (head.length) {
+    socket.write(head);
+  }
+  if (client.head.length) {
+    remote.write(client.head);
+  }
   remote.on("error", () => socket.destroy()).on("close", () => socket.destroy());
   socket.once("close", () => remote.destroy());
   remote.pipe(socket).pipe(remote);
@@ -151,9 +161,12 @@ export async function authorizeRequest(deps: Dependencies, req: PreviewRequest, 
   const redirect = (location: string, values: string[]) => ({ location, values });
   const target = parseTarget(req.headers.host ?? "", config);
   const path = req.url ?? "";
-  if (!target || !path.startsWith("/") || path.startsWith("//") || path.includes("\\"))
+  if (!target || !path.startsWith("/") || path.startsWith("//") || path.includes("\\")) {
     return fail(404, "Invalid preview.");
-  if (path.length > 8192) return fail(414, "Preview URL too long.");
+  }
+  if (path.length > 8192) {
+    return fail(414, "Preview URL too long.");
+  }
   const url = new URL(previewOrigin(target, config) + path);
   const navigation =
     !upgrade &&
@@ -171,7 +184,9 @@ export async function authorizeRequest(deps: Dependencies, req: PreviewRequest, 
 
   const store = await deps.store();
   if (url.pathname === callbackPath) {
-    if (!navigation) return fail(403, "Invalid authorization.");
+    if (!navigation) {
+      return fail(403, "Invalid authorization.");
+    }
     const result = await redeemPreview(
       store,
       config,
@@ -179,7 +194,9 @@ export async function authorizeRequest(deps: Dependencies, req: PreviewRequest, 
       cookieValue(req, cookies.verifier),
       url.searchParams.get("code") ?? "",
     );
-    if (!result) return fail(403, "This authorization expired. Reopen the preview from Origin.");
+    if (!result) {
+      return fail(403, "This authorization expired. Reopen the preview from Origin.");
+    }
     return redirect(result.location, result.cookies);
   }
 
@@ -190,7 +207,9 @@ export async function authorizeRequest(deps: Dependencies, req: PreviewRequest, 
   };
   const project = await allowed();
   if (!project) {
-    if (!navigation) return fail(401, "Sign in to Origin to open this preview.");
+    if (!navigation) {
+      return fail(401, "Sign in to Origin to open this preview.");
+    }
     const challenge = await beginPreview(store, config, target, path);
     return redirect(challenge.location, [challenge.cookie]);
   }
@@ -200,7 +219,9 @@ export async function authorizeRequest(deps: Dependencies, req: PreviewRequest, 
   function monitor(close: () => void) {
     const timer = setInterval(async () => {
       const current = await allowed().catch(() => null);
-      if (current?.sandboxId !== sandboxId) close();
+      if (current?.sandboxId !== sandboxId) {
+        close();
+      }
     }, 15_000);
     return () => clearInterval(timer);
   }
@@ -221,7 +242,9 @@ function previewAgent(deps: LocalDependencies) {
     void Promise.resolve(connection).then(
       (socket) => {
         socket.on("error", () => bridge.destroy());
-        if (bridge.destroyed) return socket.destroy();
+        if (bridge.destroyed) {
+          return socket.destroy();
+        }
         bridge.once("close", () => socket.destroy());
         socket.once("close", () => output.end());
         input.pipe(socket).pipe(output);
@@ -238,8 +261,12 @@ export function createPreviewServer(deps: LocalDependencies) {
   const agent = previewAgent(deps);
   async function serve(req: IncomingMessage, res?: ServerResponse, upgrade?: Upgrade) {
     const fail = (status: number, text: string) => {
-      if (upgrade) return rejectUpgrade(upgrade, status);
-      if (res?.headersSent) return res.destroy();
+      if (upgrade) {
+        return rejectUpgrade(upgrade, status);
+      }
+      if (res?.headersSent) {
+        return res.destroy();
+      }
       res
         ?.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" })
         .end(text);
@@ -256,11 +283,17 @@ export function createPreviewServer(deps: LocalDependencies) {
 
     try {
       const access = await authorizeRequest(deps, req, !!upgrade);
-      if ("status" in access) return fail(access.status, access.text);
-      if ("location" in access) return redirect(access.location, access.values);
+      if ("status" in access) {
+        return fail(access.status, access.text);
+      }
+      if ("location" in access) {
+        return redirect(access.location, access.values);
+      }
       const { target, path, url, monitor, headers } = access;
       const client = upgrade?.socket ?? res!;
-      if (client.destroyed) return;
+      if (client.destroyed) {
+        return;
+      }
       const upstream = request({
         agent,
         host: target.projectId,
@@ -274,11 +307,14 @@ export function createPreviewServer(deps: LocalDependencies) {
       client.once("close", () => {
         clearTimeout(timeout);
         stopMonitoring();
-        if (!res?.writableFinished) upstream.destroy();
+        if (!res?.writableFinished) {
+          upstream.destroy();
+        }
       });
       upstream.on("error", () => {
-        if (!client.destroyed)
+        if (!client.destroyed) {
           fail(502, "The preview server is unavailable. Check that it is running in Origin.");
+        }
       });
       upstream.on("response", (response) => {
         clearTimeout(timeout);
@@ -298,8 +334,11 @@ export function createPreviewServer(deps: LocalDependencies) {
         }
         tunnel(upgrade, response, remote, head);
       });
-      if (upgrade) upstream.end();
-      else req.pipe(upstream);
+      if (upgrade) {
+        upstream.end();
+      } else {
+        req.pipe(upstream);
+      }
     } catch {
       fail(503, "Preview unavailable. Try again from Origin.");
     }

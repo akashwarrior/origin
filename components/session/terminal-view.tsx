@@ -18,7 +18,9 @@ import { errorMessage } from "@/lib/utils";
 function resolveColorToken(token: string, element: Element = document.documentElement) {
   const value = getComputedStyle(element).getPropertyValue(token).trim();
   const bytes = value && cssColorBytes(value);
-  if (!bytes) return null;
+  if (!bytes) {
+    return null;
+  }
   const [r, g, b, a] = bytes;
   return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
 }
@@ -37,7 +39,9 @@ function terminalTheme() {
 function decode(base64: string) {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  for (let index = 0; index < binary.length; index++) {
+    bytes[index] = binary.charCodeAt(index);
+  }
   return bytes;
 }
 
@@ -52,7 +56,9 @@ async function openTerminal(
     const existing = terminals.find((entry) =>
       follow ? entry.follow === follow : entry.id === id && !entry.follow,
     );
-    if (existing) return existing.id;
+    if (existing) {
+      return existing.id;
+    }
   }
   const created = await sendJson<{ id: string }>(
     `/api/projects/${projectId}/terminals`,
@@ -91,10 +97,14 @@ export function TerminalView({
   const idRef = useRef(terminalId);
   // keepMounted retains an opened shell when switching tabs. A saved tab waits for its first visit.
   const [started, setStarted] = useState(active);
-  if (active && !started) setStarted(true);
+  if (active && !started) {
+    setStarted(true);
+  }
 
   useEffect(() => {
-    if (!started) return;
+    if (!started) {
+      return;
+    }
     let disposed = false;
     let disconnect: (() => void) | undefined;
     let input: Promise<unknown> = Promise.resolve();
@@ -104,7 +114,9 @@ export function TerminalView({
         import("@xterm/xterm"),
         import("@xterm/addon-fit"),
       ]);
-      if (disposed || !container.current) return;
+      if (disposed || !container.current) {
+        return;
+      }
       const term = new Terminal({
         fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
         fontSize: 13,
@@ -124,7 +136,9 @@ export function TerminalView({
       const opening = openTerminal(projectId, idRef.current, follow, term);
       onOpening(opening);
       const id = await opening;
-      if (disposed) return;
+      if (disposed) {
+        return;
+      }
       idRef.current = id;
       onTerminalId(id);
 
@@ -132,7 +146,9 @@ export function TerminalView({
       const post = (body: unknown) => {
         input = input
           .then(() => {
-            if (disposed || events.readyState === EventSource.CLOSED) return;
+            if (disposed || events.readyState === EventSource.CLOSED) {
+              return;
+            }
             return fetch(`${base}/${id}`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -142,7 +158,9 @@ export function TerminalView({
           .catch(() => undefined);
       };
       const syncSize = () => {
-        if (!container.current?.offsetWidth) return;
+        if (!container.current?.offsetWidth) {
+          return;
+        }
         fit.fit();
         post({ resize: { cols: term.cols, rows: term.rows } });
       };
@@ -166,7 +184,9 @@ export function TerminalView({
       events.onopen = () => setState("ready");
       events.onmessage = (event) => term.write(decode(event.data));
       events.onerror = () => {
-        if (disposed || events.readyState !== EventSource.CLOSED) return;
+        if (disposed || events.readyState !== EventSource.CLOSED) {
+          return;
+        }
         disconnect?.();
         setError("The terminal connection closed.");
         setState("error");
@@ -177,7 +197,9 @@ export function TerminalView({
         disconnect?.();
       });
     })().catch((cause: unknown) => {
-      if (disposed) return;
+      if (disposed) {
+        return;
+      }
       setError(errorMessage(cause, "Could not open a terminal"));
       setState("error");
     });
@@ -194,14 +216,21 @@ export function TerminalView({
   }, [projectId, started, attempt]);
 
   useEffect(() => {
-    if (terminal.current) terminal.current.options.theme = terminalTheme();
+    if (terminal.current) {
+      terminal.current.options.theme = terminalTheme();
+    }
   }, [resolvedTheme]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      return;
+    }
     const frame = requestAnimationFrame(() => {
-      if (postResizeRef.current) postResizeRef.current();
-      else fitRef.current?.fit();
+      if (postResizeRef.current) {
+        postResizeRef.current();
+      } else {
+        fitRef.current?.fit();
+      }
       terminal.current?.focus();
     });
     return () => cancelAnimationFrame(frame);

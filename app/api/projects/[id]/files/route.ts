@@ -60,8 +60,9 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
 
   const machine = project.machineState === "RUNNING" ? await runningMachine(project.id) : null;
   if (!machine) {
-    if ("path" in query || "q" in query)
+    if ("path" in query || "q" in query) {
       throw new HttpError(409, "The machine is asleep. Wake it to browse files.");
+    }
     return Response.json({ available: false, files: [], status: {} });
   }
   if ("q" in query) {
@@ -101,7 +102,9 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
 
 export const PUT = route(async (request, { params }: RouteContext<"/api/projects/[id]/files">) => {
   const project = await requireProject(request, (await params).id);
-  if (project.machineState !== "RUNNING") throw new HttpError(409, "The machine is asleep. Wake it to save.");
+  if (project.machineState !== "RUNNING") {
+    throw new HttpError(409, "The machine is asleep. Wake it to save.");
+  }
   const { path, content, revision } = await parseJson(request, saveSchema);
   try {
     const saved = await writeMachineFile(
@@ -114,7 +117,9 @@ export const PUT = route(async (request, { params }: RouteContext<"/api/projects
     after(() => backupWorkspace(project.id));
     return Response.json({ revision: saved.revision });
   } catch (error) {
-    if (error instanceof FileConflict) throw new HttpError(409, error.message);
+    if (error instanceof FileConflict) {
+      throw new HttpError(409, error.message);
+    }
     throw error;
   }
 });

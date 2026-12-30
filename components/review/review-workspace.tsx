@@ -105,7 +105,9 @@ function ReviewDialog({
           className="flex flex-col gap-5"
           onSubmit={(formEvent) => {
             formEvent.preventDefault();
-            if (changed || disabled || busy || needsBody) return;
+            if (changed || disabled || busy || needsBody) {
+              return;
+            }
             onSubmit(event, body.trim() || null, () => {
               setBody("");
               setEvent("COMMENT");
@@ -232,7 +234,9 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
   useLayoutEffect(() => {
     const workspace = workspaceRef.current;
     const main = splitRef.current;
-    if (!workspace || !main) return;
+    if (!workspace || !main) {
+      return;
+    }
     const measure = () => {
       setWide(workspace.clientWidth >= 780);
       setSplit(main.clientWidth >= 780);
@@ -247,7 +251,9 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
   const handleSelectFile = useCallback(
     (path: string) => {
       diffSectionRef.current?.scrollToFile(path);
-      if (!wide) setFilesPaneOpen(false);
+      if (!wide) {
+        setFilesPaneOpen(false);
+      }
     },
     [wide],
   );
@@ -257,7 +263,9 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
   const closeInfo = useCallback(() => setRightPaneOpen(false), []);
   const openSession = useCallback(
     (prompt?: string) => {
-      if (!summary) return;
+      if (!summary) {
+        return;
+      }
       openInSession(summary, prompt);
     },
     [summary, openInSession],
@@ -273,7 +281,9 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
   const { mutate: mutateMerge } = mergePull;
   const handleMerge = useCallback(
     (method: MergeMethod) => {
-      if (summary) mutateMerge({ method, sha: summary.head.sha });
+      if (summary) {
+        mutateMerge({ method, sha: summary.head.sha });
+      }
     },
     [mutateMerge, summary],
   );
@@ -443,8 +453,12 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
                 size="xs"
                 variant="outline"
                 onClick={() => {
-                  if (summaryQuery.isError) void summaryQuery.refetch();
-                  if (activityQuery.isError) retryActivity();
+                  if (summaryQuery.isError) {
+                    void summaryQuery.refetch();
+                  }
+                  if (activityQuery.isError) {
+                    retryActivity();
+                  }
                 }}
               >
                 Retry

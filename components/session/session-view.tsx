@@ -55,7 +55,9 @@ function SessionTitle({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const power = useSessionPower(session);
 
-  if (renaming) return <SessionTitleInput session={session} onDone={() => setRenaming(false)} />;
+  if (renaming) {
+    return <SessionTitleInput session={session} onDone={() => setRenaming(false)} />;
+  }
 
   return (
     <>
@@ -171,8 +173,12 @@ export function SessionView({
     let active = 0;
     for (const tab of tabs) {
       const value = tabParam(tab);
-      if (value === null) continue;
-      if (tab.id === activeId) active = saved.length;
+      if (value === null) {
+        continue;
+      }
+      if (tab.id === activeId) {
+        active = saved.length;
+      }
       saved.push(value);
     }
     savePaneState(sessionId, { open: panelOpen, tabs: saved, active });
@@ -235,8 +241,11 @@ export function SessionView({
   // shows a new tab page.
   const hadTabs = useRef(tabs.length > 0);
   useEffect(() => {
-    if (tabs.length === 0 && hadTabs.current) closePanel();
-    else if (panelOpen && tabs.length === 0) openTab("launcher");
+    if (tabs.length === 0 && hadTabs.current) {
+      closePanel();
+    } else if (panelOpen && tabs.length === 0) {
+      openTab("launcher");
+    }
     hadTabs.current = tabs.length > 0;
   }, [panelOpen, tabs.length, openTab, closePanel]);
 
@@ -247,8 +256,11 @@ export function SessionView({
       "ctrl+j": () => {
         const terminal = tabs.find((tab) => tab.kind === "terminal");
         showPanel();
-        if (terminal) workspace.activate(terminal.id);
-        else openTab("terminal");
+        if (terminal) {
+          workspace.activate(terminal.id);
+        } else {
+          openTab("terminal");
+        }
       },
       "alt+t": () => {
         showPanel();
@@ -260,7 +272,9 @@ export function SessionView({
 
   const chatRef = useRef<ThreadChatHandle | null>(null);
   const sendChatMessage = useCallback(async (text: string) => {
-    if (!chatRef.current) throw new Error("Chat is unavailable. Try again once it loads.");
+    if (!chatRef.current) {
+      throw new Error("Chat is unavailable. Try again once it loads.");
+    }
     await chatRef.current.send(text);
   }, []);
 

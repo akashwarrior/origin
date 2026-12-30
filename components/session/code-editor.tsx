@@ -107,8 +107,9 @@ export function CodeEditor({
           syntaxHighlighting(highlight),
           theme,
           EditorView.updateListener.of((update) => {
-            if (update.docChanged && !update.transactions.some((tr) => tr.annotation(externalChange)))
+            if (update.docChanged && !update.transactions.some((tr) => tr.annotation(externalChange))) {
               callbacks.current.onChange(serialize(update.state));
+            }
           }),
         ],
       }),
@@ -116,7 +117,9 @@ export function CodeEditor({
     editorRef.current = editor;
     const description = LanguageDescription.matchFilename(languages, path.split("/").pop() ?? path);
     void description?.load().then((support) => {
-      if (!disposed) editor.dispatch({ effects: language.reconfigure(support) });
+      if (!disposed) {
+        editor.dispatch({ effects: language.reconfigure(support) });
+      }
     });
     return () => {
       disposed = true;
@@ -129,7 +132,9 @@ export function CodeEditor({
 
   useEffect(() => {
     const editor = editorRef.current;
-    if (!editor || editor.state.doc.toString() === value.replace(/\r\n?/g, "\n")) return;
+    if (!editor || editor.state.doc.toString() === value.replace(/\r\n?/g, "\n")) {
+      return;
+    }
     editor.dispatch({
       changes: { from: 0, to: editor.state.doc.length, insert: value },
       annotations: [externalChange.of(true), Transaction.addToHistory.of(false)],
@@ -139,7 +144,9 @@ export function CodeEditor({
   useEffect(() => {
     const editor = editorRef.current;
     const line = reveal?.line;
-    if (!editor || !line || line < 1 || line > editor.state.doc.lines) return;
+    if (!editor || !line || line < 1 || line > editor.state.doc.lines) {
+      return;
+    }
     const target = editor.state.doc.line(line);
     editor.dispatch({
       selection: { anchor: target.from, head: target.to },

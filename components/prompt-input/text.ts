@@ -19,7 +19,9 @@ function isImeEnter(event: KeyboardEvent) {
 }
 
 function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
   const units = ["KB", "MB", "GB"];
   let value = bytes / 1024;
   let unit = 0;

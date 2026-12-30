@@ -8,7 +8,9 @@ function height(element: HTMLElement) {
 }
 
 export function morphHeight(element: HTMLElement) {
-  if (typeof element.animate !== "function") return;
+  if (typeof element.animate !== "function") {
+    return;
+  }
   let settled = height(element);
   let animation: Animation | null = null;
 

@@ -46,7 +46,9 @@ import {
 function formatSegmentedUrl(
   raw: string,
 ): { scheme: string; host: string; path: string; port?: number } | null {
-  if (!raw || raw === "about:blank") return null;
+  if (!raw || raw === "about:blank") {
+    return null;
+  }
   try {
     const parsed = new URL(raw);
     const isLocal = ["localhost", "127.0.0.1", "0.0.0.0"].includes(parsed.hostname);
@@ -121,8 +123,9 @@ export function BrowserView({
   // Only adjacent, unsent style patches can merge. Resets, navigation and input retain their order.
   const postAction = useCallback(
     <T = null,>(payload: BrowserAction): Promise<T | null> => {
-      if (stopPending.current || (!stream.current && payload.type !== "navigate"))
+      if (stopPending.current || (!stream.current && payload.type !== "navigate")) {
         return Promise.resolve(null);
+      }
       if (payload.type === "style" && pendingStyle.current?.selector === payload.selector) {
         Object.assign(pendingStyle.current.styles, payload.styles);
         return Promise.resolve(null);
@@ -130,15 +133,25 @@ export function BrowserView({
       pendingStyle.current = payload.type === "style" ? payload : null;
       const epoch = generation.current;
       const request = queue.current.then(async () => {
-        if (epoch !== generation.current) return null;
-        if (pendingStyle.current === payload) pendingStyle.current = null;
+        if (epoch !== generation.current) {
+          return null;
+        }
+        if (pendingStyle.current === payload) {
+          pendingStyle.current = null;
+        }
         try {
           const result = await sendJson<T>(endpoint, "POST", payload, "Browser action failed");
-          if (epoch !== generation.current) return null;
-          if (payload.type !== "resize" && payload.type !== "inspect") setErrorText(null);
+          if (epoch !== generation.current) {
+            return null;
+          }
+          if (payload.type !== "resize" && payload.type !== "inspect") {
+            setErrorText(null);
+          }
           return result ?? null;
         } catch (error) {
-          if (epoch !== generation.current) return null;
+          if (epoch !== generation.current) {
+            return null;
+          }
           const message = errorMessage(error, "Failed to reach browser");
           setErrorText(
             message === "Browser action failed" && error instanceof Error && "status" in error
@@ -202,35 +215,49 @@ export function BrowserView({
 
   // Fetch active ports & console logs once when the Browser tab becomes active (no background polling).
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      return;
+    }
     const timer = window.setTimeout(() => void fetchMeta(), 0);
     return () => window.clearTimeout(timer);
   }, [active, fetchMeta]);
 
   // Stream live screencast frames + URL/title over SSE while active.
   useEffect(() => {
-    if (!active || disconnected) return;
+    if (!active || disconnected) {
+      return;
+    }
     const source = new EventSource(`${endpoint}/stream`);
     stream.current = source;
 
     source.addEventListener("status", (event) => {
-      if (source !== stream.current) return;
+      if (source !== stream.current) {
+        return;
+      }
       const data = JSON.parse(event.data) as BrowserStatus;
       setStatus("live");
       setCurrentUrl(data.url);
       setTitle(data.title);
-      if (data.title) notifyTitle(data.title);
+      if (data.title) {
+        notifyTitle(data.title);
+      }
       setViewport({ width: data.width, height: data.height });
     });
 
     source.addEventListener("frame", (event) => {
-      if (source !== stream.current) return;
+      if (source !== stream.current) {
+        return;
+      }
       const data = JSON.parse(event.data) as BrowserFrame;
       const canvas = canvasRef.current;
-      if (!canvas) return;
+      if (!canvas) {
+        return;
+      }
       const img = new window.Image();
       img.onload = () => {
-        if (source !== stream.current) return;
+        if (source !== stream.current) {
+          return;
+        }
         if (canvas.width !== data.width || canvas.height !== data.height) {
           canvas.width = data.width;
           canvas.height = data.height;
@@ -244,10 +271,14 @@ export function BrowserView({
     });
 
     source.addEventListener("closed", () => {
-      if (source === stream.current) disconnect("closed");
+      if (source === stream.current) {
+        disconnect("closed");
+      }
     });
     source.onerror = () => {
-      if (source === stream.current && source.readyState === EventSource.CLOSED) disconnect("error");
+      if (source === stream.current && source.readyState === EventSource.CLOSED) {
+        disconnect("error");
+      }
     };
 
     return () => {
@@ -260,11 +291,15 @@ export function BrowserView({
   // Keep Chromium's viewport size synced edge-to-edge with the right-pane stage.
   useEffect(() => {
     const stage = stageRef.current;
-    if (!stage || !active || stopping) return;
+    if (!stage || !active || stopping) {
+      return;
+    }
     let debounceTimer: number | undefined;
     const syncSize = () => {
       const rect = stage.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
+      if (!rect.width || !rect.height) {
+        return;
+      }
       // Keep desktop layouts on narrow panes and bound both viewport dimensions.
       const scale = rect.width < 960 ? 960 / rect.width : 1;
       const w = Math.max(960, Math.min(1920, Math.round(rect.width * scale)));
@@ -288,9 +323,13 @@ export function BrowserView({
 
   const toViewportCoords = (event: React.MouseEvent<HTMLElement>) => {
     const canvas = canvasRef.current;
-    if (!canvas) return null;
+    if (!canvas) {
+      return null;
+    }
     const rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
+    if (!rect.width || !rect.height) {
+      return null;
+    }
     const x = Math.round(((event.clientX - rect.left) / rect.width) * viewport.width);
     const y = Math.round(((event.clientY - rect.top) / rect.height) * viewport.height);
     return {
@@ -307,15 +346,20 @@ export function BrowserView({
   const navigateToUrl = (url: string) => {
     setEditingUrl(false);
     clearInspector();
-    if (disconnected) handleReconnect();
+    if (disconnected) {
+      handleReconnect();
+    }
     void postAction({ type: "navigate", url });
   };
 
   const handleNavigate = (event: React.FormEvent) => {
     event.preventDefault();
     const target = urlInput.trim();
-    if (target) navigateToUrl(target);
-    else setEditingUrl(false);
+    if (target) {
+      navigateToUrl(target);
+    } else {
+      setEditingUrl(false);
+    }
   };
 
   const navigateHistory = (type: "back" | "forward" | "reload") => {
@@ -326,14 +370,18 @@ export function BrowserView({
   const lastPreview = useRef<typeof preview>(undefined);
   const openPreview = useEffectEvent(navigateToUrl);
   useEffect(() => {
-    if (!active || stopping || !preview || preview === lastPreview.current) return;
+    if (!active || stopping || !preview || preview === lastPreview.current) {
+      return;
+    }
     lastPreview.current = preview;
     openPreview(preview.url);
   }, [active, preview, stopping]);
 
   const handleMouseMove = (event: React.MouseEvent<HTMLCanvasElement>) => {
     const coords = toViewportCoords(event);
-    if (!coords) return;
+    if (!coords) {
+      return;
+    }
 
     if (selecting && tool === "region" && regionOriginRef.current) {
       const origin = regionOriginRef.current;
@@ -355,15 +403,21 @@ export function BrowserView({
       return;
     }
 
-    if (!selecting || tool !== "select" || selected) return;
+    if (!selecting || tool !== "select" || selected) {
+      return;
+    }
     const now = Date.now();
-    if (hoverPendingRef.current || now - lastHoverInspectRef.current < 120) return;
+    if (hoverPendingRef.current || now - lastHoverInspectRef.current < 120) {
+      return;
+    }
     lastHoverInspectRef.current = now;
     hoverPendingRef.current = true;
     const request = inspection.current;
     void postAction<{ element: InspectedElement | null }>({ type: "inspect", ...coords })
       .then((res) => {
-        if (res && request === inspection.current) setHovered(res.element);
+        if (res && request === inspection.current) {
+          setHovered(res.element);
+        }
       })
       .finally(() => {
         hoverPendingRef.current = false;
@@ -375,9 +429,13 @@ export function BrowserView({
       event.preventDefault();
       return;
     }
-    if (!selecting || sending) return;
+    if (!selecting || sending) {
+      return;
+    }
     const coords = toViewportCoords(event);
-    if (!coords) return;
+    if (!coords) {
+      return;
+    }
     if (tool === "region") {
       clearInspector();
       regionOriginRef.current = coords;
@@ -397,13 +455,19 @@ export function BrowserView({
   };
 
   const handleMouseClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
-    if (sending || event.button > 2) return;
+    if (sending || event.button > 2) {
+      return;
+    }
     event.currentTarget.focus();
     const coords = toViewportCoords(event);
-    if (!coords) return;
+    if (!coords) {
+      return;
+    }
 
     if (selecting) {
-      if (tool !== "select" || event.button !== 0) return;
+      if (tool !== "select" || event.button !== 0) {
+        return;
+      }
       clearInspector();
       const request = inspection.current;
       void postAction<{ element: InspectedElement | null }>({ type: "inspect", ...coords }).then((res) => {
@@ -420,13 +484,21 @@ export function BrowserView({
   };
 
   const handleWheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
-    if (sending) return;
+    if (sending) {
+      return;
+    }
     const now = Date.now();
-    if (now - lastWheelRef.current < 80) return;
+    if (now - lastWheelRef.current < 80) {
+      return;
+    }
     lastWheelRef.current = now;
     const coords = toViewportCoords(event);
-    if (!coords) return;
-    if (selecting) clearInspector();
+    if (!coords) {
+      return;
+    }
+    if (selecting) {
+      clearInspector();
+    }
     void postAction({
       type: "wheel",
       ...coords,
@@ -437,10 +509,14 @@ export function BrowserView({
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLCanvasElement>) => {
     if (selecting) {
-      if (event.key === "Escape" && !sending) clearInspector();
+      if (event.key === "Escape" && !sending) {
+        clearInspector();
+      }
       return;
     }
-    if (event.metaKey || event.ctrlKey) return;
+    if (event.metaKey || event.ctrlKey) {
+      return;
+    }
     if (event.key.length === 1) {
       event.preventDefault();
       void postAction({ type: "text", text: event.key });
@@ -469,7 +545,9 @@ export function BrowserView({
   };
 
   const updateStyles = async (styles: Record<string, string> | null) => {
-    if (!selected) return;
+    if (!selected) {
+      return;
+    }
     const { selector } = selected;
     const request = inspection.current;
     setStyleEdits((previous) => (styles ? { ...previous, ...styles } : {}));
@@ -477,22 +555,28 @@ export function BrowserView({
       styles ? { type: "style", selector, styles } : { type: "reset-style", selector },
     );
     const rect = result?.rect;
-    if (rect && request === inspection.current)
+    if (rect && request === inspection.current) {
       setSelected((previous) => (previous?.selector === selector ? { ...previous, rect } : previous));
+    }
   };
 
   const handleSubmitInspectorPrompt = async (description: string) => {
     const request = inspection.current;
     const lines: string[] = [];
-    if (description) lines.push(description);
-    else lines.push("Apply the style changes I previewed on the selected element.");
+    if (description) {
+      lines.push(description);
+    } else {
+      lines.push("Apply the style changes I previewed on the selected element.");
+    }
 
     lines.push("", `Page: ${currentUrl || "about:blank"}`);
     if (selected) {
       lines.push(
         `Selected element: \`<${selected.tagName}>\` (\`${selected.selector}\`)${selected.componentHint ? ` · component \`${selected.componentHint}\`` : ""}`,
       );
-      if (selected.text) lines.push(`Text: "${selected.text}"`);
+      if (selected.text) {
+        lines.push(`Text: "${selected.text}"`);
+      }
       const editEntries = Object.entries(styleEdits);
       if (editEntries.length) {
         lines.push("Requested style changes:");
@@ -523,15 +607,18 @@ export function BrowserView({
         clearInspector();
       }
     } catch (error) {
-      if (request === inspection.current)
+      if (request === inspection.current) {
         setErrorText(errorMessage(error, "Could not send the change. Try again."));
+      }
     } finally {
       setSending(false);
     }
   };
 
   const handleStop = async () => {
-    if (stopPending.current) return;
+    if (stopPending.current) {
+      return;
+    }
     stopPending.current = true;
     setStopping(true);
     generation.current++;
@@ -679,7 +766,9 @@ export function BrowserView({
           disabled={status !== "live"}
           pressed={selecting}
           onPressedChange={(next) => {
-            if (!next) clearInspector();
+            if (!next) {
+              clearInspector();
+            }
             setSelecting(next);
           }}
           className="h-7 gap-1.5 px-2 text-xs text-muted-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary"
@@ -706,7 +795,9 @@ export function BrowserView({
             <DropdownMenuCheckboxItem
               checked={showConsole}
               onCheckedChange={(checked) => {
-                if (checked) void fetchMeta();
+                if (checked) {
+                  void fetchMeta();
+                }
                 setShowConsole(checked);
               }}
             >
@@ -751,7 +842,9 @@ export function BrowserView({
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
           onMouseLeave={() => {
-            if (!selected) setHovered(null);
+            if (!selected) {
+              setHovered(null);
+            }
             handleMouseUp();
           }}
           onWheel={handleWheel}
@@ -773,7 +866,9 @@ export function BrowserView({
             key={inspectorKey}
             sending={sending}
             onToolChange={(next) => {
-              if (tool !== next) clearInspector();
+              if (tool !== next) {
+                clearInspector();
+              }
               setTool(next);
             }}
             hovered={hovered}

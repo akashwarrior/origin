@@ -53,6 +53,8 @@ export const PATCH = route(async (request, { params }: RouteContext<"/api/projec
     console.error("Failed to finalize asset uploads", error);
     throw new HttpError(409, "Attachments are not ready");
   });
-  if (!files) throw new HttpError(400, INVALID);
+  if (!files) {
+    throw new HttpError(400, INVALID);
+  }
   return Response.json({ files });
 });

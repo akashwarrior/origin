@@ -15,7 +15,9 @@ export async function lockWorkspace(tx: Prisma.TransactionClient, projectId: str
   const rows = await tx.$queryRaw<
     { machineState: MachineState }[]
   >`SELECT "machineState" FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
-  if (!rows.length) throw new HttpError(404, "Session not found");
+  if (!rows.length) {
+    throw new HttpError(404, "Session not found");
+  }
   return rows[0].machineState;
 }
 
@@ -30,7 +32,9 @@ export async function deleteWorkspace(projectId: string) {
       where: { thread: { projectId }, ...liveRun() },
       select: { id: true },
     });
-    if (busy) return null;
+    if (busy) {
+      return null;
+    }
     const assets = await tx.asset.findMany({
       where: { projectId },
       select: { objectKey: true, createdAt: true },
@@ -43,7 +47,9 @@ export async function deleteWorkspace(projectId: string) {
     await tx.project.delete({ where: { id: projectId } });
     return { projectId, objectKeys, recheck };
   });
-  if (!job) return workspaceBusy();
+  if (!job) {
+    return workspaceBusy();
+  }
   try {
     await cleanWorkspace(job, job.recheck);
     return new Response(null, { status: 204 });
@@ -59,9 +65,13 @@ async function cleanWorkspace(
 ) {
   // Wait for any in-flight backup holding the machine lease before deleting its object.
   await removeMachine(projectId);
-  if (usesDaytona) await deleteBackups(projectId);
+  if (usesDaytona) {
+    await deleteBackups(projectId);
+  }
   await deleteStoredObjects(objectKeys);
-  if (!recheck) await prisma.workspaceCleanup.deleteMany({ where: { projectId } });
+  if (!recheck) {
+    await prisma.workspaceCleanup.deleteMany({ where: { projectId } });
+  }
 }
 
 export async function retryWorkspaceCleanup() {
@@ -76,7 +86,9 @@ export async function retryWorkspaceCleanup() {
       where: { projectId: job.projectId, retryAt: job.retryAt },
       data: { retryAt: new Date(Date.now() + 300_000) },
     });
-    if (!claimed.count) continue;
+    if (!claimed.count) {
+      continue;
+    }
     try {
       await cleanWorkspace(job);
     } catch (error) {

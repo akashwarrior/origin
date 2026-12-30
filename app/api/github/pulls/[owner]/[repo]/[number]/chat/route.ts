@@ -20,7 +20,9 @@ export const POST = route(
     const ref = parsePullRefParams(await params);
     const { messages } = await parseJson(request, chatSchema, "Invalid chat request");
     const history = messages.filter((m) => m.text);
-    if (!history.length) return Response.json({ error: "Message is empty" }, { status: 400 });
+    if (!history.length) {
+      return Response.json({ error: "Message is empty" }, { status: 400 });
+    }
     return streamPrChat(userId, ref, history, request.signal);
   },
 );

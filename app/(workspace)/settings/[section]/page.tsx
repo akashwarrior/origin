@@ -49,7 +49,9 @@ export default async function SettingsSectionPage({
   searchParams,
 }: PageProps<"/settings/[section]">) {
   const section = find((await params).section);
-  if (!section) notFound();
+  if (!section) {
+    notFound();
+  }
   const page = PAGES[section.id];
   const user = await requireServerUser();
   await page.prefetch?.(user.id);

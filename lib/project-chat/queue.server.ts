@@ -25,14 +25,18 @@ export async function enqueue(job: Job) {
     await send("origin-agent", { ticket }, { idempotencyKey: ticket, retentionSeconds });
   } catch (error) {
     // A network timeout can occur after delivery. Only fail a run we still own.
-    if (await redis.del(key(ticket))) throw error;
+    if (await redis.del(key(ticket))) {
+      throw error;
+    }
   }
 }
 
 export async function claim(ticket: string): Promise<Job | null> {
   const { redis } = await chatStreams();
   const raw = await redis.getDel(key(ticket));
-  if (!raw) return null;
+  if (!raw) {
+    return null;
+  }
   const data = await decompress(Buffer.from(raw, "base64"));
   return JSON.parse(data.toString());
 }

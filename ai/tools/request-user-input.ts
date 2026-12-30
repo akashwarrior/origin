@@ -90,7 +90,9 @@ export function validateUserInputResponse(input: UserInputRequest, output: unkno
 
   for (const question of input.questions) {
     const answer = answers.get(question.id);
-    if (!answer) throw new Error(`Missing answer for ${question.id}`);
+    if (!answer) {
+      throw new Error(`Missing answer for ${question.id}`);
+    }
 
     if (answer.selectedOptionId) {
       const valid = question.options?.some((option) => option.id === answer.selectedOptionId);

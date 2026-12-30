@@ -95,7 +95,9 @@ exit "$status"`,
       },
     );
     // Killing the docker client (a timeout or a stop) leaves the command running in the container.
-    if (result.timedOut || options.signal?.aborted) await kill();
+    if (result.timedOut || options.signal?.aborted) {
+      await kill();
+    }
     const output = (result.stdout + result.stderr).slice(-OUTPUT_LIMIT);
     return { exitCode: result.exitCode, output, timedOut: result.timedOut, truncated: result.truncated };
   } catch (error) {
@@ -115,7 +117,9 @@ export async function startBackground(
     run?: (script: string) => Promise<CommandOutcome>;
   },
 ) {
-  if (!BACKGROUND_NAME.test(name)) throw new Error("Invalid background process name.");
+  if (!BACKGROUND_NAME.test(name)) {
+    throw new Error("Invalid background process name.");
+  }
   const logFile = `/tmp/agent/bg-${name}.log`;
   const pidFile = `/tmp/agent/bg-${name}.pid`;
   const script = [
@@ -176,7 +180,9 @@ export async function readFileBytes(
   if (container.remote) {
     const toolbox = await daytonaToolbox(container.name);
     const bytes = await toolbox.download(file, limit, signal);
-    if (!bytes) throw tooLarge();
+    if (!bytes) {
+      throw tooLarge();
+    }
     return bytes;
   }
 
@@ -186,16 +192,24 @@ export async function readFileBytes(
     `f="$AGENT_PATH"; [ -f "$f" ] || exit 2; [ "$(stat -Lc %s "$f")" -le ${limit} ] || exit 3; base64 -w0 "$f"`,
     { env: { AGENT_PATH: file }, signal, timeoutMs: 30_000, outputLimit: Math.ceil(limit / 3) * 4 },
   );
-  if (result.exitCode === 3 || result.truncated) throw tooLarge();
-  if (result.exitCode !== 0) throw new Error(`Could not read ${file}`);
+  if (result.exitCode === 3 || result.truncated) {
+    throw tooLarge();
+  }
+  if (result.exitCode !== 0) {
+    throw new Error(`Could not read ${file}`);
+  }
   const bytes = Buffer.from(result.stdout, "base64");
-  if (bytes.length > limit) throw tooLarge();
+  if (bytes.length > limit) {
+    throw tooLarge();
+  }
   return bytes;
 }
 
 export async function readFile(container: Container, target: string, signal?: AbortSignal) {
   const bytes = await readFileBytes(container, target, MAX_READ_BYTES, signal);
-  if (bytes.includes(0)) throw new Error(`Binary file (${bytes.length} bytes)`);
+  if (bytes.includes(0)) {
+    throw new Error(`Binary file (${bytes.length} bytes)`);
+  }
   return {
     path: resolvePath(container, target),
     content: bytes.toString("utf8"),
@@ -247,8 +261,11 @@ mv -fT -- "$tmp" "$file"`,
       signal,
     },
   );
-  if (result.exitCode === 42)
+  if (result.exitCode === 42) {
     throw new FileConflict("The file has changed on the machine. Your edits are still open.");
-  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || `Could not write ${file}`);
+  }
+  if (result.exitCode !== 0) {
+    throw new Error(result.stderr.trim() || `Could not write ${file}`);
+  }
   return { path: file, revision };
 }

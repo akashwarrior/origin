@@ -20,7 +20,9 @@ const local = globalThis as typeof globalThis & {
 
 async function connectStreams(onDisconnect: () => void): Promise<StreamConnection> {
   const url = process.env.REDIS_URL;
-  if (!url) throw new Error("REDIS_URL is required for chat streaming");
+  if (!url) {
+    throw new Error("REDIS_URL is required for chat streaming");
+  }
   const publisher = createClient({
     url,
     disableOfflineQueue: true,
@@ -30,7 +32,9 @@ async function connectStreams(onDisconnect: () => void): Promise<StreamConnectio
   const disconnected = new AbortController();
   const { signal } = disconnected;
   const close = () => {
-    if (signal.aborted) return;
+    if (signal.aborted) {
+      return;
+    }
     disconnected.abort();
     onDisconnect();
     void Promise.allSettled([publisher.disconnect(), subscriber.disconnect()]);
@@ -50,7 +54,9 @@ async function connectStreams(onDisconnect: () => void): Promise<StreamConnectio
           try {
             return await publisher.get(key);
           } catch (error) {
-            if (!signal.aborted) throw error;
+            if (!signal.aborted) {
+              throw error;
+            }
             return null;
           }
         },
@@ -60,7 +66,9 @@ async function connectStreams(onDisconnect: () => void): Promise<StreamConnectio
             return await publisher.set(key, value, options);
           } catch (error) {
             // Keep draining the original response after a Redis disconnect.
-            if (value !== "DONE") throw error;
+            if (value !== "DONE") {
+              throw error;
+            }
           }
         },
         publish: (channel, message) =>
@@ -82,9 +90,13 @@ async function connectStreams(onDisconnect: () => void): Promise<StreamConnectio
 }
 
 export function chatStreams() {
-  if (local.streamConnection) return local.streamConnection;
+  if (local.streamConnection) {
+    return local.streamConnection;
+  }
   const invalidate = () => {
-    if (local.streamConnection === connection) delete local.streamConnection;
+    if (local.streamConnection === connection) {
+      delete local.streamConnection;
+    }
   };
   const connection = connectStreams(invalidate).catch((error) => {
     invalidate();

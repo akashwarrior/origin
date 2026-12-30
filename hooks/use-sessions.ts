@@ -41,11 +41,15 @@ export function useReadReceipt(session: SessionDetails | undefined) {
   const client = useQueryClient();
   const { id, unreadRunId, unreadPulls } = session ?? {};
   useEffect(() => {
-    if (!id || (!unreadRunId && !unreadPulls?.length)) return;
+    if (!id || (!unreadRunId && !unreadPulls?.length)) {
+      return;
+    }
     let timer: ReturnType<typeof setTimeout>;
     const markVisible = () => {
       clearTimeout(timer);
-      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+      if (document.visibilityState !== "visible" || !document.hasFocus()) {
+        return;
+      }
       timer = setTimeout(() => {
         const body = { runId: unreadRunId, pulls: unreadPulls?.slice(0, 100) };
         void sendJson(`/api/projects/${id}/read`, "POST", body, "Could not mark session read")
@@ -111,8 +115,9 @@ export function useDeleteSession() {
         "Failed to delete the session",
       ),
     onSuccess: (result) => {
-      if (result?.cleanupPending)
+      if (result?.cleanupPending) {
         toast.info("Session deleted. Machine and file cleanup will retry automatically.");
+      }
       return client.invalidateQueries({ queryKey: keys.sessions() });
     },
   });

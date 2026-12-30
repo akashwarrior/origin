@@ -18,7 +18,9 @@ const transformUrl: NonNullable<StreamdownProps["urlTransform"]> = (url, key, no
  * caption and image share a paragraph.
  */
 function MarkdownImage({ src, alt, className }: ComponentPropsWithoutRef<"img"> & { node?: unknown }) {
-  if (typeof src !== "string" || !src) return null;
+  if (typeof src !== "string" || !src) {
+    return null;
+  }
   const normalized = normalizeAssetUrl(src);
   return (
     <a

@@ -12,7 +12,9 @@ export const GET = route(
       where: { id: runId, thread: { projectId: project.id }, status: { not: "RUNNING" } },
       select: { failedActivity: true, responseMessage: { select: { parts: true } } },
     });
-    if (!run) throw new HttpError(404, "Run not found");
+    if (!run) {
+      throw new HttpError(404, "Run not found");
+    }
     const groups = run.responseMessage
       ? workGroups(run.responseMessage.parts as ChatPart[], runId)
       : [(run.failedActivity as ChatPart[] | null) ?? []];

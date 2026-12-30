@@ -27,12 +27,16 @@ async function fileContent(
   if (!data && part.assetId) {
     data = cache.get(part.assetId);
     if (!data) {
-      if (!readAsset) throw new Error(`No asset store to read attachment ${part.assetId}`);
+      if (!readAsset) {
+        throw new Error(`No asset store to read attachment ${part.assetId}`);
+      }
       data = Buffer.from(await readAsset(part.assetId)).toString("base64");
       cache.set(part.assetId, data);
     }
   }
-  if (!data) throw new Error("An attachment has no content");
+  if (!data) {
+    throw new Error("An attachment has no content");
+  }
   // The model takes images and PDFs as files, but not text: text attachments are inlined.
   if (textLimit !== undefined) {
     // Decode at most the allowance and one extra base64 group to detect truncation.
@@ -45,7 +49,9 @@ async function fileContent(
     return { type: "input_text", text: textAttachment(part.filename, text + notice) };
   }
   const url = `data:${part.mediaType};base64,${data}`;
-  if (part.mediaType.startsWith("image/")) return { type: "input_image", image_url: url, detail: "auto" };
+  if (part.mediaType.startsWith("image/")) {
+    return { type: "input_image", image_url: url, detail: "auto" };
+  }
   return { type: "input_file", filename: part.filename || "attachment", file_data: url };
 }
 
@@ -76,21 +82,27 @@ export async function responsesInput(
           : message.content;
       const content: ResponseInputContent[] = [];
       for (const part of parts) {
-        if (part.type === "file") content.push(await fileContent(part, limits.get(part), readAsset, cache));
-        else
+        if (part.type === "file") {
+          content.push(await fileContent(part, limits.get(part), readAsset, cache));
+        } else {
           content.push({
             type: "input_text",
             text: part.type === "checkpoint" ? formatCheckpoint(part) : part.text,
           });
+        }
       }
-      if (content.length) items.push({ role: "user", content });
+      if (content.length) {
+        items.push({ role: "user", content });
+      }
       continue;
     }
     if (message.role === "assistant") {
       for (const part of message.content) {
         if (part.type === "reasoning") {
           // Reasoning goes back only with its encrypted form; without it the API rejects the item.
-          if (!part.encrypted || !part.id) continue;
+          if (!part.encrypted || !part.id) {
+            continue;
+          }
           items.push({
             type: "reasoning",
             id: part.id,
@@ -98,7 +110,9 @@ export async function responsesInput(
             summary: part.text ? [{ type: "summary_text", text: part.text }] : [],
           });
         } else if (part.type === "text") {
-          if (part.text) items.push({ role: "assistant", content: part.text });
+          if (part.text) {
+            items.push({ role: "assistant", content: part.text });
+          }
         } else {
           items.push({
             type: "function_call",

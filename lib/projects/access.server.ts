@@ -12,6 +12,8 @@ export function getOwnedProject(projectId: string, userId: string) {
 
 export async function requireProject(request: Request, projectId: string) {
   const project = await getOwnedProject(projectId, await requireUserId(request));
-  if (!project) throw new HttpError(404, "Project not found");
+  if (!project) {
+    throw new HttpError(404, "Project not found");
+  }
   return project;
 }

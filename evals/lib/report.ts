@@ -1,14 +1,20 @@
 import type { Mode, TrialResult } from "./trial";
 
 export function verdict(trial: TrialResult) {
-  if (trial.error) return "ERROR";
-  if (trial.mode === "agent") return trial.passed ? "PASS" : "FAIL";
+  if (trial.error) {
+    return "ERROR";
+  }
+  if (trial.mode === "agent") {
+    return trial.passed ? "PASS" : "FAIL";
+  }
   return trial.passed === (trial.mode === "oracle") ? "EXPECTED" : "UNEXPECTED";
 }
 
 const mean = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0);
 const quantile = (values: number[], q: number) => {
-  if (!values.length) return 0;
+  if (!values.length) {
+    return 0;
+  }
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.floor(q * (sorted.length - 1) + 0.5))];
 };
@@ -76,8 +82,12 @@ export function report(trials: TrialResult[], meta: { started: string; mode: Mod
       "| --- | --- | --- |",
       ...trials.map((t) => `| ${t.task} | ${t.checksPassed}/${t.checksTotal} | ${verdict(t)} |`),
       ...trials.flatMap((t) => {
-        if (t.error) return [`\n${t.task}\n\n    ${t.error.replaceAll("\n", "\n    ")}`];
-        if (!reference || t.passed) return [];
+        if (t.error) {
+          return [`\n${t.task}\n\n    ${t.error.replaceAll("\n", "\n    ")}`];
+        }
+        if (!reference || t.passed) {
+          return [];
+        }
         return [
           `\n${t.task} failed ${Object.keys(t.checks)
             .filter((name) => !t.checks[name])
@@ -118,7 +128,9 @@ export function report(trials: TrialResult[], meta: { started: string; mode: Mod
       "| --- | --- | --- | --- | --- | --- | --- | --- |",
     );
     for (const [variant, s] of byVariant) {
-      if (variant === "full") continue;
+      if (variant === "full") {
+        continue;
+      }
       lines.push(
         `| ${variant} | ${signed(s.passRate - base.passRate, pct)} | ${signed(s.checks - base.checks, pct)} | ${signed(s.cost - base.cost, money)} | ${signed(s.uncached - base.uncached, k)} | ${signed(s.cached - base.cached, k)} | ${signed(s.output - base.output, k)} | ${signed(s.steps - base.steps, (n) => n.toFixed(1))} |`,
       );
@@ -139,18 +151,25 @@ export function report(trials: TrialResult[], meta: { started: string; mode: Mod
     lines.push(`| ${task} | ${cells.join(" | ")} |`);
   }
   const failedChecks = new Map<string, number>();
-  for (const t of trials)
-    for (const [check, ok] of Object.entries(t.checks))
-      if (!ok) failedChecks.set(`${t.task}/${check}`, (failedChecks.get(`${t.task}/${check}`) ?? 0) + 1);
+  for (const t of trials) {
+    for (const [check, ok] of Object.entries(t.checks)) {
+      if (!ok) {
+        failedChecks.set(`${t.task}/${check}`, (failedChecks.get(`${t.task}/${check}`) ?? 0) + 1);
+      }
+    }
+  }
   if (failedChecks.size) {
     lines.push("", "## Checks failed most", "");
-    for (const [check, count] of [...failedChecks].sort((a, b) => b[1] - a[1]).slice(0, 15))
+    for (const [check, count] of [...failedChecks].sort((a, b) => b[1] - a[1]).slice(0, 15)) {
       lines.push(`- ${check}: ${count}×`);
+    }
   }
   const errors = trials.filter((t) => t.error);
   if (errors.length) {
     lines.push("", "## Trial errors (infrastructure, not the agent)", "");
-    for (const t of errors) lines.push(`- ${t.variant} / ${t.task} / run ${t.run}: ${t.error}`);
+    for (const t of errors) {
+      lines.push(`- ${t.variant} / ${t.task} / run ${t.run}: ${t.error}`);
+    }
   }
   return lines.join("\n");
 }

@@ -9,9 +9,12 @@ export function proxy(request: NextRequest) {
     headers.set("x-origin-path", request.nextUrl.pathname + request.nextUrl.search);
     return NextResponse.next({ request: { headers } });
   }
-  if (request.headers.has("x-origin-path")) return new NextResponse(null, { status: 404 });
-  if (!/^\/api\/(?!auth(?:\/|$)|github\/installed(?:\/|$))/.test(request.nextUrl.pathname))
+  if (request.headers.has("x-origin-path")) {
+    return new NextResponse(null, { status: 404 });
+  }
+  if (!/^\/api\/(?!auth(?:\/|$)|github\/installed(?:\/|$))/.test(request.nextUrl.pathname)) {
     return NextResponse.next();
+  }
   // This is only a fast rejection. Handlers still validate the session and ownership.
   if (!getSessionCookie(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

@@ -18,8 +18,9 @@ async function handle(
 ) {
   const { id, terminalId } = await params;
   const project = await requireProject(request, id);
-  if (project.machineState !== "RUNNING" || !z.uuid().safeParse(terminalId).success)
+  if (project.machineState !== "RUNNING" || !z.uuid().safeParse(terminalId).success) {
     throw new HttpError(404, "Terminal not found");
+  }
   const input =
     request.method === "POST"
       ? await parseJson(request, inputSchema)
@@ -33,8 +34,12 @@ async function handle(
     { id: terminalId, ...input },
     request.signal,
   );
-  if (!response.ok) throw new HttpError(response.status, "Terminal unavailable");
-  if (request.method === "GET") return workspaceStream(response);
+  if (!response.ok) {
+    throw new HttpError(response.status, "Terminal unavailable");
+  }
+  if (request.method === "GET") {
+    return workspaceStream(response);
+  }
   await response.body?.cancel();
   return new Response(null, { status: 204 });
 }

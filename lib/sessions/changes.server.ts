@@ -19,7 +19,9 @@ done`,
     { signal, timeoutMs: 30_000, outputLimit: 4 * 1024 * 1024 },
   );
   const status: Record<string, string> = Object.create(null);
-  if (result.truncated) return status;
+  if (result.truncated) {
+    return status;
+  }
   const entries = result.stdout.split("\0");
   let repo = "";
   for (let index = 0; index < entries.length; index++) {
@@ -31,7 +33,9 @@ done`,
     const code = entry.slice(0, 2);
     const file = entry.slice(3);
     // In porcelain -z, a rename or copy is followed by the old name.
-    if (/[RC]/.test(code)) index++;
+    if (/[RC]/.test(code)) {
+      index++;
+    }
     const path = repo === "." ? file : `${repo}/${file}`;
     status[path] = code === "??" ? "U" : code.includes("D") ? "D" : code.includes("A") ? "A" : "M";
   }
@@ -59,7 +63,9 @@ ${FIND_REPOS} | while IFS= read -r -d '' repo; do
 done`,
     { signal, outputLimit: 4 * 1024 * 1024, timeoutMs: 60_000 },
   );
-  if (result.exitCode) throw new Error("Could not list repository changes.");
+  if (result.exitCode) {
+    throw new Error("Could not list repository changes.");
+  }
   const repos: RepoDiff[] = [];
   const fields = result.stdout.split("\0");
   let current: RepoDiff | undefined;
@@ -73,7 +79,9 @@ done`,
       current.files.push({ path: entry.slice(1), untracked: true, added: 0, removed: 0 });
     } else if (current && entry.startsWith("F")) {
       const [, added, removed, path] = /^F(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(entry) ?? [];
-      if (path) current.files.push({ path, added: Number(added) || 0, removed: Number(removed) || 0 });
+      if (path) {
+        current.files.push({ path, added: Number(added) || 0, removed: Number(removed) || 0 });
+      }
     }
   }
   return { repos: repos.filter(({ files }) => files.length), truncated: result.truncated };
@@ -95,7 +103,9 @@ else
 fi`,
     { signal, env: { REPO: repo, FILE: path }, outputLimit: limit + 1024, timeoutMs: 30_000 },
   );
-  if (result.exitCode) throw new Error("Could not load the file diff.");
+  if (result.exitCode) {
+    throw new Error("Could not load the file diff.");
+  }
   const lines = result.stdout.split("\n", 2_001);
   return {
     chunk: lines.slice(0, 2_000).join("\n"),

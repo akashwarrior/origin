@@ -27,12 +27,13 @@ export async function syncSandbox(project: Observation) {
     project.machineState === "BOOTING" &&
     project.bootStartedAt &&
     Date.now() - project.bootStartedAt.getTime() < 210_000
-  )
+  ) {
     return;
+  }
   // If the worker exited before registering a sandbox, the next explicit
   // start must finish provisioning before it is usable.
   if (!project.sandboxId) {
-    if (project.machineState === "BOOTING")
+    if (project.machineState === "BOOTING") {
       await prisma.project.updateMany({
         where: project,
         data: {
@@ -41,21 +42,25 @@ export async function syncSandbox(project: Observation) {
           machineError: "Workspace startup was interrupted. Try starting it again.",
         },
       });
+    }
     return;
   }
   const name = machineName(project.id);
   const sandbox = await findSandbox(name);
   const matching = sandbox?.id === project.sandboxId ? sandbox : null;
   const state = sandboxState(matching?.state);
-  if (!state) return;
+  if (!state) {
+    return;
+  }
   // Leave a stop claim in place during the provider request (30s timeout).
   if (
     project.machineState === "STOPPING" &&
     state === "RUNNING" &&
     project.machineCheckedAt &&
     Date.now() - project.machineCheckedAt.getTime() < 60_000
-  )
+  ) {
     return;
+  }
   // Even a sandbox that reappears after a 404 can have unfinished machine setup.
   // An explicit retry must verify setup before exposing it.
   const interrupted =
@@ -81,27 +86,34 @@ export async function syncSandbox(project: Observation) {
       }),
     },
   });
-  if (!saved.count) return;
+  if (!saved.count) {
+    return;
+  }
   if (changed) {
     forgetController(name);
     const { redis } = await chatStreams();
     await redis.del(readyKey(name));
   }
-  if (matching && (state === "RUNNING" || state === "SLEEPING")) await configureArchive(matching);
+  if (matching && (state === "RUNNING" || state === "SLEEPING")) {
+    await configureArchive(matching);
+  }
   return machineState;
 }
 
 // Worker activity must keep the sandbox awake even when nobody has Origin open.
 export function keepRunAwake(projectId: string, signal: AbortSignal) {
-  if (!usesDaytona) return;
+  if (!usesDaytona) {
+    return;
+  }
   const ping = async () => {
     try {
       const project = await prisma.project.findUnique({
         where: { id: projectId },
         select: { sandboxId: true, machineState: true },
       });
-      if (!signal.aborted && project?.sandboxId && project.machineState === "RUNNING")
+      if (!signal.aborted && project?.sandboxId && project.machineState === "RUNNING") {
         await keepDaytonaActive(project.sandboxId);
+      }
     } catch (error) {
       console.error("Could not refresh active sandbox", projectId, error);
     }
@@ -109,7 +121,9 @@ export function keepRunAwake(projectId: string, signal: AbortSignal) {
   void ping();
   const timer = setInterval(
     () => {
-      if (!signal.aborted) void ping();
+      if (!signal.aborted) {
+        void ping();
+      }
     },
     Math.min(60_000, Math.max(15_000, IDLE_SLEEP_MS / 3)),
   );

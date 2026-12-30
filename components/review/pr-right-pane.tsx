@@ -235,7 +235,9 @@ function chatErrorMessage(error: Error) {
   // The AI SDK includes the response body as the error message for HTTP failures.
   try {
     const body = JSON.parse(error.message);
-    if (typeof body?.error === "string") return body.error;
+    if (typeof body?.error === "string") {
+      return body.error;
+    }
   } catch {
     // Stream and network failures already carry a plain-text message.
   }
@@ -285,12 +287,16 @@ function PrChatTab({
   const busy = chat.status === "streaming" || chat.status === "submitted";
 
   useEffect(() => {
-    if (visible) endRef.current?.scrollIntoView({ block: "end" });
+    if (visible) {
+      endRef.current?.scrollIntoView({ block: "end" });
+    }
   }, [chat.messages.length, busy, visible]);
 
   const send = (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || busy) return;
+    if (!trimmed || busy) {
+      return;
+    }
     setInput("");
     void chat.sendMessage({ text: trimmed });
   };
@@ -331,7 +337,9 @@ function PrChatTab({
               const text = getMessageText(message);
               const files = new Set<string>();
               for (const part of message.parts) {
-                if (part.type !== "tool-readPrFile" || part.state !== "output-available") continue;
+                if (part.type !== "tool-readPrFile" || part.state !== "output-available") {
+                  continue;
+                }
                 const result = part.output;
                 if (
                   result &&

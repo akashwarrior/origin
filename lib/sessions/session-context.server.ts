@@ -94,8 +94,9 @@ export async function buildSessionContext(projectId: string, signal?: AbortSigna
   }
   if (project.pullRequests.length) {
     lines.push("", "Pull requests opened in this session:");
-    for (const pr of project.pullRequests)
+    for (const pr of project.pullRequests) {
       lines.push(`- ${pr.repoFullName}#${pr.number} from ${pr.branch}: ${pr.url}`);
+    }
   }
   if (project.threads.length) {
     lines.push("", "Your subagents, newest first (each keeps its conversation; messageSubagent reuses one):");
@@ -128,6 +129,8 @@ done
 true`,
     { signal, timeoutMs: 20_000 },
   );
-  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || "Could not inspect the session machine");
+  if (result.exitCode !== 0) {
+    throw new Error(result.stderr.trim() || "Could not inspect the session machine");
+  }
   return result.stdout.trim();
 }

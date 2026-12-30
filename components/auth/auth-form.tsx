@@ -42,15 +42,21 @@ export function AuthForm({
 
   const submit = async (event: React.SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (pending) return;
+    if (pending) {
+      return;
+    }
     setPending("email");
     setError(null);
     try {
       const { error } = isLogin
         ? await authClient.signIn.email({ email, password, rememberMe: true })
         : await authClient.signUp.email({ email, password, name });
-      if (error) throw new Error(error.message);
-      if (preview) return window.location.replace(callback);
+      if (error) {
+        throw new Error(error.message);
+      }
+      if (preview) {
+        return window.location.replace(callback);
+      }
       router.replace(callback);
       router.refresh();
     } catch (cause) {
@@ -60,7 +66,9 @@ export function AuthForm({
   };
 
   const social = async (provider: SocialProvider) => {
-    if (pending) return;
+    if (pending) {
+      return;
+    }
     setPending(provider);
     setError(null);
     try {
@@ -70,7 +78,9 @@ export function AuthForm({
         callbackURL: callback,
         errorCallbackURL: preview ? `/login?preview=${preview}` : isLogin ? "/login" : "/signup",
       });
-      if (error) throw new Error(error.message);
+      if (error) {
+        throw new Error(error.message);
+      }
     } catch (cause) {
       setError(errorMessage(cause, "Couldn't reach the sign-in provider"));
       setPending(null);

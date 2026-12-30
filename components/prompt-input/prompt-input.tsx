@@ -141,7 +141,9 @@ function usePromptInput(part = "usePromptInput") {
 }
 
 function subscribeCoarse(callback: () => void) {
-  if (typeof window.matchMedia !== "function") return () => {};
+  if (typeof window.matchMedia !== "function") {
+    return () => {};
+  }
   const query = window.matchMedia("(pointer: coarse)");
   query.addEventListener("change", callback);
   return () => query.removeEventListener("change", callback);
@@ -169,8 +171,11 @@ function readDraft(key: string) {
 
 function writeDraft(key: string, value: string) {
   try {
-    if (value) window.localStorage.setItem(`prompt-draft:${key}`, value);
-    else window.localStorage.removeItem(`prompt-draft:${key}`);
+    if (value) {
+      window.localStorage.setItem(`prompt-draft:${key}`, value);
+    } else {
+      window.localStorage.removeItem(`prompt-draft:${key}`);
+    }
   } catch {}
 }
 
@@ -178,7 +183,9 @@ function usePromptDraft(key: string) {
   const [text, update] = React.useState("");
   const pending = React.useRef<{ timer: number; value: string } | null>(null);
   const flush = React.useCallback(() => {
-    if (!pending.current) return;
+    if (!pending.current) {
+      return;
+    }
     window.clearTimeout(pending.current.timer);
     writeDraft(key, pending.current.value);
     pending.current = null;
@@ -198,8 +205,9 @@ function usePromptDraft(key: string) {
     (value: string) => {
       update(value);
       window.clearTimeout(pending.current?.timer);
-      if (value) pending.current = { value, timer: window.setTimeout(flush, 400) };
-      else {
+      if (value) {
+        pending.current = { value, timer: window.setTimeout(flush, 400) };
+      } else {
         pending.current = null;
         writeDraft(key, "");
       }
@@ -255,8 +263,11 @@ function PromptInput({
       setQueues((current) => {
         const next = { ...current };
         const list = update(current[draftKey] ?? emptyQueue);
-        if (list.length) next[draftKey] = list;
-        else delete next[draftKey];
+        if (list.length) {
+          next[draftKey] = list;
+        } else {
+          delete next[draftKey];
+        }
         return next;
       });
     },
@@ -284,7 +295,9 @@ function PromptInput({
 
   const addFiles = React.useCallback(
     (incoming: File[], extra?: { pasted?: string }) => {
-      if (incoming.length === 0) return;
+      if (incoming.length === 0) {
+        return;
+      }
       const { accepted } = files.add(incoming, extra);
       if (accepted.length > 0) {
         announce(
@@ -335,7 +348,9 @@ function PromptInput({
   // Once the reply finishes, the next queued message goes out.
   React.useEffect(() => {
     const first = queue[0];
-    if (busy || disabled || delivering.current || !first || first.failed) return;
+    if (busy || disabled || delivering.current || !first || first.failed) {
+      return;
+    }
     setQueue((list) => list.filter((item) => item.id !== first.id));
     void deliver(first);
   }, [busy, disabled, queue, setQueue, deliver]);
@@ -372,7 +387,9 @@ function PromptInput({
     const field = textareaRef.current;
     if (!canSubmit || (!busy && delivering.current)) {
       field?.focus();
-      if (blockedReason) announce(blockedReason);
+      if (blockedReason) {
+        announce(blockedReason);
+      }
       return;
     }
     haptic("tap");
@@ -431,29 +448,43 @@ function PromptInput({
         const item = list.find((entry) => entry.id === id);
         return item ? [{ ...item, failed: false }, ...list.filter((entry) => entry.id !== id)] : list;
       });
-      if (busy) onStop?.();
+      if (busy) {
+        onStop?.();
+      }
     },
     [busy, onStop, setQueue],
   );
 
   React.useEffect(() => {
-    if (!globalDrop || disabled) return;
+    if (!globalDrop || disabled) {
+      return;
+    }
     let depth = 0;
     const enter = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
+      if (!hasFiles(event)) {
+        return;
+      }
       depth++;
       setDragging(true);
     };
     const over = (event: DragEvent) => {
-      if (hasFiles(event)) event.preventDefault();
+      if (hasFiles(event)) {
+        event.preventDefault();
+      }
     };
     const leave = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
+      if (!hasFiles(event)) {
+        return;
+      }
       depth = Math.max(0, depth - 1);
-      if (depth === 0) setDragging(false);
+      if (depth === 0) {
+        setDragging(false);
+      }
     };
     const drop = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
+      if (!hasFiles(event)) {
+        return;
+      }
       event.preventDefault();
       depth = 0;
       setDragging(false);
@@ -516,20 +547,30 @@ function PromptInput({
           submit();
         }}
         onDragEnter={(event) => {
-          if (globalDrop || disabled || !hasFiles(event)) return;
+          if (globalDrop || disabled || !hasFiles(event)) {
+            return;
+          }
           dragDepth.current++;
           setDragging(true);
         }}
         onDragOver={(event) => {
-          if (!globalDrop && hasFiles(event)) event.preventDefault();
+          if (!globalDrop && hasFiles(event)) {
+            event.preventDefault();
+          }
         }}
         onDragLeave={(event) => {
-          if (globalDrop || !hasFiles(event)) return;
+          if (globalDrop || !hasFiles(event)) {
+            return;
+          }
           dragDepth.current = Math.max(0, dragDepth.current - 1);
-          if (dragDepth.current === 0) setDragging(false);
+          if (dragDepth.current === 0) {
+            setDragging(false);
+          }
         }}
         onDrop={(event) => {
-          if (globalDrop || disabled || !hasFiles(event)) return;
+          if (globalDrop || disabled || !hasFiles(event)) {
+            return;
+          }
           event.preventDefault();
           dragDepth.current = 0;
           setDragging(false);
@@ -641,7 +682,9 @@ function PromptInputTextarea({
   const { textareaRef, text, coarse } = context;
 
   React.useEffect(() => {
-    if (autoFocus && !readCoarse()) textareaRef.current?.focus({ preventScroll: true });
+    if (autoFocus && !readCoarse()) {
+      textareaRef.current?.focus({ preventScroll: true });
+    }
   }, [autoFocus, textareaRef]);
 
   // The `/` menu: open while the message is a command name being typed, until Escape closes it.
@@ -654,7 +697,9 @@ function PromptInputTextarea({
       : context.commands!.filter((command) => command.name.startsWith(query.toLowerCase()));
   const active = matches[Math.min(highlight, matches.length - 1)];
   const pick = (command: PromptCommand) => {
-    if (command.run && !command.argument) return context.runCommand(command, "");
+    if (command.run && !command.argument) {
+      return context.runCommand(command, "");
+    }
     context.setText(`/${command.name} `);
     textareaRef.current?.focus();
   };
@@ -730,7 +775,9 @@ function PromptInputTextarea({
             }
             if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
               event.preventDefault();
-              if (active) pick(active);
+              if (active) {
+                pick(active);
+              }
               return;
             }
             if (event.key === "Escape") {
@@ -740,11 +787,17 @@ function PromptInputTextarea({
             }
           }
           onKeyDown?.(event);
-          if (event.defaultPrevented) return;
-          if (isImeEnter(event.nativeEvent)) return;
+          if (event.defaultPrevented) {
+            return;
+          }
+          if (isImeEnter(event.nativeEvent)) {
+            return;
+          }
           const mod = event.metaKey || event.ctrlKey;
           if (event.key === "Enter") {
-            if (event.shiftKey || event.altKey) return;
+            if (event.shiftKey || event.altKey) {
+              return;
+            }
             const send = mod || !coarse;
             if (send) {
               event.preventDefault();
@@ -760,12 +813,16 @@ function PromptInputTextarea({
         }}
         onPaste={(event) => {
           onPaste?.(event);
-          if (event.defaultPrevented) return;
+          if (event.defaultPrevented) {
+            return;
+          }
           const data = event.clipboardData;
           const pasted = Array.from(data.files);
           const plain = data.getData("text/plain");
           if (pasted.length > 0) {
-            if (!plain) event.preventDefault();
+            if (!plain) {
+              event.preventDefault();
+            }
             context.addFiles(pasted);
             return;
           }
@@ -881,7 +938,9 @@ function PromptInputSubmit({ className }: { className?: string }) {
 }
 
 function fileDescription(file: PromptFile) {
-  if (file.state === "error") return file.error ?? "Couldn’t upload";
+  if (file.state === "error") {
+    return file.error ?? "Couldn’t upload";
+  }
   if (file.state === "uploading") {
     return file.progress !== undefined ? `Uploading ${file.progress}%` : "Uploading";
   }
@@ -953,7 +1012,9 @@ function PromptInputAttachments({ className }: { className?: string }) {
       <Dialog
         open={preview !== null}
         onOpenChange={(open) => {
-          if (!open) setPreview(null);
+          if (!open) {
+            setPreview(null);
+          }
         }}
       >
         <DialogContent>
@@ -974,7 +1035,9 @@ function PromptInputAttachments({ className }: { className?: string }) {
             <Button
               onClick={() => {
                 const field = context.textareaRef.current;
-                if (!preview?.pasted || !field) return;
+                if (!preview?.pasted || !field) {
+                  return;
+                }
                 const text = preview.pasted.text;
                 context.removeFile(preview.id);
                 setPreview(null);
@@ -992,7 +1055,9 @@ function PromptInputAttachments({ className }: { className?: string }) {
 
 function PromptInputQueue({ className }: { className?: string }) {
   const context = usePromptInput("PromptInputQueue");
-  if (context.queue.length === 0) return null;
+  if (context.queue.length === 0) {
+    return null;
+  }
 
   return (
     <ol

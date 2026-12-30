@@ -9,6 +9,8 @@ const SIGN_IN_ERRORS: Record<string, string> = {
 };
 
 export function signInErrorMessage(code: string | undefined) {
-  if (!code) return null;
+  if (!code) {
+    return null;
+  }
   return Object.hasOwn(SIGN_IN_ERRORS, code) ? SIGN_IN_ERRORS[code] : "Sign-in didn't work. Try again.";
 }

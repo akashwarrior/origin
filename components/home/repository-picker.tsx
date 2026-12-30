@@ -154,14 +154,18 @@ function BranchMenu({
   const searching = open && !!search.trim() && hasNextPage;
 
   useEffect(() => {
-    if (searching && !isFetching && !isError) void fetchNextPage();
+    if (searching && !isFetching && !isError) {
+      void fetchNextPage();
+    }
   }, [searching, isFetching, isError, fetchNextPage]);
 
   return (
     <Popover
       open={open}
       onOpenChange={(next) => {
-        if (!next) setSearch("");
+        if (!next) {
+          setSearch("");
+        }
         setOpen(next);
       }}
     >

@@ -51,13 +51,14 @@ export function streamed(
         item: { ...item, summary: [] },
         output_index: 0,
       });
-      if (step.reasoning.summary)
+      if (step.reasoning.summary) {
         events.push({
           type: "response.reasoning_summary_text.delta",
           item_id: item.id,
           delta: step.reasoning.summary,
           summary_index: 0,
         });
+      }
       events.push({ type: "response.output_item.done", item, output_index: 0 });
     }
     const message = {
@@ -156,16 +157,22 @@ export function memoryStore(initial: MemoryNote[] = []): MemoryStore & { notes: 
     },
     async save({ id, repository, content }) {
       const existing = id ? notes.find((note) => note.id === id) : undefined;
-      if (id && !existing) throw new Error(`No note ${id}.`);
+      if (id && !existing) {
+        throw new Error(`No note ${id}.`);
+      }
       const fields = { repository, content, updatedAt: new Date() };
-      if (existing) return Object.assign(existing, fields);
+      if (existing) {
+        return Object.assign(existing, fields);
+      }
       const note = { id: "note-" + next++, ...fields };
       notes.unshift(note);
       return note;
     },
     async delete(id) {
       const index = notes.findIndex((note) => note.id === id);
-      if (index === -1) return false;
+      if (index === -1) {
+        return false;
+      }
       notes.splice(index, 1);
       return true;
     },
@@ -201,13 +208,17 @@ export function fakeEnv(
     },
     async readFileBytes(path, limit) {
       const content = files.get(path);
-      if (content === undefined || Buffer.byteLength(content) > limit) throw new Error("Cannot read file");
+      if (content === undefined || Buffer.byteLength(content) > limit) {
+        throw new Error("Cannot read file");
+      }
       return Buffer.from(content);
     },
     async readFile(path) {
       log.push(`read:${path}`);
       const content = files.get(path);
-      if (content === undefined) throw new Error(`ENOENT: ${path}`);
+      if (content === undefined) {
+        throw new Error(`ENOENT: ${path}`);
+      }
       return { path, content };
     },
     async writeFile(path, content) {

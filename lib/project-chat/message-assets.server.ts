@@ -16,8 +16,12 @@ export async function normalizeSubmittedMessageAssets(
   message: ProjectChatMessage,
 ): Promise<ProjectChatMessage | null> {
   const fileParts = message.parts.filter((part) => part.type === "file");
-  if (fileParts.length === 0) return message;
-  if (fileParts.length > MAX_CHAT_ATTACHMENTS) return null;
+  if (fileParts.length === 0) {
+    return message;
+  }
+  if (fileParts.length > MAX_CHAT_ATTACHMENTS) {
+    return null;
+  }
 
   const assetIds = fileParts.map((part) => getAssetIdFromUrl(part.url));
   if (assetIds.some((assetId) => !assetId) || new Set(assetIds).size !== assetIds.length) {
@@ -51,7 +55,9 @@ export async function normalizeSubmittedMessageAssets(
   return {
     ...message,
     parts: message.parts.map((part) => {
-      if (part.type !== "file") return part;
+      if (part.type !== "file") {
+        return part;
+      }
 
       const assetId = getAssetIdFromUrl(part.url)!;
       const asset = assetById.get(assetId)!;

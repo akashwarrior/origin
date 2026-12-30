@@ -43,7 +43,9 @@ async function connectDocker({ projectId, port }: Target) {
         return;
       }
       socket.setTimeout(0);
-      if (head.length) socket.unshift(head);
+      if (head.length) {
+        socket.unshift(head);
+      }
       resolve(socket);
     });
     req.end();

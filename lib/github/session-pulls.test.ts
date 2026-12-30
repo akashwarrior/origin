@@ -197,7 +197,9 @@ it("does not overwrite a newer event during a GitHub read and records a terminal
   };
   mocks.findMany.mockImplementation(async () => [row]);
   mocks.updateMany.mockImplementation(async ({ where, data }) => {
-    if (where.nextSyncAt !== row.nextSyncAt) return { count: 0 };
+    if (where.nextSyncAt !== row.nextSyncAt) {
+      return { count: 0 };
+    }
     row = { ...row, ...data };
     return { count: 1 };
   });

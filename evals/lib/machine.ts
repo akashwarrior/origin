@@ -58,8 +58,12 @@ export async function startMachine(): Promise<EvalMachine> {
     env,
     async sh(script) {
       const result = await container.exec(c, script, { timeoutMs: 300_000 });
-      if (result.timedOut) throw new Error(`Eval script timed out: ${script}`);
-      if (result.truncated) throw new Error(`Eval script output truncated: ${script}`);
+      if (result.timedOut) {
+        throw new Error(`Eval script timed out: ${script}`);
+      }
+      if (result.truncated) {
+        throw new Error(`Eval script output truncated: ${script}`);
+      }
       return { exitCode: result.exitCode, output: result.stdout + result.stderr };
     },
     async copyIn(from, to) {

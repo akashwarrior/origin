@@ -14,7 +14,9 @@ import {
 
 const secret = process.env.ORIGIN_CONTROL;
 delete process.env.ORIGIN_CONTROL;
-if (!secret) throw new Error("Missing workspace key");
+if (!secret) {
+  throw new Error("Missing workspace key");
+}
 
 function events(res: ServerResponse, subscribe: (send: (chunk: string) => void) => () => void) {
   res.writeHead(200, {
@@ -24,8 +26,11 @@ function events(res: ServerResponse, subscribe: (send: (chunk: string) => void) 
   });
   res.write("retry: 500\n\n");
   const unsubscribe = subscribe((chunk) => {
-    if (res.writableLength > 2 * 1024 * 1024) res.destroy();
-    else res.write(chunk);
+    if (res.writableLength > 2 * 1024 * 1024) {
+      res.destroy();
+    } else {
+      res.write(chunk);
+    }
   });
   const heartbeat = setInterval(() => res.write(": keep-alive\n\n"), 15000);
   // End gracefully before the hosting function times out. EventSource reconnects with its cursor.
@@ -38,9 +43,13 @@ function events(res: ServerResponse, subscribe: (send: (chunk: string) => void) 
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse) {
-  if (req.method !== "POST" || req.headers["x-origin-control"] !== secret) return res.writeHead(403).end();
+  if (req.method !== "POST" || req.headers["x-origin-control"] !== secret) {
+    return res.writeHead(403).end();
+  }
   const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk);
+  for await (const chunk of req) {
+    chunks.push(chunk);
+  }
   const body = JSON.parse(Buffer.concat(chunks).toString());
   const abort = new AbortController();
   res.once("close", () => abort.abort());
@@ -76,19 +85,26 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return json(createTerminal(body));
     case "/terminal": {
       const terminal = getTerminal(body.id);
-      if (!terminal) return res.writeHead(404).end();
-      if (body.close) terminal.process.kill("SIGTERM");
-      else if (body.resize) await resizeTerminal(terminal, body.resize);
-      else if (body.input !== undefined) terminal.process.stdin.write(body.input);
-      else
+      if (!terminal) {
+        return res.writeHead(404).end();
+      }
+      if (body.close) {
+        terminal.process.kill("SIGTERM");
+      } else if (body.resize) {
+        await resizeTerminal(terminal, body.resize);
+      } else if (body.input !== undefined) {
+        terminal.process.stdin.write(body.input);
+      } else {
         return events(res, (send) =>
           subscribeTerminal(terminal, body.after, (event) => {
-            if (event.type === "output")
+            if (event.type === "output") {
               return send(`id: ${event.sequence}\ndata: ${event.data.toString("base64")}\n\n`);
+            }
             send(`event: exit\ndata: ${event.code ?? ""}\n\n`);
             res.end();
           }),
         );
+      }
       return json(null);
     }
     case "/status":
@@ -100,7 +116,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return events(res, (send) =>
         subscribeBrowser(session, body.initialUrl, (event) => {
           send(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-          if (event.type === "closed") res.end();
+          if (event.type === "closed") {
+            res.end();
+          }
         }),
       );
     }
@@ -125,7 +143,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 
 const server = createServer((req, res) => {
   void handle(req, res).catch((error) => {
-    if (res.headersSent) return res.destroy();
+    if (res.headersSent) {
+      return res.destroy();
+    }
     res
       .writeHead(409, { "content-type": "text/plain" })
       .end(error instanceof Error ? error.message : "Workspace command failed");
@@ -136,10 +156,14 @@ const server = createServer((req, res) => {
 // from the authenticated request, including when the app upgrades to WebSocket.
 server.on("connect", (req, socket, head) => {
   const port = Number(/^127\.0\.0\.1:(\d+)$/.exec(req.url ?? "")?.[1]);
-  if (req.headers["x-origin-control"] !== secret || !port || port >= 32768) return socket.destroy();
+  if (req.headers["x-origin-control"] !== secret || !port || port >= 32768) {
+    return socket.destroy();
+  }
   const target = connect(port, "127.0.0.1", () => {
     socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-    if (head.length) target.write(head);
+    if (head.length) {
+      target.write(head);
+    }
     socket.pipe(target).pipe(socket);
   });
   socket.on("error", () => target.destroy()).on("close", () => target.destroy());

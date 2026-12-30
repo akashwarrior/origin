@@ -42,7 +42,9 @@ type CompactionControl = {
 };
 
 function formatTokens(tokens: number) {
-  if (tokens < 1000) return String(tokens);
+  if (tokens < 1000) {
+    return String(tokens);
+  }
   if (tokens < 1_000_000) {
     const value = tokens / 1000;
     return `${value < 100 ? value.toFixed(1).replace(/\.0$/, "") : Math.round(value)}k`;

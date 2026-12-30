@@ -78,7 +78,9 @@ type Recognition = {
 type RecognitionConstructor = new () => Recognition;
 
 function getRecognition() {
-  if (typeof window === "undefined") return null;
+  if (typeof window === "undefined") {
+    return null;
+  }
   const scope = window as unknown as {
     SpeechRecognition?: RecognitionConstructor;
     webkitSpeechRecognition?: RecognitionConstructor;
@@ -109,7 +111,9 @@ function Waveform({
   React.useEffect(() => {
     const canvas = canvasRef.current;
     const context = canvas?.getContext("2d");
-    if (!canvas || !context) return;
+    if (!canvas || !context) {
+      return;
+    }
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     const styles = getComputedStyle(canvas);
     const bar = styles.color;
@@ -153,7 +157,9 @@ function Waveform({
         context.fill();
       }
       context.globalAlpha = 1;
-      if (!still) frame = requestAnimationFrame(draw);
+      if (!still) {
+        frame = requestAnimationFrame(draw);
+      }
     };
 
     frame = requestAnimationFrame(draw);
@@ -228,7 +234,9 @@ function PromptInputDictation() {
   const { announce, textareaRef } = context;
 
   const start = React.useCallback(async () => {
-    if (sessionRef.current || !canRecord()) return;
+    if (sessionRef.current || !canRecord()) {
+      return;
+    }
     let finish: () => void = () => {};
     const ended = new Promise<void>((resolve) => {
       finish = resolve;
@@ -251,7 +259,9 @@ function PromptInputDictation() {
     haptic("tap");
 
     const fail = (message: string) => {
-      if (sessionRef.current !== session) return;
+      if (sessionRef.current !== session) {
+        return;
+      }
       sessionRef.current = null;
       discardSession(session);
       setStatus("idle");
@@ -282,16 +292,22 @@ function PromptInputDictation() {
       session.timer = setInterval(() => {
         analyser.getFloatTimeDomainData(samples);
         let sum = 0;
-        for (const sample of samples) sum += sample * sample;
+        for (const sample of samples) {
+          sum += sample * sample;
+        }
         const level = Math.min(1, Math.sqrt(sum / samples.length) * 6);
         smooth += (level - smooth) * (level > smooth ? 0.65 : 0.3);
         levelsRef.current.push(smooth);
-        if (levelsRef.current.length > 400) levelsRef.current.shift();
+        if (levelsRef.current.length > 400) {
+          levelsRef.current.shift();
+        }
         sampledRef.current = performance.now();
       }, sampleEvery);
 
       const Recognition = getRecognition();
-      if (!Recognition) return fail("Speech recognition is unavailable");
+      if (!Recognition) {
+        return fail("Speech recognition is unavailable");
+      }
       const recognition = new Recognition();
       session.recognition = recognition;
       recognition.continuous = true;
@@ -301,13 +317,18 @@ function PromptInputDictation() {
         let pending = "";
         for (let index = event.resultIndex; index < event.results.length; index++) {
           const result = event.results[index];
-          if (result.isFinal) session.heard += ` ${result[0].transcript}`;
-          else pending += result[0].transcript;
+          if (result.isFinal) {
+            session.heard += ` ${result[0].transcript}`;
+          } else {
+            pending += result[0].transcript;
+          }
         }
         session.pending = pending;
       };
       recognition.onerror = (event) => {
-        if (event.error === "no-speech") return;
+        if (event.error === "no-speech") {
+          return;
+        }
         fail(
           event.error === "not-allowed" || event.error === "service-not-allowed"
             ? "Speech recognition is blocked"
@@ -335,7 +356,9 @@ function PromptInputDictation() {
   const stop = React.useCallback(
     async (action: "insert" | "send" | "cancel") => {
       const session = sessionRef.current;
-      if (!session || session.stopped) return;
+      if (!session || session.stopped) {
+        return;
+      }
       session.stopped = true;
       haptic("tick");
       if (action === "cancel") {
@@ -358,7 +381,9 @@ function PromptInputDictation() {
         } finally {
           window.clearTimeout(timeout);
         }
-        if (sessionRef.current !== session) return;
+        if (sessionRef.current !== session) {
+          return;
+        }
       }
       sessionRef.current = null;
       discardSession(session);
@@ -387,7 +412,9 @@ function PromptInputDictation() {
   React.useEffect(
     () => () => {
       const session = sessionRef.current;
-      if (!session) return;
+      if (!session) {
+        return;
+      }
       sessionRef.current = null;
       discardSession(session);
     },
@@ -401,16 +428,22 @@ function PromptInputDictation() {
           void stop("insert");
           return;
         }
-        if (context.disabled || status !== "idle") return false;
+        if (context.disabled || status !== "idle") {
+          return false;
+        }
         // With two composers on screen, the one dictating or focused takes the shortcut.
         const owner =
           document.querySelector("[data-dictating]") ??
           document.activeElement?.closest("[data-slot='prompt-input']");
-        if (owner && !owner.contains(context.groupRef.current)) return false;
+        if (owner && !owner.contains(context.groupRef.current)) {
+          return false;
+        }
         void start();
       },
       escape: () => {
-        if (!sessionRef.current) return false;
+        if (!sessionRef.current) {
+          return false;
+        }
         void stop("cancel");
       },
     },
@@ -419,12 +452,19 @@ function PromptInputDictation() {
 
   React.useEffect(() => {
     const group = context.groupRef.current;
-    if (!group) return;
-    if (status === "idle") group.removeAttribute("data-dictating");
-    else group.setAttribute("data-dictating", "");
+    if (!group) {
+      return;
+    }
+    if (status === "idle") {
+      group.removeAttribute("data-dictating");
+    } else {
+      group.setAttribute("data-dictating", "");
+    }
   }, [status, context.groupRef]);
 
-  if (!supported) return null;
+  if (!supported) {
+    return null;
+  }
 
   return (
     <>
@@ -541,7 +581,9 @@ function PromptInputMeter({ showAt = 0.8 }: { showAt?: number }) {
   const { announce } = context;
 
   React.useEffect(() => {
-    if (!limit) return;
+    if (!limit) {
+      return;
+    }
     if (level > previous.current) {
       announce(
         level === 2
@@ -552,7 +594,9 @@ function PromptInputMeter({ showAt = 0.8 }: { showAt?: number }) {
     previous.current = level;
   }, [announce, level, limit, used]);
 
-  if (!limit || level === 0) return null;
+  if (!limit || level === 0) {
+    return null;
+  }
   const left = limit - used;
 
   return (

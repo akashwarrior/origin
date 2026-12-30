@@ -11,6 +11,8 @@ export const PATCH = route(async (request, { params }: RouteContext<"/api/memory
 export const DELETE = route(async (request, { params }: RouteContext<"/api/memory/[noteId]">) => {
   const userId = await requireUserId(request);
   const { noteId } = await params;
-  if (!(await deleteMemoryNote(userId, noteId))) throw new HttpError(404, "Note not found");
+  if (!(await deleteMemoryNote(userId, noteId))) {
+    throw new HttpError(404, "Note not found");
+  }
   return new Response(null, { status: 204 });
 });

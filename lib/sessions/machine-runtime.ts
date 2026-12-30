@@ -12,11 +12,15 @@ export function workspaceCache<T>(ttlMs: number) {
     },
     get(key: string, open: () => Promise<T>) {
       const cached = entries.get(key);
-      if (cached && cached.expires > Date.now()) return cached.pending;
+      if (cached && cached.expires > Date.now()) {
+        return cached.pending;
+      }
       const pending = open();
       entries.set(key, { expires: Date.now() + ttlMs, pending });
       const clear = () => {
-        if (entries.get(key)?.pending === pending) entries.delete(key);
+        if (entries.get(key)?.pending === pending) {
+          entries.delete(key);
+        }
       };
       void pending.catch(clear);
       setTimeout(clear, ttlMs).unref();

@@ -67,7 +67,9 @@ function createFileLoader(url: string, base: string, head: string) {
       const page = [...waiting.keys()].sort((a, b) => Math.abs(a - target) - Math.abs(b - target))[0];
       waiting.get(page)!();
     }
-    if (active === BACKGROUND_REQUESTS) waiting.get(target)?.();
+    if (active === BACKGROUND_REQUESTS) {
+      waiting.get(target)?.();
+    }
   }
 
   function load(page: number, signal: AbortSignal) {
@@ -76,7 +78,9 @@ function createFileLoader(url: string, base: string, head: string) {
         waiting.delete(page);
         reject(signal.reason);
       };
-      if (signal.aborted) return cancel();
+      if (signal.aborted) {
+        return cancel();
+      }
       signal.addEventListener("abort", cancel, { once: true });
       waiting.set(page, () => {
         waiting.delete(page);
@@ -99,7 +103,9 @@ function createFileLoader(url: string, base: string, head: string) {
 
   function prioritize(index: number) {
     const page = Math.floor(index / PR_FILES_PER_PAGE) + 1;
-    if (target === page) return;
+    if (target === page) {
+      return;
+    }
     target = page;
     drain();
   }
@@ -146,7 +152,9 @@ export function usePullRequestFiles(ref: PullRequestRef, summary?: PullRequestSu
       queryKey: keys.pull(owner, repo, number, "files", base, head, String(page)),
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
         const data = await loader.load(page, signal).catch((error) => {
-          if (error?.status === 409 && !signal.aborted) refresh();
+          if (error?.status === 409 && !signal.aborted) {
+            refresh();
+          }
           throw error;
         });
         const expected = Math.min(PR_FILES_PER_PAGE, count - (page - 1) * PR_FILES_PER_PAGE);
@@ -172,15 +180,19 @@ export function usePullRequestFiles(ref: PullRequestRef, summary?: PullRequestSu
     let loading = false;
     for (const [i, { data, retry }] of pages.entries()) {
       const page = order[i];
-      if (retry) failed.set(page, () => void retry());
-      else if (!data) loading = true;
-      else {
+      if (retry) {
+        failed.set(page, () => void retry());
+      } else if (!data) {
+        loading = true;
+      } else {
         const start = (page - 1) * PR_FILES_PER_PAGE;
         data.files.forEach((file, offset) => {
           slots[start + offset] = file;
           indexByPath.set(file.path, start + offset);
         });
-        for (const [path, patch] of data.patches) patches[path] = patch;
+        for (const [path, patch] of data.patches) {
+          patches[path] = patch;
+        }
       }
     }
     const files = slots.filter((file) => file !== null);
@@ -223,7 +235,9 @@ export function usePullRequestMutations(ref: PullRequestRef) {
     void client.invalidateQueries({ queryKey: ["github", "pulls"] });
   };
   const refreshOnConflict = (error: Error) => {
-    if ("status" in error && error.status === 409) void invalidateDetails();
+    if ("status" in error && error.status === 409) {
+      void invalidateDetails();
+    }
   };
 
   const setViewed = useMutation({
@@ -237,11 +251,16 @@ export function usePullRequestMutations(ref: PullRequestRef) {
       await client.cancelQueries({ queryKey: activityKey });
       const previous = client.getQueryData<PullRequestActivity>(activityKey);
       client.setQueryData<PullRequestActivity>(activityKey, (current) => {
-        if (!current) return current;
+        if (!current) {
+          return current;
+        }
         const set = new Set(current.viewedFiles);
         for (const p of paths) {
-          if (viewed) set.add(p);
-          else set.delete(p);
+          if (viewed) {
+            set.add(p);
+          } else {
+            set.delete(p);
+          }
         }
         return { ...current, viewedFiles: [...set] };
       });
@@ -249,17 +268,20 @@ export function usePullRequestMutations(ref: PullRequestRef) {
     },
     onError: (_error, _vars, ctx) => {
       const previous = ctx?.previous;
-      if (previous)
+      if (previous) {
         client.setQueryData<PullRequestActivity>(
           activityKey,
           (current) => current && { ...current, viewedFiles: previous.viewedFiles },
         );
+      }
     },
     onSettled: (_data, error) => {
       // A failed batch can be partly applied. Reconcile it before another write,
       // but let successful clicks continue while the activity refresh runs.
       const refresh = invalidateActivity();
-      if (error) return refresh;
+      if (error) {
+        return refresh;
+      }
     },
   });
 
@@ -278,8 +300,11 @@ export function usePullRequestMutations(ref: PullRequestRef) {
     onError: refreshOnConflict,
     onSuccess: (_data, vars) => {
       toast.success(vars.pending ? "Added to pending review" : "Comment posted");
-      if (vars.pending) void invalidateActivity();
-      else void invalidateDetails();
+      if (vars.pending) {
+        void invalidateActivity();
+      } else {
+        void invalidateDetails();
+      }
     },
   });
 
@@ -306,7 +331,9 @@ export function usePullRequestMutations(ref: PullRequestRef) {
       return { previous };
     },
     onError: (_error, _vars, ctx) => {
-      if (ctx?.previous) client.setQueryData(activityKey, ctx.previous);
+      if (ctx?.previous) {
+        client.setQueryData(activityKey, ctx.previous);
+      }
     },
     onSettled: () => void invalidateActivity(),
   });
@@ -339,9 +366,13 @@ export function usePullRequestMutations(ref: PullRequestRef) {
     mutationFn: (patch: { title?: string; body?: string; draft?: boolean }) =>
       sendJson(base, "PATCH", patch, "Failed to update pull request"),
     onSuccess: (_data, vars) => {
-      if (vars.draft === false) toast.success("Marked ready for review");
-      else if (vars.draft === true) toast.success("Converted to draft");
-      else toast.success("Pull request updated");
+      if (vars.draft === false) {
+        toast.success("Marked ready for review");
+      } else if (vars.draft === true) {
+        toast.success("Converted to draft");
+      } else {
+        toast.success("Pull request updated");
+      }
       invalidatePull();
     },
   });

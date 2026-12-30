@@ -75,11 +75,17 @@ export function useSubagentsValue(
     const working: SubagentSummary[] = [];
     for (const subagent of subagents) {
       byThread.set(subagent.threadId, subagent);
-      if (subagent.toolCallId) byToolCall.set(subagent.toolCallId, subagent);
-      if (!isActive(subagent)) continue;
+      if (subagent.toolCallId) {
+        byToolCall.set(subagent.toolCallId, subagent);
+      }
+      if (!isActive(subagent)) {
+        continue;
+      }
       working.push(subagent);
       const parent = subagent.parentThreadId;
-      if (parent) workingByParent.set(parent, [...(workingByParent.get(parent) ?? []), subagent]);
+      if (parent) {
+        workingByParent.set(parent, [...(workingByParent.get(parent) ?? []), subagent]);
+      }
     }
     return { projectId, byThread, byToolCall, workingByParent, working, open };
   }, [projectId, subagents, open]);
@@ -118,22 +124,31 @@ function SubagentStatusIcon({
   ...props
 }: { status: Status; threadId?: string } & Omit<React.ComponentProps<"svg">, "seed">) {
   const seed = orbSeed(threadId);
-  if (status === "running") return <DitherOrb seed={seed} className={className} {...props} />;
-  if (status === "waiting") return <SubagentDots seed={seed} pace="wait" className={className} {...props} />;
-  if (status === "queued") return <SubagentDots seed={seed} pace="queued" className={className} {...props} />;
+  if (status === "running") {
+    return <DitherOrb seed={seed} className={className} {...props} />;
+  }
+  if (status === "waiting") {
+    return <SubagentDots seed={seed} pace="wait" className={className} {...props} />;
+  }
+  if (status === "queued") {
+    return <SubagentDots seed={seed} pace="queued" className={className} {...props} />;
+  }
   if (status === "done") {
     return <DoneDots className={cn("text-chart-2", className)} {...props} />;
   }
 
-  if (status === "stopped")
+  if (status === "stopped") {
     return <SleepingDots className={cn("text-muted-foreground", className)} {...props} />;
+  }
   return <FailedDots className={cn("text-destructive", className)} {...props} />;
 }
 
 /** A subagent's name as a link that opens its conversation in the side pane. */
 function SubagentLink({ threadId, name }: { threadId?: string; name: string }) {
   const context = useSubagents();
-  if (!context || !threadId) return <span className="font-medium text-foreground">{name}</span>;
+  if (!context || !threadId) {
+    return <span className="font-medium text-foreground">{name}</span>;
+  }
 
   return (
     <Button
@@ -153,7 +168,9 @@ type MessageSubagentPart = Extract<ChatPart, { type: "tool-messageSubagent" }>;
 type StopSubagentPart = Extract<ChatPart, { type: "tool-stopSubagent" }>;
 
 function subagentResult<T extends { name: string }>(output: T | ReturnType<typeof toolFailure> | undefined) {
-  if (output && "error" in output) return { error: output.error.message };
+  if (output && "error" in output) {
+    return { error: output.error.message };
+  }
   return { output };
 }
 
@@ -239,7 +256,9 @@ export function SubagentMessageCall({ part }: { part: MessageSubagentPart }) {
       <SubagentLink threadId={threadId} name={name} />
     </div>
   );
-  if (!details) return line;
+  if (!details) {
+    return line;
+  }
   return (
     <TraceCollapsible>
       {line}
@@ -305,7 +324,9 @@ export function SubagentFinished({
 }) {
   const report = parseSubagentReport(text);
   // A stopped subagent's end is the "Stopped …" step itself.
-  if (!report || report.status === "stopped") return null;
+  if (!report || report.status === "stopped") {
+    return null;
+  }
   const verb = report.status === "done" ? "finished" : "failed";
 
   const line = (
@@ -321,7 +342,9 @@ export function SubagentFinished({
     </TraceLine>
   );
 
-  if (!report.returned) return line;
+  if (!report.returned) {
+    return line;
+  }
 
   return (
     <TraceCollapsible className={className}>
@@ -399,7 +422,9 @@ export function SubagentChip({ threadId, all = false }: { threadId: string | und
   const context = useSubagents();
   const [open, setOpen] = useState(false);
   const working = (all ? context?.working : threadId && context?.workingByParent.get(threadId)) || NONE;
-  if (!context || !threadId || !working.length) return null;
+  if (!context || !threadId || !working.length) {
+    return null;
+  }
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger

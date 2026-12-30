@@ -81,8 +81,11 @@ export function ExplorerProvider({ children }: { children: React.ReactNode }) {
       toggleFolder: (path, open) =>
         setExpanded((current) => {
           const next = new Set(current);
-          if (open) next.add(path);
-          else next.delete(path);
+          if (open) {
+            next.add(path);
+          } else {
+            next.delete(path);
+          }
           return next;
         }),
     }),
@@ -93,7 +96,9 @@ export function ExplorerProvider({ children }: { children: React.ReactNode }) {
 
 function useExplorer() {
   const context = useContext(ExplorerContext);
-  if (!context) throw new Error("useExplorer must be used inside ExplorerProvider");
+  if (!context) {
+    throw new Error("useExplorer must be used inside ExplorerProvider");
+  }
   return context;
 }
 
@@ -102,10 +107,18 @@ const CODE =
   /\.(m?[jt]sx?|c[jt]s|py|rb|go|rs|java|kt|swift|c|h|cpp|hpp|cs|php|sh|bash|zsh|sql|css|scss|html|vue|svelte|ya?ml|toml|prisma)$/i;
 
 export function FileTypeIcon({ path, className }: { path: string; className?: string }) {
-  if (IMAGE.test(path)) return <ImageIcon className={className} />;
-  if (/\.json5?$/i.test(path)) return <FileJsonIcon className={className} />;
-  if (/\.(md|mdx|txt|rst)$/i.test(path)) return <FileTextIcon className={className} />;
-  if (CODE.test(path)) return <FileCodeIcon className={className} />;
+  if (IMAGE.test(path)) {
+    return <ImageIcon className={className} />;
+  }
+  if (/\.json5?$/i.test(path)) {
+    return <FileJsonIcon className={className} />;
+  }
+  if (/\.(md|mdx|txt|rst)$/i.test(path)) {
+    return <FileTextIcon className={className} />;
+  }
+  if (CODE.test(path)) {
+    return <FileCodeIcon className={className} />;
+  }
   return <FileIcon className={className} />;
 }
 
@@ -268,13 +281,19 @@ function FileTree({
     const folders = new Set<string>();
     for (const path of Object.keys(status)) {
       const parts = path.split("/");
-      for (let index = 1; index < parts.length; index++) folders.add(parts.slice(0, index).join("/"));
+      for (let index = 1; index < parts.length; index++) {
+        folders.add(parts.slice(0, index).join("/"));
+      }
     }
     return folders;
   }, [status]);
 
-  if (files.isLoading) return <LoadingLines className="p-3" />;
-  if (files.isError) return <QueryFailure {...files} />;
+  if (files.isLoading) {
+    return <LoadingLines className="p-3" />;
+  }
+  if (files.isError) {
+    return <QueryFailure {...files} />;
+  }
   if (!files.data?.files.length) {
     return (
       <Placeholder
@@ -326,8 +345,11 @@ function SearchPanel({
     const groups = new Map<string, Array<{ line: number; text: string }>>();
     for (const match of results.data?.matches ?? []) {
       const group = groups.get(match.path);
-      if (group) group.push(match);
-      else groups.set(match.path, [match]);
+      if (group) {
+        group.push(match);
+      } else {
+        groups.set(match.path, [match]);
+      }
     }
     return [...groups];
   }, [results.data]);
@@ -555,7 +577,9 @@ function OpenFile({
   const dirty = Boolean(draft) || save.isPending;
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
-  if (!running && !draft) return <MachineUnavailable session={session} icon={FilesIcon} />;
+  if (!running && !draft) {
+    return <MachineUnavailable session={session} icon={FilesIcon} />;
+  }
   const conflict = draft && file.data && file.data.revision !== draft.base.revision;
 
   return (
@@ -614,12 +638,16 @@ function OpenFile({
               setDraft(!save.isPending && content === base.content ? null : { base, content });
             }}
             onSave={(content) => {
-              if (!draft || save.isPending || content === base.content) return;
+              if (!draft || save.isPending || content === base.content) {
+                return;
+              }
               // Keep newer edits against the revision acknowledged by the machine, even after navigation.
               void save.mutateAsync({ ...base, content }).then(
                 (saved) => {
                   setDraft((current) => {
-                    if (!current || current.base.revision !== base.revision) return current ?? null;
+                    if (!current || current.base.revision !== base.revision) {
+                      return current ?? null;
+                    }
                     return current.content === saved.content ? null : { ...current, base: saved };
                   });
                 },
@@ -653,7 +681,9 @@ export function CodeWorkspace({
   const { visible, setVisible } = useExplorer();
 
   const running = session.machineState === "RUNNING";
-  if (!running && !path) return <MachineUnavailable session={session} icon={FilesIcon} />;
+  if (!running && !path) {
+    return <MachineUnavailable session={session} icon={FilesIcon} />;
+  }
 
   return (
     <div className="flex h-full min-h-0">

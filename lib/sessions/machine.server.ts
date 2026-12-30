@@ -65,22 +65,32 @@ const boots = (local.machineBoots ??= new Map());
 const idleTimers = (local.machineIdleTimers ??= new Map());
 
 async function containerState(name: string): Promise<MachineState | null> {
-  if (usesDaytona) return sandboxState((await findSandbox(name))?.state);
+  if (usesDaytona) {
+    return sandboxState((await findSandbox(name))?.state);
+  }
   // --type container: the machine's volume has the same name.
   const result = await docker(["inspect", "--type", "container", "--format", "{{.State.Running}}", name], {
     timeoutMs: 15_000,
   });
   if (result.exitCode !== 0) {
-    if (!result.timedOut && /no such (object|container)/i.test(result.stderr)) return "MISSING";
+    if (!result.timedOut && /no such (object|container)/i.test(result.stderr)) {
+      return "MISSING";
+    }
     throw dockerFailure("Inspecting the session machine", result);
   }
-  if (result.stdout.trim() === "true") return "RUNNING";
-  if (result.stdout.trim() === "false") return "SLEEPING";
+  if (result.stdout.trim() === "true") {
+    return "RUNNING";
+  }
+  if (result.stdout.trim() === "false") {
+    return "SLEEPING";
+  }
   throw new Error("Unexpected Docker machine state.");
 }
 
 async function inspectForQuota(projectId: string) {
-  if (boots.has(projectId)) return null;
+  if (boots.has(projectId)) {
+    return null;
+  }
   return containerState(machineName(projectId));
 }
 
@@ -106,7 +116,9 @@ async function withMachineLease<T>(
   const { redis } = await chatStreams();
   const key = "origin:machine:lock:" + name;
   const owner = crypto.randomUUID();
-  while (!(await redis.set(key, owner, { NX: true, EX: 60 }))) await delay(500, undefined, { signal });
+  while (!(await redis.set(key, owner, { NX: true, EX: 60 }))) {
+    await delay(500, undefined, { signal });
+  }
   const expire = (seconds: number) =>
     redis.eval(
       "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('EXPIRE',KEYS[1],ARGV[2]) end return 0",
@@ -149,14 +161,19 @@ async function bootRemote(projectId: string, machine: SessionMachine, restore = 
   const signal = AbortSignal.timeout(200_000);
   const { name } = machine;
   const { redis } = await chatStreams();
-  if (!restore && (await redis.get(readyKey(name)))) return machine;
+  if (!restore && (await redis.get(readyKey(name)))) {
+    return machine;
+  }
   return withMachineLease(
     name,
     async (store) => {
-      if (!restore && (await store.get(readyKey(name)))) return machine;
+      if (!restore && (await store.get(readyKey(name)))) {
+        return machine;
+      }
       const [project, existing] = await Promise.all([machineProject(projectId), findSandbox(name, signal)]);
-      if (project.machineState === "STOPPING")
+      if (project.machineState === "STOPPING") {
         throw new HttpError(409, "The workspace is stopping. Try again shortly.");
+      }
       // Creation can finish at Daytona before we record the replacement ID.
       const replacement = restore && project.sandboxId && existing?.labels.replaces === project.sandboxId;
       const missing =
@@ -185,24 +202,33 @@ async function bootRemote(projectId: string, machine: SessionMachine, restore = 
       if (
         existing &&
         ["stopping", "destroying", "destroyed", "archiving", "pausing"].includes(existing.state)
-      )
+      ) {
         throw new HttpError(409, "The workspace is changing state. Try again shortly.");
+      }
       const starting = existing?.state !== "started";
       const reader = "origin:machine:git-reader:" + name;
       const repository =
         project.repository && (starting || !(await store.get(reader))) ? project.repository : null;
-      if (repository) repositoryUrl(repository);
-      if (starting) forgetController(name);
+      if (repository) {
+        repositoryUrl(repository);
+      }
+      if (starting) {
+        forgetController(name);
+      }
       const checksStarted = Date.now();
       // A failed reservation leaves the machine untouched. If only GitHub fails, release the slot below.
       const [reservation, access] = await Promise.allSettled([
         starting ? reserveRemote(projectId, project.userId) : undefined,
         repository ? prepareRepositoryReader(project.userId, repository) : undefined,
       ]);
-      if (reservation.status === "rejected") throw reservation.reason;
+      if (reservation.status === "rejected") {
+        throw reservation.reason;
+      }
       const checked = Date.now();
       try {
-        if (access.status === "rejected") throw access.reason;
+        if (access.status === "rejected") {
+          throw access.reason;
+        }
         if (access.value) {
           await setRepositorySecret(name, access.value(), signal);
           await store.set(reader, "1", { EX: 45 * 60 });
@@ -241,9 +267,12 @@ async function bootRemote(projectId: string, machine: SessionMachine, restore = 
             toolbox.execute(daytonaSetup(), 60, signal),
             workspaceController(name),
           ]);
-          if (code !== 0) throw new Error("Daytona workspace setup failed.");
-          if (restore && project.backupAt)
+          if (code !== 0) {
+            throw new Error("Daytona workspace setup failed.");
+          }
+          if (restore && project.backupAt) {
             await restoreBackup(projectId, project.backupAt, machine, project.repository, signal);
+          }
           machine.startup = {
             action: restore ? "restore" : existing ? "wake" : "create",
             lookupMs: checksStarted - bootStarted,
@@ -275,11 +304,14 @@ async function bootRemote(projectId: string, machine: SessionMachine, restore = 
           restore ? "MISSING" : "FAILED",
           failure instanceof Error ? failure.message.slice(0, 2000) : "Workspace startup failed.",
         );
-        if (!signal.aborted)
+        if (!signal.aborted) {
           await stopDaytona(name, false).catch(() =>
             console.error("[machine] Could not stop failed Daytona machine", name),
           );
-        if (failure instanceof SandboxCreationError) throw new HttpError(502, failure.message);
+        }
+        if (failure instanceof SandboxCreationError) {
+          throw new HttpError(502, failure.message);
+        }
         throw failure;
       }
       await store.set(readyKey(name), "1", { EX: 15 });
@@ -290,7 +322,9 @@ async function bootRemote(projectId: string, machine: SessionMachine, restore = 
 }
 
 export async function restoreWorkspace(projectId: string) {
-  if (!usesDaytona) throw new HttpError(409, "Workspace recovery is only available on Daytona.");
+  if (!usesDaytona) {
+    throw new HttpError(409, "Workspace recovery is only available on Daytona.");
+  }
   await bootRemote(projectId, sessionContainer(projectId), true);
 }
 
@@ -303,8 +337,11 @@ async function checkpointMachine(
   const machine = sessionContainer(projectId);
   const save = () => saveBackup(projectId, machine, signal);
   try {
-    if (leased) await save();
-    else await withMachineLease(machine.name, save, signal);
+    if (leased) {
+      await save();
+    } else {
+      await withMachineLease(machine.name, save, signal);
+    }
   } catch (error) {
     console.error("Workspace backup failed", projectId, error);
     await prisma.project.updateMany({
@@ -327,13 +364,17 @@ async function checkpointMachine(
 }
 
 export async function backupWorkspace(projectId: string) {
-  if (!usesDaytona) return;
+  if (!usesDaytona) {
+    return;
+  }
   try {
     const project = await prisma.project.findUnique({
       where: { id: projectId, machineState: "RUNNING", restorePending: false },
       select: { sandboxId: true, backupAt: true },
     });
-    if (project) await checkpointMachine(projectId, project, false);
+    if (project) {
+      await checkpointMachine(projectId, project, false);
+    }
   } catch (error) {
     console.error("Could not checkpoint workspace", projectId, error);
   }
@@ -341,7 +382,9 @@ export async function backupWorkspace(projectId: string) {
 
 async function boot(projectId: string) {
   const machine = sessionContainer(projectId);
-  if (machine.remote) return bootRemote(projectId, machine);
+  if (machine.remote) {
+    return bootRemote(projectId, machine);
+  }
   const state = await containerState(machine.name);
   if (state === "RUNNING") {
     await setState(projectId, "RUNNING");
@@ -350,7 +393,9 @@ async function boot(projectId: string) {
   await reserveMachine(projectId, inspectForQuota);
   if (state === "SLEEPING") {
     const started = await docker(["start", machine.name], { timeoutMs: 60_000 });
-    if (started.exitCode !== 0) throw dockerFailure("Waking the session machine", started);
+    if (started.exitCode !== 0) {
+      throw dockerFailure("Waking the session machine", started);
+    }
     await setState(projectId, "RUNNING");
     return machine;
   }
@@ -390,7 +435,9 @@ async function boot(projectId: string) {
     ],
     { timeoutMs: 2 * 60_000 },
   );
-  if (created.exitCode !== 0) throw dockerFailure("Creating the session machine", created);
+  if (created.exitCode !== 0) {
+    throw dockerFailure("Creating the session machine", created);
+  }
   await setState(projectId, "RUNNING");
   return machine;
 }
@@ -415,7 +462,9 @@ function hostCapacity() {
 /** Docker also limits machines to the resources available on the host. */
 export async function machineSize(requested: MachineSize) {
   const size = capMachineSize(requested);
-  if (usesDaytona) return size;
+  if (usesDaytona) {
+    return size;
+  }
   const host = await hostCapacity();
   return {
     cpus: Math.min(size.cpus, host.cpus),
@@ -424,8 +473,12 @@ export async function machineSize(requested: MachineSize) {
 }
 
 function waitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Cancelled"));
+  if (!signal) {
+    return promise;
+  }
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new Error("Cancelled"));
+  }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(signal.reason ?? new Error("Cancelled"));
     signal.addEventListener("abort", onAbort, { once: true });
@@ -450,7 +503,9 @@ export async function ensureMachine(projectId: string, signal?: AbortSignal): Pr
   if (!pending) {
     pending = boot(projectId)
       .catch(async (error) => {
-        if (usesDaytona) throw error;
+        if (usesDaytona) {
+          throw error;
+        }
         await setState(
           projectId,
           "FAILED",
@@ -471,7 +526,9 @@ function cancelIdleSleep(projectId: string) {
 
 /** Restarts the idle countdown after which the machine is put to sleep. */
 export function touchMachine(projectId: string) {
-  if (usesDaytona) return; // Daytona owns the idle timeout across function instances.
+  if (usesDaytona) {
+    return;
+  } // Daytona owns the idle timeout across function instances.
   cancelIdleSleep(projectId);
   idleTimers.set(
     projectId,
@@ -498,17 +555,23 @@ export async function sleepMachine(projectId: string, claimIdleStop?: () => Prom
     return withMachineLease(name, async (redis) => {
       await redis.del(readyKey(name));
       const project = await machineProject(projectId);
-      if (project.restorePending) throw new HttpError(409, "Restore the workspace before stopping it.");
+      if (project.restorePending) {
+        throw new HttpError(409, "Restore the workspace before stopping it.");
+      }
       const sandbox = await findSandbox(name);
       if (!sandbox || (project.sandboxId && sandbox.id !== project.sandboxId)) {
-        if (project.sandboxId) await setState(projectId, "MISSING");
+        if (project.sandboxId) {
+          await setState(projectId, "MISSING");
+        }
         return;
       }
       const state = sandboxState(sandbox.state);
       if (state === "RUNNING") {
         await checkpointMachine(projectId, project, true);
         if (claimIdleStop) {
-          if (!(await claimIdleStop())) return;
+          if (!(await claimIdleStop())) {
+            return;
+          }
         } else {
           await prisma.project.update({
             where: { id: projectId, sandboxId: sandbox.id },
@@ -525,22 +588,27 @@ export async function sleepMachine(projectId: string, claimIdleStop?: () => Prom
           });
           throw error;
         }
-      } else if (state && state !== "BOOTING") await setState(projectId, state);
+      } else if (state && state !== "BOOTING") {
+        await setState(projectId, state);
+      }
     });
   } else if ((await containerState(name)) === "RUNNING") {
     const stopped = await docker(["stop", "--time", "5", name], { timeoutMs: 60_000 });
-    if (stopped.exitCode !== 0) throw dockerFailure("Putting the machine to sleep", stopped);
+    if (stopped.exitCode !== 0) {
+      throw dockerFailure("Putting the machine to sleep", stopped);
+    }
   }
   await setState(projectId, "SLEEPING");
 }
 
 export async function removeMachine(projectId: string) {
   const name = await prepareStop(projectId);
-  if (usesDaytona)
+  if (usesDaytona) {
     return withMachineLease(name, async (redis) => {
       await redis.del(readyKey(name));
       await stopDaytona(name, true);
     });
+  }
   const removed = await docker(["rm", "--force", name], { timeoutMs: 60_000 });
   if (removed.exitCode && !/no such container/i.test(removed.stderr)) {
     throw dockerFailure("Removing the session machine", removed);
@@ -555,7 +623,9 @@ export async function removeMachine(projectId: string) {
 
 /** The browser gets an Origin URL. Daytona credentials stay on the server. */
 export function getPreviewUrl(projectId: string, port: number) {
-  if (!previewablePort(port) || (!process.env.PREVIEW_ORIGIN && !localPreview())) return undefined;
+  if (!previewablePort(port) || (!process.env.PREVIEW_ORIGIN && !localPreview())) {
+    return undefined;
+  }
   return previewOrigin({ projectId, port });
 }
 
@@ -600,7 +670,9 @@ print(json.dumps([{"port": p, "process": ports[p]} for p in sorted(ports)]))
       { timeoutMs: 4_000, signal },
     )
     .catch(() => null);
-  if (!proc || proc.exitCode !== 0) return [];
+  if (!proc || proc.exitCode !== 0) {
+    return [];
+  }
   let parsed: Array<{ port: number; process?: string }> = [];
   try {
     parsed = JSON.parse(proc.stdout.trim() || "[]");
@@ -624,10 +696,14 @@ export async function runOnMachine(
   deadline?: number,
 ) {
   const machine = await ensureMachine(projectId, options.signal);
-  if (!deadline) return runCommand(projectId, machine, command, options);
+  if (!deadline) {
+    return runCommand(projectId, machine, command, options);
+  }
   // Startup and the model call count against this invocation too. Reserve time to kill the process group.
   const remaining = deadline - Date.now() - 15_000;
-  if (remaining < 1_000) throw new Error("Too little time left for a command. Retry on the next step.");
+  if (remaining < 1_000) {
+    throw new Error("Too little time left for a command. Retry on the next step.");
+  }
   return runCommand(projectId, machine, command, {
     ...options,
     timeoutMs: Math.min(options.timeoutMs, remaining),
@@ -682,14 +758,18 @@ export async function writeMachineFile(
 /** The agent's background processes (servers, watchers), without waking a sleeping machine. */
 export async function listBackgroundProcesses(projectId: string, signal?: AbortSignal) {
   const machine = sessionContainer(projectId);
-  if ((await containerState(machine.name)) !== "RUNNING") return [];
+  if ((await containerState(machine.name)) !== "RUNNING") {
+    return [];
+  }
   return container.listBackground(machine, signal);
 }
 
 /** Stops one of the agent's background processes; nothing to do while the machine sleeps. */
 export async function stopBackgroundProcess(projectId: string, name: string) {
   const machine = sessionContainer(projectId);
-  if ((await containerState(machine.name)) === "RUNNING") await container.stopBackground(machine, name);
+  if ((await containerState(machine.name)) === "RUNNING") {
+    await container.stopBackground(machine, name);
+  }
 }
 
 /** A read-only helper command on the machine (search, git checks). */
@@ -713,9 +793,13 @@ export async function runningMachine(projectId: string) {
   const machine = sessionContainer(projectId);
   if (machine.remote) {
     const sandbox = await findSandbox(machine.name);
-    if (sandbox?.state !== "started") return null;
+    if (sandbox?.state !== "started") {
+      return null;
+    }
     await daytonaToolbox(machine.name, sandbox);
-  } else if ((await containerState(machine.name)) !== "RUNNING") return null;
+  } else if ((await containerState(machine.name)) !== "RUNNING") {
+    return null;
+  }
   touchMachine(projectId);
   return machine;
 }
@@ -740,7 +824,9 @@ export async function listMachineFiles(machine: container.Container, signal?: Ab
     `find . \\( ${prune} \\) -prune -o -type f -printf '%P\\0' 2>/dev/null | head -z -n 20000`,
     { signal, timeoutMs: 30_000, outputLimit: 4 * 1024 * 1024 },
   );
-  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || "Could not list files");
+  if (result.exitCode !== 0) {
+    throw new Error(result.stderr.trim() || "Could not list files");
+  }
   return result.stdout
     .split("\0")
     .slice(result.truncated ? 1 : 0)

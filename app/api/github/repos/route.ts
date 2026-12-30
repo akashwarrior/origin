@@ -9,7 +9,9 @@ export const GET = route(async (request) => {
   const userId = await requireUserId(request);
   const { page } = parseSearchParams(request, querySchema, "Invalid repository page");
   const result = await listRepositories(userId, page).catch((error) => {
-    if (error instanceof HttpError && error.status === 409) return { repositories: [], nextPage: null };
+    if (error instanceof HttpError && error.status === 409) {
+      return { repositories: [], nextPage: null };
+    }
     throw error;
   });
   return Response.json(result, { headers: { "Cache-Control": "private, no-store" } });

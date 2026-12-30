@@ -24,7 +24,9 @@ export default async function SessionPage({ params }: PageProps<"/sessions/[id]"
     where: { projectId: id, path: "", project: { userId: user.id } },
     select: { id: true },
   });
-  if (!thread) notFound();
+  if (!thread) {
+    notFound();
+  }
 
   return (
     <Suspense

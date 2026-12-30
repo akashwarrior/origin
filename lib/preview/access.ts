@@ -40,13 +40,19 @@ export async function authorizePreview(
   sessionId: string,
   canOpen: (target: Target) => Promise<boolean>,
 ) {
-  if (!isPreviewId(id)) return null;
+  if (!isPreviewId(id)) {
+    return null;
+  }
   const key = "preview:request:" + id;
   const raw = await store.get(key);
-  if (!raw) return null;
+  if (!raw) {
+    return null;
+  }
   const { target, path, verifier }: Challenge = JSON.parse(raw);
   const origin = previewOrigin(target, config);
-  if (!(await canOpen(target)) || !(await store.getDel(key))) return null;
+  if (!(await canOpen(target)) || !(await store.getDel(key))) {
+    return null;
+  }
   const code = opaqueId();
   await store.set(`preview:code:${origin}:${verifier}:${code}`, JSON.stringify({ sessionId, path }), {
     EX: 60,
@@ -61,10 +67,14 @@ export async function redeemPreview(
   verifier: string,
   code: string,
 ) {
-  if (!isPreviewId(verifier) || !isPreviewId(code)) return null;
+  if (!isPreviewId(verifier) || !isPreviewId(code)) {
+    return null;
+  }
   const origin = previewOrigin(target, config);
   const raw = await store.getDel(`preview:code:${origin}:${verifier}:${code}`);
-  if (!raw) return null;
+  if (!raw) {
+    return null;
+  }
   const { sessionId, path } = JSON.parse(raw);
   const grant = opaqueId();
   const cookies = previewCookies(config);
@@ -81,7 +91,9 @@ export async function readGrant(
   target: Target,
   key: string,
 ): Promise<Grant | null> {
-  if (!isPreviewId(key)) return null;
+  if (!isPreviewId(key)) {
+    return null;
+  }
   const sessionId = await store.get(`preview:grant:${previewOrigin(target, config)}:${key}`);
   return sessionId ? { sessionId, target } : null;
 }

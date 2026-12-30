@@ -70,8 +70,9 @@ export async function runTrial(
     return {
       write: async (event: string, payload: unknown) => {
         const data = (payload ?? {}) as Record<string, unknown>;
-        if (mainRun && event === "generation.steered" && data.detail === "completion-check")
+        if (mainRun && event === "generation.steered" && data.detail === "completion-check") {
           afterCheck = true;
+        }
         events.push({ event, data, afterCheck });
       },
     } as unknown as TraceLogger;
@@ -99,12 +100,16 @@ export async function runTrial(
     machine = await startMachine();
     await machine.copyIn(path.join(task.dir, "setup.sh"), "/tmp/setup.sh");
     const setup = await machine.sh("bash -e /tmp/setup.sh && rm /tmp/setup.sh");
-    if (setup.exitCode !== 0) throw new Error(`Setup failed: ${setup.output.slice(-500)}`);
+    if (setup.exitCode !== 0) {
+      throw new Error(`Setup failed: ${setup.output.slice(-500)}`);
+    }
 
     if (mode === "oracle") {
       await machine.copyIn(path.join(task.dir, "reference.sh"), "/tmp/reference.sh");
       const reference = await machine.sh("bash -e /tmp/reference.sh && rm /tmp/reference.sh");
-      if (reference.exitCode !== 0) throw new Error(`Reference failed: ${reference.output.slice(-500)}`);
+      if (reference.exitCode !== 0) {
+        throw new Error(`Reference failed: ${reference.output.slice(-500)}`);
+      }
     } else if (mode === "agent") {
       // Each turn is a run, as in a session: the next starts from where the last one's context ended.
       const signal = AbortSignal.timeout(TRIAL_TIMEOUT_MS);
@@ -125,7 +130,9 @@ export async function runTrial(
       for (const turn of task.turns) {
         let next: string[] = [turn];
         for (let wake = 0; next.length && wake <= MAX_WAKES; wake++) {
-          if (subagents) subagents.inbox = new Inbox();
+          if (subagents) {
+            subagents.inbox = new Inbox();
+          }
           const outcome = await runAgent({
             env: { ...machine.env, subagents: subagents?.host },
             messages: [
@@ -148,8 +155,12 @@ export async function runTrial(
           result.finishReason = outcome.finishReason;
           result.scorecard = addScorecards(result.scorecard, outcome.scorecard);
           history = outcome.finalMessages;
-          if (outcome.generationFailed) throw new Error("The model call failed during the trial.");
-          if (!subagents) break;
+          if (outcome.generationFailed) {
+            throw new Error("The model call failed during the trial.");
+          }
+          if (!subagents) {
+            break;
+          }
           const late = subagents.takeUndelivered();
           subagents.inbox = undefined;
           await subagents.settled();
@@ -162,8 +173,9 @@ export async function runTrial(
     await machine.copyIn(path.join(task.dir, "grade"), "/grader");
     await machine.copyIn(path.join(import.meta.dirname, "regression.sh"), "/grader/regression.sh");
     const graded = await machine.sh("bash /grader/grade.sh");
-    if (graded.exitCode !== 0)
+    if (graded.exitCode !== 0) {
       throw new Error(`Grader exited ${graded.exitCode}: ${graded.output.slice(-500)}`);
+    }
     result.checks = parseChecks(graded.output, task.checks);
     result.checksPassed = Object.values(result.checks).filter(Boolean).length;
     result.passed = result.checksPassed === result.checksTotal;
@@ -183,7 +195,9 @@ export async function runTrial(
       toolCalls: Number(e.data.toolCalls ?? 0),
     }));
   result.toolFailures = events.flatMap((e) => {
-    if (e.event === "tool.call_rejected") return [{ tool: String(e.data.toolName), code: "INVALID_INPUT" }];
+    if (e.event === "tool.call_rejected") {
+      return [{ tool: String(e.data.toolName), code: "INVALID_INPUT" }];
+    }
     if (e.event === "tool.execution_finished" && e.data.status === "error") {
       return [{ tool: String(e.data.toolName), code: String(e.data.errorCode ?? "FAILED") }];
     }
@@ -200,8 +214,9 @@ export async function runTrial(
     }
     if (e.event === "tool.execution_finished") {
       result.toolMs += Number(e.data.durationMs ?? 0);
-      if (e.afterCheck && e.data.status === "success" && FILE_CHANGE_TOOLS.has(String(e.data.toolName)))
+      if (e.afterCheck && e.data.status === "success" && FILE_CHANGE_TOOLS.has(String(e.data.toolName))) {
         result.changesAfterCheck += 1;
+      }
     }
   }
   result.wallMs = Date.now() - started;
@@ -209,7 +224,9 @@ export async function runTrial(
 }
 
 function addScorecards(a: Scorecard | undefined, b: Scorecard): Scorecard {
-  if (!a) return { ...b };
+  if (!a) {
+    return { ...b };
+  }
   return Object.fromEntries(
     Object.entries(b).map(([key, value]) => [key, a[key as keyof Scorecard] + value]),
   ) as Scorecard;

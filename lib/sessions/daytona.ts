@@ -22,7 +22,9 @@ export class SandboxCreationError extends Error {}
 
 function authorization() {
   const key = process.env.DAYTONA_API_KEY?.trim();
-  if (!key) throw new Error("DAYTONA_API_KEY is required for Daytona machines.");
+  if (!key) {
+    throw new Error("DAYTONA_API_KEY is required for Daytona machines.");
+  }
   return "Bearer " + key;
 }
 
@@ -42,16 +44,24 @@ async function api<T>(
     headers: { Authorization: authorization(), "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (missing && response.status === 404) return null as T;
-  if (!response.ok && method === "POST" && path === "/sandbox")
+  if (missing && response.status === 404) {
+    return null as T;
+  }
+  if (!response.ok && method === "POST" && path === "/sandbox") {
     throw new SandboxCreationError(
       `Daytona rejected the workspace request (HTTP ${response.status}). Check the Daytona audit log for the reason.`,
     );
-  if (!response.ok) throw new Error(`Daytona ${method} ${path.split("?")[0]} failed (${response.status}).`);
+  }
+  if (!response.ok) {
+    throw new Error(`Daytona ${method} ${path.split("?")[0]} failed (${response.status}).`);
+  }
   const text = await response.text();
-  if (!text) return undefined as T;
-  if (!response.headers.get("content-type")?.includes("json"))
+  if (!text) {
+    return undefined as T;
+  }
+  if (!response.headers.get("content-type")?.includes("json")) {
     throw new Error("Unexpected Daytona response.");
+  }
   return JSON.parse(text) as T;
 }
 
@@ -79,8 +89,9 @@ export async function findSandbox(name: string, signal?: AbortSignal) {
 }
 
 function verifySandbox(name: string, sandbox: Sandbox) {
-  if (!sandbox?.id || !sandbox.organizationId || !sandbox.state)
+  if (!sandbox?.id || !sandbox.organizationId || !sandbox.state) {
     throw new Error("Incomplete Daytona sandbox response.");
+  }
   if (sandbox.public !== false || sandbox.name !== name || sandbox.labels?.origin !== name) {
     throw new Error("Refusing to use a public or unrelated Daytona sandbox.");
   }
@@ -90,8 +101,9 @@ function verifySandbox(name: string, sandbox: Sandbox) {
 const ARCHIVE_MINUTES = 60;
 
 export async function configureArchive(sandbox: Sandbox) {
-  if (sandbox.autoArchiveInterval !== ARCHIVE_MINUTES)
+  if (sandbox.autoArchiveInterval !== ARCHIVE_MINUTES) {
     await api(pathFor(sandbox.id) + "/autoarchive/" + ARCHIVE_MINUTES, "POST");
+  }
 }
 
 export function sandboxState(state: string | undefined) {
@@ -131,7 +143,9 @@ export function sandboxState(state: string | undefined) {
 const vaultIds = new Map<string, string>();
 async function secretId(name: string, signal?: AbortSignal) {
   const cached = vaultIds.get(name);
-  if (cached) return cached;
+  if (cached) {
+    return cached;
+  }
   let cursor: string | undefined;
   do {
     const page: { items: Secret[]; cursor?: string; nextCursor?: string } = await api(
@@ -192,15 +206,21 @@ export async function startDaytona(current: Sandbox, signal = AbortSignal.timeou
   signal.throwIfAborted();
   if (["stopped", "archived", "paused"].includes(state)) {
     await api(pathFor(name) + "/start", "POST", undefined, { signal });
-  } else if (state === "started") return current;
+  } else if (state === "started") {
+    return current;
+  }
 
   // Back off while an archived workspace is being restored.
   for (let waitMs = 500; ; waitMs = Math.min(waitMs * 2, 2_000)) {
     await delay(waitMs, undefined, { signal });
     signal.throwIfAborted();
     const sandbox = await findSandbox(name, signal);
-    if (sandbox && sandbox.id !== id) throw new Error("Daytona sandbox changed during startup.");
-    if (sandbox?.state === "started") return sandbox;
+    if (sandbox && sandbox.id !== id) {
+      throw new Error("Daytona sandbox changed during startup.");
+    }
+    if (sandbox?.state === "started") {
+      return sandbox;
+    }
     if (sandbox && ["error", "build_failed", "destroyed"].includes(sandbox.state)) {
       throw new Error("Daytona failed to start the machine. Check the sandbox logs.");
     }
@@ -210,12 +230,17 @@ export async function startDaytona(current: Sandbox, signal = AbortSignal.timeou
 export async function stopDaytona(name: string, remove: boolean, current?: Sandbox) {
   const sandbox = current ?? (await findSandbox(name));
   if (sandbox) {
-    if (remove) await api(pathFor(name), "DELETE", undefined, { missing: true });
-    else if (sandbox.state === "started") await api(pathFor(sandbox.id) + "/stop", "POST");
+    if (remove) {
+      await api(pathFor(name), "DELETE", undefined, { missing: true });
+    } else if (sandbox.state === "started") {
+      await api(pathFor(sandbox.id) + "/stop", "POST");
+    }
   }
   if (remove) {
     const id = await secretId(name);
-    if (id) await api("/secret/" + encodeURIComponent(id), "DELETE", undefined, { missing: true });
+    if (id) {
+      await api("/secret/" + encodeURIComponent(id), "DELETE", undefined, { missing: true });
+    }
     vaultIds.delete(name);
   }
 }
@@ -230,7 +255,9 @@ export async function daytonaToolbox(name: string, ready?: Sandbox) {
   }
   return toolboxes.get(name, async () => {
     const sandbox = ready ?? (await findSandbox(name));
-    if (sandbox?.state !== "started") throw new Error("The Daytona machine is not running.");
+    if (sandbox?.state !== "started") {
+      throw new Error("The Daytona machine is not running.");
+    }
     const { id, toolboxProxyUrl } = sandbox;
     const proxy = toolboxProxyUrl || (await api<{ url: string }>(pathFor(id) + "/toolbox-proxy-url")).url;
     return new Toolbox(id, proxy);
@@ -251,8 +278,9 @@ class Toolbox {
       endpoint.password ||
       endpoint.search ||
       endpoint.hash
-    )
+    ) {
       throw new Error("Invalid Daytona toolbox URL.");
+    }
     this.id = id;
     this.#base = endpoint.href.replace(/\/+$/, "") + "/" + encodeURIComponent(id);
   }
@@ -295,7 +323,9 @@ class Toolbox {
     const response = await this.#request("/files/download?" + new URLSearchParams({ path }), 30_000, {
       signal,
     });
-    if (!response.body) throw new Error("Daytona returned no file.");
+    if (!response.body) {
+      throw new Error("Daytona returned no file.");
+    }
     if (Number(response.headers.get("content-length")) > limit) {
       await response.body.cancel();
       return null;
@@ -304,7 +334,9 @@ class Toolbox {
     let size = 0;
     for await (const chunk of response.body) {
       size += chunk.length;
-      if (size > limit) return null;
+      if (size > limit) {
+        return null;
+      }
       chunks.push(chunk);
     }
     return Buffer.concat(chunks, size);
@@ -331,7 +363,9 @@ class Toolbox {
 export async function openDaytonaController(name: string, port: number, command: string) {
   const toolbox = await daytonaToolbox(name);
   const [code, origin] = await Promise.all([toolbox.execute(command, 60), signedPort(toolbox.id, port)]);
-  if (code !== 0) throw new Error("Could not start the workspace controller.");
+  if (code !== 0) {
+    throw new Error("Could not start the workspace controller.");
+  }
   return origin;
 }
 
@@ -345,8 +379,9 @@ async function signedPort(id: string, port: number) {
     link.sandboxId !== id ||
     url.protocol !== "https:" ||
     url.href !== url.origin + "/"
-  )
+  ) {
     throw new Error("Invalid Daytona preview URL.");
+  }
   return url.origin;
 }
 

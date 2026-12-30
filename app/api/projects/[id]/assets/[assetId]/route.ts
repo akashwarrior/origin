@@ -11,7 +11,9 @@ export const DELETE = route(
       where: { id: assetId, projectId: project.id, claimedAt: null, status: { not: "DELETING" } },
       select: { id: true, projectId: true, updatedAt: true, objectKey: true, status: true },
     });
-    if (!asset || !(await discardProjectUpload(asset))) throw new HttpError(404, "Asset not found");
+    if (!asset || !(await discardProjectUpload(asset))) {
+      throw new HttpError(404, "Asset not found");
+    }
     return new Response(null, { status: 204 });
   },
 );

@@ -44,7 +44,9 @@ export function toolParameters(schema: z.ZodType): Record<string, unknown> {
 
 /** A tool's result as the model reads it. */
 export function modelOutputOf(tool: ToolSet[string], output: unknown, toolCallId: string): ToolOutput {
-  if (tool.toModelOutput) return tool.toModelOutput({ output, toolCallId });
+  if (tool.toModelOutput) {
+    return tool.toModelOutput({ output, toolCallId });
+  }
   return typeof output === "string"
     ? { type: "text", value: output }
     : { type: "json", value: output ?? null };

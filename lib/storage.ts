@@ -31,7 +31,9 @@ const local = globalThis as typeof globalThis & { storage?: { client: S3Client; 
 
 /** The client and bucket, from the environment on first use (it throws if something is missing). */
 function storage() {
-  if (local.storage) return local.storage;
+  if (local.storage) {
+    return local.storage;
+  }
   const config = {
     bucket: process.env.S3_BUCKET || "project-assets",
     endpoint: process.env.S3_ENDPOINT,
@@ -42,7 +44,9 @@ function storage() {
   const missing = Object.entries(config)
     .filter(([, value]) => !value)
     .map(([key]) => key);
-  if (missing.length) throw new Error(`Missing object storage configuration: ${missing.join(", ")}`);
+  if (missing.length) {
+    throw new Error(`Missing object storage configuration: ${missing.join(", ")}`);
+  }
   const client = new S3Client({
     endpoint: config.endpoint,
     region: config.region,
@@ -113,14 +117,22 @@ export async function validateStoredAttachment(
     .send(new HeadObjectCommand({ Bucket: bucket, Key: objectKey }))
     .catch((error: unknown) => {
       const status = (error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
-      if (status === 404) return null;
+      if (status === 404) {
+        return null;
+      }
       throw error;
     });
-  if (!head) return null;
+  if (!head) {
+    return null;
+  }
   const mediaType = head.ContentType?.split(";", 1)[0]?.toLowerCase();
   const size = head.ContentLength;
-  if (!size || mediaType !== expectedMediaType) return null;
-  if (expectedMediaType === "text/plain") return { size };
+  if (!size || mediaType !== expectedMediaType) {
+    return null;
+  }
+  if (expectedMediaType === "text/plain") {
+    return { size };
+  }
   const object = await client.send(
     new GetObjectCommand({ Bucket: bucket, Key: objectKey, Range: "bytes=0-15" }),
   );
@@ -136,14 +148,20 @@ export async function listStoredObjects(prefix: string) {
     const page = await client.send(
       new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: cursor }),
     );
-    for (const item of page.Contents ?? []) if (item.Key) keys.push(item.Key);
+    for (const item of page.Contents ?? []) {
+      if (item.Key) {
+        keys.push(item.Key);
+      }
+    }
     cursor = page.NextContinuationToken;
   } while (cursor);
   return keys;
 }
 
 export async function deleteStoredObjects(objectKeys: string[]) {
-  if (!objectKeys.length) return;
+  if (!objectKeys.length) {
+    return;
+  }
   const { client, bucket } = storage();
   // A delete request takes at most 1000 keys.
   const batches = Array.from({ length: Math.ceil(objectKeys.length / 1000) }, (_, index) =>
@@ -159,8 +177,9 @@ export async function deleteStoredObjects(objectKeys: string[]) {
       ),
     ),
   );
-  if (results.some((result) => result.Errors?.length))
+  if (results.some((result) => result.Errors?.length)) {
     throw new Error("Object storage failed to delete one or more assets");
+  }
 }
 
 export async function putAssetObject(
@@ -187,6 +206,8 @@ export async function getAssetObjectBytes(objectKey: string, signal?: AbortSigna
   const object = await client.send(new GetObjectCommand({ Bucket: bucket, Key: objectKey }), {
     abortSignal: signal,
   });
-  if (!object.Body) throw new Error("Stored asset has no content");
+  if (!object.Body) {
+    throw new Error("Stored asset has no content");
+  }
   return object.Body.transformToByteArray();
 }

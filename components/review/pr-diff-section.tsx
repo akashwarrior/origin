@@ -59,8 +59,11 @@ function upperBound(offsets: Float64Array, target: number) {
   let hi = offsets.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (offsets[mid] <= target) lo = mid + 1;
-    else hi = mid;
+    if (offsets[mid] <= target) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
   }
   return lo;
 }
@@ -117,8 +120,11 @@ export const PrDiffSection = memo(function PrDiffSection({
     const map = new Map<string, ReviewThread[]>();
     for (const thread of activity?.threads ?? []) {
       const threads = map.get(thread.path);
-      if (threads) threads.push(thread);
-      else map.set(thread.path, [thread]);
+      if (threads) {
+        threads.push(thread);
+      } else {
+        map.set(thread.path, [thread]);
+      }
     }
     return map;
   }, [activity?.threads]);
@@ -136,9 +142,15 @@ export const PrDiffSection = memo(function PrDiffSection({
 
   const isFileCollapsed = useCallback(
     (path: string) => {
-      if (Object.hasOwn(collapsedOverride, path)) return collapsedOverride[path];
-      if (collapseMode === "collapsed") return true;
-      if (collapseMode === "expanded") return false;
+      if (Object.hasOwn(collapsedOverride, path)) {
+        return collapsedOverride[path];
+      }
+      if (collapseMode === "collapsed") {
+        return true;
+      }
+      if (collapseMode === "expanded") {
+        return false;
+      }
       return viewedSet.has(path) || autoCollapsedSet.has(path);
     },
     [collapsedOverride, collapseMode, viewedSet, autoCollapsedSet],
@@ -150,7 +162,9 @@ export const PrDiffSection = memo(function PrDiffSection({
     let height = 0;
     let size = 0;
     const estimates = slots.map((file) => {
-      if (!file) return 0;
+      if (!file) {
+        return 0;
+      }
       const patch = patches[file.path] ?? null;
       size += patch?.length ?? 0;
       const estimate = isFileCollapsed(file.path)
@@ -192,9 +206,13 @@ export const PrDiffSection = memo(function PrDiffSection({
         continue;
       }
       const path = file.path;
-      if (viewedSet.has(path)) viewedCount++;
+      if (viewedSet.has(path)) {
+        viewedCount++;
+      }
       const collapsed = isFileCollapsed(path);
-      if (!collapsed) allCollapsed = false;
+      if (!collapsed) {
+        allCollapsed = false;
+      }
       const height = collapsed ? COLLAPSED_CARD_HEIGHT : (measuredHeights.get(path) ?? estimates[i]);
       offsets[i + 1] = offsets[i] + height + CARD_GAP;
     }
@@ -202,7 +220,9 @@ export const PrDiffSection = memo(function PrDiffSection({
   }, [slots, files.length, estimates, pendingHeight, isFileCollapsed, measuredHeights, viewedSet]);
 
   useLayoutEffect(() => {
-    if (!virtual) return;
+    if (!virtual) {
+      return;
+    }
     const observer = new ResizeObserver((entries) => {
       // Each delivery already batches the resized cards. Keep the snapshot immutable
       // so React can replay the update without dropping measurements.
@@ -215,11 +235,15 @@ export const PrDiffSection = memo(function PrDiffSection({
           updates.set(path, height);
         }
       }
-      if (!updates.size) return;
+      if (!updates.size) {
+        return;
+      }
       setMeasuredHeights((prev) => {
         let next: Map<string, number> | undefined;
         for (const [path, height] of updates) {
-          if (prev.get(path) === height) continue;
+          if (prev.get(path) === height) {
+            continue;
+          }
           next ??= new Map(prev);
           next.set(path, height);
         }
@@ -227,7 +251,9 @@ export const PrDiffSection = memo(function PrDiffSection({
       });
     });
     observerRef.current = observer;
-    for (const node of nodeByPathRef.current.values()) observer.observe(node);
+    for (const node of nodeByPathRef.current.values()) {
+      observer.observe(node);
+    }
     return () => {
       observer.disconnect();
       observerRef.current = null;
@@ -236,7 +262,9 @@ export const PrDiffSection = memo(function PrDiffSection({
 
   const handleRegisterNode = useCallback((path: string, node: HTMLElement | null) => {
     const prev = nodeByPathRef.current.get(path);
-    if (prev && prev !== node) observerRef.current?.unobserve(prev);
+    if (prev && prev !== node) {
+      observerRef.current?.unobserve(prev);
+    }
     if (node) {
       nodeByPathRef.current.set(path, node);
       observerRef.current?.observe(node);
@@ -255,9 +283,13 @@ export const PrDiffSection = memo(function PrDiffSection({
     previousLayout.current = { slots, offsets: layout.offsets };
     const scroller = scrollContainerRef.current;
     const list = listRef.current;
-    if (!scroller || !list || !virtual || prev.slots.length !== slots.length) return;
+    if (!scroller || !list || !virtual || prev.slots.length !== slots.length) {
+      return;
+    }
     const { top, scrollTop, atEnd } = position.current;
-    if (slots === prev.slots) return;
+    if (slots === prev.slots) {
+      return;
+    }
 
     // A drag/wheel may have moved the viewport before its scroll event fired.
     // Never undo that input with an older anchor.
@@ -274,7 +306,9 @@ export const PrDiffSection = memo(function PrDiffSection({
         const listTop =
           list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
         const target = listTop + layout.offsets[index] + within;
-        if (Math.abs(target - scroller.scrollTop) > 1) scroller.scrollTop = target;
+        if (Math.abs(target - scroller.scrollTop) > 1) {
+          scroller.scrollTop = target;
+        }
       }
     }
     syncWindow.current?.();
@@ -283,7 +317,9 @@ export const PrDiffSection = memo(function PrDiffSection({
   useEffect(() => {
     const scroller = scrollContainerRef.current;
     const list = listRef.current;
-    if (!virtual || !scroller || !list) return;
+    if (!virtual || !scroller || !list) {
+      return;
+    }
 
     let lastScrollTop = scroller.scrollTop;
     let settleTimer: ReturnType<typeof setTimeout>;
@@ -334,8 +370,12 @@ export const PrDiffSection = memo(function PrDiffSection({
     scroller.addEventListener("scroll", onScroll, { passive: true });
     const observer = new ResizeObserver((entries) => {
       const { atEnd, scrollTop } = position.current;
-      if (atEnd && scrollTop === scroller.scrollTop) scroller.scrollTop = scroller.scrollHeight;
-      if (entries.some((entry) => entry.target === scroller)) fillBuffer();
+      if (atEnd && scrollTop === scroller.scrollTop) {
+        scroller.scrollTop = scroller.scrollHeight;
+      }
+      if (entries.some((entry) => entry.target === scroller)) {
+        fillBuffer();
+      }
     });
     observer.observe(scroller);
     observer.observe(list);
@@ -352,7 +392,9 @@ export const PrDiffSection = memo(function PrDiffSection({
     () => ({
       scrollToFile(path: string) {
         const index = indexByPath.get(path);
-        if (index === undefined) return;
+        if (index === undefined) {
+          return;
+        }
         jumpTarget.current = path;
         setCollapsedOverride((prev) => ({ ...prev, [path]: false }));
         if (virtual) {
@@ -368,7 +410,9 @@ export const PrDiffSection = memo(function PrDiffSection({
   // Align the actual card after expansion, including when jumping to the last file.
   useLayoutEffect(() => {
     const path = jumpTarget.current;
-    if (path === null) return;
+    if (path === null) {
+      return;
+    }
     jumpTarget.current = null;
     const scroller = scrollContainerRef.current;
     const node = nodeByPathRef.current.get(path);

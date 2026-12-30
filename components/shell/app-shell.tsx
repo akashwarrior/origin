@@ -19,7 +19,9 @@ const UserContext = createContext<SignedInUser | null>(null);
 
 export function useUser() {
   const user = useContext(UserContext);
-  if (!user) throw new Error("useUser must be used inside AppShell");
+  if (!user) {
+    throw new Error("useUser must be used inside AppShell");
+  }
   return user;
 }
 

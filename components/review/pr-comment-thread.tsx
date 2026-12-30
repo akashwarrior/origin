@@ -49,7 +49,9 @@ function SuggestionBlock({
 
 function CommentBody({ body, originalLines = [] }: { body: string; originalLines?: readonly string[] }) {
   const segments = parseCommentSegments(body);
-  if (!segments.length) return null;
+  if (!segments.length) {
+    return null;
+  }
   return (
     <div className="flex flex-col gap-1.5 text-sm">
       {segments.map((segment, index) =>
@@ -78,8 +80,11 @@ export function CommentDrafts({ children }: { children: ReactNode }) {
   const write = (key: string, body: string) =>
     setBodies((current) => {
       const next = new Map(current);
-      if (body) next.set(key, body);
-      else next.delete(key);
+      if (body) {
+        next.set(key, body);
+      } else {
+        next.delete(key);
+      }
       return next;
     });
   return <Drafts value={{ bodies, write }}>{children}</Drafts>;
@@ -115,7 +120,9 @@ export function PrCommentComposer({
 
   const submit = (pending: boolean) => {
     const trimmed = body.trim();
-    if (!trimmed || busy) return;
+    if (!trimmed || busy) {
+      return;
+    }
     onSubmit(trimmed, pending, () => setBody(""));
   };
 

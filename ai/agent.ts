@@ -223,20 +223,27 @@ export async function runAgent({
   scorecard = checkpoint?.scorecard ?? emptyScorecard(),
   checkBudget,
 }: AgentRunOptions): Promise<AgentOutcome> {
-  if (checkpoint) inbox.restore(checkpoint.inbox);
+  if (checkpoint) {
+    inbox.restore(checkpoint.inbox);
+  }
   const features = { ...DEFAULT_FEATURES, ...overrides };
   const budget = features.budget;
   const stepLimit = STEP_LIMITS[role];
   const steer = (id: string, message: ModelMessage, queued = false) => {
-    if (queued) inbox.queue(id, message);
-    else inbox.steer(id, message);
+    if (queued) {
+      inbox.queue(id, message);
+    } else {
+      inbox.steer(id, message);
+    }
     void logger.write("generation.steered", { detail: id.split(":")[0] });
   };
   // Reuse captured bytes for this run and replay saved images by ID on later turns.
   const assetCache = new Map<string, string>();
   const tools = agentTools(env, signal, role, {
     attachImage: ({ path, mediaType, base64, assetId }) => {
-      if (assetId) assetCache.set(assetId, base64);
+      if (assetId) {
+        assetCache.set(assetId, base64);
+      }
       steer(`image:${path}:${Date.now()}`, {
         role: "user",
         content: [
@@ -271,7 +278,9 @@ export async function runAgent({
   // Once the run has changed files, its first final answer is followed by one review pass:
   // agents tend to stop at their own happy-path tests.
   const queueCompletionCheck = () => {
-    if (outcome.checkedWork || role !== "main" || !features.completionCheck) return;
+    if (outcome.checkedWork || role !== "main" || !features.completionCheck) {
+      return;
+    }
     outcome.checkedWork = true;
     steer("completion-check", { role: "user", content: COMPLETION_CHECK }, true);
   };
@@ -323,7 +332,9 @@ export async function runAgent({
           typeof input === "string" ? input : JSON.stringify(input),
           toolProperties(tools, toolName),
         );
-        if (repaired) void logger.write("tool.call_repaired", { toolName });
+        if (repaired) {
+          void logger.write("tool.call_repaired", { toolName });
+        }
         return repaired;
       },
 
@@ -368,7 +379,9 @@ export async function runAgent({
               },
             });
           } catch (error) {
-            if (signal.aborted) throw error;
+            if (signal.aborted) {
+              throw error;
+            }
             await logger.write("context.compaction_bypassed", {
               error,
               sourceTokenCount,
@@ -428,17 +441,22 @@ export async function runAgent({
         const card = outcome.scorecard;
         card.durationMs = Date.now() - startedAt;
         // A reply cut off at the output limit loses the task unless the run carries on.
-        if (step.finishReason === "length" && features.continueCutOff)
+        if (step.finishReason === "length" && features.continueCutOff) {
           steer(`continue:${step.stepNumber}`, {
             role: "user",
             content: CONTINUE_CUT_OFF,
           });
+        }
         const toolCalls = step.content.filter((part) => part.type === "tool-call").length;
-        if (toolCalls) calledTools = true;
+        if (toolCalls) {
+          calledTools = true;
+        }
         const finalAnswer = step.finishReason === "stop" && toolCalls === 0;
         if (finalAnswer && startState && usedShell && !outcome.checkedWork) {
           const [before, after] = await Promise.all([startState, workspaceState(env, signal)]);
-          if (before !== null && after !== null && before !== after) queueCompletionCheck();
+          if (before !== null && after !== null && before !== after) {
+            queueCompletionCheck();
+          }
         }
         // If the agent stops without tool calls (and isn't asking a question) while its own plan
         // still has unfinished steps, steer it to complete or close them out.
@@ -484,9 +502,13 @@ export async function runAgent({
           });
           return;
         }
-        if (toolCall.toolName === "shell") usedShell = true;
+        if (toolCall.toolName === "shell") {
+          usedShell = true;
+        }
         const object = output && typeof output === "object" ? (output as Record<string, unknown>) : null;
-        if (toolCall.toolName === "subagent" && object && "note" in object) card.subagentRuns += 1;
+        if (toolCall.toolName === "subagent" && object && "note" in object) {
+          card.subagentRuns += 1;
+        }
         const failure = object?.error;
         const exitCode = object?.exitCode;
         const commandFailed = !error && !failure && typeof exitCode === "number" && exitCode !== 0;
@@ -500,11 +522,16 @@ export async function runAgent({
           FILE_CHANGE_TOOLS.has(toolCall.toolName) &&
           object?.status === "success" &&
           !isSetupOnlyWrite((toolCall.input as { path: string }).path)
-        )
+        ) {
           queueCompletionCheck();
+        }
         card.toolCalls += 1;
-        if (commandFailed) card.commandFailures += 1;
-        if (failed) card.toolErrors += 1;
+        if (commandFailed) {
+          card.commandFailures += 1;
+        }
+        if (failed) {
+          card.toolErrors += 1;
+        }
         if (failed || commandFailed) {
           const signature = `${toolCall.toolName}:${JSON.stringify(toolCall.input)}`;
           lastFailure = {
@@ -539,7 +566,7 @@ export async function runAgent({
         });
       },
     });
-    if (result.paused)
+    if (result.paused) {
       outcome.paused = {
         progress: {
           messages: result.messages,
@@ -560,13 +587,16 @@ export async function runAgent({
         planReminders,
         lastRemindedPlan,
       };
+    }
     outcome.finalMessages = result.messages;
     outcome.responseMessages = result.responseMessages;
     outcome.text = result.text;
     outcome.finishReason = result.finishReason;
     outcome.awaitingUserInput = result.awaitingClient;
   } catch (error) {
-    if (signal.aborted) throw error;
+    if (signal.aborted) {
+      throw error;
+    }
     outcome.generationFailed = true;
     outcome.error = errorMessage(error, String(error));
     await logger.write("generation.source_error", { error });

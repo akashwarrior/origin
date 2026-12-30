@@ -16,14 +16,18 @@ async function connectGitHub() {
     callbackURL: "/api/github/installed",
     errorCallbackURL: "/settings/github",
   });
-  if (error) throw new Error(error.message ?? "Couldn't reach GitHub");
+  if (error) {
+    throw new Error(error.message ?? "Couldn't reach GitHub");
+  }
 }
 
 export function useConnectGitHub() {
   const [connecting, setConnecting] = useState(false);
 
   async function connect() {
-    if (connecting) return;
+    if (connecting) {
+      return;
+    }
     setConnecting(true);
     try {
       await connectGitHub();

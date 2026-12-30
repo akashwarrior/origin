@@ -37,9 +37,12 @@ const tasks = loadTasks(config.EVAL_TASKS);
 
 it(`eval: ${mode}, ${variants.join(" + ")}, ${tasks.length} tasks × ${runs} runs`, async () => {
   const unknown = variants.filter((v) => !Object.hasOwn(VARIANTS, v));
-  if (unknown.length)
+  if (unknown.length) {
     throw new Error(`Unknown variants: ${unknown.join(", ")}. Known: ${Object.keys(VARIANTS).join(", ")}`);
-  if (mode === "agent" && !process.env.MUSE_API_KEY) throw new Error("MUSE_API_KEY is not set (.env.local).");
+  }
+  if (mode === "agent" && !process.env.MUSE_API_KEY) {
+    throw new Error("MUSE_API_KEY is not set (.env.local).");
+  }
 
   const started = new Date().toISOString();
   const dir = path.join(import.meta.dirname, "results", started.replace(/[:.]/g, "-"));
@@ -53,7 +56,9 @@ it(`eval: ${mode}, ${variants.join(" + ")}, ${tasks.length} tasks × ${runs} run
     while (next < queue.length) {
       const { task, variant, run } = queue[next++];
       const result = await runTrial(task, variant, VARIANTS[variant].features, run, mode);
-      if (!results.length) mkdirSync(dir, { recursive: true });
+      if (!results.length) {
+        mkdirSync(dir, { recursive: true });
+      }
       results.push(result);
       appendFileSync(path.join(dir, "trials.jsonl"), `${JSON.stringify(result)}\n`);
       const card = result.scorecard;
@@ -73,8 +78,9 @@ it(`eval: ${mode}, ${variants.join(" + ")}, ${tasks.length} tasks × ${runs} run
   console.log(`\n${markdown}\n\nResults: ${dir}`);
 
   const invalid = results.filter((t) => ["ERROR", "UNEXPECTED"].includes(verdict(t)));
-  if (invalid.length)
+  if (invalid.length) {
     throw new Error(
       `Invalid ${mode} results for ${invalid.map((t) => t.task).join(", ")}. See ${dir}/report.md`,
     );
+  }
 });

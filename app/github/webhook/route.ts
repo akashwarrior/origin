@@ -18,20 +18,28 @@ const events = new Set(["pull_request", "pull_request_review", "check_run", "che
 // GitHub authenticates this callback with the exact request bytes, independently of browser cookies.
 export const POST = route(async (request) => {
   const secret = process.env.GITHUB_WEBHOOK_SECRET;
-  if (!secret) throw new HttpError(503, "Webhook is not configured.");
+  if (!secret) {
+    throw new HttpError(503, "Webhook is not configured.");
+  }
 
   const signature = request.headers.get("x-hub-signature-256");
-  if (!signature || !/^sha256=[a-f0-9]{64}$/.test(signature)) throw new HttpError(401, "Invalid signature.");
+  if (!signature || !/^sha256=[a-f0-9]{64}$/.test(signature)) {
+    throw new HttpError(401, "Invalid signature.");
+  }
 
   const limit = 25 * 1024 * 1024;
 
-  if (Number(request.headers.get("content-length")) > limit) throw new HttpError(413, "Delivery too large.");
+  if (Number(request.headers.get("content-length")) > limit) {
+    throw new HttpError(413, "Delivery too large.");
+  }
   const mac = createHmac("sha256", secret);
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.body ?? []) {
     size += chunk.byteLength;
-    if (size > limit) throw new HttpError(413, "Delivery too large.");
+    if (size > limit) {
+      throw new HttpError(413, "Delivery too large.");
+    }
     mac.update(chunk);
     chunks.push(Buffer.from(chunk));
   }
@@ -49,9 +57,11 @@ export const POST = route(async (request) => {
     const repo = payload.repository.full_name;
     // Event order is not guaranteed. Only queue a fresh read, never write payload state directly.
     const headSha = payload.check_run?.head_sha ?? payload.check_suite?.head_sha ?? payload.sha;
-    if (payload.pull_request) await schedulePulls(repo, { number: payload.pull_request.number });
-    else if (headSha) await schedulePulls(repo, { headSha });
-    else if (event === "push" && payload.ref?.startsWith("refs/heads/")) {
+    if (payload.pull_request) {
+      await schedulePulls(repo, { number: payload.pull_request.number });
+    } else if (headSha) {
+      await schedulePulls(repo, { headSha });
+    } else if (event === "push" && payload.ref?.startsWith("refs/heads/")) {
       const base = payload.ref.slice("refs/heads/".length);
       await schedulePulls(repo, { state: { in: ["OPEN", "DRAFT"] }, base });
     }

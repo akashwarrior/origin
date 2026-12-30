@@ -13,12 +13,16 @@ const delivery = z.object({
 
 export const POST = route(async (request) => {
   const secret = process.env.DAYTONA_WEBHOOK_SECRET;
-  if (!usesDaytona || !secret) throw new HttpError(503, "Daytona webhook is not configured.");
+  if (!usesDaytona || !secret) {
+    throw new HttpError(503, "Daytona webhook is not configured.");
+  }
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.body ?? []) {
     size += chunk.byteLength;
-    if (size > 64 * 1024) throw new HttpError(413, "Delivery too large.");
+    if (size > 64 * 1024) {
+      throw new HttpError(413, "Delivery too large.");
+    }
     chunks.push(Buffer.from(chunk));
   }
   const payload = Buffer.concat(chunks);
@@ -41,7 +45,9 @@ export const POST = route(async (request) => {
       where: { sandboxId: id, userId: owner.userId },
       select: syncFields,
     });
-    if (project) await syncSandbox(project);
+    if (project) {
+      await syncSandbox(project);
+    }
   }
   return new Response(null, { status: 204 });
 });

@@ -22,7 +22,9 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
     recoverInterruptedRuns(id),
     requireThread(id, threadParam(request)),
   ]);
-  if (recovered) await recoverSubagents(id);
+  if (recovered) {
+    await recoverSubagents(id);
+  }
   const snapshot = await getChatSnapshot(thread, cursor);
   return Response.json(snapshot, { headers: { "Cache-Control": "no-store" } });
 });
@@ -31,6 +33,8 @@ export const POST = route(async (request, { params }: RouteContext<"/api/project
   const { id } = await requireProject(request, (await params).id);
   const body = await parseJson(request, chatRequestSchema, "Invalid message");
   const thread = await requireThread(id, threadParam(request));
-  if (isSubagent(thread)) throw new HttpError(400, "This conversation doesn't take messages.");
+  if (isSubagent(thread)) {
+    throw new HttpError(400, "This conversation doesn't take messages.");
+  }
   return startProjectChat(thread, body, request.signal);
 });

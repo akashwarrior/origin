@@ -53,27 +53,36 @@ type StateFilter = (typeof STATES)[number];
 const GROUPS = ["Review required", "Open requests", "Closed"] as const;
 
 function groupOf(pull: PullRequestListItem): (typeof GROUPS)[number] {
-  if (!isOpenPull(pull.state)) return "Closed";
+  if (!isOpenPull(pull.state)) {
+    return "Closed";
+  }
   return pull.reviewDecision === "REVIEW_REQUIRED" ? "Review required" : "Open requests";
 }
 
 function Decision({ pull }: { pull: PullRequestListItem }) {
-  if (pull.state === "MERGED") return <Badge variant="secondary">Merged</Badge>;
-  if (pull.state === "CLOSED") return <Badge variant="secondary">Closed</Badge>;
-  if (pull.reviewDecision === "APPROVED")
+  if (pull.state === "MERGED") {
+    return <Badge variant="secondary">Merged</Badge>;
+  }
+  if (pull.state === "CLOSED") {
+    return <Badge variant="secondary">Closed</Badge>;
+  }
+  if (pull.reviewDecision === "APPROVED") {
     return (
       <Badge variant="secondary" className="text-chart-2">
         Approved
       </Badge>
     );
-  if (pull.reviewDecision === "CHANGES_REQUESTED")
+  }
+  if (pull.reviewDecision === "CHANGES_REQUESTED") {
     return <Badge variant="destructive">Changes requested</Badge>;
-  if (pull.reviewDecision === "REVIEW_REQUIRED")
+  }
+  if (pull.reviewDecision === "REVIEW_REQUIRED") {
     return (
       <Badge variant="secondary" className="bg-primary/10 text-primary">
         Review required
       </Badge>
     );
+  }
   return null;
 }
 
@@ -155,8 +164,12 @@ export function ReviewHome() {
   const failure =
     account.error ?? (repo ? null : repositories.error) ?? visible.find((list) => list.isError)?.error;
   const refresh = () => {
-    if (account.isError) void account.refetch();
-    if (!repo && (!scope.length || repositories.isError)) void repositories.refetch();
+    if (account.isError) {
+      void account.refetch();
+    }
+    if (!repo && (!scope.length || repositories.isError)) {
+      void repositories.refetch();
+    }
     if (enabled) {
       void open.refetch();
       void closed.refetch();
@@ -182,14 +195,19 @@ export function ReviewHome() {
   })).filter((group) => group.pulls.length);
 
   const submit = () => {
-    if (link) return router.push(pullRequestPath(link));
+    if (link) {
+      return router.push(pullRequestPath(link));
+    }
     const first = groups[0]?.pulls[0];
-    if (first) return router.push(pullRequestPath(first));
-    if (query.includes("github.com/"))
+    if (first) {
+      return router.push(pullRequestPath(first));
+    }
+    if (query.includes("github.com/")) {
       toast.error("Paste a GitHub pull request URL like https://github.com/owner/repo/pull/123");
+    }
   };
 
-  if (account.isSuccess && !installed)
+  if (account.isSuccess && !installed) {
     return (
       <div className="relative flex h-full items-center justify-center">
         <SidebarOpenToggle className="absolute top-3 left-3" />
@@ -220,6 +238,7 @@ export function ReviewHome() {
         </Empty>
       </div>
     );
+  }
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
@@ -369,7 +388,11 @@ export function ReviewHome() {
               variant="outline"
               disabled={fetching}
               onClick={() => {
-                for (const list of visible) if (list.hasNextPage) void list.fetchNextPage();
+                for (const list of visible) {
+                  if (list.hasNextPage) {
+                    void list.fetchNextPage();
+                  }
+                }
               }}
             >
               {fetching && <Spinner />}

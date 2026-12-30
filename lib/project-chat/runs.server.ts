@@ -48,7 +48,9 @@ export function activeChatRun(threadId: string): ActiveRun | undefined {
 
 /** Claims the thread for a new run in this process, or returns null when one already works on it. */
 export function registerChatRun(threadId: string) {
-  if (activeRuns.has(threadId)) return null;
+  if (activeRuns.has(threadId)) {
+    return null;
+  }
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let finished = false;
@@ -72,14 +74,18 @@ export function registerChatRun(threadId: string) {
             return;
           }
           expiresAt = nextExpiry;
-          if (active.stopRequestedAt) controller.abort();
+          if (active.stopRequestedAt) {
+            controller.abort();
+          }
         } catch {
           if (Date.now() >= expiresAt.getTime()) {
             controller.abort();
             return;
           }
         }
-        if (!finished) timer = setTimeout(heartbeat, heartbeatMs);
+        if (!finished) {
+          timer = setTimeout(heartbeat, heartbeatMs);
+        }
       };
       timer = setTimeout(heartbeat, heartbeatMs);
     },
@@ -90,7 +96,9 @@ export function registerChatRun(threadId: string) {
     unregister() {
       finished = true;
       clearTimeout(timer);
-      if (activeRuns.get(threadId) === run) activeRuns.delete(threadId);
+      if (activeRuns.get(threadId) === run) {
+        activeRuns.delete(threadId);
+      }
     },
   };
 }
@@ -123,10 +131,16 @@ export function expiredRun(now = Date.now()): Prisma.ChatRunWhereInput {
  */
 export async function recoverInterruptedRuns(projectId: string) {
   const now = Date.now();
-  if (now - (recoveredAt.get(projectId) ?? 0) < 15_000) return false;
+  if (now - (recoveredAt.get(projectId) ?? 0) < 15_000) {
+    return false;
+  }
   recoveredAt.set(projectId, now);
   if (recoveredAt.size > 500) {
-    for (const [id, at] of recoveredAt) if (now - at >= 60_000) recoveredAt.delete(id);
+    for (const [id, at] of recoveredAt) {
+      if (now - at >= 60_000) {
+        recoveredAt.delete(id);
+      }
+    }
   }
   try {
     await endRuns({ thread: { projectId }, ...expiredRun(now) }, "The run was interrupted. You can retry.");

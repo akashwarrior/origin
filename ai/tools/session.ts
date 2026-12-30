@@ -53,23 +53,28 @@ export const openPullRequest = (env: AgentEnvironment, signal: AbortSignal) =>
       draft: z.boolean().default(false),
     }),
     execute: async ({ repoPath, title, body, base, draft }) => {
-      if (!env.openPullRequest)
+      if (!env.openPullRequest) {
         return toolFailure("UNAVAILABLE", "Pull requests cannot be opened from this environment.");
+      }
       try {
         const info = await env.inspect(`git remote get-url origin && git rev-parse --abbrev-ref HEAD`, {
           cwd: repoPath,
           signal,
         });
-        if (info.exitCode !== 0)
+        if (info.exitCode !== 0) {
           return toolFailure(
             "NOT_A_REPOSITORY",
             info.stderr || `${repoPath} is not a git checkout with an origin remote.`,
           );
+        }
         const [remote = "", branch = ""] = info.stdout.trim().split("\n");
         const repository = repositoryName(remote);
-        if (!repository) return toolFailure("NOT_GITHUB", "The origin remote is not a GitHub repository.");
-        if (branch === "HEAD")
+        if (!repository) {
+          return toolFailure("NOT_GITHUB", "The origin remote is not a GitHub repository.");
+        }
+        if (branch === "HEAD") {
           return toolFailure("DETACHED_HEAD", "Check out a branch before opening a pull request.");
+        }
         if (branch === base) {
           return toolFailure(
             "ON_BASE_BRANCH",
@@ -129,15 +134,21 @@ export const remember = (env: AgentEnvironment) =>
       content: z.string().max(500).optional().describe("The note, for save."),
     }),
     execute: async ({ action, id, repository, content }) => {
-      if (!env.memory) return toolFailure("MEMORY_UNAVAILABLE", "Memory is not available here.");
+      if (!env.memory) {
+        return toolFailure("MEMORY_UNAVAILABLE", "Memory is not available here.");
+      }
       try {
         if (action === "delete") {
-          if (!id) return toolFailure("MISSING_ID", "delete needs the id of a note.");
+          if (!id) {
+            return toolFailure("MISSING_ID", "delete needs the id of a note.");
+          }
           return (await env.memory.delete(id))
             ? { status: "deleted" as const, id }
             : toolFailure("NOT_FOUND", `No note ${id}.`);
         }
-        if (!content?.trim()) return toolFailure("MISSING_CONTENT", "save needs content.");
+        if (!content?.trim()) {
+          return toolFailure("MISSING_CONTENT", "save needs content.");
+        }
         const note = await env.memory.save({ id, repository, content: content.trim() });
         return { status: "saved" as const, id: note.id };
       } catch (error) {

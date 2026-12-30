@@ -23,7 +23,9 @@ export function cleanOutput(output: string) {
 
 /** The first `head` and last `tail` characters, cut at line breaks, with a note of what is left out. */
 export function headTail(output: string, head: number, tail: number, note: string) {
-  if (output.length <= head + tail) return output;
+  if (output.length <= head + tail) {
+    return output;
+  }
   const start = output.lastIndexOf("\n", head);
   const end = output.indexOf("\n", output.length - tail);
   const first = output.slice(0, start > head / 2 ? start : head);

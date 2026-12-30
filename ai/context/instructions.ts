@@ -46,7 +46,9 @@ done`;
   for (const record of stdout.split(SEPARATOR).slice(1)) {
     const newline = record.indexOf("\n");
     const [kind, path, remote = ""] = record.slice(0, newline).split("\t");
-    if (kind === "repo") repositories.push({ path, fullName: repositoryName(remote) });
+    if (kind === "repo") {
+      repositories.push({ path, fullName: repositoryName(remote) });
+    }
     if (kind === "file") {
       // Transfer bytes intact, including the extra byte used to detect a clipped file.
       const bytes = Buffer.from(record.slice(newline + 1), "base64");
@@ -66,10 +68,14 @@ function memorySection(notes: MemoryNote[]) {
   for (const note of notes) {
     const line = `- [${note.id}] (${note.repository ?? "about the user"}) ${note.content.replace(/\s+/g, " ").trim()}`;
     used += line.length;
-    if (used > CONTEXT_BUDGET.memoryCharacters) break;
+    if (used > CONTEXT_BUDGET.memoryCharacters) {
+      break;
+    }
     lines.push(line);
   }
-  if (!lines.length) return null;
+  if (!lines.length) {
+    return null;
+  }
   return `# Memory
 
 Notes from earlier sessions, newest first. Follow the user's preferences in them. Facts about code may be out of date: check the ones you rely on.
@@ -81,7 +87,9 @@ function guidanceSection(files: GuidanceFile[]) {
   const parts: string[] = [];
   let used = 0;
   for (const file of files) {
-    if (!file.content && !file.truncated) continue;
+    if (!file.content && !file.truncated) {
+      continue;
+    }
     const room = CONTEXT_BUDGET.guidanceCharacters - used;
     const prefix = file.content.slice(0, room);
     const content = prefix.isWellFormed() ? prefix : prefix.slice(0, -1);
@@ -89,9 +97,13 @@ function guidanceSection(files: GuidanceFile[]) {
       file.truncated || file.content.length > room ? "\n…[truncated; read the file for the rest]" : "";
     used += content.length;
     parts.push(`## ${file.path}\n\n${content}${notice}`);
-    if (room <= 0) break;
+    if (room <= 0) {
+      break;
+    }
   }
-  if (!parts.length) return null;
+  if (!parts.length) {
+    return null;
+  }
   return `# Repository guidance
 
 Instructions the repositories on the machine give to coding agents. Follow them for work in that repository unless the user says otherwise. An AGENTS.md or CLAUDE.md deeper in a repository applies to its own directory and wins over these; read it before working there, and read the one of any repository cloned later in the turn.

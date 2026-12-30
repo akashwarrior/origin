@@ -41,10 +41,15 @@ function NoteForm({ note, scopes, onDone }: { note?: MemoryNoteView; scopes: str
       onKeyDown={(event) => !saving && event.key === "Escape" && onDone()}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!text || saving) return;
+        if (!text || saving) {
+          return;
+        }
         const repository = scope === EVERYWHERE ? null : scope;
-        if (note) update.mutate({ id: note.id, repository, content: text }, { onSuccess: onDone });
-        else add.mutate({ repository, content: text }, { onSuccess: onDone });
+        if (note) {
+          update.mutate({ id: note.id, repository, content: text }, { onSuccess: onDone });
+        } else {
+          add.mutate({ repository, content: text }, { onSuccess: onDone });
+        }
       }}
     >
       <Field>

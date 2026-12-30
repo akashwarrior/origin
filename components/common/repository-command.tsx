@@ -35,14 +35,18 @@ export function useRepositoryPages(page: RepositoryPage | undefined, searching =
   // Command ranks the loaded items. Keep fetching while a search spans GitHub pages.
   const more = !!page?.nextPage && (!data || hasNextPage);
   useEffect(() => {
-    if (searching && hasNextPage && !isFetching && !isError) void fetchNextPage();
+    if (searching && hasNextPage && !isFetching && !isError) {
+      void fetchNextPage();
+    }
   }, [searching, hasNextPage, isFetching, isError, fetchNextPage]);
 
   // A push can move the same repository across page boundaries.
   const repos = new Map(first.map((repo) => [repo.fullName, repo]));
   const pages = page?.nextPage ? data?.pages : undefined;
   for (const next of pages ?? []) {
-    for (const repo of next.repositories) repos.set(repo.fullName, repo);
+    for (const repo of next.repositories) {
+      repos.set(repo.fullName, repo);
+    }
   }
 
   const loadMore = () => void (data && !isRefetchError ? fetchNextPage() : refetch());

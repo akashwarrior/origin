@@ -69,11 +69,17 @@ export function createTerminal({ follow, ...size }: TerminalOptions) {
       terminal.scrollbackBytes -= terminal.scrollback.shift()!.length;
     }
     const sequence = ++terminal.sequence;
-    for (const listener of terminal.listeners) listener({ type: "output", data, sequence });
+    for (const listener of terminal.listeners) {
+      listener({ type: "output", data, sequence });
+    }
   };
   const finish = (code: number | null) => {
-    if (!terminals.delete(id)) return;
-    for (const listener of terminal.listeners) listener({ type: "exit", code });
+    if (!terminals.delete(id)) {
+      return;
+    }
+    for (const listener of terminal.listeners) {
+      listener({ type: "exit", code });
+    }
     terminal.listeners.clear();
   };
   child.stdout.on("data", emit);
@@ -103,7 +109,9 @@ export function subscribeTerminal(
 ) {
   let sequence = terminal.sequence - terminal.scrollback.length;
   for (const chunk of terminal.scrollback) {
-    if (++sequence > after) listener({ type: "output", data: chunk, sequence });
+    if (++sequence > after) {
+      listener({ type: "output", data: chunk, sequence });
+    }
   }
   terminal.listeners.add(listener);
   return () => terminal.listeners.delete(listener);

@@ -178,9 +178,15 @@ const GENERATED_FILE =
 
 /** Files that start collapsed by default so large PRs paint immediately (click to expand). */
 export function isLargeOrGeneratedFile(file: PullRequestFile, patch: string | null) {
-  if (GENERATED_FILE.test(file.path)) return true;
-  if (file.changes > 350) return true;
-  if (patch && patch.length > 25_000) return true;
+  if (GENERATED_FILE.test(file.path)) {
+    return true;
+  }
+  if (file.changes > 350) {
+    return true;
+  }
+  if (patch && patch.length > 25_000) {
+    return true;
+  }
   return false;
 }
 
@@ -193,9 +199,13 @@ const PR_SHORTHAND_PATTERN =
 export function parsePullRequestInput(raw: string): PullRequestRef | null {
   const trimmed = raw.trim();
   const match = PR_URL_PATTERN.exec(trimmed) ?? PR_SHORTHAND_PATTERN.exec(trimmed);
-  if (!match) return null;
+  if (!match) {
+    return null;
+  }
   const number = Number(match[3]);
-  if (!Number.isInteger(number) || number <= 0) return null;
+  if (!Number.isInteger(number) || number <= 0) {
+    return null;
+  }
   return { owner: match[1], repo: match[2], number };
 }
 
@@ -229,7 +239,9 @@ const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 /** Extracts the new-side lines `[start..end]` (1-based) from a unified patch fragment, for suggestion blocks. */
 export function patchLineText(patch: string, start: number, end: number): string[] {
   const rows = patch.split("\n");
-  if (rows.at(-1) === "") rows.pop();
+  if (rows.at(-1) === "") {
+    rows.pop();
+  }
   const lines: string[] = [];
   let newLine: number | null = null;
   for (const row of rows) {
@@ -238,8 +250,12 @@ export function patchLineText(patch: string, start: number, end: number): string
       newLine = Number(hunk[1]);
       continue;
     }
-    if (newLine === null || row.startsWith("-") || row.startsWith("\\")) continue;
-    if (newLine >= start && newLine <= end) lines.push(row.slice(1));
+    if (newLine === null || row.startsWith("-") || row.startsWith("\\")) {
+      continue;
+    }
+    if (newLine >= start && newLine <= end) {
+      lines.push(row.slice(1));
+    }
     newLine += 1;
   }
   return lines;
@@ -300,7 +316,9 @@ const enrichedCache = new WeakMap<FileDiffMetadata, { content: string; enriched:
 
 export function enrichWithContents(diff: FileDiffMetadata, content: string): FileDiffMetadata {
   const cached = enrichedCache.get(diff);
-  if (cached?.content === content) return cached.enriched;
+  if (cached?.content === content) {
+    return cached.enriched;
+  }
   const enriched = withFullContents(diff, content);
   enrichedCache.set(diff, { content, enriched });
   return enriched;
@@ -316,13 +334,17 @@ export function parseCommentSegments(
   let match: RegExpExecArray | null;
   while ((match = regex.exec(body)) !== null) {
     const before = body.slice(lastIndex, match.index).trim();
-    if (before) segments.push({ type: "markdown", text: before });
+    if (before) {
+      segments.push({ type: "markdown", text: before });
+    }
     const raw = match[1].replace(/\r?\n$/, "");
     segments.push({ type: "suggestion", lines: raw === "" ? [] : raw.split(/\r?\n/) });
     lastIndex = match.index + match[0].length;
   }
   const after = body.slice(lastIndex).trim();
-  if (after) segments.push({ type: "markdown", text: after });
+  if (after) {
+    segments.push({ type: "markdown", text: after });
+  }
   return segments;
 }
 
@@ -355,7 +377,9 @@ function compressTrieDir(dir: TrieDir) {
   let current = dir;
   while (current.files.length === 0 && current.dirs.size === 1) {
     const only = current.dirs.values().next().value;
-    if (!only) break;
+    if (!only) {
+      break;
+    }
     label = `${label}/${only.name}`;
     current = only;
   }
@@ -443,7 +467,9 @@ export function flattenVisibleFileTree(
           fileCount: node.fileCount,
           open,
         });
-        if (open) walk(node.children);
+        if (open) {
+          walk(node.children);
+        }
       } else {
         rows.push({
           type: "file",

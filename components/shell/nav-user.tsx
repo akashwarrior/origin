@@ -37,11 +37,15 @@ function useSignOut() {
   const [pending, setPending] = useState(false);
 
   async function signOut() {
-    if (pending) return;
+    if (pending) {
+      return;
+    }
     setPending(true);
     try {
       const { error } = await authClient.signOut();
-      if (error) throw new Error(error.message || "Could not log out");
+      if (error) {
+        throw new Error(error.message || "Could not log out");
+      }
       queryClient.clear();
       // A full navigation also drops the router's cached authenticated pages.
       window.location.replace("/");
@@ -116,7 +120,9 @@ export function NavUser({ user }: { user: SignedInUser }) {
                 aria-label="Theme"
                 value={[theme ?? "system"]}
                 onValueChange={([value]) => {
-                  if (value) setTheme(value);
+                  if (value) {
+                    setTheme(value);
+                  }
                 }}
                 spacing={0.5}
                 className="ml-auto rounded-lg bg-muted p-0.5 dark:bg-background/70"

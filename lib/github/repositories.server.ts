@@ -55,8 +55,9 @@ export async function listBranches(userId: string, fullName: string, page: numbe
 export async function requirePushAccess(userId: string, fullName: string) {
   const token = await userToken(userId);
   const { data } = await github<RawRepo>(token, `/repos/${fullName}`);
-  if (data.full_name.toLowerCase() !== fullName.toLowerCase() || !data.permissions?.push)
+  if (data.full_name.toLowerCase() !== fullName.toLowerCase() || !data.permissions?.push) {
     throw new Error(`The user can't push to ${fullName}, so ${BRAND.name} won't open a pull request there.`);
+  }
   return { token, defaultBranch: data.default_branch };
 }
 

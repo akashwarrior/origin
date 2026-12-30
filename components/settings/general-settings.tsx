@@ -51,11 +51,15 @@ function Profile() {
 
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!trimmed || trimmed === user.name || saving) return;
+    if (!trimmed || trimmed === user.name || saving) {
+      return;
+    }
     setSaving(true);
     try {
       const { error } = await authClient.updateUser({ name: trimmed });
-      if (error) throw new Error(error.message || "Couldn't save your name");
+      if (error) {
+        throw new Error(error.message || "Couldn't save your name");
+      }
       toast.success("Name saved");
       setName(null);
       router.refresh();
@@ -66,7 +70,7 @@ function Profile() {
     }
   }
 
-  if (name !== null)
+  if (name !== null) {
     return (
       <form
         onSubmit={save}
@@ -94,6 +98,7 @@ function Profile() {
         </Button>
       </form>
     );
+  }
 
   return (
     <SettingsProfile
@@ -172,7 +177,9 @@ function PreferenceSwitches() {
 
   async function setPreference(key: keyof Preferences, enabled: boolean) {
     if (key === "completionNotification" && enabled) {
-      if (!("Notification" in window)) return void toast.error("This browser doesn't support notifications");
+      if (!("Notification" in window)) {
+        return void toast.error("This browser doesn't support notifications");
+      }
       if ((await Notification.requestPermission()) !== "granted") {
         return void toast.error("Allow notifications for this site in your browser settings first");
       }

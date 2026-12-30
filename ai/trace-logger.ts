@@ -36,14 +36,20 @@ const metadataFields = new Set([
 ]);
 
 function metadataOnly(data: unknown) {
-  if (!data || typeof data !== "object") return {};
+  if (!data || typeof data !== "object") {
+    return {};
+  }
   return Object.fromEntries(
     Object.entries(data).flatMap(([key, value]) => {
       if (key === "error" && value instanceof Error) {
         return [["errorType", /^[A-Za-z]+Error$/.test(value.name) ? value.name : "Error"]];
       }
-      if (key === "errorCode" && !/^[A-Z][A-Z0-9_]{0,79}$/.test(String(value))) return [];
-      if (!metadataFields.has(key) || !["number", "boolean", "string"].includes(typeof value)) return [];
+      if (key === "errorCode" && !/^[A-Z][A-Z0-9_]{0,79}$/.test(String(value))) {
+        return [];
+      }
+      if (!metadataFields.has(key) || !["number", "boolean", "string"].includes(typeof value)) {
+        return [];
+      }
       return [[key, typeof value === "string" ? value.slice(0, 128) : value]];
     }),
   );

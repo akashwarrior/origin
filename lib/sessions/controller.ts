@@ -52,18 +52,26 @@ mkdir -p /tmp/agent
 
 async function connect(name: string): Promise<Controller> {
   const secret = process.env.BETTER_AUTH_SECRET;
-  if (!secret) throw new Error("BETTER_AUTH_SECRET is required.");
+  if (!secret) {
+    throw new Error("BETTER_AUTH_SECRET is required.");
+  }
   const key = createHmac("sha256", secret)
     .update("origin:workspace:" + name)
     .digest("hex");
   const headers = { "x-origin-control": key, "x-daytona-skip-preview-warning": "true" };
   const command = bootstrap(key);
-  if (usesDaytona) return { origin: await openDaytonaController(name, CONTROL_PORT, command), headers };
+  if (usesDaytona) {
+    return { origin: await openDaytonaController(name, CONTROL_PORT, command), headers };
+  }
   const mapping = await docker(["port", name, CONTROL_PORT + "/tcp"], { timeoutMs: 5000 });
   const port = /^127\.0\.0\.1:(\d+)$/m.exec(mapping.stdout)?.[1];
-  if (!port) throw new Error("The local workspace has no control port.");
+  if (!port) {
+    throw new Error("The local workspace has no control port.");
+  }
   const result = await docker(["exec", name, "bash", "-c", command], { timeoutMs: 20000 });
-  if (result.exitCode) throw new Error("Could not start the workspace controller.");
+  if (result.exitCode) {
+    throw new Error("Could not start the workspace controller.");
+  }
   return { origin: "http://127.0.0.1:" + port, headers };
 }
 
@@ -87,8 +95,12 @@ export async function workspaceRequest(name: string, path: string, body: unknown
       cache: "no-store",
       signal,
     });
-    if (result.status === 404 || result.status === 409) return result;
-    if (!result.ok) throw new Error();
+    if (result.status === 404 || result.status === 409) {
+      return result;
+    }
+    if (!result.ok) {
+      throw new Error();
+    }
     return result;
   } catch {
     signal?.throwIfAborted();
@@ -104,9 +116,10 @@ export async function workspaceJson<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const response = await workspaceRequest(name, path, body, signal);
-  if (!response.ok)
+  if (!response.ok) {
     throw new Error(
       response.status === 404 ? "Workspace resource not found" : (await response.text()).slice(0, 4000),
     );
+  }
   return response.json();
 }

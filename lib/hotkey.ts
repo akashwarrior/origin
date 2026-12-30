@@ -22,7 +22,9 @@ const OTHER_LABELS: Record<string, string> = {
 };
 
 export function isApplePlatform() {
-  if (typeof navigator === "undefined") return false;
+  if (typeof navigator === "undefined") {
+    return false;
+  }
   const { userAgentData } = navigator as Navigator & { userAgentData?: { platform?: string } };
   return /mac|iphone|ipad|ipod/i.test(userAgentData?.platform || navigator.platform || navigator.userAgent);
 }
@@ -34,15 +36,21 @@ function parseHotkey(hotkey: string): Hotkey | null {
     .trim()
     .split(/\+(?!$)/)
     .map((token) => token.toLowerCase())) {
-    if (MODIFIERS.has(token)) parsed[token as Modifier] = true;
-    else if (parsed.key) return null;
-    else parsed.key = token;
+    if (MODIFIERS.has(token)) {
+      parsed[token as Modifier] = true;
+    } else if (parsed.key) {
+      return null;
+    } else {
+      parsed.key = token;
+    }
   }
   return parsed.key ? parsed : null;
 }
 
 function physicalKey(code: string) {
-  if (code === "Backslash") return "\\";
+  if (code === "Backslash") {
+    return "\\";
+  }
   return /^(?:Key|Digit)(.)$/.exec(code)?.[1].toLowerCase();
 }
 
@@ -50,7 +58,9 @@ function physicalKey(code: string) {
 export function matchesHotkey(event: KeyboardEvent, hotkey: string, apple = isApplePlatform()) {
   const want = parseHotkey(hotkey);
   // Autofill dispatches keydown without a key.
-  if (!want || !event.key) return false;
+  if (!want || !event.key) {
+    return false;
+  }
   if (
     event.metaKey !== (want.meta || (want.mod && apple)) ||
     event.ctrlKey !== (want.ctrl || (want.mod && !apple)) ||
@@ -59,7 +69,9 @@ export function matchesHotkey(event: KeyboardEvent, hotkey: string, apple = isAp
   ) {
     return false;
   }
-  if (event.key.toLowerCase() === want.key) return true;
+  if (event.key.toLowerCase() === want.key) {
+    return true;
+  }
   // Alt and Shift change the typed character (⌥T is "†", ⇧\ is "|"), and so do non-Latin layouts:
   // then match the key's place. An ASCII character typed plainly is trusted, so AZERTY's A is "a".
   const remapped = event.altKey || event.shiftKey || !/^[ -~]$/.test(event.key);
@@ -69,13 +81,23 @@ export function matchesHotkey(event: KeyboardEvent, hotkey: string, apple = isAp
 /** The keycaps for `hotkey` on this platform, modifiers in the platform's order: ["⇧", "⌘", "\\"]. */
 export function hotkeyLabels(hotkey: string, apple: boolean) {
   const want = parseHotkey(hotkey);
-  if (!want) return [];
+  if (!want) {
+    return [];
+  }
   const labels = apple ? APPLE_LABELS : OTHER_LABELS;
   const parts: string[] = [];
-  if (want.ctrl || (want.mod && !apple)) parts.push(labels.ctrl);
-  if (want.alt) parts.push(labels.alt);
-  if (want.shift) parts.push(labels.shift);
-  if (want.meta || (want.mod && apple)) parts.push(labels.meta);
+  if (want.ctrl || (want.mod && !apple)) {
+    parts.push(labels.ctrl);
+  }
+  if (want.alt) {
+    parts.push(labels.alt);
+  }
+  if (want.shift) {
+    parts.push(labels.shift);
+  }
+  if (want.meta || (want.mod && apple)) {
+    parts.push(labels.meta);
+  }
   const { key } = want;
   parts.push(labels[key] ?? key[0].toUpperCase() + key.slice(1));
   return parts;

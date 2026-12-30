@@ -26,7 +26,9 @@ import { github } from "./client.server";
 function pem(value: string) {
   const text = value.replace(/\\n/g, "\n").trim();
   const match = text.match(/-----BEGIN ([A-Z ]+)-----([\s\S]*?)-----END \1-----/);
-  if (!match) return text;
+  if (!match) {
+    return text;
+  }
   const body = match[2].replace(/\s+/g, "");
   return `-----BEGIN ${match[1]}-----\n${body.match(/.{1,64}/g)?.join("\n") ?? ""}\n-----END ${match[1]}-----\n`;
 }
@@ -34,8 +36,9 @@ function pem(value: string) {
 function appConfig() {
   const clientId = process.env.GITHUB_CLIENT_ID;
   const privateKey = process.env.GITHUB_APP_PRIVATE_KEY;
-  if (!clientId || !privateKey)
+  if (!clientId || !privateKey) {
     throw new Error("Set GITHUB_CLIENT_ID and GITHUB_APP_PRIVATE_KEY (see README).");
+  }
   return { clientId, privateKey: pem(privateKey) };
 }
 
@@ -80,9 +83,13 @@ const repoInstallations = (local.repoInstallations ??= new Map());
 /** An installation token (it lasts an hour; a new one is made five minutes before that). */
 function installationToken(installationId: number): Promise<string> {
   const cached = installationTokens.get(installationId);
-  if (cached && cached.expiresAt - Date.now() > 5 * 60_000) return Promise.resolve(cached.token);
+  if (cached && cached.expiresAt - Date.now() > 5 * 60_000) {
+    return Promise.resolve(cached.token);
+  }
   const pending = pendingInstallationTokens.get(installationId);
-  if (pending) return pending;
+  if (pending) {
+    return pending;
+  }
   const next = github<{ token: string; expires_at: string }>(
     appJwt(),
     `/app/installations/${installationId}/access_tokens`,
@@ -106,7 +113,9 @@ export async function repoInstallationToken(fullName: string) {
   if (cached !== undefined) {
     // The app may have been reinstalled since (a new installation id): look it up again.
     const token = await installationToken(cached).catch(() => null);
-    if (token) return token;
+    if (token) {
+      return token;
+    }
     repoInstallations.delete(fullName);
   }
   const { data } = await github<{ id: number }>(appJwt(), `/repos/${fullName}/installation`);
@@ -127,20 +136,30 @@ const userTokens = (local.userTokens ??= new Map());
  */
 export function userToken(userId: string): Promise<string> {
   const pending = userTokens.get(userId);
-  if (pending) return pending;
+  if (pending) {
+    return pending;
+  }
   const next = (async () => {
     const account = await prisma.account.findFirst({
       where: { userId, providerId: "github" },
       select: { id: true, accessToken: true, accessTokenExpiresAt: true, refreshToken: true },
     });
-    if (!account?.accessToken) throw new HttpError(409, NOT_CONNECTED);
+    if (!account?.accessToken) {
+      throw new HttpError(409, NOT_CONNECTED);
+    }
     const expiresAt = account.accessTokenExpiresAt?.getTime() ?? Infinity;
-    if (expiresAt - Date.now() > USER_TOKEN_MARGIN_MS) return account.accessToken;
-    if (!account.refreshToken) throw new HttpError(409, RECONNECT);
+    if (expiresAt - Date.now() > USER_TOKEN_MARGIN_MS) {
+      return account.accessToken;
+    }
+    if (!account.refreshToken) {
+      throw new HttpError(409, RECONNECT);
+    }
     const result = await auth.api.refreshToken({ body: { accountId: account.id, userId } }).catch(() => {
       throw new HttpError(502, "Could not refresh GitHub access. Retry or reconnect GitHub in Settings.");
     });
-    if (!result?.accessToken) throw new HttpError(502, "GitHub did not return a refreshed access token.");
+    if (!result?.accessToken) {
+      throw new HttpError(502, "GitHub did not return a refreshed access token.");
+    }
     return result.accessToken;
   })().finally(() => userTokens.delete(userId));
   userTokens.set(userId, next);
@@ -161,7 +180,9 @@ async function fetchInstallations(token: string) {
       `/user/installations?per_page=100&page=${page}`,
     );
     installations.push(...data.installations);
-    if (!headers.get("link")?.includes('rel="next"')) break;
+    if (!headers.get("link")?.includes('rel="next"')) {
+      break;
+    }
   }
   return installations.map((installation) => ({
     id: installation.id,
@@ -179,21 +200,31 @@ export async function listInstallations(userId: string) {
 /** Only a missing connection or a rejected user token should prompt the user to connect. */
 export async function getGitHubAccount(userId: string): Promise<GitHubAccount | null> {
   const token = await userToken(userId).catch((error) => {
-    if (error instanceof HttpError && error.status === 409) return null;
+    if (error instanceof HttpError && error.status === 409) {
+      return null;
+    }
     throw error;
   });
-  if (!token) return null;
+  if (!token) {
+    return null;
+  }
   const [user, installations, url] = await Promise.allSettled([
     github<{ login: string; avatar_url: string }>(token, "/user"),
     fetchInstallations(token),
     installUrl(),
   ]);
   if (user.status === "rejected") {
-    if (user.reason instanceof HttpError && user.reason.status === 401) return null;
+    if (user.reason instanceof HttpError && user.reason.status === 401) {
+      return null;
+    }
     throw user.reason;
   }
-  if (installations.status === "rejected") throw installations.reason;
-  if (url.status === "rejected") throw url.reason;
+  if (installations.status === "rejected") {
+    throw installations.reason;
+  }
+  if (url.status === "rejected") {
+    throw url.reason;
+  }
   installations.value.sort((a, b) => a.accountLogin.localeCompare(b.accountLogin));
   const { login, avatar_url } = user.value.data;
   return { login, avatarUrl: avatar_url, installations: installations.value, installUrl: url.value };

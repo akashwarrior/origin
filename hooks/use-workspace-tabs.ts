@@ -45,16 +45,28 @@ const SINGLETONS = new Set<TabKind>(["progress", "files", "changes", "browser"])
 
 /** A tab as it is saved: `kind` or `kind:ref`. */
 export function tabParam(tab: WorkspaceTab) {
-  if (tab.kind === "terminal") return tab.terminalId ? `terminal:${tab.terminalId}` : "terminal";
-  if (tab.kind === "process") return tab.process ? `process:${tab.process}` : null;
-  if (tab.kind === "side-chat") return tab.sideChatId ? `side-chat:${tab.sideChatId}` : null;
-  if (tab.kind === "subagent") return tab.threadId ? `subagent:${tab.threadId}` : null;
-  if (tab.kind === "file") return tab.path ? `file:${tab.path}` : "files";
+  if (tab.kind === "terminal") {
+    return tab.terminalId ? `terminal:${tab.terminalId}` : "terminal";
+  }
+  if (tab.kind === "process") {
+    return tab.process ? `process:${tab.process}` : null;
+  }
+  if (tab.kind === "side-chat") {
+    return tab.sideChatId ? `side-chat:${tab.sideChatId}` : null;
+  }
+  if (tab.kind === "subagent") {
+    return tab.threadId ? `subagent:${tab.threadId}` : null;
+  }
+  if (tab.kind === "file") {
+    return tab.path ? `file:${tab.path}` : "files";
+  }
   return tab.kind === "launcher" ? "new" : tab.kind;
 }
 
 function tabFromParam(param: string, id: string): WorkspaceTab | null {
-  if (!param) return null;
+  if (!param) {
+    return null;
+  }
   const separator = param.indexOf(":");
   const kind = separator < 0 ? param : param.slice(0, separator);
   const ref = separator < 0 ? "" : param.slice(separator + 1);
@@ -100,8 +112,11 @@ export function useWorkspaceTabs(sessionId: string, saved: string[], savedActive
     const tabs = saved.flatMap((param, index) => tabFromParam(param, `saved-${index}`) ?? []);
     for (const path of draftPaths(client, sessionId)) {
       const existing = tabs.find((tab) => tab.path === path);
-      if (existing) existing.dirty = true;
-      else tabs.push({ id: `draft-${tabs.length}`, kind: "file", path, dirty: true });
+      if (existing) {
+        existing.dirty = true;
+      } else {
+        tabs.push({ id: `draft-${tabs.length}`, kind: "file", path, dirty: true });
+      }
     }
     return {
       tabs,
@@ -120,13 +135,14 @@ export function useWorkspaceTabs(sessionId: string, saved: string[], savedActive
           (extra.process && tab.process === extra.process) ||
           (extra.threadId && tab.threadId === extra.threadId),
       );
-      if (existing)
+      if (existing) {
         return {
           tabs: extra.preview
             ? current.tabs.map((tab) => (tab.id === existing.id ? { ...tab, ...extra } : tab))
             : current.tabs,
           activeId: existing.id,
         };
+      }
       const launcher =
         kind === "launcher"
           ? -1

@@ -297,7 +297,9 @@ async function collectPages<T>(
   let info = first.pageInfo;
   while (info.hasNextPage) {
     const after = info.endCursor;
-    if (!after) throw new HttpError(502, "GitHub did not provide a page cursor.");
+    if (!after) {
+      throw new HttpError(502, "GitHub did not provide a page cursor.");
+    }
     const { node } = await githubGraphql<{ node: { page: typeof first } | null }>(token, query, {
       id,
       after,
@@ -413,7 +415,9 @@ export async function getPullRequestActivity(
     number: ref.number,
   });
   const pr = data.repository?.pullRequest;
-  if (!pr) throw new HttpError(404, "Pull request not found");
+  if (!pr) {
+    throw new HttpError(404, "Pull request not found");
+  }
 
   const rollup = pr.head.nodes[0]?.commit.statusCheckRollup;
   await Promise.all([
@@ -430,7 +434,9 @@ export async function getPullRequestActivity(
     GitHubActor & { state: PullRequestActivity["reviewers"][number]["state"] }
   >();
   for (const rev of pr.latestReviews.nodes) {
-    if (!rev.author) continue;
+    if (!rev.author) {
+      continue;
+    }
     const state =
       rev.state === "APPROVED"
         ? "APPROVED"
@@ -473,8 +479,12 @@ export async function getPullRequestActivity(
   const reviews: ConversationReview[] = [];
   for (const r of pr.reviews.nodes) {
     const verdict = VERDICTS[r.state];
-    if (!verdict || !r.submittedAt) continue;
-    if (verdict === "commented" && !r.body.trim() && r.comments.totalCount === 0) continue;
+    if (!verdict || !r.submittedAt) {
+      continue;
+    }
+    if (verdict === "commented" && !r.body.trim() && r.comments.totalCount === 0) {
+      continue;
+    }
     reviews.push({
       id: r.fullDatabaseId != null ? String(r.fullDatabaseId) : r.id,
       author: r.author,
@@ -537,9 +547,12 @@ function parseLinkPage(linkHeader: string | null, rel: "next" | "last") {
 }
 
 function normalizeFileStatus(status: string): PullRequestFile["status"] {
-  if (status === "removed") return "deleted";
-  if (status === "added" || status === "modified" || status === "renamed" || status === "copied")
+  if (status === "removed") {
+    return "deleted";
+  }
+  if (status === "added" || status === "modified" || status === "renamed" || status === "copied") {
     return status;
+  }
   return "unknown";
 }
 
@@ -576,7 +589,9 @@ export async function getPullRequestFiles(
     ref,
   );
   const pull = repository?.pullRequest;
-  if (!pull) throw new HttpError(404, "Pull request not found");
+  if (!pull) {
+    throw new HttpError(404, "Pull request not found");
+  }
   if (pull.baseRefOid !== revision.base || pull.headRefOid !== revision.head) {
     throw new HttpError(409, "The pull request changed while loading files.");
   }
@@ -593,7 +608,9 @@ export async function getPullRequestFiles(
   for (const response of responses) {
     for (const file of response.data) {
       const inlinePatch = file.patch && file.patch.length <= MAX_INLINE_PATCH_CHARS ? file.patch : undefined;
-      if (inlinePatch) patches[file.filename] = inlinePatch;
+      if (inlinePatch) {
+        patches[file.filename] = inlinePatch;
+      }
       files.push({
         path: file.filename,
         previousPath: file.previous_filename ?? null,
@@ -622,10 +639,14 @@ export async function getPullRequestFileContent(
       token,
       `/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/contents/${encodeFilePath(filePath)}?ref=${encodeURIComponent(sha)}`,
     );
-    if (Array.isArray(data) || data.encoding !== "base64" || typeof data.content !== "string") return null;
+    if (Array.isArray(data) || data.encoding !== "base64" || typeof data.content !== "string") {
+      return null;
+    }
     return Buffer.from(data.content, "base64").toString("utf8");
   } catch (error) {
-    if (error instanceof HttpError && error.status === 404) return null;
+    if (error instanceof HttpError && error.status === 404) {
+      return null;
+    }
     throw error;
   }
 }
@@ -639,7 +660,9 @@ async function getPullRequestNodeId(token: string, ref: PullRequestRef): Promise
     { owner: ref.owner, name: ref.repo, number: ref.number },
   );
   const id = data.repository?.pullRequest?.id;
-  if (!id) throw new HttpError(404, "Pull request not found");
+  if (!id) {
+    throw new HttpError(404, "Pull request not found");
+  }
   return id;
 }
 
@@ -665,7 +688,9 @@ async function getReviewState(token: string, ref: PullRequestRef) {
     { owner: ref.owner, name: ref.repo, number: ref.number },
   );
   const pr = data.repository?.pullRequest;
-  if (!pr) throw new HttpError(404, "Pull request not found");
+  if (!pr) {
+    throw new HttpError(404, "Pull request not found");
+  }
   return {
     id: pr.id,
     head: pr.headRefOid,
@@ -675,8 +700,9 @@ async function getReviewState(token: string, ref: PullRequestRef) {
 
 async function ensurePendingReviewId(token: string, ref: PullRequestRef, commitSha: string): Promise<string> {
   const { id, head, pending } = await getReviewState(token, ref);
-  if (head !== commitSha)
+  if (head !== commitSha) {
     throw new HttpError(409, "The branch changed. Review the latest commit before continuing.");
+  }
   if (pending) {
     if (pending.commit?.oid !== commitSha) {
       throw new HttpError(
@@ -704,7 +730,9 @@ async function ensurePendingReviewId(token: string, ref: PullRequestRef, commitS
     { id, commit: commitSha },
   );
   const review = started.addPullRequestReview?.pullRequestReview;
-  if (!review) throw new HttpError(502, "Could not start a GitHub review");
+  if (!review) {
+    throw new HttpError(502, "Could not start a GitHub review");
+  }
   if (review.commit?.oid !== commitSha || review.pullRequest.headRefOid !== commitSha) {
     throw new HttpError(409, "The branch changed. Review the latest commit before continuing.");
   }
@@ -824,7 +852,9 @@ export async function discardPendingReview(userId: string, ref: PullRequestRef) 
   const token = await userToken(userId);
   const { pending } = await getReviewState(token, ref);
   const pendingId = pending?.id;
-  if (!pendingId) return;
+  if (!pendingId) {
+    return;
+  }
   await githubGraphql(
     token,
     `mutation($id: ID!) { deletePullRequestReview(input: { pullRequestReviewId: $id }) { pullRequestReview { id } } }`,
@@ -884,7 +914,9 @@ export async function mergePullRequest(
       method: "PUT",
       body: JSON.stringify({ merge_method: method, sha }),
     });
-    if (!data.merged) throw new HttpError(502, data.message ?? "GitHub did not merge this pull request.");
+    if (!data.merged) {
+      throw new HttpError(502, data.message ?? "GitHub did not merge this pull request.");
+    }
   } catch (error) {
     if (error instanceof HttpError && error.status === 409) {
       throw new HttpError(409, "The branch changed. Review the latest commit before merging.");

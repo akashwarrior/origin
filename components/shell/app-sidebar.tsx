@@ -131,7 +131,7 @@ function SessionRow({ session, active }: { session: SessionSummary; active: bool
     onDelete: () => setConfirmDelete(true),
   };
 
-  if (renaming)
+  if (renaming) {
     return (
       <SidebarMenuItem>
         <SessionTitleInput
@@ -141,6 +141,7 @@ function SessionRow({ session, active }: { session: SessionSummary; active: bool
         />
       </SidebarMenuItem>
     );
+  }
 
   return (
     <SidebarMenuItem className="relative">
@@ -247,18 +248,23 @@ export function SessionList() {
 
   for (const session of sessions.data ?? []) {
     const label = session.pinned ? "Pinned" : recencyGroup(session.updatedAt);
-    if (groups.at(-1)?.label !== label) groups.push({ label, sessions: [] });
+    if (groups.at(-1)?.label !== label) {
+      groups.push({ label, sessions: [] });
+    }
     groups.at(-1)!.sessions.push(session);
   }
 
-  if (sessions.isLoading) return <SessionListSkeleton />;
+  if (sessions.isLoading) {
+    return <SessionListSkeleton />;
+  }
 
-  if (sessions.isSuccess && !groups.length)
+  if (sessions.isSuccess && !groups.length) {
     return (
       <p className="px-4 py-2 text-sm text-muted-foreground">
         Start a session and {BRAND.name} gets to work.
       </p>
     );
+  }
 
   return (
     <>
@@ -353,7 +359,9 @@ export function AppSidebar({ user, sessions }: { user: SignedInUser; sessions: R
   useEffect(() => setOpenMobile(false), [pathname, setOpenMobile]);
   const client = useQueryClient();
   const warmReview = () => {
-    if (pathname !== "/review") void prefetchReview(client);
+    if (pathname !== "/review") {
+      void prefetchReview(client);
+    }
   };
   const [commandOpen, setCommandOpen] = useState<boolean>();
 

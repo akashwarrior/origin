@@ -43,7 +43,9 @@ export function RightPane({
 
   const resize = (event: React.PointerEvent<HTMLDivElement>) => {
     const bounds = pane.current?.parentElement?.getBoundingClientRect();
-    if (!dragging || !bounds || bounds.width < MIN_WIDTH + MAIN_MIN_WIDTH) return;
+    if (!dragging || !bounds || bounds.width < MIN_WIDTH + MAIN_MIN_WIDTH) {
+      return;
+    }
     const next = Math.round(
       Math.min(Math.max(bounds.right - event.clientX, MIN_WIDTH), bounds.width - MAIN_MIN_WIDTH),
     );
@@ -52,9 +54,13 @@ export function RightPane({
   };
 
   const endResize = () => {
-    if (!dragging) return;
+    if (!dragging) {
+      return;
+    }
     setDragging(false);
-    if (persistWidth) savePaneWidth(latestWidth.current);
+    if (persistWidth) {
+      savePaneWidth(latestWidth.current);
+    }
   };
 
   return (

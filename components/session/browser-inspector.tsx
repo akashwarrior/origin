@@ -117,16 +117,26 @@ export function BrowserInspectorOverlay({
   const regionBox = region ? scaled(region) : null;
   const strokeBox = (() => {
     const pts = strokes.flat();
-    if (!pts.length) return null;
+    if (!pts.length) {
+      return null;
+    }
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (const p of pts) {
-      if (p.x < minX) minX = p.x;
-      if (p.y < minY) minY = p.y;
-      if (p.x > maxX) maxX = p.x;
-      if (p.y > maxY) maxY = p.y;
+      if (p.x < minX) {
+        minX = p.x;
+      }
+      if (p.y < minY) {
+        minY = p.y;
+      }
+      if (p.x > maxX) {
+        maxX = p.x;
+      }
+      if (p.y > maxY) {
+        maxY = p.y;
+      }
     }
     return scaled({ x: minX, y: minY, width: Math.max(12, maxX - minX), height: Math.max(12, maxY - minY) });
   })();
@@ -166,7 +176,9 @@ export function BrowserInspectorOverlay({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (sending || (!prompt.trim() && !Object.keys(styleEdits).length)) return;
+    if (sending || (!prompt.trim() && !Object.keys(styleEdits).length)) {
+      return;
+    }
     await onSubmitPrompt(prompt.trim());
   };
 
@@ -377,7 +389,9 @@ export function BrowserInspectorOverlay({
           spacing={1}
           value={[tool]}
           onValueChange={([next]) => {
-            if (next === "select" || next === "region" || next === "draw") onToolChange(next);
+            if (next === "select" || next === "region" || next === "draw") {
+              onToolChange(next);
+            }
           }}
         >
           <ToggleGroupItem value="select" aria-label="Select element" className="px-0">
@@ -420,7 +434,9 @@ function InspectorSelect({
         items={options}
         value={value}
         onValueChange={(next) => {
-          if (next !== null) onChange(next);
+          if (next !== null) {
+            onChange(next);
+          }
         }}
       >
         <SelectTrigger aria-label={label} size="sm" className="w-full min-w-0 text-xs data-[size=sm]:h-7">
@@ -502,7 +518,9 @@ function ColorField({
         onChange={(event) => {
           const clean = event.target.value.replace(/[^0-9a-fA-F]/g, "").slice(0, 6);
           setDraft(clean);
-          if (clean.length === 6) onChange(`#${clean}`);
+          if (clean.length === 6) {
+            onChange(`#${clean}`);
+          }
         }}
         onBlur={() => setDraft(null)}
         className="h-7 min-w-0 font-mono text-xs md:text-xs"

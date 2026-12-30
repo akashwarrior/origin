@@ -111,7 +111,9 @@ it("retries a failed agent checkout without resetting the working branch or loca
           GIT_CONFIG_VALUE_0: "https://github.com/acme/app.git",
         },
       });
-      if (result.error) throw result.error;
+      if (result.error) {
+        throw result.error;
+      }
       return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr };
     });
     await expect(checkout("missing")).rejects.toThrow("Could not check out");

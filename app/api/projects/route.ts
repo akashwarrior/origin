@@ -40,7 +40,9 @@ const createSchema = z.strictObject({
 export const GET = route(async (request) => {
   const userId = await requireUserId(request);
   const options = parseSearchParams(request, listSchema, "Invalid query parameters");
-  if (process.env.VERCEL === "1" && !options.cursor) after(maintainWhileActive);
+  if (process.env.VERCEL === "1" && !options.cursor) {
+    after(maintainWhileActive);
+  }
   return Response.json(await listSessions(userId, options));
 });
 

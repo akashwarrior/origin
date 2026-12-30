@@ -106,7 +106,9 @@ export type ModelClient = {
 let client: ModelClient | undefined;
 
 export function modelClient(): ModelClient {
-  if (client) return client;
+  if (client) {
+    return client;
+  }
   const openai = new OpenAI({
     apiKey: process.env.MUSE_API_KEY,
     baseURL: "https://api.meta.ai/v1",

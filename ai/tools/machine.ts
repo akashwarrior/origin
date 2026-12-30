@@ -142,7 +142,9 @@ export const readFile = (env: AgentEnvironment, signal: AbortSignal, attachImage
         const mediaType = IMAGE_TYPES[path.split(".").pop()?.toLowerCase() ?? ""];
         if (mediaType && attachImage) {
           const bytes = await env.readFileBytes(path, MAX_IMAGE_BYTES, signal);
-          if (!bytes.length) return toolFailure("READ_FAILED", "Image is empty", "Check the image path.");
+          if (!bytes.length) {
+            return toolFailure("READ_FAILED", "Image is empty", "Check the image path.");
+          }
           const filename = path.split("/").pop() || "image";
           const saved = env.assets?.save
             ? await env.assets.save({ filename, mediaType, bytes }).catch(() => undefined)
@@ -186,7 +188,9 @@ export const readFile = (env: AgentEnvironment, signal: AbortSignal, attachImage
               ? lines[index]
               : `${lines[index].slice(0, MAX_LINE)}…[line cut: ${lines[index].length} characters]`;
           characters += line.length + width + 2;
-          if (characters > MAX_READ_CHARACTERS && shown.length) break;
+          if (characters > MAX_READ_CHARACTERS && shown.length) {
+            break;
+          }
           shown.push(`${String(index + 1).padStart(width)}\t${line}`);
         }
         const next = offset + shown.length;
@@ -441,12 +445,13 @@ echo "$meta"; case "$meta" in *html*) python3 -c "$HTML_TO_TEXT" < ${file}.raw >
         const [status = "", contentType = ""] = result.stdout
           .slice(0, newline < 0 ? undefined : newline)
           .split(" ");
-        if (result.exitCode !== 0)
+        if (result.exitCode !== 0) {
           return toolFailure(
             "FETCH_FAILED",
             result.stderr.trim() || `Could not fetch ${url}`,
             "Check the URL, or try webSearch.",
           );
+        }
         const text = newline < 0 ? "" : result.stdout.slice(newline + 1);
         return {
           status: Number(status) >= 400 ? ("error" as const) : ("success" as const),

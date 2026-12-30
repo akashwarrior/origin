@@ -34,7 +34,9 @@ export const POST = route(async (request, { params }: RouteContext<"/api/project
     where: { projectId: project.id, kind: { in: ["MAIN", "SIDE"] } },
     select: threadSelect,
   });
-  for (const thread of roots) await stopThreadTree(thread);
+  for (const thread of roots) {
+    await stopThreadTree(thread);
+  }
   for (let waited = 0; waited < SETTLE_MS && (await sessionBusy(project.id)); waited += 250) {
     await new Promise((resolve) => setTimeout(resolve, 250));
   }

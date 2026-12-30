@@ -75,9 +75,13 @@ function isFilePart(value: unknown): value is ChatFilePart {
 
 function latestContextUsage(messages: ProjectChatMessage[]) {
   for (let index = messages.length - 1; index >= 0; index--) {
-    if (messages[index].role !== "assistant") continue;
+    if (messages[index].role !== "assistant") {
+      continue;
+    }
     const part = messages[index].parts.findLast((part) => part.type === "data-context-usage");
-    if (part) return part.data;
+    if (part) {
+      return part.data;
+    }
   }
   return undefined;
 }
@@ -189,7 +193,9 @@ export function ThreadChat({
     () => ({
       send: async (text: string) => {
         const trimmed = text.trim();
-        if (!trimmed) return;
+        if (!trimmed) {
+          return;
+        }
         await chat.send(trimmed);
       },
     }),
@@ -202,7 +208,9 @@ export function ThreadChat({
   const composer = useRef<HTMLDivElement>(null);
   const replyToMessage = useCallback((message: ProjectChatMessage) => {
     const text = getMessageText(message).trim();
-    if (!text) return;
+    if (!text) {
+      return;
+    }
     setReplyTo({
       messageId: message.id,
       role: message.role === "assistant" ? "assistant" : "user",
@@ -212,7 +220,9 @@ export function ThreadChat({
   }, []);
   const announce = useEffectEvent((next: ChatThread) => onThread?.(next));
   useEffect(() => {
-    if (thread) announce(thread);
+    if (thread) {
+      announce(thread);
+    }
   }, [thread]);
 
   const commands: PromptCommand[] = [
@@ -261,10 +271,14 @@ export function ThreadChat({
   // double mount (which stops the chat) can't swallow it.
   const attempted = useRef(false);
   const sendPending = useEffectEvent(() => {
-    if (attempted.current) return;
+    if (attempted.current) {
+      return;
+    }
     attempted.current = true;
     const pending = takePendingMessage?.();
-    if (!pending?.text && !pending?.files?.length) return;
+    if (!pending?.text && !pending?.files?.length) {
+      return;
+    }
     const attempt = async () => {
       try {
         await chat.send(pending.text, pending.files, undefined, pending.requestId);
@@ -277,7 +291,9 @@ export function ThreadChat({
     void attempt();
   });
   useEffect(() => {
-    if (!chat.loaded || busy) return;
+    if (!chat.loaded || busy) {
+      return;
+    }
     const timer = window.setTimeout(sendPending, 0);
     return () => window.clearTimeout(timer);
   }, [chat.loaded, busy]);
@@ -288,7 +304,7 @@ export function ThreadChat({
   const idleLabel =
     summary && !isActive(summary) ? SUBAGENT_STATUS_LABEL[summary.status] : summary ? "Waiting" : undefined;
 
-  if (!chat.loaded && chat.loadError)
+  if (!chat.loaded && chat.loadError) {
     return (
       <Placeholder description="Couldn’t load the conversation.">
         <Button variant="outline" onClick={chat.retryLoad}>
@@ -296,7 +312,10 @@ export function ThreadChat({
         </Button>
       </Placeholder>
     );
-  if (!chat.loaded) return <Loading description="Loading the conversation…" />;
+  }
+  if (!chat.loaded) {
+    return <Loading description="Loading the conversation…" />;
+  }
 
   return (
     <div className="flex size-full min-h-0 flex-col items-center">
@@ -446,8 +465,9 @@ function Composer({
           event.nativeEvent.isComposing ||
           event.currentTarget.querySelector("[data-dictating]") ||
           !busy
-        )
+        ) {
           return;
+        }
         event.preventDefault();
         onStop();
       }}
@@ -536,7 +556,9 @@ export function SessionChat({
 
 export function SessionChatFallback({ projectId }: { projectId: string }) {
   const prompt = useAtomValue(openingPromptAtom);
-  if (prompt?.projectId === projectId) return <OpeningPrompt prompt={prompt} />;
+  if (prompt?.projectId === projectId) {
+    return <OpeningPrompt prompt={prompt} />;
+  }
   return (
     <>
       <div className="flex w-full max-w-177 flex-1 flex-col gap-5 p-4 pt-8">

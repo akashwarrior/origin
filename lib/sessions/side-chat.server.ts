@@ -20,7 +20,9 @@ function describePart(part: Part): string | null {
     if (part.state === "output-error" || part.output?.status === "error") {
       return `  ${part.type.slice(5)} failed${input.path ? " for " + first(input.path) : ""}`;
     }
-    if (part.state !== "output-available") return null;
+    if (part.state !== "output-available") {
+      return null;
+    }
   }
   switch (part.type) {
     case "text":
@@ -70,12 +72,16 @@ async function sessionTranscript(projectId: string) {
         .map((part) => part.text)
         .join("\n")
         .trim();
-      if (text) lines.push(`\n[message ${row.id}] User: ${text}`);
+      if (text) {
+        lines.push(`\n[message ${row.id}] User: ${text}`);
+      }
     } else {
       lines.push(`[message ${row.id}]`);
       for (const part of parts) {
         const line = describePart(part);
-        if (line) lines.push(line);
+        if (line) {
+          lines.push(line);
+        }
       }
     }
   }

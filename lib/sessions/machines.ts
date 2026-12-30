@@ -27,7 +27,9 @@ export const MACHINE_PRESETS: readonly MachineConfig[] = usesDaytona
 
 export function daytonaSnapshot(size: MachineSize) {
   for (const [name, preset] of Object.entries(snapshots)) {
-    if (size.cpus <= preset.cpus && size.memoryGb <= preset.memoryGb) return name;
+    if (size.cpus <= preset.cpus && size.memoryGb <= preset.memoryGb) {
+      return name;
+    }
   }
   throw new Error("Requested machine size exceeds the available Daytona snapshots.");
 }
@@ -57,8 +59,12 @@ export function capMachineSize({ cpus, memoryGb }: MachineSize): MachineSize {
 }
 
 export function systemLabel(system: string) {
-  if (system === "ubuntu-24.04") return "Ubuntu 24.04";
-  if (system === "debian-13") return "Debian 13";
+  if (system === "ubuntu-24.04") {
+    return "Ubuntu 24.04";
+  }
+  if (system === "debian-13") {
+    return "Debian 13";
+  }
   return system;
 }
 

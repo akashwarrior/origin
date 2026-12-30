@@ -18,8 +18,9 @@ import { exec, shellQuote as quote, type Container } from "./container";
 import { workspaceRequest } from "./controller";
 
 export function repositoryUrl(repo: string) {
-  if (!/^[a-zA-Z0-9-]+\/(?!\.{1,2}$)[a-zA-Z0-9_.-]+$/.test(repo))
+  if (!/^[a-zA-Z0-9-]+\/(?!\.{1,2}$)[a-zA-Z0-9_.-]+$/.test(repo)) {
     throw new Error("Invalid GitHub repository.");
+  }
   return `https://github.com/${repo}.git`;
 }
 
@@ -90,7 +91,9 @@ async function transfer(
   });
   if (machine.remote) {
     const response = await workspaceRequest(machine.name, "bundle", { command }, signal);
-    if (!response.ok || !response.body) throw new Error("Git transfer failed.");
+    if (!response.ok || !response.body) {
+      throw new Error("Git transfer failed.");
+    }
     await pipeline(response.body, limit, createWriteStream(file), { signal });
     return;
   }
@@ -101,8 +104,11 @@ async function transfer(
   });
   const finished = once(child, "close");
   child.stdin.on("error", () => undefined);
-  if (!intoMachine) child.stdin.end();
-  else child.stdout.resume();
+  if (!intoMachine) {
+    child.stdin.end();
+  } else {
+    child.stdout.resume();
+  }
   try {
     const [[code]] = await Promise.all([
       finished,
@@ -110,9 +116,13 @@ async function transfer(
         ? pipeline(createReadStream(file), child.stdin)
         : pipeline(child.stdout, limit, createWriteStream(file)),
     ]);
-    if (code !== 0) throw new Error("Git transfer failed. Check the selected branch and repository.");
+    if (code !== 0) {
+      throw new Error("Git transfer failed. Check the selected branch and repository.");
+    }
   } finally {
-    if (child.exitCode === null) child.kill();
+    if (child.exitCode === null) {
+      child.kill();
+    }
   }
 }
 
@@ -129,7 +139,9 @@ export async function checkoutRepository(
   signal: AbortSignal,
 ) {
   const url = repositoryUrl(repository);
-  if (!branch) throw new HttpError(409, "The selected repository has no branch.");
+  if (!branch) {
+    throw new HttpError(409, "The selected repository has no branch.");
+  }
   const path = checkoutPath(machine.workspace, repository);
   const existing = `test -d ${quote(path)}/.git`;
   const stage = `exec 9<.
@@ -150,23 +162,28 @@ mv -T -- "$staging/repo" ${quote(path)}`,
       { signal, timeoutMs: 180_000 },
     );
     signal.throwIfAborted();
-    if (result.exitCode !== 0)
+    if (result.exitCode !== 0) {
       throw new HttpError(
         409,
         "Could not check out the selected repository. Check the branch, GitHub access and workspace path.",
       );
+    }
     return;
   }
 
   const check = await exec(machine, existing, { signal, timeoutMs: 15_000 });
-  if (!check.exitCode) return;
+  if (!check.exitCode) {
+    return;
+  }
   const token = await userToken(userId);
   await withBareRepo(async (dir) => {
     const file = join(dir, "checkout.bundle");
     await hostGit(dir, ["check-ref-format", "--branch", branch]);
     const head = await hostGit(dir, ["ls-remote", "--symref", url, "HEAD"], token, signal);
     const defaultBranch = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(head)?.[1];
-    if (!defaultBranch) throw new Error("Could not determine the repository's default branch.");
+    if (!defaultBranch) {
+      throw new Error("Could not determine the repository's default branch.");
+    }
     const refs = [...new Set([branch, defaultBranch])].map((name) => "refs/heads/" + name);
     await hostGit(dir, ["fetch", "--no-tags", url, ...refs.map((ref) => ref + ":" + ref)], token, signal);
     await hostGit(dir, ["symbolic-ref", "HEAD", "refs/heads/" + defaultBranch]);
@@ -190,7 +207,9 @@ mv -T -- "$staging/repo" ${quote(path)}`,
 
 export async function importCommits(dir: string, file: string, base: string, head: string) {
   const refs = await hostGit(dir, ["-c", "fetch.fsckObjects=true", "bundle", "unbundle", file]);
-  if (refs !== head + " HEAD") throw new Error("The branch changed during transfer. Retry the PR.");
+  if (refs !== head + " HEAD") {
+    throw new Error("The branch changed during transfer. Retry the PR.");
+  }
   await hostGit(dir, ["merge-base", "--is-ancestor", base, head]);
 }
 
@@ -204,11 +223,14 @@ export async function publishBranch(
   signal?: AbortSignal,
 ) {
   const url = repositoryUrl(repo);
-  if (branch === base || !branch.startsWith(BRAND.branchPrefix + "/"))
+  if (branch === base || !branch.startsWith(BRAND.branchPrefix + "/")) {
     throw new Error("Push a separate agent/<topic> branch.");
+  }
   const cwd = quote(repoPath);
   await withBareRepo(async (dir) => {
-    for (const name of [branch, base]) await hostGit(dir, ["check-ref-format", "--branch", name]);
+    for (const name of [branch, base]) {
+      await hostGit(dir, ["check-ref-format", "--branch", name]);
+    }
     const refs = await exec(
       machine,
       `git rev-parse --verify ${quote("refs/heads/" + branch)} && git merge-base HEAD ${quote("refs/remotes/origin/" + base)}`,

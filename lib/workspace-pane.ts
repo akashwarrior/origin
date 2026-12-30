@@ -22,7 +22,9 @@ export type PaneState = {
 const EMPTY_PANE: PaneState = { open: false, tabs: [], active: 0 };
 
 export function parsePaneState(value: string | undefined): PaneState {
-  if (!value) return EMPTY_PANE;
+  if (!value) {
+    return EMPTY_PANE;
+  }
   try {
     const parsed = JSON.parse(decodeURIComponent(value)) as Partial<PaneState>;
     const tabs = Array.isArray(parsed.tabs)

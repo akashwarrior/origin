@@ -6,11 +6,17 @@ import { defineConfig } from "vitest/config";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 function modelKey() {
-  if (process.env.MUSE_API_KEY) return process.env.MUSE_API_KEY;
+  if (process.env.MUSE_API_KEY) {
+    return process.env.MUSE_API_KEY;
+  }
   for (const file of [".env.local", ".env"]) {
-    if (!existsSync(root + file)) continue;
+    if (!existsSync(root + file)) {
+      continue;
+    }
     const key = parseEnv(readFileSync(root + file, "utf8")).MUSE_API_KEY;
-    if (key) return key;
+    if (key) {
+      return key;
+    }
   }
   return "";
 }

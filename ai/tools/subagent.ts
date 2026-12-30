@@ -21,7 +21,9 @@ function subagentOutput({
 }: {
   output: SubagentHandle | SubagentStarted | SubagentMessaged | ReturnType<typeof toolFailure>;
 }) {
-  if ("error" in output) return { type: "json" as const, value: output };
+  if ("error" in output) {
+    return { type: "json" as const, value: output };
+  }
   const { id, name, status } = output;
   return {
     type: "json" as const,

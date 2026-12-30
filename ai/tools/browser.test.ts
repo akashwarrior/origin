@@ -72,7 +72,9 @@ describe("browser tool", () => {
       expect(attach).toHaveBeenCalledWith(expect.objectContaining({ base64: shot.base64 }));
       expect(result).toMatchObject({ attached: true, error: { code: "IMAGE_SAVE_FAILED" } });
       expect(result).not.toHaveProperty("imageUrl");
-      if (action === "run") expect(result).toHaveProperty("value", "ready");
+      if (action === "run") {
+        expect(result).toHaveProperty("value", "ready");
+      }
     },
   );
 

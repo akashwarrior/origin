@@ -21,7 +21,9 @@ export function errorResponse(status: number, message: string, details?: Record<
 
 export async function requireUserId(request: Request) {
   const session = await auth.api.getSession({ headers: request.headers });
-  if (!session) throw new HttpError(401, "Unauthorized");
+  if (!session) {
+    throw new HttpError(401, "Unauthorized");
+  }
   return session.user.id;
 }
 
@@ -31,7 +33,9 @@ export async function parseJson<Schema extends z.ZodType>(
   message = "Invalid request",
 ): Promise<z.output<Schema>> {
   const parsed = schema.safeParse(await request.json().catch(() => undefined));
-  if (!parsed.success) throw new HttpError(400, message);
+  if (!parsed.success) {
+    throw new HttpError(400, message);
+  }
   return parsed.data;
 }
 
@@ -41,7 +45,9 @@ export function parseSearchParams<Schema extends z.ZodType>(
   message = "Invalid request",
 ): z.output<Schema> {
   const parsed = schema.safeParse(Object.fromEntries(request.nextUrl.searchParams));
-  if (!parsed.success) throw new HttpError(400, message);
+  if (!parsed.success) {
+    throw new HttpError(400, message);
+  }
   return parsed.data;
 }
 
@@ -51,7 +57,9 @@ export function route<Context>(handler: (request: NextRequest, context: Context)
     try {
       return await handler(request, context);
     } catch (error) {
-      if (error instanceof HttpError) return errorResponse(error.status, error.message, error.details);
+      if (error instanceof HttpError) {
+        return errorResponse(error.status, error.message, error.details);
+      }
       console.error(`${request.method} ${request.nextUrl.pathname} failed`, error);
       return errorResponse(500, "Something went wrong. Try again.");
     }
@@ -60,8 +68,9 @@ export function route<Context>(handler: (request: NextRequest, context: Context)
 
 /** Never pass cookies or headers supplied by a workspace back to the app origin. */
 export function workspaceStream(response: Response) {
-  if (!response.ok || !response.headers.get("content-type")?.startsWith("text/event-stream"))
+  if (!response.ok || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
     throw new HttpError(response.status === 404 ? 404 : 502, "Workspace stream unavailable");
+  }
   return new Response(response.body, {
     headers: {
       "Content-Type": "text/event-stream",

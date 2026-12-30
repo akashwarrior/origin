@@ -76,7 +76,9 @@ async function refresh(id: string, due: Date) {
     where: { id, nextSyncAt: due },
     data: { nextSyncAt: lease },
   });
-  if (!claimed.count) return;
+  if (!claimed.count) {
+    return;
+  }
   const row = await prisma.sessionPullRequest.findUnique({
     where: { id },
     select: {
@@ -93,7 +95,9 @@ async function refresh(id: string, due: Date) {
       ci: true,
     },
   });
-  if (!row || row.nextSyncAt?.getTime() !== lease.getTime()) return;
+  if (!row || row.nextSyncAt?.getTime() !== lease.getTime()) {
+    return;
+  }
   const [owner, repo] = row.repoFullName.split("/");
   const where = { id, nextSyncAt: lease };
   try {
@@ -104,7 +108,9 @@ async function refresh(id: string, due: Date) {
       number: row.number,
     });
     const pr = data.repository?.pullRequest;
-    if (!pr) throw new Error("Pull request unavailable");
+    if (!pr) {
+      throw new Error("Pull request unavailable");
+    }
     const snapshot = pullSnapshot(pr);
     const changed =
       row.state !== snapshot.state ||

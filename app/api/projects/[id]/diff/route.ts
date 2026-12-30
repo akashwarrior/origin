@@ -20,7 +20,9 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
   const query = parseSearchParams(request, querySchema);
   const machine = project.machineState === "RUNNING" ? await runningMachine(project.id) : null;
   if (!machine) {
-    if ("path" in query) throw new HttpError(409, "Wake the machine to load changes.");
+    if ("path" in query) {
+      throw new HttpError(409, "Wake the machine to load changes.");
+    }
     return Response.json({ available: false, repos: [], truncated: false });
   }
   const diff =

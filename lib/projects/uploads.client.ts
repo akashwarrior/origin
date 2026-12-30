@@ -28,16 +28,23 @@ function put(
   onProgress: (loaded: number) => void,
 ) {
   return new Promise<void>((resolve, reject) => {
-    if (signal?.aborted) return reject(aborted());
+    if (signal?.aborted) {
+      return reject(aborted());
+    }
     const request = new XMLHttpRequest();
     const abort = () => request.abort();
     const settle = (error?: Error) => {
       signal?.removeEventListener("abort", abort);
-      if (error) reject(error);
-      else resolve();
+      if (error) {
+        reject(error);
+      } else {
+        resolve();
+      }
     };
     request.open("PUT", url);
-    for (const [name, value] of Object.entries(headers)) request.setRequestHeader(name, value);
+    for (const [name, value] of Object.entries(headers)) {
+      request.setRequestHeader(name, value);
+    }
     request.upload.onprogress = (event) => event.lengthComputable && onProgress(event.loaded);
     request.onload = () =>
       settle(
@@ -69,7 +76,9 @@ export async function uploadProjectAsset(
   );
   try {
     await put(asset.uploadUrl, asset.headers, file, signal, (loaded) => {
-      if (file.size > 0) onProgress?.(Math.min(99, Math.round((loaded / file.size) * 100)));
+      if (file.size > 0) {
+        onProgress?.(Math.min(99, Math.round((loaded / file.size) * 100)));
+      }
     });
     const {
       files: [stored],

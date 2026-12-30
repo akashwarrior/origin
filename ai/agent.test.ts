@@ -496,13 +496,18 @@ describe("runAgent subagents", () => {
     const leaf = Promise.withResolvers<void>();
     mockModel((request) => {
       const input = sent(request);
-      if (input.includes("Verified dependency.")) return streamed({ text: "Finished review." });
-      if (input.includes("Found definition.")) return streamed({ text: "Verified dependency." });
-      if (input.includes("Find definition"))
+      if (input.includes("Verified dependency.")) {
+        return streamed({ text: "Finished review." });
+      }
+      if (input.includes("Found definition.")) {
+        return streamed({ text: "Verified dependency." });
+      }
+      if (input.includes("Find definition")) {
         return async () => {
           await leaf.promise;
           return streamed({ text: "Found definition." });
         };
+      }
       return streamed({ text: "Still waiting." });
     });
     const host = subagents();
@@ -791,8 +796,9 @@ describe("runAgent context report", () => {
         "You are a test agent.\n\n# Memory\n\nNotes: prefers tabs.\n\n# Repository guidance\n\nUse pnpm.",
       turnContext: "<turn-context>\nToday\n</turn-context>",
       write: (chunk) => {
-        if (chunk.type === "data-context-usage" && !("transient" in chunk && chunk.transient))
+        if (chunk.type === "data-context-usage" && !("transient" in chunk && chunk.transient)) {
           reports.push((chunk as { data: unknown }).data);
+        }
       },
     });
     const report = reports.at(-1) as { limit: number; window: number; composition: Record<string, number> };
@@ -988,7 +994,9 @@ it("resumes between steps without repeating tools or losing results and usage", 
     const first = await run([{ role: "user", content: "Read a.ts" }], {
       pauseAt: 200,
       write(chunk) {
-        if (chunk.type === "tool-output-available") clock.mockReturnValue(201);
+        if (chunk.type === "tool-output-available") {
+          clock.mockReturnValue(201);
+        }
       },
     });
     expect(first.paused?.progress.steps).toHaveLength(1);
@@ -1021,7 +1029,9 @@ it("hands off mid-batch without repeating completed commands or billing the mode
       env: machine,
       pauseAt: 250_000,
       write(chunk) {
-        if (chunk.type === "tool-input-available") clock.mockReturnValue(250_000);
+        if (chunk.type === "tool-input-available") {
+          clock.mockReturnValue(250_000);
+        }
       },
     });
     expect(machine.log).toEqual([expect.stringContaining("echo hello")]);

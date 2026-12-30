@@ -71,11 +71,13 @@ export function sessionEnvironment(
         where: { id: projectId },
         select: { repository: true, branch: true, userId: true },
       });
-      if (selected.repository?.toLowerCase() !== repository.toLowerCase())
+      if (selected.repository?.toLowerCase() !== repository.toLowerCase()) {
         throw new Error("Publish only to the repository selected for this session.");
+      }
       const { token, defaultBranch } = await requirePushAccess(selected.userId, repository);
-      if (branch === defaultBranch || branch === selected.branch)
+      if (branch === defaultBranch || branch === selected.branch) {
         throw new Error("Create a new agent/<topic> branch before publishing.");
+      }
       const existing = await prisma.sessionPullRequest.findFirst({
         where: { projectId, repoFullName: repository, branch, state: { in: ["OPEN", "DRAFT"] } },
         orderBy: { createdAt: "desc" },

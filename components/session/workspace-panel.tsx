@@ -183,8 +183,12 @@ function RepoChanges({ id, repo, enabled }: { id: string; repo: RepoDiff; enable
 export function ChangesTab({ session, active: enabled }: { session: SessionDetails; active: boolean }) {
   const running = session.machineState === "RUNNING";
   const diff = useSessionDiff(session.id, running && enabled);
-  if (!running) return <MachineUnavailable session={session} icon={FileDiffIcon} />;
-  if (diff.isLoading) return <LoadingLines />;
+  if (!running) {
+    return <MachineUnavailable session={session} icon={FileDiffIcon} />;
+  }
+  if (diff.isLoading) {
+    return <LoadingLines />;
+  }
   if (diff.isError || (diff.data?.truncated && !diff.data.repos.length)) {
     return (
       <Placeholder

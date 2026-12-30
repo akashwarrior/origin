@@ -12,7 +12,9 @@ export const GET = route(
     const userId = await requireUserId(request);
     const { page } = parseSearchParams(request, querySchema, "Invalid branch page");
     const { owner, repo } = await params;
-    if (!SEGMENT.test(owner) || !SEGMENT.test(repo)) throw new HttpError(400, "Invalid repository");
+    if (!SEGMENT.test(owner) || !SEGMENT.test(repo)) {
+      throw new HttpError(400, "Invalid repository");
+    }
     return Response.json(await listBranches(userId, `${owner}/${repo}`, page), {
       headers: { "Cache-Control": "private, no-store" },
     });

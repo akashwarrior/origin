@@ -59,10 +59,16 @@ const success = { stdout: "", stderr: "", exitCode: 0, truncated: false, timedOu
 beforeEach(() => {
   workspace = mkdtempSync(join(tmpdir(), "origin-test-"));
   vi.mocked(docker).mockImplementation(async (args, options) => {
-    if (args[0] === "inspect") return { ...success, stdout: "true" };
-    if (args[0] !== "exec") throw new Error("Unexpected Docker invocation");
+    if (args[0] === "inspect") {
+      return { ...success, stdout: "true" };
+    }
+    if (args[0] !== "exec") {
+      throw new Error("Unexpected Docker invocation");
+    }
     const input = join(workspace, ".stdin");
-    if (options?.stdin !== undefined) writeFileSync(input, options.stdin);
+    if (options?.stdin !== undefined) {
+      writeFileSync(input, options.stdin);
+    }
     const fd = options?.stdin !== undefined ? openSync(input, "r") : undefined;
     const result = spawnSync("bash", ["-c", args.at(-1)!.replaceAll("/workspace/", workspace + "/")], {
       cwd: workspace,
@@ -71,8 +77,12 @@ beforeEach(() => {
       encoding: "utf8",
       env: { ...process.env, ...options?.env },
     });
-    if (fd !== undefined) closeSync(fd);
-    if (result.error) throw result.error;
+    if (fd !== undefined) {
+      closeSync(fd);
+    }
+    if (result.error) {
+      throw result.error;
+    }
     return { ...success, stdout: result.stdout, stderr: result.stderr, exitCode: result.status ?? 1 };
   });
 });
@@ -86,8 +96,12 @@ afterEach(async () => {
 
 it("starts a size-limited local session with its own Docker storage", async () => {
   vi.mocked(docker).mockImplementation(async ([command]) => {
-    if (command === "inspect") return { ...success, exitCode: 1, stderr: "No such container" };
-    if (command === "info") return { ...success, stdout: "16 34359738368" };
+    if (command === "inspect") {
+      return { ...success, exitCode: 1, stderr: "No such container" };
+    }
+    if (command === "info") {
+      return { ...success, stdout: "16 34359738368" };
+    }
     return success;
   });
   await ensureMachine(project);
@@ -113,9 +127,15 @@ it("keeps machine reads and idle sleep separate from the session activity timest
 it("distinguishes inactive containers from inspection failures while reclaiming quota", async () => {
   vi.mocked(docker).mockImplementation(async (args) => {
     const name = args.at(-1);
-    if (name === machineName("gone")) return { ...success, exitCode: 1, stderr: "No such container" };
-    if (name === machineName("unavailable")) return { ...success, exitCode: 1, stderr: "daemon unavailable" };
-    if (name === machineName("invalid")) return success;
+    if (name === machineName("gone")) {
+      return { ...success, exitCode: 1, stderr: "No such container" };
+    }
+    if (name === machineName("unavailable")) {
+      return { ...success, exitCode: 1, stderr: "daemon unavailable" };
+    }
+    if (name === machineName("invalid")) {
+      return success;
+    }
     return { ...success, stdout: "false" };
   });
   vi.mocked(reserveMachine).mockImplementationOnce(async (_, inspect) => {

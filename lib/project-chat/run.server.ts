@@ -138,7 +138,9 @@ export async function startProjectChat(
     if (existing.status === "RUNNING") {
       try {
         const response = await resumeChatStream(existing.id, signal);
-        if (response.status !== 204) return response;
+        if (response.status !== 204) {
+          return response;
+        }
       } catch {
         return chatUnavailable();
       }
@@ -147,7 +149,9 @@ export async function startProjectChat(
       runId: existing.id,
     });
   }
-  if (active) return workspaceBusy();
+  if (active) {
+    return workspaceBusy();
+  }
 
   let body: ChatSubmission;
   if ("retryRunId" in parsedBody) {
@@ -165,7 +169,9 @@ export async function startProjectChat(
       latestRun?.id === parsedBody.retryRunId && canRetryRun(latestRun)
         ? submissionSchema.safeParse(latestRun.submission)
         : null;
-    if (!retry?.success) throw new HttpError(409, "This turn is no longer available to retry.");
+    if (!retry?.success) {
+      throw new HttpError(409, "This turn is no longer available to retry.");
+    }
     body = retry.data;
   } else {
     body = parsedBody.submission;
@@ -173,13 +179,17 @@ export async function startProjectChat(
 
   const logger = new TraceLogger(path.join(process.cwd(), "logs", id));
   const trigger = await submissionTrigger(id, thread.id, body.message, logger);
-  if (!trigger) throw invalidMessage();
+  if (!trigger) {
+    throw invalidMessage();
+  }
   try {
     const stream = await startRun({ thread, requestId, trigger, logger });
     if (typeof stream === "string") {
       for (let i = 0; i < 24; i++) {
         const response = await resumeChatStream(stream, signal);
-        if (response.status !== 204) return response;
+        if (response.status !== 204) {
+          return response;
+        }
         await delay(250, undefined, { signal });
       }
       // The UI reconciles an accepted request with the saved run, even if it already finished.
@@ -188,8 +198,9 @@ export async function startProjectChat(
     return stream ? streamResponse(stream) : chatUnavailable();
   } catch (error) {
     // Two requests raced for the same message or run.
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       return workspaceBusy();
+    }
     throw error;
   }
 }
@@ -220,7 +231,9 @@ async function submissionTrigger(
     },
     select: { id: true, parts: true, updatedAt: true },
   });
-  if (!stored) return null;
+  if (!stored) {
+    return null;
+  }
   const parts = stored.parts as ProjectChatMessage["parts"];
   const submitted = new Map(
     continuation.data.parts.flatMap((part) =>
@@ -232,8 +245,12 @@ async function submissionTrigger(
   const pending = parts.filter(
     (part) => part.type === "tool-requestUserInput" && part.state === "input-available",
   );
-  if (!pending.length || pending.some((part) => !submitted.has((part as { toolCallId: string }).toolCallId)))
+  if (
+    !pending.length ||
+    pending.some((part) => !submitted.has((part as { toolCallId: string }).toolCallId))
+  ) {
     return null;
+  }
   try {
     const answered = parts.map((part) =>
       part.type === "tool-requestUserInput" && part.state === "input-available"
@@ -292,10 +309,12 @@ async function startRun({
     { userId, threadId: thread.id, requestId, trigger, logger },
     async (tx) => {
       const machineState = await lockWorkspace(tx, thread.projectId);
-      if (machineState === "MISSING")
+      if (machineState === "MISSING") {
         throw new HttpError(409, "Workspace missing. Check the workspace panel for recovery options.");
-      if (machineState === "STOPPING")
+      }
+      if (machineState === "STOPPING") {
         throw new HttpError(409, "The workspace is stopping. Try again shortly.");
+      }
       const busy = await tx.chatRun.findFirst({
         where: {
           ...liveRun(),
@@ -306,7 +325,9 @@ async function startRun({
         select: { id: true },
       });
       if (busy) {
-        if (trigger.kind === "background") return null;
+        if (trigger.kind === "background") {
+          return null;
+        }
         throw new HttpError(409, "The thread is busy. Try again when the current run finishes.");
       }
       if (trigger.kind === "background") {
@@ -314,7 +335,9 @@ async function startRun({
           where: { id: thread.id, status: "QUEUED" },
           select: { id: true },
         });
-        if (!queued) return null;
+        if (!queued) {
+          return null;
+        }
       }
       const latest = newMessage
         ? null
@@ -331,7 +354,9 @@ async function startRun({
         throw new HttpError(409, "These questions have changed. Refresh the conversation before answering.");
       }
       const target = message?.id ?? latest?.id ?? null;
-      if (newMessage) await storeUserMessage(tx, thread, newMessage, messageAssetIds([newMessage]));
+      if (newMessage) {
+        await storeUserMessage(tx, thread, newMessage, messageAssetIds([newMessage]));
+      }
       await tx.thread.update({
         where: { id: thread.id },
         data: { status: "RUNNING", finishedAt: null },
@@ -399,7 +424,9 @@ export async function createSession(
       return { thread, target: message.id };
     },
   );
-  if (!result) throw new HttpError(503, "Chat streaming is unavailable. Try again shortly.");
+  if (!result) {
+    throw new HttpError(503, "Chat streaming is unavailable. Try again shortly.");
+  }
   return { id: result.projectId };
 }
 
@@ -423,14 +450,18 @@ async function launchRun(
 ) {
   const runId = crypto.randomUUID();
   const local = queuedRuns ? null : await openLocalRun(threadId, runId);
-  if (!queuedRuns && !local) return null;
+  if (!queuedRuns && !local) {
+    return null;
+  }
   let started = false;
   try {
     const message = trigger.kind === "user" ? trigger.message : null;
     const leaseExpiresAt = queuedRuns ? queueLease() : nextChatRunLease();
     const reserved = await prisma.$transaction(async (tx) => {
       const reservation = await reserve(tx);
-      if (!reservation) return null;
+      if (!reservation) {
+        return null;
+      }
       const { thread, target } = reservation;
       const runRecord = await tx.chatRun.create({
         data: {
@@ -447,7 +478,9 @@ async function launchRun(
       });
       return { thread, runRecord };
     });
-    if (!reserved) return null;
+    if (!reserved) {
+      return null;
+    }
     const { thread, runRecord } = reserved;
     const { projectId } = thread;
     if (!local) {
@@ -455,7 +488,9 @@ async function launchRun(
         await enqueue({ runId });
       } catch (error) {
         await settleFailedRun(runId, "Could not queue the agent. You can retry.");
-        if (!newSession) throw error;
+        if (!newSession) {
+          throw error;
+        }
         await afterThreadRun(thread, {
           status: "failed",
           startedAt: runRecord.createdAt,
@@ -484,13 +519,17 @@ async function launchRun(
     }
     return { projectId, stream: local.stream };
   } finally {
-    if (!started) local?.close();
+    if (!started) {
+      local?.close();
+    }
   }
 }
 
 async function openLocalRun(threadId: string, streamId: string) {
   const registered = registerChatRun(threadId);
-  if (!registered) throw new HttpError(409, "The thread is busy. Try again when the current run finishes.");
+  if (!registered) {
+    throw new HttpError(409, "The thread is busy. Try again when the current run finishes.");
+  }
   let output: ReadableStreamDefaultController<UIChunk> | undefined;
   try {
     const { context, redis } = await chatStreams();
@@ -506,7 +545,9 @@ async function openLocalRun(threadId: string, streamId: string) {
         }),
       ),
     );
-    if (!stream) throw new Error("Chat stream unavailable");
+    if (!stream) {
+      throw new Error("Chat stream unavailable");
+    }
     return {
       run: registered.run,
       redis,
@@ -557,14 +598,18 @@ async function produce({ run, write, close }: Producer, params: Execution, lease
         where: { id: runId, ...liveRun(), stopRequestedAt: null },
         data: { leaseExpiresAt: queueLease() },
       });
-      if (!waiting.count) throw new Error("The run was stopped before handoff.");
+      if (!waiting.count) {
+        throw new Error("The run was stopped before handoff.");
+      }
       await enqueue({ runId, checkpoint: end.paused });
       handedOff = true;
     } else {
       await afterThreadRun(thread, { ...end, target: params.target });
     }
   } finally {
-    if (!handedOff) await backupWorkspace(thread.projectId);
+    if (!handedOff) {
+      await backupWorkspace(thread.projectId);
+    }
   }
   await title;
 }
@@ -575,7 +620,9 @@ export async function consumeAgentJob(ticket: string) {
   const now = Date.now();
   const worker = { invokedAt: now, pauseAt: now + 250_000, deadline: now + 270_000 };
   const job = await claim(ticket);
-  if (!job) return;
+  if (!job) {
+    return;
+  }
   const { runId, checkpoint } = job;
   let record;
   let started = false;
@@ -591,7 +638,9 @@ export async function consumeAgentJob(ticket: string) {
         thread: { select: { ...threadSelect, project: { select: { userId: true } } } },
       },
     });
-    if (!record) return;
+    if (!record) {
+      return;
+    }
     const { thread, requestId, createdAt: startedAt } = record;
     if (record.stopRequestedAt) {
       await settleFailedRun(runId, "You stopped this run.");
@@ -612,14 +661,21 @@ export async function consumeAgentJob(ticket: string) {
         data: { leaseExpiresAt: lease },
       }),
     ]);
-    if (stream.status === "rejected") throw stream.reason;
+    if (stream.status === "rejected") {
+      throw stream.reason;
+    }
     const local = stream.value;
-    if (!local) throw new Error("Chat stream unavailable");
+    if (!local) {
+      throw new Error("Chat stream unavailable");
+    }
     const drained = local.stream.pipeTo(new WritableStream()).catch(console.error);
     try {
-      if (claimed.status === "rejected") throw claimed.reason;
-      if (!claimed.value.count || Date.now() >= lease.getTime())
+      if (claimed.status === "rejected") {
+        throw claimed.reason;
+      }
+      if (!claimed.value.count || Date.now() >= lease.getTime()) {
         throw new Error("Run stopped before starting.");
+      }
       await local.redis.set("origin:agent:stream:" + runId, ticket, { EX: 3600 });
     } catch (error) {
       local.close();
@@ -654,16 +710,19 @@ export async function consumeAgentJob(ticket: string) {
         targetMessage: { select: { id: true, createdAt: true } },
       },
     });
-    if (record)
+    if (record) {
       await afterThreadRun(record.thread, {
         status: "failed",
         text: "The agent was interrupted.",
         startedAt: record.createdAt,
         target: record.targetMessage,
       });
+    }
   } finally {
     // The previous worker deferred its backup to this one. Once started, produce owns it.
-    if (checkpoint && !started && record) await backupWorkspace(record.thread.projectId);
+    if (checkpoint && !started && record) {
+      await backupWorkspace(record.thread.projectId);
+    }
   }
 }
 
@@ -679,7 +738,9 @@ async function nameFromFirstMessage(thread: ThreadRef, text: string) {
       where: { id: thread.projectId },
       select: { title: true },
     });
-    if (project?.title === UNTITLED_SESSION) await titleSessionFromMessage(thread.projectId, text);
+    if (project?.title === UNTITLED_SESSION) {
+      await titleSessionFromMessage(thread.projectId, text);
+    }
   }
 }
 
@@ -699,8 +760,9 @@ async function storeUserMessage(
       },
       data: { claimedAt: new Date() },
     });
-    if (claimed.count !== assetIds.length)
+    if (claimed.count !== assetIds.length) {
       throw new HttpError(400, "One or more attachments are unavailable");
+    }
   }
   const existing = await tx.chatMessage.findUnique({
     where: { id: message.id },
@@ -735,7 +797,9 @@ async function storeUserMessage(
     where: { threadId: thread.id, ...messageBoundaryFilter(existing) },
     select: { id: true },
   });
-  if (newer) throw new HttpError(409, "This message already has a later turn");
+  if (newer) {
+    throw new HttpError(409, "This message already has a later turn");
+  }
 }
 
 type RunScorecard = AgentOutcome["scorecard"] & {
@@ -812,9 +876,13 @@ async function execute({
     ) {
       startup.firstOutputMs = elapsed();
     }
-    if (deadline) chunks.push(chunk);
+    if (deadline) {
+      chunks.push(chunk);
+    }
     builder.apply(chunk);
-    if (!chunk.type.startsWith("text-")) send(chunk);
+    if (!chunk.type.startsWith("text-")) {
+      send(chunk);
+    }
   };
   const activity: ActivityMarker = {
     type: "data-activity",
@@ -823,10 +891,17 @@ async function execute({
   };
   send({ type: "data-run", data: { id: runId, requestId }, transient: true });
   send({ type: "start", messageId: responseId });
-  if (checkpoint) for (const chunk of checkpoint.chunks) write(chunk);
-  else write(activity as UIChunk);
+  if (checkpoint) {
+    for (const chunk of checkpoint.chunks) {
+      write(chunk);
+    }
+  } else {
+    write(activity as UIChunk);
+  }
 
-  if (queuedRuns) run.inbox.refresh = () => receiveSteering(runId, run.inbox);
+  if (queuedRuns) {
+    run.inbox.refresh = () => receiveSteering(runId, run.inbox);
+  }
   const env = sessionEnvironment(thread.projectId, deadline);
   let outcome: AgentOutcome | undefined;
   let aborted = false;
@@ -838,7 +913,9 @@ async function execute({
       subagentHost(thread, runId),
     ]);
     signal.throwIfAborted();
-    if (scorecard.startup) scorecard.startup.agentStartedMs ??= elapsed();
+    if (scorecard.startup) {
+      scorecard.startup.agentStartedMs ??= elapsed();
+    }
     outcome = await runAgent({
       checkpoint: checkpoint?.agent,
       pauseAt: worker?.pauseAt,
@@ -846,7 +923,9 @@ async function execute({
         try {
           await checkpointUsage(userId, thread.projectId, runId, startedAt, scorecard);
         } catch (error) {
-          if (error instanceof HttpError) failure = error.message;
+          if (error instanceof HttpError) {
+            failure = error.message;
+          }
           throw error;
         }
       },
@@ -870,8 +949,9 @@ async function execute({
       if (
         !outcome.paused.progress.pending &&
         lastStart > chunks.findLastIndex((chunk) => chunk.type === "finish-step")
-      )
+      ) {
         chunks.length = lastStart;
+      }
       return { paused: { agent: outcome.paused, prepared, responseId, chunks } };
     }
     signal.throwIfAborted();
@@ -900,9 +980,13 @@ async function execute({
     });
     await logger.write("response.persisted", {});
   } catch (error) {
-    if (error instanceof HttpError) failure = error.message;
+    if (error instanceof HttpError) {
+      failure = error.message;
+    }
     aborted = run.controller.signal.aborted;
-    if (!aborted && signal.aborted) failure = "This step exceeded the worker time limit. You can retry it.";
+    if (!aborted && signal.aborted) {
+      failure = "This step exceeded the worker time limit. You can retry it.";
+    }
     await logger.write("response.incomplete", { error });
     await prisma.chatRun
       .updateMany({
@@ -918,8 +1002,9 @@ async function execute({
     await settleFailedRun(runId, aborted ? "You stopped this run." : failure).catch(console.error);
   } finally {
     // What the run cost, however it ended: failed and stopped runs spend tokens too.
-    if (outcome || scorecard.steps)
+    if (outcome || scorecard.steps) {
       await recordUsage(userId, thread.projectId, runId, startedAt, scorecard).catch(console.error);
+    }
     touchMachine(thread.projectId);
     await logger.flush();
   }
@@ -985,7 +1070,9 @@ async function prepareContext(
       ensureMachine(thread.projectId, signal).then((machine) => {
         if (scorecard.startup) {
           scorecard.startup.workspaceMs = Date.now() - start;
-          if (machine.startup) scorecard.startup.workspace = machine.startup;
+          if (machine.startup) {
+            scorecard.startup.workspace = machine.startup;
+          }
         }
         return machine;
       }),
@@ -994,7 +1081,9 @@ async function prepareContext(
   if (thread.kind === "MAIN" && settings.repository) {
     const checkoutStarted = Date.now();
     await checkoutRepository(machine, settings.repository, settings.branch, settings.userId, signal);
-    if (scorecard.startup) scorecard.startup.checkoutMs = Date.now() - checkoutStarted;
+    if (scorecard.startup) {
+      scorecard.startup.checkoutMs = Date.now() - checkoutStarted;
+    }
   }
   const [instructions, context] = await Promise.all([
     instructionsFor(thread, env, signal),
@@ -1052,7 +1141,9 @@ async function prepareHistory(
   let storedModelParts: ModelMessage[] = [];
   if (continuation) {
     const last = rows.at(-1);
-    if (last?.id !== continuation.id) throw new Error("The questionnaire is no longer the latest message.");
+    if (last?.id !== continuation.id) {
+      throw new Error("The questionnaire is no longer the latest message.");
+    }
     storedModelParts = Array.isArray(last.modelParts) ? (last.modelParts as ModelMessage[]) : [];
     const answers = answeredQuestions(storedModelParts, continuation.parts);
     if (answers) {
@@ -1112,7 +1203,9 @@ async function saveTurn({
       },
       data: { status: "COMMITTED", leaseExpiresAt: null },
     });
-    if (committed.count !== 1) throw new Error("The run has already ended.");
+    if (committed.count !== 1) {
+      throw new Error("The run has already ended.");
+    }
     const now = new Date();
     const kept = builder.parts.filter(
       (part) => !(part.type === "reasoning" && !String(part.text ?? "").trim()),
@@ -1133,8 +1226,9 @@ async function saveTurn({
         ...outcome.responseMessages,
       ] as unknown as Prisma.InputJsonValue,
     };
-    if (continuation) await tx.chatMessage.update({ where: { id: continuation.id }, data });
-    else
+    if (continuation) {
+      await tx.chatMessage.update({ where: { id: continuation.id }, data });
+    } else {
       await tx.chatMessage.create({
         data: {
           id: responseId,
@@ -1143,6 +1237,7 @@ async function saveTurn({
           ...data,
         },
       });
+    }
     if (checkpoint) {
       const stored = { throughMessageId: responseId, ...checkpoint };
       await tx.contextCheckpoint.upsert({
@@ -1157,7 +1252,9 @@ async function saveTurn({
     }
     // Reports this run's agent read are delivered; any it never read wake the thread once it ends.
     const reports = [...run.inbox.handedOver].flatMap((key) => {
-      if (!key.startsWith("subagent:")) return [];
+      if (!key.startsWith("subagent:")) {
+        return [];
+      }
       const [, id, reportId] = key.split(":");
       return reportId ? [{ id, reportId }] : [];
     });
@@ -1201,8 +1298,11 @@ async function saveTurn({
 /** What a thread's agent is told before the conversation, by its role. */
 function instructionsFor(thread: ThreadRef, env: ReturnType<typeof sessionEnvironment>, signal: AbortSignal) {
   const role = agentRole(thread);
-  if (role === "side")
+  if (role === "side") {
     return sideChatInstructions(thread.projectId, thread.branchedFrom as { label?: string } | null);
-  if (role === "main") return agentInstructions(env, signal);
+  }
+  if (role === "main") {
+    return agentInstructions(env, signal);
+  }
   return subagentInstructions(role, env, signal);
 }

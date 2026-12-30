@@ -235,7 +235,9 @@ it("forwards hosted live reload directly to the preview port after authenticatio
     expect(endpoint).toHaveBeenCalledWith("one", target.port);
   } finally {
     client.terminate();
-    for (const peer of upstream.clients) peer.terminate();
+    for (const peer of upstream.clients) {
+      peer.terminate();
+    }
     upstream.close();
     server.close();
   }
@@ -288,7 +290,9 @@ it("streams writes to the app and keeps absolute redirects on the authenticated 
   const received = vi.fn();
   sandbox.on("request", async (req, res) => {
     const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
+    for await (const chunk of req) {
+      chunks.push(chunk);
+    }
     received(req.method, req.url, Buffer.concat(chunks).toString(), req.headers.cookie);
     res
       .writeHead(307, {

@@ -15,7 +15,9 @@ if (process.env.VERCEL === "1") {
     copyFileSync(source, join(target, file));
     const libs = execFileSync("ldd", [source], { encoding: "utf8" });
     for (const [, name, path] of libs.matchAll(/^\s*(lib[\w.+-]*) => (\/\S+)/gm)) {
-      if (copied.has(name) || /^lib(c|m|pthread|rt|dl|resolv)\.so\./.test(name)) continue;
+      if (copied.has(name) || /^lib(c|m|pthread|rt|dl|resolv)\.so\./.test(name)) {
+        continue;
+      }
       copyFileSync(path, join(target, name));
       copied.add(name);
     }

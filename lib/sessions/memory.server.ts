@@ -15,11 +15,15 @@ const select = { id: true, repository: true, content: true, updatedAt: true } as
 
 function clean(content: string, repository: string | null) {
   const text = content.trim();
-  if (!text) throw new HttpError(400, "A note needs some text");
-  if (text.length > MEMORY_NOTE_MAX)
+  if (!text) {
+    throw new HttpError(400, "A note needs some text");
+  }
+  if (text.length > MEMORY_NOTE_MAX) {
     throw new HttpError(400, `Keep a note under ${MEMORY_NOTE_MAX} characters`);
-  if (repository !== null && !REPOSITORY.test(repository))
+  }
+  if (repository !== null && !REPOSITORY.test(repository)) {
     throw new HttpError(400, "Use owner/name for the repository");
+  }
   return text;
 }
 
@@ -68,7 +72,9 @@ export async function saveMemoryNote(
       ...(note.sourceProjectId && { sourceProjectId: note.sourceProjectId }),
     },
   });
-  if (!count) throw new HttpError(404, `No note ${note.id}`);
+  if (!count) {
+    throw new HttpError(404, `No note ${note.id}`);
+  }
   return prisma.memoryNote.findUniqueOrThrow({ where: { id: note.id }, select });
 }
 

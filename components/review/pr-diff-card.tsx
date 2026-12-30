@@ -56,7 +56,9 @@ export function DiffWorkerPool({
 
   useEffect(() => {
     const scroller = scrollContainerRef.current;
-    if (!scroller) return;
+    if (!scroller) {
+      return;
+    }
     virtualizer.setup(scroller);
     return () => virtualizer.cleanUp();
   }, [scrollContainerRef, virtualizer]);
@@ -117,9 +119,13 @@ const patchSizes = new WeakMap<PullRequestFile, { patch: string; unified: number
 
 // Match the renderer's 20px lines, 8px padding and line-info separators.
 export function estimateExpandedHeight(file: PullRequestFile, patch: string | null, split: boolean) {
-  if (!patch || file.renderability !== "patch") return COLLAPSED_CARD_HEIGHT + 52;
+  if (!patch || file.renderability !== "patch") {
+    return COLLAPSED_CARD_HEIGHT + 52;
+  }
   const cached = patchSizes.get(file);
-  if (cached?.patch === patch) return split ? cached.split : cached.unified;
+  if (cached?.patch === patch) {
+    return split ? cached.split : cached.unified;
+  }
 
   let height = COLLAPSED_CARD_HEIGHT + 1 + 16;
   let deletions = 0;
@@ -127,19 +133,27 @@ export function estimateExpandedHeight(file: PullRequestFile, patch: string | nu
   for (let i = 0; i < patch.length;) {
     const prefix = patch[i];
     if (prefix === "@") {
-      if (i > 0) height += 48;
-      else if (!/^@@ -[01][, ]/.test(patch)) height += 40;
+      if (i > 0) {
+        height += 48;
+      } else if (!/^@@ -[01][, ]/.test(patch)) {
+        height += 40;
+      }
       deletions = 0;
     } else {
       height += 20;
-      if (prefix === "-") deletions++;
-      else if (prefix === "+" && deletions > 0) {
+      if (prefix === "-") {
+        deletions++;
+      } else if (prefix === "+" && deletions > 0) {
         paired++;
         deletions--;
-      } else deletions = 0;
+      } else {
+        deletions = 0;
+      }
     }
     const end = patch.indexOf("\n", i);
-    if (end === -1) break;
+    if (end === -1) {
+      break;
+    }
     i = end + 1;
   }
   // A replacement occupies two rows in unified view and one in split view.
@@ -196,25 +210,37 @@ const DiffBody = memo(function DiffBody({
   // Only newly mounted cards skip tokenization during a fling. Keep the real
   // diff layout and line colors, and never downgrade an already highlighted file.
   const [plain, setPlain] = useState(deferHighlight);
-  if (plain && !deferHighlight) setPlain(false);
+  if (plain && !deferHighlight) {
+    setPlain(false);
+  }
 
   // The same blob can have different diffs against different bases.
   const baseDiff = useMemo(() => {
-    if (file.renderability !== "patch" || !patch) return null;
+    if (file.renderability !== "patch" || !patch) {
+      return null;
+    }
     return processFile(toGitPatch(file, patch), {
       cacheKey: `review:${baseSha}:${headSha}:${file.path}`,
       isGitDiff: true,
     });
   }, [file, patch, baseSha, headSha]);
   const fileDiff = useMemo(() => {
-    if (!baseDiff) return null;
-    if (fullContent !== null) return enrichWithContents(baseDiff, fullContent);
-    if (plain) return { ...baseDiff, lang: "text" as const, cacheKey: undefined };
+    if (!baseDiff) {
+      return null;
+    }
+    if (fullContent !== null) {
+      return enrichWithContents(baseDiff, fullContent);
+    }
+    if (plain) {
+      return { ...baseDiff, lang: "text" as const, cacheKey: undefined };
+    }
     return baseDiff;
   }, [baseDiff, fullContent, plain]);
 
   const lineAnnotations = useMemo(() => {
-    if (!threads.length && !draft) return undefined;
+    if (!threads.length && !draft) {
+      return undefined;
+    }
     const byKey = new Map<string, DiffLineAnnotation<AnnotationMeta>>();
     function annotation(side: DraftSite["side"], lineNumber: number) {
       const key = `${side}:${lineNumber}`;
@@ -226,9 +252,13 @@ const DiffBody = memo(function DiffBody({
       return entry.metadata;
     }
     for (const thread of threads) {
-      if (thread.line != null) annotation(thread.side, thread.line).threads.push(thread);
+      if (thread.line != null) {
+        annotation(thread.side, thread.line).threads.push(thread);
+      }
     }
-    if (draft) annotation(draft.side, draft.line).showDraft = true;
+    if (draft) {
+      annotation(draft.side, draft.line).showDraft = true;
+    }
     return [...byKey.values()];
   }, [threads, draft]);
 

@@ -15,7 +15,9 @@ export const webSearch = tool({
   }),
   execute: async ({ query }, { signal }) => {
     const apiKey = process.env.EXA_API_KEY;
-    if (!apiKey) throw new Error("Web search is not set up (EXA_API_KEY is missing).");
+    if (!apiKey) {
+      throw new Error("Web search is not set up (EXA_API_KEY is missing).");
+    }
     const response = await fetch("https://api.exa.ai/search", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-api-key": apiKey },
@@ -27,8 +29,9 @@ export const webSearch = tool({
       }),
       signal,
     });
-    if (!response.ok)
+    if (!response.ok) {
       throw new Error(`Exa API error: ${response.status} - ${(await response.text()).slice(0, 500)}`);
+    }
     const { results = [] } = (await response.json()) as { results?: ExaResult[] };
     return {
       results: results.map(({ title, url, publishedDate, text }) => ({

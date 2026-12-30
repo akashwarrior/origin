@@ -324,7 +324,9 @@ export const PrOverview = memo(function PrOverview({
                 className="flex flex-col gap-2.5"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!updating) onSaveDescription(descriptionDraft, () => setEditingDescription(false));
+                  if (!updating) {
+                    onSaveDescription(descriptionDraft, () => setEditingDescription(false));
+                  }
                 }}
               >
                 <Textarea
@@ -484,7 +486,9 @@ export const PrOverview = memo(function PrOverview({
               onSubmit={(event) => {
                 event.preventDefault();
                 const text = commentText.trim();
-                if (!text || addingComment) return;
+                if (!text || addingComment) {
+                  return;
+                }
                 onAddComment(text, () =>
                   setCommentText((current) => (current === commentText ? "" : current)),
                 );

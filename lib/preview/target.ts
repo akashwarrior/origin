@@ -50,14 +50,17 @@ export function previewConfig(): PreviewConfig {
 
 // Project ids are lowercase Prisma cuids. A separate host per port isolates cookies and browser storage.
 export function previewOrigin({ projectId, port }: Target, config = previewConfig()) {
-  if (!/^[a-z0-9]{1,52}$/.test(projectId) || !previewablePort(port))
+  if (!/^[a-z0-9]{1,52}$/.test(projectId) || !previewablePort(port)) {
     throw new Error("Invalid preview target");
+  }
   return `${config.domain.protocol}//${projectId}-${port}.${config.domain.host}`;
 }
 
 export function parseTarget(host: string, config: PreviewConfig): Target | null {
   const match = /^([a-z0-9]{1,52})-([1-9]\d{0,4})\./.exec(host);
-  if (!match || !previewablePort(Number(match[2]))) return null;
+  if (!match || !previewablePort(Number(match[2]))) {
+    return null;
+  }
   const target = { projectId: match[1], port: Number(match[2]) };
   return previewOrigin(target, config) === `${config.domain.protocol}//${host}` ? target : null;
 }

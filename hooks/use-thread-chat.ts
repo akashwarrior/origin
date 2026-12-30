@@ -50,7 +50,9 @@ function chatError(error: Error) {
     if (APICallError.isInstance(error) && error.statusCode === 409 && typeof body.runId === "string") {
       return { alreadyAccepted: true, message: error.message };
     }
-    if (typeof body.error === "string") return { message: body.error };
+    if (typeof body.error === "string") {
+      return { message: body.error };
+    }
   } catch {
     // Not a JSON body.
   }
@@ -66,7 +68,9 @@ function connect(url: string, streamUrl: string) {
     prepareReconnectToStreamRequest: () => ({ api: streamUrl }),
     prepareSendMessagesRequest: ({ messages, body }) => {
       const requestId = typeof body?.requestId === "string" ? body.requestId : randomUuid();
-      if (receipt?.id !== requestId) receipt = { id: requestId, accepted: false };
+      if (receipt?.id !== requestId) {
+        receipt = { id: requestId, accepted: false };
+      }
       stopped = false;
       return {
         body: body?.retryRunId
@@ -139,7 +143,9 @@ export function useThreadChat({
       sendJson(`${base}/stop${query}`, "POST", { runId }, "Failed to stop run").catch(
         (error: Error & { status?: number }) => {
           // 409: it had already ended.
-          if (error.status !== 409) toast.error(error.message);
+          if (error.status !== 409) {
+            toast.error(error.message);
+          }
         },
       ),
     [base, query],
@@ -152,10 +158,14 @@ export function useThreadChat({
     resume: initialMessages?.length !== 0,
     sendAutomaticallyWhen: ({ messages }) => connection.continues() && answeredUserInput(messages),
     onData(part) {
-      if (part.type !== "data-run") return;
+      if (part.type !== "data-run") {
+        return;
+      }
       activeRunId.current = part.data.id;
       connection.accept(part.data.requestId);
-      if (!threadId) acceptFirstPrompt(projectId, part.data.requestId);
+      if (!threadId) {
+        acceptFirstPrompt(projectId, part.data.requestId);
+      }
       if (pendingStop.current === part.data.requestId) {
         pendingStop.current = null;
         void requestStop(part.data.id);
@@ -167,7 +177,9 @@ export function useThreadChat({
       if (receipt && !receipt.accepted) {
         if (failure.alreadyAccepted) {
           connection.accept(receipt.id);
-          if (!threadId) acceptFirstPrompt(projectId, receipt.id);
+          if (!threadId) {
+            acceptFirstPrompt(projectId, receipt.id);
+          }
           return;
         }
         // Busy conflicts are transient. A rejected first prompt must not replay on each reload.
@@ -179,13 +191,21 @@ export function useThreadChat({
           acceptFirstPrompt(projectId, receipt.id);
         }
         receipt.error = new Error(failure.message, { cause: error });
-        if (receipt.onAccepted) return;
+        if (receipt.onAccepted) {
+          return;
+        }
       }
       toast.error(failure.message);
     },
     onFinish({ isAbort, isDisconnect, isError, finishReason }) {
-      if (!isAbort && !isDisconnect && !isError && (finishReason === "stop" || finishReason === "tool-calls"))
+      if (
+        !isAbort &&
+        !isDisconnect &&
+        !isError &&
+        (finishReason === "stop" || finishReason === "tool-calls")
+      ) {
         onFinished?.();
+      }
       activeRunId.current = null;
       setSettling(true);
       void reconcile().finally(() => setSettling(false));
@@ -196,15 +216,21 @@ export function useThreadChat({
 
   // A turn has started: the session list shows it working (and polls until it isn't).
   useEffect(() => {
-    if (chat.status === "streaming") void client.invalidateQueries({ queryKey: keys.sessions() });
+    if (chat.status === "streaming") {
+      void client.invalidateQueries({ queryKey: keys.sessions() });
+    }
   }, [chat.status, client]);
 
   // Refresh relevant workspace caches as tool calls complete on the live SSE stream (no blind polling).
   const seenToolResults = useRef(new Set<string>());
   useEffect(() => {
-    if (!streaming) return;
+    if (!streaming) {
+      return;
+    }
     const last = chat.messages.at(-1);
-    if (!last || last.role !== "assistant") return;
+    if (!last || last.role !== "assistant") {
+      return;
+    }
     refreshAfterTools(client, projectId, last.parts, seenToolResults.current);
   }, [chat.messages, client, projectId, streaming]);
 
@@ -215,7 +241,9 @@ export function useThreadChat({
       const receipt = connection.receipt();
       const previous = confirmed.current;
       // Undo the SDK's optimistic message or answer even if the refresh fails.
-      if (receipt?.error && !receipt.accepted) setMessages(previous);
+      if (receipt?.error && !receipt.accepted) {
+        setMessages(previous);
+      }
       const last = previous.at(-1);
       const params = new URLSearchParams(query);
       if (last?.metadata?.updatedAt) {
@@ -227,19 +255,26 @@ export function useThreadChat({
         "Failed to check the chat",
         signal,
       ).catch(() => null);
-      if (signal?.aborted || sequence < order.current.applied || receipt !== connection.receipt())
+      if (signal?.aborted || sequence < order.current.applied || receipt !== connection.receipt()) {
         return null;
+      }
       if (!result) {
-        if (!loadedRef.current) setLoadError(true);
+        if (!loadedRef.current) {
+          setLoadError(true);
+        }
         return null;
       }
       order.current.applied = sequence;
       connection.accept(result.run?.requestId);
-      if (!threadId && result.run) acceptFirstPrompt(projectId, result.run.requestId);
+      if (!threadId && result.run) {
+        acceptFirstPrompt(projectId, result.run.requestId);
+      }
       activeRunId.current = result.run?.status === "RUNNING" ? result.run.id : null;
       if (result.run && pendingStop.current === result.run.requestId) {
         pendingStop.current = null;
-        if (result.run.status === "RUNNING") void requestStop(result.run.id);
+        if (result.run.status === "RUNNING") {
+          void requestStop(result.run.id);
+        }
       }
       setSnapshot({ run: result.run, failedRuns: result.failedRuns, thread: result.thread });
       // A running turn's messages come from its stream; take the stored ones otherwise (and on the first load).
@@ -248,8 +283,9 @@ export function useThreadChat({
         setMessages(confirmed.current);
         loadedRef.current = true;
         setLoaded(true);
-        if (result.run?.status !== "RUNNING" && (receipt || result.run || previous.length))
+        if (result.run?.status !== "RUNNING" && (receipt || result.run || previous.length)) {
           void refreshSession(client, projectId);
+        }
       }
       return result.run;
     },
@@ -267,15 +303,23 @@ export function useThreadChat({
   // A turn running without a stream here (started elsewhere, or before a reload): check, and join it.
   const running = snapshot.run?.status === "RUNNING";
   useEffect(() => {
-    if (streaming || (!settling && !running)) return;
+    if (streaming || (!settling && !running)) {
+      return;
+    }
     const controller = new AbortController();
     let timer = 0;
     const check = async () => {
       const current = await reconcile(controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        return;
+      }
       setSettling(false);
-      if (current?.status === "RUNNING") await resumeStream();
-      if (!controller.signal.aborted) timer = window.setTimeout(check, 2_000);
+      if (current?.status === "RUNNING") {
+        await resumeStream();
+      }
+      if (!controller.signal.aborted) {
+        timer = window.setTimeout(check, 2_000);
+      }
     };
     timer = window.setTimeout(check, 2_000);
     return () => {
@@ -287,9 +331,13 @@ export function useThreadChat({
   // Re-sync immediately when a mobile tab wakes from sleep.
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState !== "visible" || streaming) return;
+      if (document.visibilityState !== "visible" || streaming) {
+        return;
+      }
       void reconcile().then((current) => {
-        if (current?.status === "RUNNING") return resumeStream();
+        if (current?.status === "RUNNING") {
+          return resumeStream();
+        }
       });
     };
     document.addEventListener("visibilitychange", onVisible);
@@ -298,24 +346,32 @@ export function useThreadChat({
 
   // A turn this chat didn't start (a report woke the agent, a subagent took up a follow-up): show it, and join it.
   useEffect(() => {
-    if (!latestRunId || streaming || latestRunId === snapshot.run?.id) return;
+    if (!latestRunId || streaming || latestRunId === snapshot.run?.id) {
+      return;
+    }
     const controller = new AbortController();
     void reconcile(controller.signal).then((current) => {
-      if (!controller.signal.aborted && current?.status === "RUNNING") return resumeStream();
+      if (!controller.signal.aborted && current?.status === "RUNNING") {
+        return resumeStream();
+      }
     });
     return () => controller.abort();
   }, [latestRunId, reconcile, resumeStream, snapshot.run?.id, streaming]);
 
   const stop = useCallback(async () => {
     connection.setStopped(true);
-    if (activeRunId.current) return requestStop(activeRunId.current);
+    if (activeRunId.current) {
+      return requestStop(activeRunId.current);
+    }
     const receipt = connection.receipt();
     if (receipt && !receipt.accepted && !receipt.error) {
       pendingStop.current = receipt.id;
       return;
     }
     const current = await reconcile();
-    if (current?.status === "RUNNING") await requestStop(current.id);
+    if (current?.status === "RUNNING") {
+      await requestStop(current.id);
+    }
   }, [connection, reconcile, requestStop]);
 
   const busy = streaming || settling || running;
@@ -323,8 +379,9 @@ export function useThreadChat({
   const { sendMessage } = chat;
   const send = useCallback(
     async (text: string, files: ChatFilePart[] = [], replyTo?: ReplyTo, requestId = randomUuid()) => {
-      if (busy || sending.current || activeRunId.current)
+      if (busy || sending.current || activeRunId.current) {
         throw new Error("Wait for the current run to finish.");
+      }
       sending.current = true;
       const receipt: Receipt = { id: requestId, accepted: false };
       connection.begin(receipt);
@@ -339,13 +396,17 @@ export function useThreadChat({
         sending.current = false;
       });
       await Promise.race([accepted, finished]);
-      if (!receipt.accepted) throw receipt.error ?? new Error("Could not confirm your message was sent");
+      if (!receipt.accepted) {
+        throw receipt.error ?? new Error("Could not confirm your message was sent");
+      }
     },
     [busy, sendMessage, connection],
   );
 
   const retry = useCallback(async () => {
-    if (snapshot.run?.canRetry) await chat.sendMessage(undefined, { body: { retryRunId: snapshot.run.id } });
+    if (snapshot.run?.canRetry) {
+      await chat.sendMessage(undefined, { body: { retryRunId: snapshot.run.id } });
+    }
   }, [chat, snapshot.run]);
 
   // Stable, so streaming a reply doesn't re-render every earlier message.

@@ -32,13 +32,21 @@ function resolveExternalPreviewUrl(
   rawUrl: string,
 ): { port?: number; previewUrl?: string } {
   const parsed = URL.parse(rawUrl);
-  if (!parsed) return {};
-  if (!["localhost", "127.0.0.1", "0.0.0.0"].includes(parsed.hostname)) return {};
+  if (!parsed) {
+    return {};
+  }
+  if (!["localhost", "127.0.0.1", "0.0.0.0"].includes(parsed.hostname)) {
+    return {};
+  }
   const port = parsed.port ? Number(parsed.port) : parsed.protocol === "https:" ? 443 : 80;
-  if (!port) return {};
+  if (!port) {
+    return {};
+  }
   try {
     const base = getPreviewUrl(projectId, port);
-    if (!base) return { port };
+    if (!base) {
+      return { port };
+    }
     const suffix = parsed.pathname + parsed.search + parsed.hash;
     return { port, previewUrl: suffix === "/" ? base : base + suffix };
   } catch {
@@ -49,7 +57,9 @@ function resolveExternalPreviewUrl(
 async function saveScreenshot(projectId: string, shot: BrowserScreenshot) {
   const bytes = Buffer.from(shot.base64, "base64");
   const { width, height, format } = await sharp(bytes).metadata();
-  if (format !== "jpeg") throw new Error("Invalid browser screenshot.");
+  if (format !== "jpeg") {
+    throw new Error("Invalid browser screenshot.");
+  }
   const saved = await saveProjectAsset(projectId, {
     filename: `screenshot-${Date.now()}.jpg`,
     mediaType: "image/jpeg",
@@ -94,7 +104,9 @@ export function sessionBrowserHost(projectId: string): BrowserHost {
     },
     async run(script, { signal, ...options } = {}) {
       const result = await call("run", { script, options }, signal);
-      if (result.screenshot) result.screenshot = await saveScreenshot(projectId, result.screenshot);
+      if (result.screenshot) {
+        result.screenshot = await saveScreenshot(projectId, result.screenshot);
+      }
       return result;
     },
     console: (signal) => call("console", {}, signal),

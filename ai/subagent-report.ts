@@ -35,7 +35,9 @@ const REPORT =
  */
 export function parseSubagentReport(text: string) {
   const match = text.trim().match(REPORT);
-  if (!match) return null;
+  if (!match) {
+    return null;
+  }
   const [, id, name, title, status, rest] = match;
   const body = rest.replace(/\n\nStill running: [^\n]*\.$/, "");
   const returned =

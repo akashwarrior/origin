@@ -53,11 +53,19 @@ function shortPath(path: unknown) {
 }
 
 export function getToolFailureMessage(part: ToolActivityPart) {
-  if (part.state === "output-error") return part.errorText;
-  if (part.state !== "output-available") return null;
+  if (part.state === "output-error") {
+    return part.errorText;
+  }
+  if (part.state !== "output-available") {
+    return null;
+  }
   const output: unknown = part.output;
-  if (typeof output !== "object" || output === null) return null;
-  if ("error" in output && typeof output.error === "string") return output.error;
+  if (typeof output !== "object" || output === null) {
+    return null;
+  }
+  if ("error" in output && typeof output.error === "string") {
+    return output.error;
+  }
   if (
     part.type === "tool-fetchUrl" &&
     "status" in output &&

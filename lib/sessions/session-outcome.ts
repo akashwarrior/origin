@@ -3,16 +3,28 @@ import type { ChatRunStatus, ThreadStatus } from "@/generated/prisma/enums";
 import type { PullSummary, SessionStatus } from "./session-types";
 
 export function pullAttention(pull: PullSummary) {
-  if (!isOpenPull(pull.state)) return null;
-  if (pull.conflict) return "Merge conflicts";
-  if (pull.review === "CHANGES_REQUESTED") return "Changes requested";
-  if (pull.ci === "FAILURE" || pull.ci === "ERROR") return "Checks failed";
+  if (!isOpenPull(pull.state)) {
+    return null;
+  }
+  if (pull.conflict) {
+    return "Merge conflicts";
+  }
+  if (pull.review === "CHANGES_REQUESTED") {
+    return "Changes requested";
+  }
+  if (pull.ci === "FAILURE" || pull.ci === "ERROR") {
+    return "Checks failed";
+  }
   return null;
 }
 
 export function pullDescription(pull: PullSummary) {
-  if (pull.state === "MERGED") return "Merged";
-  if (pull.state === "CLOSED") return "Closed";
+  if (pull.state === "MERGED") {
+    return "Merged";
+  }
+  if (pull.state === "CLOSED") {
+    return "Closed";
+  }
   return [
     pull.state === "DRAFT" ? "Draft" : "Open",
     pull.conflict && "Merge conflicts",
@@ -31,9 +43,15 @@ export function pullDescription(pull: PullSummary) {
 }
 
 function priority(pull: PullSummary) {
-  if (pullAttention(pull)) return 5;
-  if (pull.state === "OPEN") return 4;
-  if (pull.state === "DRAFT") return 3;
+  if (pullAttention(pull)) {
+    return 5;
+  }
+  if (pull.state === "OPEN") {
+    return 4;
+  }
+  if (pull.state === "DRAFT") {
+    return 3;
+  }
   return pull.state === "MERGED" ? 2 : 1;
 }
 
@@ -53,19 +71,38 @@ export function sessionOutcome(input: {
   pull: PullSummary | null;
 }): SessionStatus {
   const { run, thread, subagents, machine, pull } = input;
-  if (subagents || (run?.status === "RUNNING" && run.leaseExpiresAt && run.leaseExpiresAt > new Date()))
+  if (subagents || (run?.status === "RUNNING" && run.leaseExpiresAt && run.leaseExpiresAt > new Date())) {
     return "working";
-  if (thread === "QUEUED") return "queued";
-  if (run?.needsInput) return "awaiting";
-  if (run?.status === "FAILED" || machine === "FAILED" || machine === "MISSING") return "failed";
+  }
+  if (thread === "QUEUED") {
+    return "queued";
+  }
+  if (run?.needsInput) {
+    return "awaiting";
+  }
+  if (run?.status === "FAILED" || machine === "FAILED" || machine === "MISSING") {
+    return "failed";
+  }
   if (pull) {
-    if (pullAttention(pull)) return "pr-attention";
-    if (pull.state === "OPEN") return "pr-open";
-    if (pull.state === "DRAFT") return "pr-draft";
+    if (pullAttention(pull)) {
+      return "pr-attention";
+    }
+    if (pull.state === "OPEN") {
+      return "pr-open";
+    }
+    if (pull.state === "DRAFT") {
+      return "pr-draft";
+    }
     return pull.state === "MERGED" ? "pr-merged" : "pr-closed";
   }
-  if (run?.status === "COMMITTED") return "completed";
-  if (run?.status === "STOPPED") return "stopped";
-  if (machine === "SLEEPING" || machine === "ARCHIVED") return "sleeping";
+  if (run?.status === "COMMITTED") {
+    return "completed";
+  }
+  if (run?.status === "STOPPED") {
+    return "stopped";
+  }
+  if (machine === "SLEEPING" || machine === "ARCHIVED") {
+    return "sleeping";
+  }
   return run ? "failed" : "new";
 }

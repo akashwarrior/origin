@@ -37,7 +37,9 @@ it("reads interrupts that arrived during a worker handoff before calling the mod
   const pending = ["Pause the rollout"];
   inbox.refresh = async () => {
     const content = pending.shift();
-    if (content) inbox.steer("interrupt", { role: "user", content });
+    if (content) {
+      inbox.steer("interrupt", { role: "user", content });
+    }
   };
   await run({ inbox });
   expect(sent(model.calls[0])).toContain("Pause the rollout");

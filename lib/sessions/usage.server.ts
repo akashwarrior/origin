@@ -14,13 +14,16 @@ function startOfMonth(now = new Date()) {
 
 function monthlyLimitUsd() {
   const value = Number(process.env.MONTHLY_USAGE_LIMIT_USD || 50);
-  if (!Number.isFinite(value) || value <= 0)
+  if (!Number.isFinite(value) || value <= 0) {
     throw new Error("Invalid MONTHLY_USAGE_LIMIT_USD. Set a positive USD amount.");
+  }
   return value;
 }
 
 async function daytonaCost(userId: string, since: Date) {
-  if (!usesDaytona) return 0;
+  if (!usesDaytona) {
+    return 0;
+  }
   const sandboxes = await prisma.daytonaSandbox.findMany({
     where: { userId },
     select: { id: true, organizationId: true },
@@ -45,7 +48,9 @@ export async function checkpointUsage(
   startedAt: Date,
   card: Scorecard,
 ) {
-  if (!card.steps) return;
+  if (!card.steps) {
+    return;
+  }
   await recordUsage(userId, projectId, runId, startedAt, card);
   await checkUsageLimit(userId);
 }
@@ -92,8 +97,9 @@ export async function recordUsage(
     !amounts.outputTokens &&
     !amounts.reasoningTokens &&
     !amounts.costUsd
-  )
+  ) {
     return;
+  }
   await prisma.usageRecord.upsert({
     where: { runId_createdAt: { runId, createdAt } },
     update: amounts,
@@ -148,5 +154,7 @@ export async function usageLimitReached(userId: string) {
 
 export async function checkUsageLimit(userId: string) {
   const reached = await usageLimitReached(userId);
-  if (reached) throw new HttpError(429, reached);
+  if (reached) {
+    throw new HttpError(429, reached);
+  }
 }

@@ -43,16 +43,22 @@ export function GitHubSettings({ linkError }: { linkError: string | null }) {
   const pending = connecting || disconnecting;
 
   const disconnect = async () => {
-    if (pending) return;
+    if (pending) {
+      return;
+    }
     setDisconnecting(true);
     try {
       const accounts = await authClient.listAccounts();
-      if (accounts.error) throw new Error(accounts.error.message || "Couldn’t verify your linked accounts");
+      if (accounts.error) {
+        throw new Error(accounts.error.message || "Couldn’t verify your linked accounts");
+      }
       const github = accounts.data.find((linked) => linked.providerId === "github");
       if (github) {
         // Better Auth refuses when GitHub is the only way to sign in to this account.
         const { error } = await authClient.unlinkAccount({ accountId: github.id });
-        if (error) throw new Error(error.message || "Couldn’t disconnect GitHub");
+        if (error) {
+          throw new Error(error.message || "Couldn’t disconnect GitHub");
+        }
         toast.success("GitHub disconnected");
       } else {
         toast.info("GitHub was already disconnected");

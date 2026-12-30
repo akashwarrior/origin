@@ -240,8 +240,9 @@ async function addExample(tx: Prisma.TransactionClient, userId: string, id: stri
     const first = { ...item, prompt: item.prompt, unread: !item.followUp && item.unread };
     await addTurn(tx, threadId, first, pulls, new Date(+start + turnDuration), "opened");
   }
-  if (item.followUp)
+  if (item.followUp) {
     await addTurn(tx, threadId, { ...item.followUp, unread: item.unread }, pulls, end, "updated");
+  }
 }
 
 type Turn = Pick<Example, "reply" | "test" | "question" | "interrupted" | "unread"> & { prompt: string };
@@ -270,7 +271,7 @@ async function addTurn(
   let responseMessageId: string | undefined;
   if (item.reply) {
     const steps: Prisma.InputJsonObject[] = [];
-    if (item.test)
+    if (item.test) {
       steps.push({
         type: "tool-shell",
         toolCallId: randomUUID(),
@@ -282,7 +283,8 @@ async function addTurn(
           output: `PASS  tests/${item.test}.test.ts\nTests  6 passed (6)`,
         },
       });
-    for (const pr of pulls)
+    }
+    for (const pr of pulls) {
       steps.push({
         type: "tool-openPullRequest",
         toolCallId: randomUUID(),
@@ -290,6 +292,7 @@ async function addTurn(
         input: { repoPath: "/workspace", title: pr.title, body: item.reply, draft: pr.state === "DRAFT" },
         output: { repository: repoFullName, status: action, number: pr.number, url: pr.url },
       });
+    }
     const text = { type: "text", text: item.reply };
     const ask = { toolCallId: randomUUID(), input: question };
     const response = await tx.chatMessage.create({
@@ -349,8 +352,9 @@ const {
   options: { email: { type: "string" }, clear: { type: "boolean" } },
 });
 const database = URL.parse(process.env.DATABASE_URL ?? "");
-if (!database || !["localhost", "127.0.0.1", "[::1]"].includes(database.hostname))
+if (!database || !["localhost", "127.0.0.1", "[::1]"].includes(database.hostname)) {
   throw new Error("Set DATABASE_URL to a local PostgreSQL database before running pnpm demo.");
+}
 
 const { default: db } = await import("../lib/prisma.ts");
 
@@ -360,11 +364,14 @@ async function seedDemo() {
     select: { id: true },
     take: 2,
   });
-  if (!users.length)
+  if (!users.length) {
     throw new Error(
       email ? "No account matches that email." : "Sign up in Origin first, then run pnpm demo.",
     );
-  if (users.length !== 1) throw new Error("Choose one account with pnpm demo --email you@example.com");
+  }
+  if (users.length !== 1) {
+    throw new Error("Choose one account with pnpm demo --email you@example.com");
+  }
   const userId = users[0].id;
   const entries = examples.map((item) => ({
     item,
@@ -403,7 +410,9 @@ async function seedDemo() {
       });
       const reserved = new Set([...existing.map((row) => row.id), ...pending.map((row) => row.projectId)]);
       const missing = entries.filter((entry) => !reserved.has(entry.id));
-      for (const { item, id } of missing) await addExample(tx, userId, id, item);
+      for (const { item, id } of missing) {
+        await addExample(tx, userId, id, item);
+      }
       return missing.length;
     },
     { timeout: 15_000 },

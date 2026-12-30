@@ -69,18 +69,25 @@ function narration(parts: ChatPart[]) {
       !step.some(
         (part) => (part.type.startsWith("tool-") || part.type === "dynamic-tool") && isWorkPart(part),
       )
-    )
+    ) {
       return;
+    }
     step.forEach((part, offset) => part.type === "text" && narrated.add(start + offset));
   };
   let texts: number[] = [];
   parts.forEach((part, index) => {
-    if (part.type === "data-activity") texts = [];
-    else if (part.type === "text") texts.push(index);
-    else if (isWorkPart(part)) texts.splice(0).forEach((text) => narrated.add(text));
+    if (part.type === "data-activity") {
+      texts = [];
+    } else if (part.type === "text") {
+      texts.push(index);
+    } else if (isWorkPart(part)) {
+      texts.splice(0).forEach((text) => narrated.add(text));
+    }
   });
   parts.forEach((part, index) => {
-    if (part.type !== "step-start" && part.type !== "data-activity") return;
+    if (part.type !== "step-start" && part.type !== "data-activity") {
+      return;
+    }
     close(index);
     start = index;
   });
@@ -108,15 +115,20 @@ function segmentParts(parts: ChatPart[]): Segment[] {
       isWorkPart(part) ||
       (narrated.has(index) && part.type === "text" && part.text.trim().length > 0)
     ) {
-      if (!open)
+      if (!open) {
         segments.push((open = { type: "work", runId, group: groups++, parts: [], count: 0, lazy: false }));
+      }
       open.parts.push(part);
       open.count += 1;
       if (part.type === "tool-openPullRequest" && part.state === "output-available") {
         const output = part.output;
-        if (output?.status !== "opened" && output?.status !== "updated") continue;
+        if (output?.status !== "opened" && output?.status !== "updated") {
+          continue;
+        }
         const ref = typeof output.url === "string" && parsePullRequestInput(output.url);
-        if (!ref || ref.number !== output.number) continue;
+        if (!ref || ref.number !== output.number) {
+          continue;
+        }
         const title =
           (typeof part.input?.title === "string" && part.input.title.trim()) || `${ref.owner}/${ref.repo}`;
         (open.pullRequests ??= []).push({ ...ref, title, status: output.status });
@@ -133,7 +145,9 @@ function segmentParts(parts: ChatPart[]): Segment[] {
 /** A run's own parts: from its marker to the next one. */
 function getRunParts(parts: ChatPart[], runId: string) {
   const start = parts.findIndex((part) => part.type === "data-activity" && part.data.runId === runId);
-  if (start < 0) return [];
+  if (start < 0) {
+    return [];
+  }
   const next = parts.findIndex((part, index) => index > start && part.type === "data-activity");
   return parts.slice(start, next < 0 ? undefined : next);
 }
@@ -162,10 +176,15 @@ export function failedRunActivity(parts: ChatPart[], runId: string) {
  */
 export function replyParts(parts: ChatPart[]): ChatPart[] {
   return segmentParts(parts).map((segment): ChatPart => {
-    if (segment.type === "part" || segment.type === "data") return segment.part;
-    if (segment.type === "run")
+    if (segment.type === "part" || segment.type === "data") {
+      return segment.part;
+    }
+    if (segment.type === "run") {
       return { type: "data-activity", id: segment.activity.runId, data: segment.activity } as ActivityMarker;
-    if (segment.parts.length === 1) return segment.parts[0];
+    }
+    if (segment.parts.length === 1) {
+      return segment.parts[0];
+    }
     const { runId, group, count, pullRequests } = segment;
     return {
       type: "data-steps",
@@ -183,7 +202,9 @@ export function conversationSegments(parts: ChatPart[]): ConversationSegment[] {
   const published = new Map<string, PublishedPullRequest>();
   let runId = "";
   function finishRun() {
-    for (const pull of published.values()) result.push({ type: "pull-request", runId, pull });
+    for (const pull of published.values()) {
+      result.push({ type: "pull-request", runId, pull });
+    }
     published.clear();
   }
   for (const segment of segmentParts(parts)) {
@@ -195,7 +216,9 @@ export function conversationSegments(parts: ChatPart[]): ConversationSegment[] {
         published.set(`${pull.owner}/${pull.repo}#${pull.number}`.toLowerCase(), pull);
       }
       // A single completed step normally renders directly in the thread. The PR button replaces it.
-      if (segment.count === 1) continue;
+      if (segment.count === 1) {
+        continue;
+      }
     }
     result.push(segment);
   }

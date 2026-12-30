@@ -64,7 +64,9 @@ export async function githubGraphql<T>(
     const status = firstError.type === "NOT_FOUND" ? 404 : firstError.type === "FORBIDDEN" ? 403 : 502;
     throw new HttpError(status, firstError.message || "GitHub GraphQL request failed");
   }
-  if (data.data == null) throw new HttpError(502, "Empty GitHub GraphQL response");
+  if (data.data == null) {
+    throw new HttpError(502, "Empty GitHub GraphQL response");
+  }
   return data.data;
 }
 

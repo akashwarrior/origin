@@ -91,24 +91,34 @@ export const PrFileTreePane = memo(function PrFileTreePane({
   const viewed = useMemo(() => new Set(viewedFiles), [viewedFiles]);
 
   const filteredFiles = useMemo(() => {
-    if (!open) return [];
-    if (!deferredFilter) return files;
+    if (!open) {
+      return [];
+    }
+    if (!deferredFilter) {
+      return files;
+    }
     return files.filter((file) => file.path.toLowerCase().includes(deferredFilter));
   }, [open, files, deferredFilter]);
 
   const tree = useMemo(() => buildFileTree(filteredFiles), [filteredFiles]);
   // New directories from later pages follow the same default as the first page.
   const collapsedDirs = useMemo(() => {
-    if (expandByDefault) return toggledDirs;
+    if (expandByDefault) {
+      return toggledDirs;
+    }
     const collapsed = new Set<string>();
     collectDirectoryKeys(tree, collapsed);
-    for (const key of toggledDirs) collapsed.delete(key);
+    for (const key of toggledDirs) {
+      collapsed.delete(key);
+    }
     return collapsed;
   }, [tree, expandByDefault, toggledDirs]);
 
   const rows = useMemo(() => {
     const visible = flattenVisibleFileTree(tree, collapsedDirs, Boolean(deferredFilter));
-    if (!open || !loadingMore || deferredFilter || collapsedDirs.size) return visible;
+    if (!open || !loadingMore || deferredFilter || collapsedDirs.size) {
+      return visible;
+    }
 
     // Reserve one row per pending file, keeping directory headers next to their children.
     const pending: ((typeof visible)[number] | { type: "pending"; index: number })[] = [];
@@ -118,7 +128,9 @@ export const PrFileTreePane = memo(function PrFileTreePane({
         pending.push({ type: "pending", index });
         continue;
       }
-      while (visible[cursor]?.type === "directory") pending.push(visible[cursor++]);
+      while (visible[cursor]?.type === "directory") {
+        pending.push(visible[cursor++]);
+      }
       pending.push(visible[cursor++]);
     }
     return pending;
@@ -129,7 +141,9 @@ export const PrFileTreePane = memo(function PrFileTreePane({
     for (const node of tree) {
       if (node.type === "directory") {
         hasDir = true;
-        if (!collapsedDirs.has(node.key)) return false;
+        if (!collapsedDirs.has(node.key)) {
+          return false;
+        }
       }
     }
     return hasDir;
@@ -137,7 +151,9 @@ export const PrFileTreePane = memo(function PrFileTreePane({
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el) {
+      return;
+    }
     const prev = previousTree.current;
     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
     if (prev.slots !== slots && prev.maxScroll > 0 && el.scrollTop >= prev.maxScroll - 1) {
@@ -147,9 +163,13 @@ export const PrFileTreePane = memo(function PrFileTreePane({
   }, [slots, rows.length, viewport.height, open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el) {
+      return;
+    }
     const buffer = ROW_HEIGHT * ROW_OVERSCAN;
     let lastTop = el.scrollTop;
     const sync = () => {
@@ -164,8 +184,11 @@ export const PrFileTreePane = memo(function PrFileTreePane({
     const onScroll = () => {
       const delta = Math.abs(el.scrollTop - lastTop);
       lastTop = el.scrollTop;
-      if (delta >= buffer / 2) flushSync(sync);
-      else sync();
+      if (delta >= buffer / 2) {
+        flushSync(sync);
+      } else {
+        sync();
+      }
     };
     sync();
     el.addEventListener("scroll", onScroll, { passive: true });
@@ -180,7 +203,9 @@ export const PrFileTreePane = memo(function PrFileTreePane({
   const centerRow = rows[Math.floor((viewport.scrollTop + viewport.height / 2) / ROW_HEIGHT)];
   const pendingIndex = centerRow?.type === "pending" ? centerRow.index : undefined;
   useEffect(() => {
-    if (open && pendingIndex !== undefined) prioritize(pendingIndex);
+    if (open && pendingIndex !== undefined) {
+      prioritize(pendingIndex);
+    }
   }, [open, pendingIndex, prioritize]);
 
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -190,21 +215,28 @@ export const PrFileTreePane = memo(function PrFileTreePane({
   };
 
   const resize = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging || !paneRef.current) return;
+    if (!dragging || !paneRef.current) {
+      return;
+    }
     const left = paneRef.current.getBoundingClientRect().left;
     const next = Math.round(Math.min(Math.max(event.clientX - left, MIN_WIDTH), MAX_WIDTH));
     setWidth(next);
   };
 
   const endResize = () => {
-    if (dragging) setDragging(false);
+    if (dragging) {
+      setDragging(false);
+    }
   };
 
   const toggleDir = useCallback((dirKey: string) => {
     setToggledDirs((prev) => {
       const next = new Set(prev);
-      if (next.has(dirKey)) next.delete(dirKey);
-      else next.add(dirKey);
+      if (next.has(dirKey)) {
+        next.delete(dirKey);
+      } else {
+        next.add(dirKey);
+      }
       return next;
     });
   }, []);
@@ -212,7 +244,9 @@ export const PrFileTreePane = memo(function PrFileTreePane({
   const toggleAllDirs = useCallback(() => {
     setExpandByDefault(allDirsCollapsed);
     setToggledDirs(new Set());
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
   }, [allDirsCollapsed]);
 
   const handleSelect = useCallback(
@@ -223,7 +257,9 @@ export const PrFileTreePane = memo(function PrFileTreePane({
     [onSelectFile],
   );
 
-  if (!open) return null;
+  if (!open) {
+    return null;
+  }
 
   const firstRow = Math.min(
     Math.floor(viewport.scrollTop / ROW_HEIGHT),
@@ -282,7 +318,9 @@ export const PrFileTreePane = memo(function PrFileTreePane({
           value={filter}
           onChange={(event) => {
             setFilter(event.target.value);
-            if (scrollRef.current) scrollRef.current.scrollTop = 0;
+            if (scrollRef.current) {
+              scrollRef.current.scrollTop = 0;
+            }
           }}
           className="h-8 text-xs"
         />

@@ -46,7 +46,9 @@ export const keys = {
 
 /** Throws the API's `{ error }` message, or `fallback`, when the response is not ok. */
 async function ensureResponseOk(response: Response, fallback: string) {
-  if (response.ok) return;
+  if (response.ok) {
+    return;
+  }
   const body: unknown = await response.json().catch(() => null);
   const message =
     body && typeof body === "object" && "error" in body && typeof body.error === "string" && body.error.trim()
@@ -86,7 +88,9 @@ export const sessionsQuery = (query = "") =>
     initialPageParam: null as string | null,
     queryFn: ({ signal, pageParam }) => {
       const params = new URLSearchParams({ query, limit: "50" });
-      if (pageParam) params.set("cursor", pageParam);
+      if (pageParam) {
+        params.set("cursor", pageParam);
+      }
       return fetchJson<{ sessions: SessionSummary[]; nextCursor: string | null }>(
         `/api/projects?${params}`,
         "Failed to load sessions",
@@ -97,11 +101,16 @@ export const sessionsQuery = (query = "") =>
     refetchOnWindowFocus: true,
     // Statuses change on the server too: a turn ends, a subagent finishes, an idle machine sleeps.
     refetchInterval: ({ state }) => {
-      if (state.error) return false;
+      if (state.error) {
+        return false;
+      }
       const sessions = state.data?.pages.flatMap((page) => page.sessions) ?? [];
-      if (sessions.some((session) => session.status === "working" || session.status === "queued"))
+      if (sessions.some((session) => session.status === "working" || session.status === "queued")) {
         return 15_000;
-      if (sessions.some((session) => session.pullRequestCount)) return 30_000;
+      }
+      if (sessions.some((session) => session.pullRequestCount)) {
+        return 30_000;
+      }
       return sessions.some((session) =>
         ["RUNNING", "BOOTING", "STOPPING", "ARCHIVING"].includes(session.machineState),
       )
@@ -117,13 +126,22 @@ export const sessionQuery = (id: string) =>
     queryFn: ({ signal }) =>
       fetchJson<SessionDetails>(`/api/projects/${id}`, "Failed to load the session", signal),
     refetchInterval: (query) => {
-      if (query.state.error) return false;
+      if (query.state.error) {
+        return false;
+      }
       const data = query.state.data;
-      if (!data) return false;
-      if (["BOOTING", "STOPPING", "ARCHIVING"].includes(data.machineState)) return 4_000;
-      if (data.status === "working" || data.status === "queued") return 15_000;
-      if (data.pullRequests.some((pr) => !pr.syncedAt || pr.ci === "PENDING" || pr.ci === "EXPECTED"))
+      if (!data) {
+        return false;
+      }
+      if (["BOOTING", "STOPPING", "ARCHIVING"].includes(data.machineState)) {
+        return 4_000;
+      }
+      if (data.status === "working" || data.status === "queued") {
         return 15_000;
+      }
+      if (data.pullRequests.some((pr) => !pr.syncedAt || pr.ci === "PENDING" || pr.ci === "EXPECTED")) {
+        return 15_000;
+      }
       return data.pullRequestCount || data.machineState === "RUNNING"
         ? 30_000
         : data.machineState === "NONE"
@@ -159,7 +177,9 @@ export const pullsQuery = (repos: string[], state: "open" | "closed") =>
     initialPageParam: null as string | null,
     queryFn: ({ signal, pageParam }) => {
       const params = new URLSearchParams({ state, repos: repos.join(",") });
-      if (pageParam) params.set("cursor", pageParam);
+      if (pageParam) {
+        params.set("cursor", pageParam);
+      }
       return fetchJson<PullRequestListPage>(
         `/api/github/pulls?${params}`,
         "Failed to load pull requests",
@@ -220,15 +240,23 @@ export function refreshAfterTools(client: QueryClient, id: string, parts: ChatPa
   const scopes = new Set<string>();
   const paths = new Set<string>();
   for (const part of parts) {
-    if (!("toolCallId" in part) || !("state" in part)) continue;
-    if (part.state !== "output-available" && part.state !== "output-error") continue;
-    if (seen.has(part.toolCallId)) continue;
+    if (!("toolCallId" in part) || !("state" in part)) {
+      continue;
+    }
+    if (part.state !== "output-available" && part.state !== "output-error") {
+      continue;
+    }
+    if (seen.has(part.toolCallId)) {
+      continue;
+    }
     seen.add(part.toolCallId);
     if (part.type === "tool-shell") {
       // A shell call may have started or restarted a background process.
       scopes.add("processes");
     } else if (part.type === "tool-editFile" || part.type === "tool-writeFile") {
-      if (part.output?.status !== "success" || !part.output.path.startsWith("/workspace/")) continue;
+      if (part.output?.status !== "success" || !part.output.path.startsWith("/workspace/")) {
+        continue;
+      }
       paths.add(part.output.path.slice("/workspace/".length));
       scopes.add("diff");
       scopes.add("files");
@@ -242,8 +270,12 @@ export function refreshAfterTools(client: QueryClient, id: string, parts: ChatPa
       scopes.add("details");
     }
   }
-  for (const scope of scopes) void client.invalidateQueries({ queryKey: keys.session(id, scope) });
-  for (const path of paths) void client.invalidateQueries({ queryKey: keys.session(id, "file", path) });
+  for (const scope of scopes) {
+    void client.invalidateQueries({ queryKey: keys.session(id, scope) });
+  }
+  for (const path of paths) {
+    void client.invalidateQueries({ queryKey: keys.session(id, "file", path) });
+  }
 }
 
 /**
@@ -268,7 +300,9 @@ export function makeQueryClient() {
     // Every failed change tells the person why; call sites only add what else should happen.
     mutationCache: new MutationCache({
       onError: (error) => {
-        if (!isServer) toast.error(errorMessage(error, "Something went wrong. Try again."));
+        if (!isServer) {
+          toast.error(errorMessage(error, "Something went wrong. Try again."));
+        }
       },
     }),
   });
@@ -278,6 +312,8 @@ let browserClient: QueryClient | undefined;
 
 /** One client for the browser session; the server makes one per request (see `queries.server.ts`). */
 export function getQueryClient() {
-  if (isServer) return makeQueryClient();
+  if (isServer) {
+    return makeQueryClient();
+  }
   return (browserClient ??= makeQueryClient());
 }

@@ -109,7 +109,9 @@ export function DitherOrb({ seed = 0, className, ...props }: GlyphProps & { seed
 /** A stable orb colour for an id, so a subagent keeps the same orb wherever it appears. */
 export function orbSeed(id: string | undefined) {
   let hash = 0;
-  for (const char of id ?? "") hash = (hash * 31 + char.charCodeAt(0)) | 0;
+  for (const char of id ?? "") {
+    hash = (hash * 31 + char.charCodeAt(0)) | 0;
+  }
   return Math.abs(hash);
 }
 
@@ -149,10 +151,11 @@ function Dots({
       {...props}
     >
       {dots.map(([cx, cy], index) => {
-        if (!mode || reduce || (mode === "pulse" && index === 0))
+        if (!mode || reduce || (mode === "pulse" && index === 0)) {
           return (
             <circle key={index} cx={cx} cy={cy} r={r} opacity={dim ? 0.35 : mode === "breathe" ? 0.45 : 1} />
           );
+        }
         const opacity = mode === "breathe" ? [0.25, 0.6, 0.25] : [0.2, 1, 0.2];
         return (
           <motion.circle
@@ -215,7 +218,9 @@ export function WorkingDots({ className, ...props }: GlyphProps) {
         const cx = MATRIX[index % 4];
         const cy = MATRIX[Math.floor(index / 4)];
         const step = MATRIX_RING.indexOf(index);
-        if (step === -1 || reduce) return <circle key={index} cx={cx} cy={cy} r={1.7} opacity={0.6} />;
+        if (step === -1 || reduce) {
+          return <circle key={index} cx={cx} cy={cy} r={1.7} opacity={0.6} />;
+        }
         return pulsingDot(index, cx, cy, (step * DOT_CYCLE) / MATRIX_RING.length);
       })}
     </svg>
@@ -347,7 +352,9 @@ export function PulsingDots({ className, ...props }: GlyphProps) {
       {Array.from({ length: 16 }, (_, index) => {
         const cx = MATRIX[index % 4];
         const cy = MATRIX[Math.floor(index / 4)];
-        if (reduce) return <circle key={index} cx={cx} cy={cy} r={1.7} opacity={0.5} />;
+        if (reduce) {
+          return <circle key={index} cx={cx} cy={cy} r={1.7} opacity={0.5} />;
+        }
         return pulsingDot(index, cx, cy, MATRIX_CENTRE.includes(index) ? 0 : 0.19);
       })}
     </svg>

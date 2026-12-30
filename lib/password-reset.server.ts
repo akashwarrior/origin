@@ -34,7 +34,9 @@ export function emailPasswordOptions() {
                   signal: AbortSignal.timeout(10_000),
                   body: JSON.stringify({ from, to: [user.email], ...resetMessage(link) }),
                 });
-                if (!response.ok) console.error("Resend rejected password reset email", response.status);
+                if (!response.ok) {
+                  console.error("Resend rejected password reset email", response.status);
+                }
               } catch {
                 console.error("Could not reach Resend to send password reset email");
               }

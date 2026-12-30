@@ -63,7 +63,9 @@ export const browser = (host: BrowserHost, signal: AbortSignal, attachImage?: At
           case "preview":
             return await host.preview({ port: input.port, url: input.url, title: input.title }, signal);
           case "open":
-            if (!input.url?.trim()) return { error: "action='open' requires url." };
+            if (!input.url?.trim()) {
+              return { error: "action='open' requires url." };
+            }
             return await host.open(input.url, signal);
           case "snapshot":
             return await host.snapshot(signal);
@@ -72,7 +74,9 @@ export const browser = (host: BrowserHost, signal: AbortSignal, attachImage?: At
             return { url: shot.url, title: shot.title, ...screenshotResult(shot, attachImage) };
           }
           case "run": {
-            if (!input.script?.trim()) return { error: "action='run' requires script." };
+            if (!input.script?.trim()) {
+              return { error: "action='run' requires script." };
+            }
             const { screenshot: shot, ...rest } = await host.run(input.script, {
               screenshot: input.screenshot,
               fullPage: input.fullPage,

@@ -59,7 +59,9 @@ function buildPrContext(details: PullRequestDetails, filesPayload: PullRequestFi
   let used = 0;
   for (const file of filesPayload.files) {
     const patch = filesPayload.patches[file.path];
-    if (!patch) continue;
+    if (!patch) {
+      continue;
+    }
     const block = `### ${file.path}\n\`\`\`diff\n${patch}\n\`\`\``;
     if (used + block.length > DIFF_BUDGET) {
       lines.push(`\n…(remaining diffs omitted; use readPrFile to inspect any file in full)`);
@@ -88,7 +90,9 @@ function prChatTools(userId: string, ref: PullRequestRef, details: PullRequestDe
       execute: async ({ path, ref: which, offset, limit }) => {
         const sha = which === "base" ? details.base.sha : details.head.sha;
         const content = await getPullRequestFileContent(userId, ref, path, sha);
-        if (content === null) return { error: `File not found at ${which}: ${path}` };
+        if (content === null) {
+          return { error: `File not found at ${which}: ${path}` };
+        }
         const allLines = content.split("\n");
         const slice = allLines.slice(offset - 1, offset - 1 + limit);
         const numbered = slice.map((line, i) => `${offset + i}\t${line}`).join("\n");
@@ -119,7 +123,9 @@ async function allChangedFiles(
   let budget = DIFF_BUDGET;
   const keepPatches = (page: PullRequestFilesPayload) => {
     for (const [path, patch] of Object.entries(page.patches)) {
-      if (budget <= 0) break;
+      if (budget <= 0) {
+        break;
+      }
       files.patches[path] = patch;
       budget -= patch.length;
     }
@@ -182,7 +188,9 @@ export async function streamPrChat(
   const chunks = new ReadableStream<UIChunk>({
     start(controller) {
       const write = (chunk: UIChunk) => {
-        if (closed) return;
+        if (closed) {
+          return;
+        }
         try {
           controller.enqueue(chunk);
         } catch {
@@ -205,7 +213,9 @@ export async function streamPrChat(
         onUsage: (usage) => addStepUsage(card, usage),
         onToolEnd: ({ error }) => {
           card.toolCalls++;
-          if (error) card.toolErrors++;
+          if (error) {
+            card.toolErrors++;
+          }
         },
         write,
       })

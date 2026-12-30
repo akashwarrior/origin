@@ -94,14 +94,24 @@ it("excludes dependencies, secrets, ignored files and external symlinks in a wor
   const { expect, source, restored, backup, restore } = workspace(ctx);
   writeFileSync(join(source, ".gitignore"), "ignored\n");
   mkdirSync(join(source, "node_modules"));
-  for (const name of ["ignored", ".env", ".env.local", "node_modules/library", ".npmrc", "key.pem", "app.py"])
+  for (const name of [
+    "ignored",
+    ".env",
+    ".env.local",
+    "node_modules/library",
+    ".npmrc",
+    "key.pem",
+    "app.py",
+  ]) {
     writeFileSync(join(source, name), "data");
+  }
   symlinkSync("/etc/passwd", join(source, "outside"));
   symlinkSync("app.py", join(source, "inside"));
   await restore(await backup());
   expect(readFileSync(join(restored, "inside"), "utf8")).toBe("data");
-  for (const name of ["ignored", ".env", ".env.local", "node_modules", ".npmrc", "key.pem", "outside"])
+  for (const name of ["ignored", ".env", ".env.local", "node_modules", ".npmrc", "key.pem", "outside"]) {
     expect(existsSync(join(restored, name))).toBe(false);
+  }
 });
 
 it("recovers a local repo with detached HEAD and permission-only changes", async (ctx) => {
@@ -152,12 +162,14 @@ it.for([false, true])("recovers a deleted remote branch with local commits = %s"
   git(remote, "checkout", "main");
   git(remote, "branch", "-D", "topic");
   await restore(archive, "build", remote);
-  for (const args of [["rev-parse", "HEAD"], ["diff", "--cached"], ["diff"], ["branch", "--show-current"]])
+  for (const args of [["rev-parse", "HEAD"], ["diff", "--cached"], ["diff"], ["branch", "--show-current"]]) {
     expect(git(copy, ...args)).toEqual(git(repo, ...args));
-  if (local)
+  }
+  if (local) {
     expect(git(copy, "rev-parse", "HEAD^", "refs/tags/local")).toBe(
       git(repo, "rev-parse", "HEAD^", "refs/tags/local"),
     );
+  }
   expect(readFileSync(join(copy, "src/build/index.ts"), "utf8")).toBe("source");
   git(copy, "fsck", "--full");
 });

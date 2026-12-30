@@ -141,10 +141,11 @@ it("charges only the new month's steps on repeated writes after a UTC rollover",
   );
   const delta = { inputTokens: 20, outputTokens: 18, cachedInputTokens: 0, reasoningTokens: 0, costUsd: 1 };
   expect(ledger.upsert).toHaveBeenCalledTimes(2);
-  for (const [write] of ledger.upsert.mock.calls)
+  for (const [write] of ledger.upsert.mock.calls) {
     expect(write).toMatchObject({
       where: { runId_createdAt: { runId: "r", createdAt: month } },
       create: { ...delta, createdAt: month },
       update: delta,
     });
+  }
 });

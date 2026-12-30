@@ -18,8 +18,9 @@ export async function checkFrequency(userId: string, action: keyof typeof limits
   `,
     { keys: [`origin:rate:${action}:${userId}`] },
   );
-  if (Number(count) > limits[action])
+  if (Number(count) > limits[action]) {
     throw new HttpError(429, "Too many requests. Wait a minute and try again.");
+  }
 }
 
 function tryReserve(projectId: string, max: number) {
@@ -27,7 +28,9 @@ function tryReserve(projectId: string, max: number) {
     const [owner] = await tx.$queryRaw<{ id: string }[]>`
       SELECT id FROM "user" WHERE id = (SELECT "userId" FROM "Project" WHERE id = ${projectId}) FOR UPDATE
     `;
-    if (!owner) throw new HttpError(404, "Project not found.");
+    if (!owner) {
+      throw new HttpError(404, "Project not found.");
+    }
     const active = await tx.project.findMany({
       where: {
         userId: owner.id,
@@ -36,7 +39,9 @@ function tryReserve(projectId: string, max: number) {
       },
       select: { id: true, machineState: true, bootStartedAt: true, sandboxId: true },
     });
-    if (active.length >= max) return active;
+    if (active.length >= max) {
+      return active;
+    }
     await tx.project.update({
       where: { id: projectId },
       data: { machineState: "BOOTING", bootStartedAt: new Date(), machineError: null },
@@ -52,9 +57,13 @@ export async function reserveMachine(
   inspect: (id: string) => Promise<MachineState | null>,
 ) {
   const max = Number(process.env.MAX_ACTIVE_MACHINES || 3);
-  if (!Number.isSafeInteger(max) || max < 1) throw new Error("Invalid MAX_ACTIVE_MACHINES.");
+  if (!Number.isSafeInteger(max) || max < 1) {
+    throw new Error("Invalid MAX_ACTIVE_MACHINES.");
+  }
   const active = await tryReserve(projectId, max);
-  if (!active) return;
+  if (!active) {
+    return;
+  }
 
   // Probe outside the account lock. Match the original boot so a concurrent wake keeps its slot.
   await Promise.all(
@@ -63,10 +72,13 @@ export async function reserveMachine(
         machine.machineState === "BOOTING" &&
         machine.bootStartedAt &&
         Date.now() - machine.bootStartedAt.getTime() < BOOT_GRACE_MS
-      )
+      ) {
         return;
+      }
       const state = await inspect(machine.id).catch(() => null);
-      if (state !== "SLEEPING" && state !== "ARCHIVED" && state !== "MISSING") return;
+      if (state !== "SLEEPING" && state !== "ARCHIVED" && state !== "MISSING") {
+        return;
+      }
       const incomplete = machine.machineState === "BOOTING" && machine.bootStartedAt && machine.sandboxId;
       let machineState: MachineState = state;
       let machineError = null;

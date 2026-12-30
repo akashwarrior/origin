@@ -106,14 +106,18 @@ export async function ensureImage(signal?: AbortSignal) {
     timeoutMs: 30_000,
     signal,
   });
-  if (found.exitCode === 0) return;
+  if (found.exitCode === 0) {
+    return;
+  }
   local.machineImageBuild ??= (async () => {
     console.info(`[machine] Building machine image ${IMAGE} (one-time, a few minutes)…`);
     const built = await docker(["build", "-t", IMAGE, "-"], {
       stdin: DOCKERFILE,
       timeoutMs: 30 * 60_000,
     });
-    if (built.exitCode !== 0) throw dockerFailure("Building the machine image", built);
+    if (built.exitCode !== 0) {
+      throw dockerFailure("Building the machine image", built);
+    }
     console.info(`[machine] Machine image ${IMAGE} is ready.`);
   })().finally(() => {
     local.machineImageBuild = undefined;

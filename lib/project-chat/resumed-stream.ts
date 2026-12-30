@@ -28,10 +28,14 @@ export async function observeResumedStream<T>(
   };
 
   signal.addEventListener("abort", onDisconnect, { once: true });
-  if (signal.aborted) onDisconnect();
+  if (signal.aborted) {
+    onDisconnect();
+  }
   try {
     const stream = await Promise.race([opening, disconnected]);
-    if (signal.aborted) throw disconnectError;
+    if (signal.aborted) {
+      throw disconnectError;
+    }
     if (!stream) {
       detach();
       return null;
@@ -47,7 +51,9 @@ export async function observeResumedStream<T>(
         } catch {
           inactiveChecks = 0;
         }
-        if (detached) return;
+        if (detached) {
+          return;
+        }
         if (inactiveChecks >= 2) {
           // Give terminal chunks time to arrive after the producer updates its run.
           detach();
@@ -60,12 +66,16 @@ export async function observeResumedStream<T>(
     return new ReadableStream<T>({
       start(controller) {
         output = controller;
-        if (liveness && checkLiveness) timer = setTimeout(checkLiveness, liveness.intervalMs);
+        if (liveness && checkLiveness) {
+          timer = setTimeout(checkLiveness, liveness.intervalMs);
+        }
       },
       async pull(controller) {
         try {
           const result = await source.read();
-          if (detached) return;
+          if (detached) {
+            return;
+          }
           if (result.done) {
             detach();
             controller.close();
@@ -73,7 +83,9 @@ export async function observeResumedStream<T>(
             controller.enqueue(result.value);
           }
         } catch (error) {
-          if (!detached) controller.error(error);
+          if (!detached) {
+            controller.error(error);
+          }
           detach();
         }
       },
@@ -84,7 +96,9 @@ export async function observeResumedStream<T>(
     });
   } catch (error) {
     detach();
-    if (signal.aborted) void opening.then((stream) => stream?.cancel()).catch(() => undefined);
+    if (signal.aborted) {
+      void opening.then((stream) => stream?.cancel()).catch(() => undefined);
+    }
     throw error;
   }
 }

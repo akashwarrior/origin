@@ -86,8 +86,11 @@ export class UIMessageBuilder {
 
   constructor(parts: UIPart[] = []) {
     this.parts = parts.map((part) => ({ ...part }));
-    for (const part of this.parts)
-      if (typeof part.toolCallId === "string") this.tools.set(part.toolCallId, part);
+    for (const part of this.parts) {
+      if (typeof part.toolCallId === "string") {
+        this.tools.set(part.toolCallId, part);
+      }
+    }
   }
 
   apply(chunk: UIChunk) {
@@ -109,14 +112,18 @@ export class UIMessageBuilder {
       case "text-delta":
       case "reasoning-delta": {
         const part = this.open.get(`${chunk.type === "text-delta" ? "text" : "reasoning"}:${chunk.id}`);
-        if (part) part.text = `${part.text as string}${chunk.delta}`;
+        if (part) {
+          part.text = `${part.text as string}${chunk.delta}`;
+        }
         return;
       }
       case "text-end":
       case "reasoning-end": {
         const key = `${chunk.type === "text-end" ? "text" : "reasoning"}:${chunk.id}`;
         const part = this.open.get(key);
-        if (part) part.state = "done";
+        if (part) {
+          part.state = "done";
+        }
         this.open.delete(key);
         return;
       }
@@ -137,12 +144,16 @@ export class UIMessageBuilder {
         return;
       case "tool-output-available": {
         const part = this.tools.get(chunk.toolCallId);
-        if (part) Object.assign(part, { state: "output-available", output: chunk.output });
+        if (part) {
+          Object.assign(part, { state: "output-available", output: chunk.output });
+        }
         return;
       }
       case "tool-output-error": {
         const part = this.tools.get(chunk.toolCallId);
-        if (part) Object.assign(part, { state: "output-error", errorText: chunk.errorText });
+        if (part) {
+          Object.assign(part, { state: "output-error", errorText: chunk.errorText });
+        }
         return;
       }
       case "steering-message":
@@ -151,12 +162,17 @@ export class UIMessageBuilder {
       default:
         if (chunk.type.startsWith("data-")) {
           const data = chunk as DataChunk;
-          if (data.transient) return;
+          if (data.transient) {
+            return;
+          }
           const existing = data.id
             ? this.parts.find((part) => part.type === data.type && part.id === data.id)
             : undefined;
-          if (existing) existing.data = data.data;
-          else this.parts.push({ type: data.type, ...(data.id && { id: data.id }), data: data.data });
+          if (existing) {
+            existing.data = data.data;
+          } else {
+            this.parts.push({ type: data.type, ...(data.id && { id: data.id }), data: data.data });
+          }
         }
     }
   }

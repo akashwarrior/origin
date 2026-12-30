@@ -25,6 +25,9 @@ const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   {
+    rules: { curly: ["error", "all"] },
+  },
+  {
     files: ["ai/**/*.ts"],
     rules: {
       "no-restricted-imports": ["error", { patterns: [{ group: appOnlyImports, message: boundaryMessage }] }],

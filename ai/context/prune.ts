@@ -32,11 +32,17 @@ export function pruneToolOutputs(
   let oldBefore = 0;
   for (let m = messages.length - 1; m >= 0; m--) {
     const message = messages[m];
-    if (message.role !== "tool") continue;
+    if (message.role !== "tool") {
+      continue;
+    }
     for (let p = message.content.length - 1; p >= 0; p--) {
       const part = message.content[p];
-      if (part.type !== "tool-result" || KEPT_TOOLS.has(part.toolName)) continue;
-      if (part.output.type === "text" && part.output.value === CLEARED_TOOL_OUTPUT) continue;
+      if (part.type !== "tool-result" || KEPT_TOOLS.has(part.toolName)) {
+        continue;
+      }
+      if (part.output.type === "text" && part.output.value === CLEARED_TOOL_OUTPUT) {
+        continue;
+      }
       const tokens = estimateTextTokens(readableJson(part.output));
       if (m > lastStep || kept + tokens <= keepTokens) {
         kept += tokens;
@@ -50,7 +56,9 @@ export function pruneToolOutputs(
     }
   }
   // Old reasoning goes too, but isn't counted: its encrypted form says little about its token count.
-  if (gain < minGain) return { messages, clearedCount: 0 };
+  if (gain < minGain) {
+    return { messages, clearedCount: 0 };
+  }
 
   return {
     clearedCount: cleared.size,
@@ -59,7 +67,9 @@ export function pruneToolOutputs(
         const content = message.content.filter((part) => part.type !== "reasoning");
         return content.length ? [{ ...message, content }] : [];
       }
-      if (message.role !== "tool") return [message];
+      if (message.role !== "tool") {
+        return [message];
+      }
       return [
         {
           ...message,

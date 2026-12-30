@@ -102,7 +102,9 @@ function DemoSidebar({
                 setQuery("");
                 setSearching(false);
               }
-              if (event.key === "Enter" && visible[0]) select(visible[0]);
+              if (event.key === "Enter" && visible[0]) {
+                select(visible[0]);
+              }
             }}
           />
           <InputGroupAddon align="inline-end">
@@ -368,7 +370,9 @@ export function SessionDemo() {
   }, []);
 
   useEffect(() => {
-    if (!visible || step === done) return;
+    if (!visible || step === done) {
+      return;
+    }
     const reduced =
       matchMedia("(prefers-reduced-motion: reduce)").matches ||
       document.documentElement.hasAttribute("data-reduce-motion");

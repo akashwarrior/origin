@@ -39,8 +39,12 @@ let pending: Promise<SessionBrowser> | undefined;
 
 function normalizeUrl(raw: string) {
   const trimmed = raw.trim();
-  if (!trimmed) return "about:blank";
-  if (/^(?:https?|about):/i.test(trimmed)) return trimmed;
+  if (!trimmed) {
+    return "about:blank";
+  }
+  if (/^(?:https?|about):/i.test(trimmed)) {
+    return trimmed;
+  }
   if (/^(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?(?:\/|$)/i.test(trimmed)) {
     return `http://${trimmed}`;
   }
@@ -59,7 +63,9 @@ async function cdpReady() {
 }
 
 async function startContainerChromium(executablePath: string, signal?: AbortSignal) {
-  if (await cdpReady()) return;
+  if (await cdpReady()) {
+    return;
+  }
   const launchScript = `
     set -e
     mkdir -p /tmp/agent/chrome-profile
@@ -103,7 +109,9 @@ async function startContainerChromium(executablePath: string, signal?: AbortSign
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
     signal?.throwIfAborted();
-    if (await cdpReady()) return;
+    if (await cdpReady()) {
+      return;
+    }
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   throw new Error("Timed out waiting for Chromium to start inside the session machine.");
@@ -127,19 +135,27 @@ function browserStatus(session: SessionBrowser): BrowserStatus {
 
 function emitStatus(session: SessionBrowser) {
   const event = browserStatus(session);
-  for (const listener of session.listeners) listener(event);
+  for (const listener of session.listeners) {
+    listener(event);
+  }
 }
 
 function emitFrame(session: SessionBrowser, frame: BrowserFrame) {
   session.lastFrame = frame;
-  for (const listener of session.listeners) listener(frame);
+  for (const listener of session.listeners) {
+    listener(frame);
+  }
 }
 
 async function emitImmediateFrame(session: SessionBrowser) {
-  if (session.closed || session.listeners.size === 0) return;
+  if (session.closed || session.listeners.size === 0) {
+    return;
+  }
   try {
     const buffer = await session.page.screenshot({ type: "jpeg", quality: 82 });
-    if (session.closed) return;
+    if (session.closed) {
+      return;
+    }
     emitFrame(session, { type: "frame", data: buffer.toString("base64"), ...session.viewport });
   } catch {
     // Ignore transient screenshot errors during navigation.
@@ -147,9 +163,13 @@ async function emitImmediateFrame(session: SessionBrowser) {
 }
 
 async function syncScreencast(session: SessionBrowser, restart = false) {
-  if (session.closed) return;
+  if (session.closed) {
+    return;
+  }
   const want = session.listeners.size > 0;
-  if (!restart && want === session.screencasting) return;
+  if (!restart && want === session.screencasting) {
+    return;
+  }
   try {
     if (session.screencasting) {
       await session.cdp.send("Page.stopScreencast").catch(() => undefined);
@@ -187,7 +207,9 @@ async function connectSessionBrowser(signal?: AbortSignal): Promise<SessionBrows
       ],
       { signal, timeoutMs: 45_000 },
     );
-    if (setup.exitCode !== 0) throw new Error("Could not install Playwright in the workspace.");
+    if (setup.exitCode !== 0) {
+      throw new Error("Could not install Playwright in the workspace.");
+    }
   }
   const { chromium } = await import("playwright-core");
   await startContainerChromium(chromium.executablePath(), signal);
@@ -242,7 +264,9 @@ async function connectSessionBrowser(signal?: AbortSignal): Promise<SessionBrows
     }
   });
   page.on("framenavigated", (frame) => {
-    if (frame !== page.mainFrame()) return;
+    if (frame !== page.mainFrame()) {
+      return;
+    }
     session.url = page.url();
     void page
       .title()
@@ -261,7 +285,9 @@ async function connectSessionBrowser(signal?: AbortSignal): Promise<SessionBrows
       metadata: { deviceWidth: number; deviceHeight: number };
     }) => {
       void cdp.send("Page.screencastFrameAck", { sessionId: payload.sessionId }).catch(() => undefined);
-      if (session.closed) return;
+      if (session.closed) {
+        return;
+      }
       const width = payload.metadata.deviceWidth || session.viewport.width;
       const height = payload.metadata.deviceHeight || session.viewport.height;
       emitFrame(session, { type: "frame", data: payload.data, width, height });
@@ -269,10 +295,16 @@ async function connectSessionBrowser(signal?: AbortSignal): Promise<SessionBrows
   );
 
   browser.on("disconnected", () => {
-    if (session.closed) return;
+    if (session.closed) {
+      return;
+    }
     session.closed = true;
-    if (current === session) current = undefined;
-    for (const listener of session.listeners) listener({ type: "closed" });
+    if (current === session) {
+      current = undefined;
+    }
+    for (const listener of session.listeners) {
+      listener({ type: "closed" });
+    }
     session.listeners.clear();
   });
 
@@ -281,7 +313,9 @@ async function connectSessionBrowser(signal?: AbortSignal): Promise<SessionBrows
 }
 
 export function ensureBrowser(signal?: AbortSignal) {
-  if (current?.browser.isConnected()) return Promise.resolve(current);
+  if (current?.browser.isConnected()) {
+    return Promise.resolve(current);
+  }
   return (pending ??= connectSessionBrowser(signal).finally(() => {
     pending = undefined;
   }));
@@ -293,7 +327,9 @@ export function status() {
 
 async function closeBrowser() {
   const session = current;
-  if (!session) return;
+  if (!session) {
+    return;
+  }
   await session.cdp.send("Browser.close").catch(() => undefined);
   await session.browser.close().catch(() => undefined);
 }
@@ -351,9 +387,13 @@ async function inspectElementAt(page: Page, x: number, y: number): Promise<Inspe
   return page.evaluate(
     ({ px, py }) => {
       const el = document.elementFromPoint(px, py);
-      if (!(el instanceof Element) || el === document.documentElement) return null;
+      if (!(el instanceof Element) || el === document.documentElement) {
+        return null;
+      }
       const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return null;
+      if (rect.width <= 0 || rect.height <= 0) {
+        return null;
+      }
 
       let selector = "";
       for (let cur: Element | null = el; cur; cur = cur.parentElement) {
@@ -369,14 +409,22 @@ async function inspectElementAt(page: Page, x: number, y: number): Promise<Inspe
         if (cur.parentElement) {
           const tag = cur.localName;
           const siblings = Array.from(cur.parentElement.children).filter((child) => child.localName === tag);
-          if (siblings.length > 1) part += ":nth-of-type(" + (siblings.indexOf(cur) + 1) + ")";
+          if (siblings.length > 1) {
+            part += ":nth-of-type(" + (siblings.indexOf(cur) + 1) + ")";
+          }
         }
         selector = part + suffix;
-        if (cur === document.body || selector.length > 500) break;
+        if (cur === document.body || selector.length > 500) {
+          break;
+        }
       }
-      if (selector.length > 500) return null;
+      if (selector.length > 500) {
+        return null;
+      }
       const matches = document.querySelectorAll(selector);
-      if (matches.length !== 1 || matches[0] !== el) return null;
+      if (matches.length !== 1 || matches[0] !== el) {
+        return null;
+      }
 
       const cs = window.getComputedStyle(el);
       const tag = el.tagName.toLowerCase();
@@ -449,18 +497,22 @@ async function updateElementStyles(
     ({ selector, styles }) => {
       const matches = document.querySelectorAll(selector);
       const el = matches[0];
-      if (matches.length !== 1 || !(el instanceof HTMLElement || el instanceof SVGElement)) return null;
+      if (matches.length !== 1 || !(el instanceof HTMLElement || el instanceof SVGElement)) {
+        return null;
+      }
       const saved: Record<string, [string, string]> = JSON.parse(el.dataset.__originOrigStyle ?? "{}");
       if (styles) {
         for (const [prop, value] of Object.entries(styles)) {
-          if (!Object.hasOwn(saved, prop))
+          if (!Object.hasOwn(saved, prop)) {
             saved[prop] = [el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)];
+          }
           el.style.setProperty(prop, value);
         }
         el.dataset.__originOrigStyle = JSON.stringify(saved);
       } else {
-        for (const [prop, [value, priority]] of Object.entries(saved))
+        for (const [prop, [value, priority]] of Object.entries(saved)) {
           el.style.setProperty(prop, value, priority);
+        }
         delete el.dataset.__originOrigStyle;
       }
       const { left, top, width, height } = el.getBoundingClientRect();
@@ -480,7 +532,9 @@ async function updateElementStyles(
 export async function handleUserBrowserAction(action: BrowserAction) {
   const session = await ensureBrowser();
   const { page } = session;
-  if (action.type === "inspect") return { element: await inspectElementAt(page, action.x, action.y) };
+  if (action.type === "inspect") {
+    return { element: await inspectElementAt(page, action.x, action.y) };
+  }
   if (action.type === "style" || action.type === "reset-style") {
     const styles = action.type === "style" ? action.styles : null;
     return { rect: await updateElementStyles(session, action.selector, styles) };
@@ -544,7 +598,9 @@ async function captureJpeg(session: SessionBrowser, fullPage: boolean): Promise<
       timeout: 12_000,
     });
   } catch (error) {
-    if (session.closed) throw error;
+    if (session.closed) {
+      throw error;
+    }
     // Playwright's screenshot waits for `document.fonts.ready` and animation stability; fall back
     // directly to CDP capture when slow external fonts or continuous WebGL RAF loops stall it.
     const { data } = await session.cdp.send("Page.captureScreenshot", {
@@ -620,7 +676,9 @@ export const browserTools: Omit<BrowserHost, "ports"> = {
   },
 
   async preview({ url, title }, signal) {
-    if (!url) throw new Error("No active web server found. Start a server or pass a port or url.");
+    if (!url) {
+      throw new Error("No active web server found. Start a server or pass a port or url.");
+    }
     const session = await ensureBrowser(signal);
     await navigateAndSettle(session.page, normalizeUrl(url));
     void emitImmediateFrame(session);
@@ -687,7 +745,9 @@ const SENTINEL = "__ORIGIN_PW_RESULT__:";
     }
     const marker = "\n__ORIGIN_PW_RESULT__:";
     const idx = result.stdout.lastIndexOf(marker);
-    if (idx < 0) throw new Error("Playwright did not return a complete result. Return less output.");
+    if (idx < 0) {
+      throw new Error("Playwright did not return a complete result. Return less output.");
+    }
     const line = result.stdout.slice(idx + marker.length).split("\n", 1)[0];
     const value: unknown = line ? JSON.parse(line) : undefined;
     const actualViewport = session.page.viewportSize();

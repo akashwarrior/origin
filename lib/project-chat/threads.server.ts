@@ -68,9 +68,13 @@ export function mainThread(projectId: string): Promise<ThreadRef> {
 
 /** The thread `threadId` of the session, or its main thread when none is named. */
 export async function requireThread(projectId: string, threadId?: string | null): Promise<ThreadRef> {
-  if (!threadId) return mainThread(projectId);
+  if (!threadId) {
+    return mainThread(projectId);
+  }
   const thread = await prisma.thread.findFirst({ where: { id: threadId, projectId }, select: threadSelect });
-  if (!thread) throw new HttpError(404, "Thread not found");
+  if (!thread) {
+    throw new HttpError(404, "Thread not found");
+  }
   return thread;
 }
 

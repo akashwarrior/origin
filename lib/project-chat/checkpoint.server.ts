@@ -19,7 +19,9 @@ type StoredContextCheckpoint = {
 function assetIdsIn(messages: unknown) {
   const ids = new Set<string>();
   visitContextValues(messages, (value) => {
-    if (isRecord(value) && value.type === "file" && typeof value.assetId === "string") ids.add(value.assetId);
+    if (isRecord(value) && value.type === "file" && typeof value.assetId === "string") {
+      ids.add(value.assetId);
+    }
   });
   return [...ids];
 }
@@ -39,8 +41,9 @@ export async function checkpointMessages(
   assets: AssetStore,
 ): Promise<ModelMessage[]> {
   const messages = checkpoint.checkpointMessages;
-  if (!isModelMessages(messages))
+  if (!isModelMessages(messages)) {
     throw new Error("Stored context checkpoint does not contain valid model messages");
+  }
   const ids = assetIdsIn(messages);
   if (ids.length && (await assets.describe(ids)).length !== ids.length) {
     throw new Error("Stored context checkpoint references unavailable assets");

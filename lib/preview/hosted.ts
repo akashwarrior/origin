@@ -22,7 +22,9 @@ export function hostedPreview(deps: HostedDependencies) {
       const { projectId, port } = grant.target;
       const key = `${projectId}:${port}:${grant.sessionId}`;
       const current = pending.get(key);
-      if (current) return current;
+      if (current) {
+        return current;
+      }
       const check = deps.active(grant).finally(() => pending.delete(key));
       pending.set(key, check);
       return check;
@@ -37,8 +39,9 @@ export function hostedPreview(deps: HostedDependencies) {
       { headers, method: req.method, url: headers["x-origin-path"] },
       upgrade,
     );
-    if ("status" in result)
+    if ("status" in result) {
       return new Response(result.text, { status: result.status, headers: { "cache-control": "no-store" } });
+    }
     if ("location" in result) {
       const response = new Response(null, {
         status: 303,
@@ -48,20 +51,30 @@ export function hostedPreview(deps: HostedDependencies) {
           "referrer-policy": "no-referrer",
         },
       });
-      for (const cookie of result.values) response.headers.append("set-cookie", cookie);
+      for (const cookie of result.values) {
+        response.headers.append("set-cookie", cookie);
+      }
       return response;
     }
     const { target, path, url, monitor, headers: out } = result;
-    if (!result.sandboxId) return unavailable();
+    if (!result.sandboxId) {
+      return unavailable();
+    }
     const authorized = performance.now();
     const endpoint = await deps.endpoint(result.sandboxId, target.port).catch(() => null);
-    if (!endpoint) return unavailable();
+    if (!endpoint) {
+      return unavailable();
+    }
     // Daytona routes by host. Keep the browser on the authenticated Origin host.
     out.host = endpoint.host;
     out["x-daytona-skip-preview-warning"] = "true";
     if (upgrade) {
       // ws generates a fresh handshake. Never copy upgrade responses or cookies to the client.
-      for (const key of Object.keys(out)) if (key.startsWith("sec-websocket-")) delete out[key];
+      for (const key of Object.keys(out)) {
+        if (key.startsWith("sec-websocket-")) {
+          delete out[key];
+        }
+      }
       return upgradeWebSocket((client) => {
         const remote = new WebSocket(
           endpoint.origin.replace(/^http/, "ws") + path,
@@ -108,7 +121,9 @@ export function hostedPreview(deps: HostedDependencies) {
           try {
             const headers = new Headers();
             for (const [name, value] of Object.entries(browserHeaders(response.headers, url, target.port))) {
-              if (value === undefined) continue;
+              if (value === undefined) {
+                continue;
+              }
               for (const part of [value].flat()) {
                 // Redirects and preload links can contain the private signed hostname.
                 headers.append(name, part.replaceAll(endpoint.host, url.host));
@@ -125,7 +140,9 @@ export function hostedPreview(deps: HostedDependencies) {
             );
             const status = response.statusCode ?? 502;
             const empty = req.method === "HEAD" || [204, 205, 304].includes(status);
-            if (empty) response.resume();
+            if (empty) {
+              response.resume();
+            }
             resolve(
               new Response(empty ? null : (Readable.toWeb(response) as ReadableStream<Uint8Array>), {
                 status,
@@ -148,11 +165,13 @@ export function hostedPreview(deps: HostedDependencies) {
         cleanup();
       });
       upstream.on("error", fail);
-      if (req.body)
+      if (req.body) {
         Readable.fromWeb(req.body as import("node:stream/web").ReadableStream<Uint8Array>)
           .on("error", () => upstream.destroy())
           .pipe(upstream);
-      else upstream.end();
+      } else {
+        upstream.end();
+      }
     });
   };
 }

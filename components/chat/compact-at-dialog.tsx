@@ -48,7 +48,9 @@ export function CompactAtDialog({
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setDraft(grouped(value));
+    if (open) {
+      setDraft(grouped(value));
+    }
   }
 
   const digits = draft.replace(/\D/g, "");
@@ -68,7 +70,9 @@ export function CompactAtDialog({
           onSubmit={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            if (!valid) return;
+            if (!valid) {
+              return;
+            }
             onSave(parsed);
             close();
           }}

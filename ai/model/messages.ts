@@ -58,7 +58,9 @@ export type AssistantPart = AssistantMessage["content"][number];
 
 /** The text of a message's text parts. */
 export function messageText(message: ModelMessage) {
-  if (typeof message.content === "string") return message.content;
+  if (typeof message.content === "string") {
+    return message.content;
+  }
   return message.content
     .flatMap((part) =>
       part.type === "text" ? [part.text] : part.type === "checkpoint" ? [formatCheckpoint(part)] : [],

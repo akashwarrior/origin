@@ -8,7 +8,9 @@ export const GET = route(async (request, { params }: RouteContext<"/api/assets/[
     where: { id: (await params).assetId, status: "READY", project: { userId } },
     select: { objectKey: true },
   });
-  if (!asset) throw new HttpError(404, "Asset not found");
+  if (!asset) {
+    throw new HttpError(404, "Asset not found");
+  }
   return new Response(null, {
     status: 307,
     headers: {

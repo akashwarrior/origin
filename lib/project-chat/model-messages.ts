@@ -24,10 +24,12 @@ function userModelMessage(
     content.push({ type: "text", text: `<reply-to source="${who}">\n${reply.text}\n</reply-to>` });
   }
   for (const part of parts) {
-    if (part.type === "text" && part.text) content.push({ type: "text", text: part.text });
+    if (part.type === "text" && part.text) {
+      content.push({ type: "text", text: part.text });
+    }
     if (part.type === "file") {
       const assetId = getAssetIdFromUrl(part.url);
-      if (assetId)
+      if (assetId) {
         content.push({
           type: "file",
           assetId,
@@ -35,20 +37,26 @@ function userModelMessage(
           filename: part.filename,
           size: (part as ChatFilePart).size,
         });
+      }
     }
   }
   return { role: "user", content };
 }
 
 export function rowModelMessages(row: StoredRow): ModelMessage[] {
-  if (row.role === ChatMessageRole.ASSISTANT)
+  if (row.role === ChatMessageRole.ASSISTANT) {
     return Array.isArray(row.modelParts) ? (row.modelParts as ModelMessage[]) : [];
+  }
   const message = userModelMessage(
     row.parts as ProjectChatMessage["parts"],
     row.metadata as ProjectChatMessage["metadata"],
   );
-  if (row.role === ChatMessageRole.BRIEF) message.origin = "brief";
-  if (row.role === ChatMessageRole.REPORT) message.origin = "report";
+  if (row.role === ChatMessageRole.BRIEF) {
+    message.origin = "brief";
+  }
+  if (row.role === ChatMessageRole.REPORT) {
+    message.origin = "report";
+  }
   return row.modelContext
     ? [{ role: "user", origin: "context", content: row.modelContext }, message]
     : [message];

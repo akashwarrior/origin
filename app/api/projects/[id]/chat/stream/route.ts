@@ -9,6 +9,8 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
   const project = await requireProject(request, (await params).id);
   const thread = await requireThread(project.id, threadParam(request));
   const run = await getActiveChatRunId(thread.id);
-  if (!run) return new Response(null, { status: 204 });
+  if (!run) {
+    return new Response(null, { status: 204 });
+  }
   return resumeChatStream(run.id, request.signal).catch(chatUnavailable);
 });

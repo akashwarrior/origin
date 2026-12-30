@@ -19,8 +19,12 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAgentSettings, useUpdateAgentSettings } from "@/hooks/use-sessions";
 
 function depthDescription(depth: number) {
-  if (depth === 0) return "The agent works without subagents.";
-  if (depth === 1) return "Only the main agent can start subagents.";
+  if (depth === 0) {
+    return "The agent works without subagents.";
+  }
+  if (depth === 1) {
+    return "Only the main agent can start subagents.";
+  }
   return `Subagents can delegate up to ${depth} levels deep.`;
 }
 
@@ -50,7 +54,9 @@ export function AgentSettings() {
               value={[String(data.subagentDepth)]}
               disabled={update.isPending}
               onValueChange={(next: string[]) => {
-                if (next[0] !== undefined) update.mutate({ subagentDepth: Number(next[0]) });
+                if (next[0] !== undefined) {
+                  update.mutate({ subagentDepth: Number(next[0]) });
+                }
               }}
             >
               {Array.from({ length: MAX_SUBAGENT_DEPTH + 1 }, (_, level) => (

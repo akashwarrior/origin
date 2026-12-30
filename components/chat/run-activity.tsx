@@ -99,9 +99,13 @@ function StepsDisclosure({
 
   // Keep the newest step in view unless the reader has scrolled up.
   useLayoutEffect(() => {
-    if (!live || !open || !pinned.current) return;
+    if (!live || !open || !pinned.current) {
+      return;
+    }
     const viewport = viewportRef.current;
-    if (viewport) viewport.scrollTop = viewport.scrollHeight;
+    if (viewport) {
+      viewport.scrollTop = viewport.scrollHeight;
+    }
   }, [live, parts, open]);
 
   return (
@@ -177,7 +181,9 @@ export function WorkGroup({
   const [opened, setOpened] = useState(false);
   const history = useRunGroups(projectId, segment.runId, segment.lazy && opened);
   const live = run?.finishedAt === null;
-  if (!segment.lazy && segment.parts.length === 1 && !leading && !live) return renderParts(segment.parts);
+  if (!segment.lazy && segment.parts.length === 1 && !leading && !live) {
+    return renderParts(segment.parts);
+  }
   const parts = segment.lazy ? history.data?.groups[segment.group] : segment.parts;
   const finished = run?.finishedAt ?? null;
   const timed = segment.group === 0 && run && finished !== null;
@@ -218,7 +224,9 @@ export function FailedRunActivity({
 }) {
   const [opened, setOpened] = useState(false);
   const history = useRunGroups(projectId, run.id, opened);
-  if (!run.steps) return null;
+  if (!run.steps) {
+    return null;
+  }
   const stopped = run.status === "STOPPED";
   return (
     <StepsDisclosure

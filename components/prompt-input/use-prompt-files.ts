@@ -43,7 +43,9 @@ function nextId() {
 }
 
 function createPreview(file: File) {
-  if (!file.type.startsWith("image/")) return undefined;
+  if (!file.type.startsWith("image/")) {
+    return undefined;
+  }
   try {
     return URL.createObjectURL(file);
   } catch {
@@ -52,7 +54,9 @@ function createPreview(file: File) {
 }
 
 function revoke(entry: PromptFile) {
-  if (!entry.preview) return;
+  if (!entry.preview) {
+    return;
+  }
   try {
     URL.revokeObjectURL(entry.preview);
   } catch {}
@@ -74,8 +78,12 @@ function usePromptFiles({ maxFiles = 10, maxFileSize, upload, onReject }: Prompt
   React.useEffect(() => {
     const pending = controllers.current;
     return () => {
-      for (const controller of pending.values()) controller.abort();
-      for (const entry of filesRef.current) revoke(entry);
+      for (const controller of pending.values()) {
+        controller.abort();
+      }
+      for (const entry of filesRef.current) {
+        revoke(entry);
+      }
     };
   }, []);
 
@@ -86,7 +94,9 @@ function usePromptFiles({ maxFiles = 10, maxFileSize, upload, onReject }: Prompt
   const start = React.useCallback(
     (entry: PromptFile) => {
       const send = options.current.upload;
-      if (!send) return;
+      if (!send) {
+        return;
+      }
       const controller = new AbortController();
       controllers.current.set(entry.id, controller);
       send(entry.file, {
@@ -98,12 +108,16 @@ function usePromptFiles({ maxFiles = 10, maxFileSize, upload, onReject }: Prompt
         },
       }).then(
         (result) => {
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted) {
+            return;
+          }
           controllers.current.delete(entry.id);
           patch(entry.id, { state: "done", progress: undefined, result });
         },
         (error: unknown) => {
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted) {
+            return;
+          }
           controllers.current.delete(entry.id);
           patch(entry.id, {
             state: "error",
@@ -130,9 +144,9 @@ function usePromptFiles({ maxFiles = 10, maxFileSize, upload, onReject }: Prompt
           size: file.size,
         };
         let reason: string | null = null;
-        if (!isSupportedChatAttachmentType(file.type.toLowerCase()))
+        if (!isSupportedChatAttachmentType(file.type.toLowerCase())) {
           reason = "This file type isn’t supported";
-        else if (maxFileSize !== undefined && file.size > maxFileSize) {
+        } else if (maxFileSize !== undefined && file.size > maxFileSize) {
           reason = `Larger than ${formatBytes(maxFileSize)}`;
         } else if (room <= 0) {
           reason = `You can attach up to ${maxFiles} files`;
@@ -155,7 +169,9 @@ function usePromptFiles({ maxFiles = 10, maxFileSize, upload, onReject }: Prompt
       const next = [...filesRef.current, ...accepted, ...rejected];
       filesRef.current = next;
       setFiles(next);
-      for (const entry of accepted) start(entry);
+      for (const entry of accepted) {
+        start(entry);
+      }
       return { accepted };
     },
     [maxFiles, maxFileSize, start],
@@ -165,7 +181,9 @@ function usePromptFiles({ maxFiles = 10, maxFileSize, upload, onReject }: Prompt
     controllers.current.get(id)?.abort();
     controllers.current.delete(id);
     const entry = filesRef.current.find((f) => f.id === id);
-    if (entry) revoke(entry);
+    if (entry) {
+      revoke(entry);
+    }
     const next = filesRef.current.filter((f) => f.id !== id);
     filesRef.current = next;
     setFiles(next);
@@ -174,7 +192,9 @@ function usePromptFiles({ maxFiles = 10, maxFileSize, upload, onReject }: Prompt
   const retry = React.useCallback(
     (id: string) => {
       const entry = filesRef.current.find((f) => f.id === id);
-      if (!entry || entry.state !== "error" || !entry.retryable) return;
+      if (!entry || entry.state !== "error" || !entry.retryable) {
+        return;
+      }
       const reset = { ...entry, state: "uploading" as const, progress: 0, error: undefined };
       patch(id, reset);
       start(reset);
@@ -186,8 +206,11 @@ function usePromptFiles({ maxFiles = 10, maxFileSize, upload, onReject }: Prompt
     const sent: PromptFile[] = [];
     for (const entry of filesRef.current) {
       revoke(entry);
-      if (entry.state === "done") sent.push({ ...entry, preview: undefined });
-      else controllers.current.get(entry.id)?.abort();
+      if (entry.state === "done") {
+        sent.push({ ...entry, preview: undefined });
+      } else {
+        controllers.current.get(entry.id)?.abort();
+      }
     }
     controllers.current.clear();
     filesRef.current = [];
@@ -196,7 +219,9 @@ function usePromptFiles({ maxFiles = 10, maxFileSize, upload, onReject }: Prompt
   }, []);
 
   const restore = React.useCallback((entries: PromptFile[]) => {
-    if (filesRef.current.length) return false;
+    if (filesRef.current.length) {
+      return false;
+    }
     const next = entries.map((entry) => ({ ...entry, preview: createPreview(entry.file) }));
     filesRef.current = next;
     setFiles(next);

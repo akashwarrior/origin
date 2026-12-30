@@ -110,22 +110,44 @@ const TOOLS: Array<{
 
 function TabIcon({ tab }: { tab: WorkspaceTab }) {
   const className = "size-3.5 shrink-0";
-  if (tab.kind === "file") return <FileTypeIcon path={tab.path ?? ""} className={className} />;
-  if (tab.kind === "launcher") return <SearchIcon className={className} />;
-  if (tab.kind === "subagent") return <SubagentDots seed={orbSeed(tab.threadId)} className={className} />;
-  if (tab.kind === "process") return <SquareTerminalIcon className={className} />;
+  if (tab.kind === "file") {
+    return <FileTypeIcon path={tab.path ?? ""} className={className} />;
+  }
+  if (tab.kind === "launcher") {
+    return <SearchIcon className={className} />;
+  }
+  if (tab.kind === "subagent") {
+    return <SubagentDots seed={orbSeed(tab.threadId)} className={className} />;
+  }
+  if (tab.kind === "process") {
+    return <SquareTerminalIcon className={className} />;
+  }
   const tool = TOOLS.find((entry) => entry.kind === tab.kind)!;
   return <tool.icon className={className} />;
 }
 
 function tabLabel(tab: WorkspaceTab) {
-  if (tab.kind === "launcher") return "New tab";
-  if (tab.kind === "terminal") return "/bin/bash";
-  if (tab.kind === "process") return tab.process ?? "Process";
-  if (tab.kind === "browser") return tab.title || "Browser";
-  if (tab.kind === "side-chat") return tab.title ?? SIDE_CHAT_TITLE;
-  if (tab.kind === "subagent") return tab.title ?? "Subagent";
-  if (tab.kind === "file") return tab.path?.split("/").pop() ?? "File";
+  if (tab.kind === "launcher") {
+    return "New tab";
+  }
+  if (tab.kind === "terminal") {
+    return "/bin/bash";
+  }
+  if (tab.kind === "process") {
+    return tab.process ?? "Process";
+  }
+  if (tab.kind === "browser") {
+    return tab.title || "Browser";
+  }
+  if (tab.kind === "side-chat") {
+    return tab.title ?? SIDE_CHAT_TITLE;
+  }
+  if (tab.kind === "subagent") {
+    return tab.title ?? "Subagent";
+  }
+  if (tab.kind === "file") {
+    return tab.path?.split("/").pop() ?? "File";
+  }
   return TOOLS.find((tool) => tool.kind === tab.kind)!.label;
 }
 
@@ -156,7 +178,9 @@ async function deleteTarget(url: string, fallback: string) {
   try {
     await sendJson(url, "DELETE", undefined, fallback);
   } catch (error) {
-    if (!(error instanceof Error && "status" in error && error.status === 404)) throw error;
+    if (!(error instanceof Error && "status" in error && error.status === 404)) {
+      throw error;
+    }
   }
 }
 
@@ -194,16 +218,22 @@ function useCloseTerminal(projectId: string, workspace: WorkspaceTabs) {
         );
       } else {
         const id = (await tab?.opening?.catch(() => undefined)) ?? terminalId;
-        if (id) await remove(id);
+        if (id) {
+          await remove(id);
+        }
       }
-      for (const match of matches) workspace.close(match.id);
+      for (const match of matches) {
+        workspace.close(match.id);
+      }
     } catch (error) {
       toast.error(errorMessage(error, "Could not close terminal"), {
         action: { label: "Retry", onClick: () => void close(target, stopped) },
       });
     } finally {
       void client.invalidateQueries({ queryKey: keys.session(projectId, "terminals") });
-      if (process && !tab) void client.invalidateQueries({ queryKey: keys.session(projectId, "processes") });
+      if (process && !tab) {
+        void client.invalidateQueries({ queryKey: keys.session(projectId, "processes") });
+      }
     }
   };
   return close;
@@ -406,7 +436,9 @@ function TabBody({
       return <ChangesTab session={session} active={active} />;
     case "terminal":
     case "process":
-      if (tab.kind === "process" && !tab.process) return null;
+      if (tab.kind === "process" && !tab.process) {
+        return null;
+      }
       return (
         <TerminalView
           projectId={session.id}
@@ -450,7 +482,9 @@ function TabBody({
           empty={<SideChatEmpty />}
           takePendingMessage={() => {
             const question = tab.pendingQuestion;
-            if (!question) return undefined;
+            if (!question) {
+              return undefined;
+            }
             workspace.update(tab.id, { pendingQuestion: undefined });
             return { text: question };
           }}
@@ -500,7 +534,9 @@ function Pane({
       className="h-full min-h-0 gap-0 bg-background"
       value={workspace.activeId}
       onValueChange={(id) => {
-        if (typeof id === "string") workspace.activate(id);
+        if (typeof id === "string") {
+          workspace.activate(id);
+        }
       }}
     >
       <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
@@ -521,8 +557,11 @@ function Pane({
                     tab.dirty
                       ? undefined
                       : () => {
-                          if (tab.kind === "terminal" || tab.kind === "process") void closeTerminal(tab);
-                          else workspace.close(tab.id);
+                          if (tab.kind === "terminal" || tab.kind === "process") {
+                            void closeTerminal(tab);
+                          } else {
+                            workspace.close(tab.id);
+                          }
                         }
                   }
                   className={cn(
@@ -560,7 +599,9 @@ function Pane({
                     <DiscardChangesDialog
                       path={tab.path ?? tabLabel(tab)}
                       onDiscard={() => {
-                        if (tab.path) discardDrafts(client, session.id, tab.path);
+                        if (tab.path) {
+                          discardDrafts(client, session.id, tab.path);
+                        }
                         workspace.close(tab.id);
                       }}
                     >

@@ -35,10 +35,13 @@ export const POST = route(
     const userId = await requireUserId(request);
     const ref = parsePullRefParams(await params);
     const payload = await parseJson(request, bodySchema, "Invalid comment");
-    if (payload.kind === "conversation") await addConversationComment(userId, ref, payload.body);
-    else if (payload.kind === "reply")
+    if (payload.kind === "conversation") {
+      await addConversationComment(userId, ref, payload.body);
+    } else if (payload.kind === "reply") {
       await replyToInlineComment(userId, ref, payload.commentId, payload.body);
-    else await createInlineComment(userId, ref, payload);
+    } else {
+      await createInlineComment(userId, ref, payload);
+    }
     return new Response(null, { status: 204 });
   },
 );

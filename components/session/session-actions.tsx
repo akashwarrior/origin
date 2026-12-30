@@ -65,11 +65,15 @@ export function SessionTitleInput({
   const [draft, setDraft] = useState(session.title);
   const finished = useRef(false);
   const finish = (save: boolean) => {
-    if (finished.current) return;
+    if (finished.current) {
+      return;
+    }
     finished.current = true;
     onDone();
     const title = draft.trim();
-    if (!save || !title || title === session.title) return;
+    if (!save || !title || title === session.title) {
+      return;
+    }
     update.mutate({ title });
   };
   // The buttons act on click; keeping focus in the field stops its blur from saving first.
@@ -85,8 +89,12 @@ export function SessionTitleInput({
         onFocus={(event) => event.currentTarget.select()}
         onBlur={() => finish(true)}
         onKeyDown={(event) => {
-          if (event.key === "Enter") finish(true);
-          if (event.key === "Escape") finish(false);
+          if (event.key === "Enter") {
+            finish(true);
+          }
+          if (event.key === "Escape") {
+            finish(false);
+          }
         }}
       />
       <InputGroupAddon align="inline-end" className="gap-0.5">

@@ -17,7 +17,9 @@ function escapeControlCharacters(value: string) {
       i++;
       continue;
     }
-    if (char === '"') inString = !inString;
+    if (char === '"') {
+      inString = !inString;
+    }
     out +=
       inString && char === "\n"
         ? "\\n"
@@ -47,7 +49,9 @@ function parseNested(value: string): unknown {
       } catch {
         // Not the end of the value; try the previous closing bracket.
       }
-      if (value.length - end > 40) break;
+      if (value.length - end > 40) {
+        break;
+      }
     }
     return undefined;
   }
@@ -80,16 +84,24 @@ type PropertySchema = { minimum?: number; maximum?: number; type?: unknown };
 
 export function repairToolInput(input: string, properties: Record<string, PropertySchema> | null) {
   const result = parseObject(input);
-  if (!result) return null;
+  if (!result) {
+    return null;
+  }
   const { parsed } = result;
   let changed = result.escaped;
 
   for (const [key, value] of Object.entries(parsed)) {
     const type = properties?.[key]?.type;
-    if (type !== "array" && type !== "object") continue;
-    if (typeof value !== "string" || !/^\s*[{[]/.test(value)) continue;
+    if (type !== "array" && type !== "object") {
+      continue;
+    }
+    if (typeof value !== "string" || !/^\s*[{[]/.test(value)) {
+      continue;
+    }
     const unwrapped = parseNested(value);
-    if (!unwrapped || typeof unwrapped !== "object") continue;
+    if (!unwrapped || typeof unwrapped !== "object") {
+      continue;
+    }
     parsed[key] = unwrapped;
     changed = true;
   }
@@ -97,7 +109,9 @@ export function repairToolInput(input: string, properties: Record<string, Proper
   if (properties) {
     // One edit sent the common way (oldString/newString at the top level) to a tool that takes a list.
     if (Object.hasOwn(properties, "edits") && !("edits" in parsed) && typeof parsed.oldString === "string") {
-      if (typeof parsed.newString !== "string") return null;
+      if (typeof parsed.newString !== "string") {
+        return null;
+      }
       parsed.edits = [
         { oldString: parsed.oldString, newString: parsed.newString, replaceAll: parsed.replaceAll ?? false },
       ];
@@ -109,7 +123,9 @@ export function repairToolInput(input: string, properties: Record<string, Proper
     // A number just past its limit (15 lines of context where 10 is the most): use the limit.
     for (const [key, schema] of Object.entries(properties)) {
       const value = parsed[key];
-      if (typeof value !== "number") continue;
+      if (typeof value !== "number") {
+        continue;
+      }
       if (typeof schema.maximum === "number" && value > schema.maximum) {
         parsed[key] = schema.maximum;
         changed = true;

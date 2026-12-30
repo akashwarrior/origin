@@ -32,7 +32,9 @@ async function recoverSessions() {
 // Recheck active workspaces first. Rotate through idle ones in bounded batches
 // so missed archive and deletion events are also repaired.
 async function reconcileMachines() {
-  if (!usesDaytona) return;
+  if (!usesDaytona) {
+    return;
+  }
   const select = { ...syncFields, userId: true };
   const [active, idle] = await Promise.all([
     prisma.project.findMany({
@@ -56,10 +58,14 @@ async function reconcileMachines() {
     await Promise.all(
       machines.slice(i, i + 8).map(async ({ userId, ...project }) => {
         try {
-          if ((await syncSandbox(project)) !== "RUNNING") return;
+          if ((await syncSandbox(project)) !== "RUNNING") {
+            return;
+          }
           const limit = limits.get(userId) ?? usageLimitReached(userId);
           limits.set(userId, limit);
-          if (!(await limit)) return;
+          if (!(await limit)) {
+            return;
+          }
           const idle = () => ({
             id: project.id,
             sandboxId: project.sandboxId,
@@ -67,7 +73,9 @@ async function reconcileMachines() {
             machineState: "RUNNING" as const,
             threads: { none: { runs: { some: liveRun() } } },
           });
-          if (!(await prisma.project.findFirst({ where: idle(), select: { id: true } }))) return;
+          if (!(await prisma.project.findFirst({ where: idle(), select: { id: true } }))) {
+            return;
+          }
           // The checkpoint can take seconds. Serialize the final idle check with run
           // admission after that work and keep network requests outside the SQL lock.
           await sleepMachine(project.id, () =>
@@ -102,7 +110,9 @@ export async function maintain() {
 // instances, with the daily cron covering periods when nobody opens the app.
 export async function maintainWhileActive() {
   const { redis } = await chatStreams();
-  if (await redis.set("origin:maintenance:active", "1", { NX: true, EX: 60 })) await maintain();
+  if (await redis.set("origin:maintenance:active", "1", { NX: true, EX: 60 })) {
+    await maintain();
+  }
 }
 
 async function syncPulls() {
@@ -135,7 +145,9 @@ async function cleanup() {
 export function startServerTasks() {
   // Next.js can reload this module during development. Only start one listener and poller.
   const server = globalThis as typeof globalThis & { originTasksStarted?: boolean };
-  if (server.originTasksStarted) return;
+  if (server.originTasksStarted) {
+    return;
+  }
   if (process.env.NODE_ENV === "development" && localPreview()) {
     startPreviewService().on("error", (error) => console.error("Preview proxy unavailable", error));
   }

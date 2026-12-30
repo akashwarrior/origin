@@ -5,8 +5,12 @@ export function graphPullState(pull: { state: "OPEN" | "CLOSED" | "MERGED"; isDr
 }
 
 export function restPullState(pull: { state: string; merged_at: string | null; draft?: boolean }): PullState {
-  if (pull.merged_at) return "MERGED";
-  if (pull.state === "closed") return "CLOSED";
+  if (pull.merged_at) {
+    return "MERGED";
+  }
+  if (pull.state === "closed") {
+    return "CLOSED";
+  }
   return pull.draft ? "DRAFT" : "OPEN";
 }
 

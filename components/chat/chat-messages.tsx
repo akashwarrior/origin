@@ -331,7 +331,9 @@ const UserInputRequest = memo(function UserInputRequest({ part }: { part: UserIn
   // Each question's answer: a choice (an option id), or what was typed in its box.
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting || busy) return;
+    if (submitting || busy) {
+      return;
+    }
     const inputs = Array.from(event.currentTarget.elements).filter(
       (el): el is HTMLInputElement => el instanceof HTMLInputElement,
     );
@@ -474,12 +476,15 @@ function BrowserPreviewChip({ part }: { part: Extract<ToolActivityPart, { type: 
         }
         disabled={!externalUrl && (loading || !url || !openPreview)}
         onClick={(event) => {
-          if (!openPreview || !url) return;
+          if (!openPreview || !url) {
+            return;
+          }
           if (
             externalUrl &&
             (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-          )
+          ) {
             return;
+          }
           event.preventDefault();
           openPreview(url, title);
         }}
@@ -552,9 +557,12 @@ const AssistantMessagePart = memo(function AssistantMessagePart({ part }: { part
 
   if (part.type === "steering-message") {
     const text = part.parts.map((entry) => (entry.type === "text" ? entry.text : "")).join("");
-    if (part.id.startsWith("subagent:"))
+    if (part.id.startsWith("subagent:")) {
       return <SubagentFinished threadId={part.id.split(":")[1]} text={text} />;
-    if (part.id.startsWith(BRIEF_PREFIX)) return <SubagentInterrupt text={text} />;
+    }
+    if (part.id.startsWith(BRIEF_PREFIX)) {
+      return <SubagentInterrupt text={text} />;
+    }
     return (
       <Marker variant="separator">
         <MarkerContent>{steeringLabel(part.id)}</MarkerContent>
@@ -641,7 +649,9 @@ const AssistantMessagePart = memo(function AssistantMessagePart({ part }: { part
       }
     }
 
-    if (part.type === "tool-updatePlan" && complete) return <PlanStep line={line} />;
+    if (part.type === "tool-updatePlan" && complete) {
+      return <PlanStep line={line} />;
+    }
 
     if (outputError) {
       return (
@@ -674,7 +684,9 @@ function SessionPullResult({
 /** A plan update that opens the plan in the Progress tab, where the session has one. */
 function PlanStep({ line }: { line: React.ReactNode }) {
   const openProgress = use(ChatWorkspaceContext)?.openProgress;
-  if (!openProgress) return line;
+  if (!openProgress) {
+    return line;
+  }
   return (
     <Button
       variant="ghost"
@@ -699,11 +711,21 @@ function renderSteps(parts: ChatPart[]) {
 
 /** What a message the harness added to a run was for (its id is set in ai/agent.ts). */
 function steeringLabel(id: string) {
-  if (id === "completion-check") return "Checking the work before finishing";
-  if (id.startsWith("image:")) return "Looking at an image";
-  if (id.startsWith("continue:")) return "Continuing a reply that was cut off";
-  if (id.startsWith("incomplete-plan:")) return "Continuing unfinished plan steps";
-  if (id.startsWith("stuck:")) return "Trying a different approach after repeated failures";
+  if (id === "completion-check") {
+    return "Checking the work before finishing";
+  }
+  if (id.startsWith("image:")) {
+    return "Looking at an image";
+  }
+  if (id.startsWith("continue:")) {
+    return "Continuing a reply that was cut off";
+  }
+  if (id.startsWith("incomplete-plan:")) {
+    return "Continuing unfinished plan steps";
+  }
+  if (id.startsWith("stuck:")) {
+    return "Trying a different approach after repeated failures";
+  }
   return "Note from the harness";
 }
 
@@ -732,11 +754,17 @@ function ChatStatusLine({
       "state" in current &&
       (current.state === "input-streaming" || current.state === "input-available");
     let label = "Deciding what to do next";
-    if (last?.role !== "assistant") label = "Starting agent";
-    else if (parts.at(-1)?.type === "data-activity" && !current) label = "Preparing workspace";
-    else if (current?.type === "reasoning" && current.state === "streaming") label = "Thinking";
-    else if (current?.type === "text") label = "Writing";
-    else if (running) label = isToolActivityPart(current) ? TOOLS[current.type].doing : "Working";
+    if (last?.role !== "assistant") {
+      label = "Starting agent";
+    } else if (parts.at(-1)?.type === "data-activity" && !current) {
+      label = "Preparing workspace";
+    } else if (current?.type === "reasoning" && current.state === "streaming") {
+      label = "Thinking";
+    } else if (current?.type === "text") {
+      label = "Writing";
+    } else if (running) {
+      label = isToolActivityPart(current) ? TOOLS[current.type].doing : "Working";
+    }
     return (
       <TraceLine status="running" className="mt-4 text-foreground">
         <TraceIcon>{label === "Thinking" ? <ThinkingMark /> : <WorkingMark />}</TraceIcon>
@@ -745,8 +773,12 @@ function ChatStatusLine({
     );
   }
   // The agent's turn ended, but subagents it started are still at work: their reports will wake it.
-  if (working.length) return <WaitingOnSubagents subagents={working} />;
-  if (last?.role !== "assistant") return null;
+  if (working.length) {
+    return <WaitingOnSubagents subagents={working} />;
+  }
+  if (last?.role !== "assistant") {
+    return null;
+  }
   const awaitingAnswer = latestStep.some(
     (part) => part.type === "tool-requestUserInput" && part.state === "input-available",
   );
@@ -787,9 +819,12 @@ const ChatMessageItem = memo(function ChatMessageItem({
     [isUserMessage, message.parts],
   );
   const report = isUserMessage && message.metadata?.kind === "report" ? message.metadata.subagent : undefined;
-  if (report && absorbed) return null;
-  if (report)
+  if (report && absorbed) {
+    return null;
+  }
+  if (report) {
     return <SubagentFinished threadId={report.threadId} text={getMessageText(message)} className="my-1" />;
+  }
   const attachments = isUserMessage ? getMessageFiles(message) : [];
   const text = isUserMessage ? getMessageText(message) : "";
 
@@ -858,7 +893,9 @@ function ReplySegments({
 }) {
   const runs = new Map<string, Extract<ConversationSegment, { type: "run" }>["activity"]>();
   for (const segment of segments) {
-    if (segment.type === "run") runs.set(segment.activity.runId, segment.activity);
+    if (segment.type === "run") {
+      runs.set(segment.activity.runId, segment.activity);
+    }
   }
   const lastText = segments.findLastIndex(
     (segment) => segment.type === "part" && segment.part.type === "text",
@@ -872,7 +909,9 @@ function ReplySegments({
     <>
       {!reportsInGroup && waking}
       {segments.map((segment, index) => {
-        if (segment.type === "run" || segment.type === "data") return null;
+        if (segment.type === "run" || segment.type === "data") {
+          return null;
+        }
         if (segment.type === "pull-request") {
           const { runId, pull } = segment;
           return <SessionPullResult key={`${runId}:${pullRequestPath(pull)}`} pull={pull} />;
@@ -891,8 +930,9 @@ function ReplySegments({
           );
         }
         const { part } = segment;
-        if (part.type !== "text" || !showActions)
+        if (part.type !== "text" || !showActions) {
           return <AssistantMessagePart key={`${part.type}:${index}`} part={part} />;
+        }
         // Each block's toolbar sits on its own text, not over the steps above it.
         return (
           <div key={`text:${index}`} className="group/reply relative">
@@ -960,12 +1000,16 @@ function groupWakingReports(messages: ChatMessage[]) {
       pending.length &&
       message.parts.some((part) => part.type === "data-activity")
     ) {
-      for (const report of pending) absorbed.add(report.id);
+      for (const report of pending) {
+        absorbed.add(report.id);
+      }
       // A stopped subagent's report shows nothing (its "Stopped …" step says it).
       const shown = pending.filter(
         (report) => parseSubagentReport(getMessageText(report))?.status !== "stopped",
       );
-      if (shown.length) byReply.set(message.id, shown);
+      if (shown.length) {
+        byReply.set(message.id, shown);
+      }
     }
     pending = [];
   }
@@ -990,8 +1034,9 @@ export const ChatMessages = memo(function ChatMessages({
   }, [messages, onReply, busy, onSubmitUserInput]);
   const failedByMessage = useMemo(() => {
     const byMessage = new Map<string, FailedChatRun[]>();
-    for (const run of failedRuns)
+    for (const run of failedRuns) {
       byMessage.set(run.targetMessageId, [...(byMessage.get(run.targetMessageId) ?? []), run]);
+    }
     return byMessage;
   }, [failedRuns]);
   const waking = useMemo(() => groupWakingReports(messages), [messages]);

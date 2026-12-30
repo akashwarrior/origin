@@ -77,7 +77,7 @@ it("restores a multi-megabyte archive in one upload and cleans up when verificat
   vi.stubEnv("DAYTONA_API_KEY", "test-key");
   vi.stubGlobal("fetch", async (input: string, options: RequestInit) => {
     const url = new URL(input);
-    if (url.pathname === "/api/sandbox/" + name)
+    if (url.pathname === "/api/sandbox/" + name) {
       return Response.json({
         id: "box",
         name,
@@ -87,19 +87,24 @@ it("restores a multi-megabyte archive in one upload and cleans up when verificat
         state: "started",
         toolboxProxyUrl: "https://proxy.app.daytona.io/toolbox",
       });
+    }
     const file = url.searchParams.get("path")!;
     if (url.pathname === "/toolbox/box/files/upload-v2") {
       const blob = (options.body as FormData).get("file") as Blob;
       uploads.push(file);
       writeFileSync(file, Buffer.from(await blob.arrayBuffer()), { flag: "wx" });
     } else if (url.pathname === "/toolbox/box/process/execute") {
-      if (uploads.length > 1) return Response.json({ exitCode: 1 });
+      if (uploads.length > 1) {
+        return Response.json({ exitCode: 1 });
+      }
       execFileSync("bash", ["-c", JSON.parse(String(options.body)).command]);
       return Response.json({ exitCode: 0 });
     } else if (url.pathname === "/toolbox/box/files" && options.method === "DELETE") {
       removed.push(file);
       rmSync(file);
-    } else throw new Error("Unexpected request");
+    } else {
+      throw new Error("Unexpected request");
+    }
     return new Response(null, { status: 204 });
   });
   try {
@@ -115,7 +120,11 @@ it("restores a multi-megabyte archive in one upload and cleans up when verificat
     forgetToolbox(name);
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
-    for (const file of uploads) rmSync(file, { force: true });
-    for (const dir of [source, workspace]) rmSync(dir, { recursive: true, force: true });
+    for (const file of uploads) {
+      rmSync(file, { force: true });
+    }
+    for (const dir of [source, workspace]) {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });

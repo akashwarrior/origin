@@ -53,7 +53,9 @@ class Tail {
 export function runProcess(binary: string, args: string[], options: ProcessOptions): Promise<ProcessResult> {
   return new Promise((resolve, reject) => {
     const { signal } = options;
-    if (signal?.aborted) return reject(signal.reason ?? new Error("Cancelled"));
+    if (signal?.aborted) {
+      return reject(signal.reason ?? new Error("Cancelled"));
+    }
 
     const child = spawn(binary, args, {
       cwd: options.cwd,
@@ -96,12 +98,16 @@ export function runProcess(binary: string, args: string[], options: ProcessOptio
       signal?.removeEventListener("abort", abort);
     };
     child.once("error", (error) => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       done();
       reject(/ENOENT/.test(String(error)) ? new Error(`${binary} is not installed or not on PATH.`) : error);
     });
     child.once("close", (code) => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       done();
       resolve({
         exitCode: code ?? (timedOut ? 124 : 137),

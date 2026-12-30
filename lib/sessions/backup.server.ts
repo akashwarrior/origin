@@ -29,8 +29,9 @@ function verifyArchive(bytes: Uint8Array) {
     archive.length < 86 ||
     archive.readUInt32LE(archive.length - 86) !== 0x06054b50 ||
     archive.toString("utf8", archive.length - 64) !== digest
-  )
+  ) {
     throw new Error("Incomplete workspace backup.");
+  }
   return digest;
 }
 
@@ -56,7 +57,9 @@ export async function saveBackup(projectId: string, machine: Container, signal: 
     where: { id: projectId },
     select: { machineState: true, repository: true, restorePending: true, sandboxId: true, backupAt: true },
   });
-  if (project?.machineState !== "RUNNING" || project.restorePending) return;
+  if (project?.machineState !== "RUNNING" || project.restorePending) {
+    return;
+  }
   const backupAt = new Date(Math.max(Date.now(), (project.backupAt?.getTime() ?? 0) + 1));
   const response = await workspaceRequest(
     machine.name,
@@ -66,21 +69,28 @@ export async function saveBackup(projectId: string, machine: Container, signal: 
     },
     signal,
   );
-  if (!response.ok || !response.body) throw new Error("Workspace backup unavailable.");
+  if (!response.ok || !response.body) {
+    throw new Error("Workspace backup unavailable.");
+  }
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of response.body) {
     size += chunk.length;
-    if (size > maxSize) throw new BackupTooLarge();
+    if (size > maxSize) {
+      throw new BackupTooLarge();
+    }
     chunks.push(Buffer.from(chunk));
   }
   const archive = Buffer.concat(chunks);
-  if (archive.equals(Buffer.from("too-large"))) throw new BackupTooLarge();
+  if (archive.equals(Buffer.from("too-large"))) {
+    throw new BackupTooLarge();
+  }
   const digest = verifyArchive(archive);
   const key = backupKey(projectId, backupAt);
   await putAssetObject(key, "application/zip", archive, signal);
-  if (verifyArchive(await getAssetObjectBytes(key, signal)) !== digest)
+  if (verifyArchive(await getAssetObjectBytes(key, signal)) !== digest) {
     throw new Error("Stored workspace backup did not match.");
+  }
   // The database pointer changes only after the new object survives a round trip.
   // A timeout can leave an unreferenced object, so sweep older versions on success.
   const saved = await prisma.project.updateMany({
@@ -93,10 +103,11 @@ export async function saveBackup(projectId: string, machine: Container, signal: 
     },
     data: { backupAt, backupFailed: false, machineError: null },
   });
-  if (saved.count)
+  if (saved.count) {
     await deleteBackups(projectId, backupAt).catch((error) =>
       console.error("Backup cleanup failed", projectId, error),
     );
+  }
 }
 
 export async function restoreBackup(
@@ -107,17 +118,20 @@ export async function restoreBackup(
   signal: AbortSignal,
 ) {
   const bytes = await getAssetObjectBytes(backupKey(projectId, backupAt), signal);
-  if (bytes.byteLength > maxSize) throw new BackupTooLarge();
+  if (bytes.byteLength > maxSize) {
+    throw new BackupTooLarge();
+  }
   verifyArchive(bytes);
   const toolbox = await daytonaToolbox(machine.name);
   const file = "/tmp/" + crypto.randomUUID() + ".zip";
   try {
     await toolbox.upload(file, bytes, signal);
     const restore = `cd ${shellQuote(machine.workspace)} && ${command("restore", repository)} ${shellQuote(file)}`;
-    if ((await toolbox.execute(restore, 180, signal)) !== 0)
+    if ((await toolbox.execute(restore, 180, signal)) !== 0) {
       throw new Error(
         "Could not verify the restored workspace. Your backup is still saved. Retry from the workspace panel.",
       );
+    }
   } finally {
     await toolbox.remove(file).catch(() => undefined);
   }

@@ -6,9 +6,14 @@ import { text, toolStep } from "@/ai/test/fakes";
 
 const outputOf = (messages: ModelMessage[], id: string) => {
   for (const message of messages) {
-    if (message.role !== "tool") continue;
-    for (const part of message.content)
-      if (part.type === "tool-result" && part.toolCallId === id) return part.output;
+    if (message.role !== "tool") {
+      continue;
+    }
+    for (const part of message.content) {
+      if (part.type === "tool-result" && part.toolCallId === id) {
+        return part.output;
+      }
+    }
   }
 };
 

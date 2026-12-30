@@ -20,7 +20,9 @@ function clean(reply: string) {
  */
 export async function titleSessionFromMessage(projectId: string, message: string) {
   const text = message.trim().slice(0, 2_000);
-  if (!text) return;
+  if (!text) {
+    return;
+  }
   try {
     const { text: raw } = await generate({
       purpose: "title",
@@ -31,7 +33,9 @@ export async function titleSessionFromMessage(projectId: string, message: string
       signal: AbortSignal.timeout(20_000),
     });
     const title = clean(raw);
-    if (!title) return;
+    if (!title) {
+      return;
+    }
     await prisma.project.updateMany({
       where: { id: projectId, title: UNTITLED_SESSION },
       data: { title, updatedAt: new Date() },
