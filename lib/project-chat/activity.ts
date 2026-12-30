@@ -1,5 +1,5 @@
 import type { PublishedPullRequest } from "@/ai/message/data-part";
-import { parsePullRequestInput } from "@/lib/github/pull-request-review";
+import { parsePullRequestInput, pullRequestPath } from "@/lib/github/pull-request-review";
 import type { ProjectChatMessage } from "./protocol";
 
 export type ChatPart = ProjectChatMessage["parts"][number];
@@ -120,18 +120,9 @@ function segmentParts(parts: ChatPart[]): Segment[] {
       }
       open.parts.push(part);
       open.count += 1;
-      if (part.type === "tool-openPullRequest" && part.state === "output-available") {
-        const output = part.output;
-        if (output?.status !== "opened" && output?.status !== "updated") {
-          continue;
-        }
-        const ref = typeof output.url === "string" && parsePullRequestInput(output.url);
-        if (!ref || ref.number !== output.number) {
-          continue;
-        }
-        const title =
-          (typeof part.input?.title === "string" && part.input.title.trim()) || `${ref.owner}/${ref.repo}`;
-        (open.pullRequests ??= []).push({ ...ref, title, status: output.status });
+      const pull = publishedPull(part);
+      if (pull) {
+        (open.pullRequests ??= []).push(pull);
       }
     } else if (isShownPart(part)) {
       segments.push({ type: "part", part });
@@ -150,6 +141,62 @@ function getRunParts(parts: ChatPart[], runId: string) {
   }
   const next = parts.findIndex((part, index) => index > start && part.type === "data-activity");
   return parts.slice(start, next < 0 ? undefined : next);
+}
+
+export function publishedPull(part: ChatPart) {
+  if (part.type !== "tool-openPullRequest" || part.state !== "output-available") {
+    return null;
+  }
+  const output = part.output;
+  if (output?.status !== "opened" && output?.status !== "updated") {
+    return null;
+  }
+  const ref = typeof output.url === "string" && parsePullRequestInput(output.url);
+  if (!ref || ref.number !== output.number) {
+    return null;
+  }
+  const title =
+    (typeof part.input?.title === "string" && part.input.title.trim()) || `${ref.owner}/${ref.repo}`;
+  return { ...ref, title, status: output.status, state: output.state };
+}
+
+/** Only the last successful publication in this turn can own the sidebar icon. */
+export function lastPublishedPull(parts: ChatPart[], runId: string) {
+  for (const part of getRunParts(parts, runId).reverse()) {
+    const pull = publishedPull(part);
+    if (pull) {
+      return pull;
+    }
+  }
+  return null;
+}
+
+/** Workspace shortcuts come from chat, including collapsed step groups. */
+export function chatPulls(messages: ProjectChatMessage[]) {
+  const pulls = new Map<string, PublishedPullRequest>();
+  function add(pull: PublishedPullRequest) {
+    const key = pullRequestPath(pull).toLowerCase();
+    pulls.delete(key);
+    pulls.set(key, pull);
+  }
+  for (const message of messages) {
+    if (message.role !== "assistant") {
+      continue;
+    }
+    for (const part of message.parts) {
+      if (part.type === "data-steps") {
+        for (const pull of part.data.pullRequests ?? []) {
+          add(pull);
+        }
+      } else {
+        const pull = publishedPull(part);
+        if (pull) {
+          add(pull);
+        }
+      }
+    }
+  }
+  return Array.from(pulls.values()).reverse();
 }
 
 /** A run's step groups, in order, as the chat numbers them. */

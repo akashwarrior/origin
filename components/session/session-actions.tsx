@@ -1,11 +1,9 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
 import { toast } from "sonner";
 
-import { discardDrafts } from "@/components/session/file-drafts";
 import { CheckIcon, PlayIcon, PowerIcon, XIcon } from "@/components/common/contour";
 import {
   AlertDialog,
@@ -18,7 +16,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
-import { useDeleteSession, useMachineAction, useUpdateSession } from "@/hooks/use-sessions";
+import { useDeleteAgentSession, useMachineAction, useUpdateAgentSession } from "@/hooks/use-sessions";
 import type { SessionSummary } from "@/lib/sessions/session-types";
 import { cn } from "@/lib/utils";
 
@@ -38,8 +36,8 @@ export function useSessionPower(session: Pick<SessionSummary, "id" | "status" | 
     }
   };
   if (
-    session.status === "working" ||
-    session.status === "queued" ||
+    session.status === "RUNNING" ||
+    session.status === "QUEUED" ||
     session.machineState === "RUNNING" ||
     session.machineState === "BOOTING"
   ) {
@@ -61,7 +59,7 @@ export function SessionTitleInput({
   onDone: () => void;
   className?: string;
 }) {
-  const update = useUpdateSession(session.id);
+  const update = useUpdateAgentSession(session.id);
   const [draft, setDraft] = useState(session.title);
   const finished = useRef(false);
   const finish = (save: boolean) => {
@@ -130,8 +128,7 @@ export function DeleteSessionDialog({
   onOpenChange: (open: boolean) => void;
   onDeleted?: () => void;
 }) {
-  const remove = useDeleteSession();
-  const client = useQueryClient();
+  const remove = useDeleteAgentSession();
   return (
     <AlertDialog open={open} onOpenChange={(next) => !remove.isPending && onOpenChange(next)}>
       <AlertDialogContent>
@@ -153,7 +150,6 @@ export function DeleteSessionDialog({
               // A failure is shown by the query client.
               await remove.mutateAsync(sessionId).then(
                 () => {
-                  discardDrafts(client, sessionId);
                   onOpenChange(false);
                   onDeleted?.();
                 },

@@ -8,16 +8,15 @@ import {
   CircleDashedIcon,
   FileDiffIcon,
   GitBranchIcon,
+  GitPullRequestIcon,
   ListChecksIcon,
   MoonIcon,
-  SquareTerminalIcon,
 } from "@/components/common/contour";
 
 import { isActive } from "@/components/chat/subagents";
 import { orbSeed, SubagentDots } from "@/components/common/glyphs";
-import { PrStatusIcon } from "@/components/review/pr-badges";
-import { pullDescription } from "@/lib/sessions/session-outcome";
-import { SessionStatusIcon, sessionStatusLabel } from "@/components/common/session-status";
+import type { PublishedPullRequest } from "@/ai/message/data-part";
+import { machineLabels, SessionStatusIcon, sessionStatusLabel } from "@/components/common/session-status";
 import { LoadingLines, Placeholder } from "@/components/common/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -34,7 +33,7 @@ import {
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
-import { useBackgroundProcesses, useFileDiff, useMachineAction, useSessionDiff } from "@/hooks/use-sessions";
+import { useFileDiff, useMachineAction, useSessionDiff } from "@/hooks/use-sessions";
 import type { WorkspaceTabs } from "@/hooks/use-workspace-tabs";
 import { pullRequestPath } from "@/lib/github/pull-request-review";
 import { describeMachine } from "@/lib/sessions/machines";
@@ -70,11 +69,11 @@ export function MachineUnavailable({ session, icon }: { session: SessionDetails;
       </Placeholder>
     );
   }
-  if (session.machineState === "STOPPING" || session.machineState === "ARCHIVING") {
+  if (session.machineState === "STOPPING") {
     return (
       <Placeholder
         icon={icon}
-        title={session.machineState === "STOPPING" ? "Stopping the machine" : "Archiving the workspace"}
+        title="Stopping the machine"
         description="Your files will be available when you resume."
       />
     );
@@ -93,17 +92,14 @@ export function MachineUnavailable({ session, icon }: { session: SessionDetails;
       <Placeholder icon={icon} title="No machine yet" description="The machine starts with the first task." />
     );
   }
-  const archived = session.machineState === "ARCHIVED";
   const failed = session.machineState === "FAILED";
   return (
     <Placeholder
       icon={failed ? icon : MoonIcon}
-      title={failed ? "Machine unavailable" : archived ? "Workspace archived" : "The machine is asleep"}
+      title={failed ? "Machine unavailable" : "The machine is asleep"}
       description={
         failed ? (
           <span className="wrap-anywhere">{session.machineError || "Try starting the machine again."}</span>
-        ) : archived ? (
-          "Your files are saved. Resuming an archived workspace can take a little longer."
         ) : (
           "Your files are saved. Resume to pick up where you left off."
         )
@@ -287,30 +283,18 @@ function PlanList({ plan }: { plan: PlanItem[] }) {
   );
 }
 
+export type WorkspaceSession = SessionDetails & { pullRequests: PublishedPullRequest[] };
+
 export function ProgressView({
   session,
   active,
   onOpenTab,
 }: {
-  session: SessionDetails;
+  session: WorkspaceSession;
   active: boolean;
   onOpenTab: WorkspaceTabs["open"];
 }) {
   const running = session.machineState === "RUNNING";
-  const machineLabel = {
-    RUNNING: "running",
-    BOOTING: "starting",
-    ARCHIVED: "archived",
-    ARCHIVING: "archiving",
-    STOPPING: "stopping",
-    MISSING: "missing",
-    FAILED: "failed",
-    NONE: "not started",
-    SLEEPING: "asleep",
-  }[session.machineState];
-  const processes = (useBackgroundProcesses(session.id, active && running).data ?? []).filter(
-    (process) => process.running,
-  );
   const diff = useSessionDiff(session.id, active && running);
   const subagents = session.subagents.filter(isActive);
   const changes = (diff.data?.repos ?? []).map((repo) => ({
@@ -318,7 +302,7 @@ export function ProgressView({
     added: repo.files.reduce((total, file) => total + file.added, 0),
     removed: repo.files.reduce((total, file) => total + file.removed, 0),
   }));
-  const working = subagents.length > 0 || processes.length > 0;
+  const working = subagents.length > 0;
   const empty = !session.plan?.length && !working && !changes.length && !session.pullRequests.length;
 
   return (
@@ -326,12 +310,12 @@ export function ProgressView({
       <div className="flex flex-col gap-6 p-4">
         <Item size="sm" variant="muted">
           <ItemMedia>
-            <SessionStatusIcon status={session.status} />
+            <SessionStatusIcon status={session.status} unread={!!session.unreadRunId} />
           </ItemMedia>
           <ItemContent>
             <ItemTitle>{sessionStatusLabel(session.status)}</ItemTitle>
             <ItemDescription>
-              {describeMachine(session.machine)} · machine {machineLabel}
+              {describeMachine(session.machine)} · machine {machineLabels[session.machineState]}
             </ItemDescription>
           </ItemContent>
         </Item>
@@ -385,24 +369,6 @@ export function ProgressView({
                   </ItemActions>
                 </Item>
               ))}
-              {processes.map((process) => (
-                <Item
-                  key={process.name}
-                  size="xs"
-                  className={openRow}
-                  render={
-                    <button type="button" onClick={() => onOpenTab("process", { process: process.name })} />
-                  }
-                >
-                  <ItemMedia>
-                    <SquareTerminalIcon className="size-4 text-muted-foreground" />
-                  </ItemMedia>
-                  <ItemContent>
-                    <ItemTitle className="font-mono text-xs font-normal">{process.name}</ItemTitle>
-                  </ItemContent>
-                  <ItemActions className="text-xs text-muted-foreground">running</ItemActions>
-                </Item>
-              ))}
             </ItemGroup>
           </Section>
         )}
@@ -443,23 +409,18 @@ export function ProgressView({
           <Section title="Pull requests">
             <ItemGroup className="gap-0.5">
               {session.pullRequests.map((pr) => {
-                const [owner, repo] = pr.repoFullName.split("/");
                 return (
-                  <Item
-                    key={pr.id}
-                    size="xs"
-                    render={<Link href={pullRequestPath({ owner, repo, number: pr.number })} />}
-                  >
+                  <Item key={pullRequestPath(pr)} size="xs" render={<Link href={pullRequestPath(pr)} />}>
                     <ItemMedia>
-                      <PrStatusIcon state={pr.state} />
+                      <GitPullRequestIcon className="size-4" />
                     </ItemMedia>
                     <ItemContent>
                       <ItemTitle className="font-normal">{pr.title}</ItemTitle>
-                      <ItemDescription>{pullDescription(pr)}</ItemDescription>
+                      <ItemDescription>
+                        {pr.owner}/{pr.repo}
+                      </ItemDescription>
                     </ItemContent>
-                    <ItemActions className="text-xs text-muted-foreground">
-                      {repo}#{pr.number}
-                    </ItemActions>
+                    <ItemActions className="text-xs text-muted-foreground">#{pr.number}</ItemActions>
                   </Item>
                 );
               })}
@@ -471,7 +432,7 @@ export function ProgressView({
           <Placeholder
             icon={ListChecksIcon}
             title="Nothing yet"
-            description="The agent's plan, the subagents and processes at work, and what it has changed show up here."
+            description="The agent’s plan, active subagents and file changes show up here."
           />
         )}
       </div>

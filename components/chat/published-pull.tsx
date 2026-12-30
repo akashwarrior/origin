@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { ArrowUpRightIcon } from "@/components/common/contour";
 import { GitHubMark } from "@/components/common/github-mark";
@@ -8,10 +10,10 @@ import { buttonVariants } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { BRAND } from "@/lib/brand";
-import { pullRequestPath } from "@/lib/github/pull-request-review";
+import { type PullRequestChecks, pullApiBase, pullRequestPath } from "@/lib/github/pull-request-review";
 import { cn } from "@/lib/utils";
 import type { PublishedPullRequest } from "@/ai/message/data-part";
-import type { SessionPullRequest } from "@/lib/sessions/session-types";
+import { fetchJson, keys } from "@/lib/queries";
 
 const pullAction = cn(
   buttonVariants({ variant: "outline", size: "sm" }),
@@ -31,16 +33,27 @@ function checkLabel(value: string) {
   }
 }
 
-export function PublishedPull({
-  pull,
-  current,
-}: {
-  pull: PublishedPullRequest;
-  current?: SessionPullRequest;
-}) {
+export function PublishedPull({ pull }: { pull: PublishedPullRequest }) {
+  const [open, setOpen] = useState(false);
+  const {
+    data: current,
+    isError,
+    refetch,
+  } = useQuery({
+    queryKey: keys.pull(pull.owner, pull.repo, pull.number, "checks"),
+    queryFn: ({ signal }) =>
+      fetchJson<PullRequestChecks>(`${pullApiBase(pull)}/checks`, "Could not load checks", signal),
+    enabled: open,
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+  });
   const github = `https://github.com/${pull.owner}/${pull.repo}`;
   return (
-    <Collapsible className="my-1 w-full max-w-90 rounded-lg bg-muted dark:bg-card">
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      className="my-1 w-full max-w-90 rounded-lg bg-muted dark:bg-card"
+    >
       <PullRequestChip pull={pull} current={current} />
       <CollapsibleContent className="border-t p-3 text-[13px]">
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.75rem),1fr))] gap-2">
@@ -56,7 +69,7 @@ export function PublishedPull({
             <GitHubMark className="size-3.5" /> Open on GitHub
           </a>
         </div>
-        {current?.headSha || current?.checkCount ? (
+        {current ? (
           <div className="mt-3 mb-1 flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
             <span className="font-medium">
               {current.checkCount} {current.checkCount === 1 ? "check" : "checks"}
@@ -73,7 +86,11 @@ export function PublishedPull({
             )}
           </div>
         ) : null}
-        {current?.checks.length ? (
+        {isError ? (
+          <button type="button" className="mt-2 text-primary" onClick={() => void refetch()}>
+            Couldn’t load checks. Retry
+          </button>
+        ) : current?.checks.length ? (
           <ScrollArea viewportProps={{ className: "max-h-56" }}>
             {current.checks.map(({ status, conclusion, url, name }, index) => (
               <div key={index} className="flex min-w-0 items-center gap-2 py-1 pr-2">
@@ -111,7 +128,7 @@ export function PublishedPull({
           </ScrollArea>
         ) : (
           <p className="mt-2 text-muted-foreground">
-            {current?.syncedAt ? "No checks reported for this commit." : "Waiting for GitHub status."}
+            {current ? "No checks reported for this commit." : "Loading checks…"}
           </p>
         )}
       </CollapsibleContent>

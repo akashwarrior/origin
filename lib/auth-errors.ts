@@ -8,8 +8,8 @@ const SIGN_IN_ERRORS: Record<string, string> = {
     "Your provider didn't share an email address. Make one public or verified, then try again.",
 };
 
-export function signInErrorMessage(code: string | undefined) {
-  if (!code) {
+export function signInErrorMessage(code: string | string[] | undefined) {
+  if (typeof code !== "string" || !code) {
     return null;
   }
   return Object.hasOwn(SIGN_IN_ERRORS, code) ? SIGN_IN_ERRORS[code] : "Sign-in didn't work. Try again.";

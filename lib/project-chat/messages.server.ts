@@ -8,7 +8,7 @@ import { getMessageFiles } from "@/lib/project-chat/message";
 import prisma from "@/lib/prisma";
 
 import { replyParts } from "./activity";
-import type { ChatThread, ProjectChatMessage, ProjectChatSnapshot } from "./protocol";
+import type { ProjectChatMessage, ProjectChatSnapshot } from "./protocol";
 import { canRetryRun, latestRunOrder } from "./runs.server";
 import { isSubagent, threadName, type ThreadRef } from "./threads.server";
 
@@ -130,7 +130,7 @@ export function getChatSnapshot(thread: ThreadRef, cursor: { after?: string; upd
           id: thread.id,
           name: threadName(thread),
           title: thread.title,
-          branchedFrom: (thread.branchedFrom as ChatThread["branchedFrom"]) ?? null,
+          branchLabel: thread.branchLabel,
         },
       } satisfies ProjectChatSnapshot;
     },

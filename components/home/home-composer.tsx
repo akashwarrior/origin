@@ -1,8 +1,7 @@
 "use client";
 
-import { useSetAtom } from "jotai";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 
 import {
@@ -15,7 +14,6 @@ import {
   SquareIcon,
   XIcon,
 } from "@/components/common/contour";
-import { OpeningPrompt, openingPromptAtom, type PromptPreview } from "@/components/chat/opening-prompt";
 import { CloudMachinePicker, useMachineChoice } from "@/components/home/machine-picker";
 import { RepositoryPicker, type RepositoryChoice } from "@/components/home/repository-picker";
 import { PromptInputDictation } from "@/components/prompt-input/prompt-controls";
@@ -30,12 +28,12 @@ import {
   usePromptInput,
   type PromptMessage,
 } from "@/components/prompt-input/prompt-input";
-import { PageHeader, useUser } from "@/components/shell/app-shell";
-import { SidebarOpenToggle } from "@/components/shell/sidebar-toggle";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { SidebarTrigger } from "@/components/ui/sidebar";
 import { TooltipButton } from "@/components/common/tooltip-button";
-import { useCreateSession, useDeleteSession } from "@/hooks/use-sessions";
+import { useCreateAgentSession, useDeleteAgentSession } from "@/hooks/use-sessions";
 import { MAX_CHAT_ATTACHMENT_SIZE, MAX_CHAT_ATTACHMENTS } from "@/lib/assets";
+import type { SignedInUser } from "@/lib/auth";
 import { BRAND } from "@/lib/brand";
 import { uploadProjectAsset } from "@/lib/projects/uploads.client";
 import { leaveFirstPrompt } from "@/lib/sessions/first-prompt";
@@ -96,31 +94,25 @@ function Signature({ className }: { className?: string }) {
   );
 }
 
-export function HomeComposer() {
+export function HomeComposer({ user }: { user: Pick<SignedInUser, "id" | "name"> }) {
   const router = useRouter();
-  const user = useUser();
   const [machine, setMachine] = useMachineChoice();
   const [repository, setRepository] = useState<RepositoryChoice>(null);
-  const create = useCreateSession();
-  const remove = useDeleteSession();
-  const [pending, setPending] = useState<PromptPreview | null>(null);
-  const setOpeningPrompt = useSetAtom(openingPromptAtom);
-  const [navigating, navigate] = useTransition();
-  const busy = pending !== null || navigating;
+  const create = useCreateAgentSession();
+  const remove = useDeleteAgentSession();
+  const [busy, setBusy] = useState<boolean>(false);
   const firstName = user.name.trim().split(/\s+/)[0] || user.name;
 
   // Text starts with the session. Attachments need a session ID before they can be uploaded.
   const submit = async ({ text, files }: PromptMessage) => {
-    const preview = { text, filenames: files.map(({ file }) => file.name) };
-    setPending(preview);
-    // Load the chat code while the server persists the prompt and queues the run.
-    void import("@/components/session/session-view").catch(() => {});
+    setBusy(true);
     try {
       const session = await create.mutateAsync({
         machine,
         prompt: files.length ? undefined : text,
         repository: repository ?? undefined,
       });
+
       if (files.length) {
         try {
           const uploaded = await Promise.all(
@@ -133,30 +125,16 @@ export function HomeComposer() {
           throw error;
         }
       }
-      setOpeningPrompt({ ...preview, projectId: session.id });
-      navigate(() => {
-        router.push(`/sessions/${session.id}`);
-        setPending(null);
-      });
+      router.push(`/sessions/${session.id}`);
     } catch (error) {
-      setPending(null);
+      setBusy(false);
       throw error;
     }
   };
 
   return (
     <ScrollArea className="min-h-0 flex-1" viewportProps={{ className: "flex flex-col" }}>
-      {pending ? (
-        <>
-          <PageHeader />
-          <OpeningPrompt
-            prompt={pending}
-            uploading={pending.filenames.length > 0 && create.isSuccess && !navigating}
-          />
-        </>
-      ) : (
-        <SidebarOpenToggle className="absolute top-3 left-3 z-10" />
-      )}
+      <SidebarTrigger collapsedOnly className="absolute top-3 left-3 z-10" />
 
       <div className={cn("m-auto flex w-full max-w-180 flex-col gap-8 px-6 py-20", busy && "hidden")}>
         <div className="flex flex-col items-center gap-4 text-center">

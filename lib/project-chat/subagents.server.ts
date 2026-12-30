@@ -232,10 +232,20 @@ export type RunEnd = {
  */
 export async function afterThreadRun(thread: ThreadRef, end: RunEnd) {
   if (!isSubagent(thread)) {
-    await prisma.thread.updateMany({
+    const settled = await prisma.thread.updateMany({
       where: { id: thread.id, status: end.startedAt ? "RUNNING" : thread.status, runs: { none: liveRun() } },
       data: { status: "IDLE" },
     });
+    if (thread.kind === "MAIN" && thread.status === "QUEUED" && !end.startedAt && settled.count) {
+      await prisma.project.updateMany({
+        where: {
+          id: thread.projectId,
+          status: "QUEUED",
+          threads: { some: { id: thread.id, status: "IDLE" } },
+        },
+        data: { status: "FAILED" },
+      });
+    }
   } else {
     const settled = await prisma.$transaction(async (tx) => {
       // A follow-up arriving during settlement either joins this turn's queue or starts a new one.
@@ -411,6 +421,12 @@ async function wakeIfNeeded(threadId: string) {
     }
     if (delivered) {
       await tx.thread.update({ where: { id: threadId }, data: { status: "QUEUED" } });
+      if (thread.kind === "MAIN") {
+        await tx.project.update({
+          where: { id: thread.projectId },
+          data: { status: "QUEUED", unreadRunId: null },
+        });
+      }
     }
     return delivered;
   });
@@ -464,6 +480,12 @@ export async function stopThreadTree(root: ThreadRef, runId?: string) {
         : { status: "IDLE" },
       select: threadSelect,
     });
+    if (root.kind === "MAIN") {
+      await tx.project.updateMany({
+        where: { id: root.projectId, status: { in: ["RUNNING", "QUEUED"] } },
+        data: { status: "STOPPED", unreadRunId: null },
+      });
+    }
     return { runs: [...roots, ...children], parent };
   });
   for (const { id, threadId } of stopped.runs) {

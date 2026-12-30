@@ -74,7 +74,6 @@ export function TerminalView({
   projectId,
   terminalId,
   follow,
-  onOpening,
   onTerminalId,
   active,
 }: {
@@ -82,7 +81,6 @@ export function TerminalView({
   terminalId?: string;
   /** Follow this background process's log instead of opening a shell. */
   follow?: string;
-  onOpening: (opening: Promise<string>) => void;
   onTerminalId: (id: string) => void;
   active: boolean;
 }) {
@@ -134,7 +132,6 @@ export function TerminalView({
 
       const base = `/api/projects/${projectId}/terminals`;
       const opening = openTerminal(projectId, idRef.current, follow, term);
-      onOpening(opening);
       const id = await opening;
       if (disposed) {
         return;

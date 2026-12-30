@@ -27,17 +27,6 @@ import type {
   ReviewThread,
 } from "./pull-request-review";
 
-const SEGMENT = /^[A-Za-z0-9._-]+$/;
-const OWNER_SEGMENT = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
-
-export function parsePullRefParams(params: { owner: string; repo: string; number: string }): PullRequestRef {
-  const num = Number(params.number);
-  if (!OWNER_SEGMENT.test(params.owner) || !SEGMENT.test(params.repo) || !Number.isInteger(num) || num <= 0) {
-    throw new HttpError(400, "Invalid pull request reference");
-  }
-  return { owner: params.owner, repo: params.repo, number: num };
-}
-
 function pullPath(ref: PullRequestRef, suffix = "") {
   return `/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/pulls/${ref.number}${suffix}`;
 }

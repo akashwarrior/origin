@@ -1,41 +1,43 @@
 import "server-only";
 
-import { cache } from "react";
-import { dehydrate } from "@tanstack/react-query";
+import {
+  defaultShouldDehydrateQuery,
+  dehydrate,
+  noop,
+  QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 
 import { getGitHubAccount } from "@/lib/github/app.server";
+import { getAgentSettings } from "@/lib/sessions/agent-settings.server";
 import { listMemoryNotes } from "@/lib/sessions/memory.server";
 import { monthlyUsage } from "@/lib/sessions/usage.server";
-import { getSessionDetails, listSessions } from "@/lib/sessions/sessions.server";
-import {
-  githubQuery,
-  makeQueryClient,
-  memoryQuery,
-  usageQuery,
-  sessionQuery,
-  sessionsQuery,
-} from "@/lib/queries";
+import { getAgentSessionDetails, listAgentSessions } from "@/lib/sessions/sessions.server";
+import { keys, agentSessionQuery, agentSessionsQuery } from "@/lib/queries";
 
-/** One QueryClient per request, shared by every server component that renders in it. */
-const getServerQueryClient = cache(makeQueryClient);
+async function queryState(queryKey: QueryKey, queryFn: () => Promise<unknown>) {
+  const client = new QueryClient();
+  await client.query({ queryKey, queryFn }).catch(noop);
+  return dehydrate(client);
+}
 
 export const prefetch = {
-  sessions: (userId: string) =>
-    getServerQueryClient().prefetchInfiniteQuery({
-      ...sessionsQuery(),
-      queryFn: ({ pageParam }) => listSessions(userId, { cursor: pageParam ?? undefined }),
-    }),
-  session: (id: string) =>
-    getServerQueryClient().prefetchQuery({ ...sessionQuery(id), queryFn: () => getSessionDetails(id) }),
-  memory: (userId: string) =>
-    getServerQueryClient().prefetchQuery({ ...memoryQuery(), queryFn: () => listMemoryNotes(userId) }),
-  usage: (userId: string) =>
-    getServerQueryClient().prefetchQuery({ ...usageQuery(), queryFn: () => monthlyUsage(userId) }),
-  github: (userId: string) =>
-    getServerQueryClient().prefetchQuery({ ...githubQuery(), queryFn: () => getGitHubAccount(userId) }),
+  agentSessions(userId: string) {
+    const client = new QueryClient();
+    void client
+      .infiniteQuery({
+        ...agentSessionsQuery(),
+        queryFn: ({ pageParam }) => listAgentSessions(userId, { cursor: pageParam ?? undefined }),
+      })
+      .catch(noop);
+    // Both the sidebar and command menu can subscribe before the database responds.
+    return dehydrate(client, {
+      shouldDehydrateQuery: (query) => defaultShouldDehydrateQuery(query) || query.state.status === "pending",
+    });
+  },
+  agentSession: (id: string) => queryState(agentSessionQuery(id).queryKey, () => getAgentSessionDetails(id)),
+  agent: (userId: string) => queryState(keys.agentSettings, () => getAgentSettings(userId)),
+  memory: (userId: string) => queryState(keys.memory, () => listMemoryNotes(userId)),
+  usage: (userId: string) => queryState(keys.usage, () => monthlyUsage(userId)),
+  github: (userId: string) => queryState(keys.github, () => getGitHubAccount(userId)),
 };
-
-/** The request's prefetched data, for a `HydrationBoundary`. */
-export function dehydratedState() {
-  return dehydrate(getServerQueryClient());
-}

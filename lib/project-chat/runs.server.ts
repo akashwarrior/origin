@@ -106,13 +106,41 @@ export function registerChatRun(threadId: string) {
 /** Ends the running runs `where` matches: stopped if someone asked, failed with `error` otherwise. */
 function endRuns(where: Prisma.ChatRunWhereInput, error: string) {
   const finishedAt = new Date();
-  return prisma.$transaction([
-    prisma.chatRun.updateMany({
+  return prisma.$transaction(async (tx) => {
+    // Lock in the same order as new turns and stops, before touching the run.
+    const [main] = await tx.chatRun.findMany({
+      where: { AND: [where, { thread: { kind: "MAIN" } }] },
+      orderBy: latestRunOrder,
+      take: 1,
+      select: { id: true, threadId: true, thread: { select: { projectId: true } } },
+    });
+    if (main) {
+      await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${main.thread.projectId} FOR UPDATE`;
+    }
+    await tx.chatRun.updateMany({
       where: { ...where, stopRequestedAt: { not: null } },
       data: { status: "STOPPED", leaseExpiresAt: null, finishedAt, error: "You stopped this run." },
-    }),
-    prisma.chatRun.updateMany({ where, data: { status: "FAILED", leaseExpiresAt: null, finishedAt, error } }),
-  ]);
+    });
+    await tx.chatRun.updateMany({
+      where,
+      data: { status: "FAILED", leaseExpiresAt: null, finishedAt, error },
+    });
+    if (!main) {
+      return;
+    }
+    const latest = await tx.chatRun.findFirst({
+      where: { threadId: main.threadId },
+      orderBy: latestRunOrder,
+      select: { id: true, status: true },
+    });
+    // A heartbeat may have renewed the lease, or a newer turn may already own the icon.
+    if (latest?.id === main.id && (latest.status === "STOPPED" || latest.status === "FAILED")) {
+      await tx.project.updateMany({
+        where: { id: main.thread.projectId, status: { in: ["QUEUED", "RUNNING"] } },
+        data: { status: latest.status, unreadRunId: latest.status === "FAILED" ? latest.id : null },
+      });
+    }
+  });
 }
 
 export function expiredRun(now = Date.now()): Prisma.ChatRunWhereInput {

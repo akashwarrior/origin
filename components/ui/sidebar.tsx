@@ -7,7 +7,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 
 import { useIsMobile } from "@/hooks/use-mobile";
-import { Button } from "@/components/ui/button";
+import { Shortcut, TooltipButton } from "@/components/common/tooltip-button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -17,7 +17,7 @@ import { PanelLeftIcon } from "@/components/common/contour";
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
-const SIDEBAR_WIDTH = "16rem";
+const SIDEBAR_WIDTH = "18rem";
 const SIDEBAR_WIDTH_MOBILE = "18rem";
 const SIDEBAR_WIDTH_ICON = "3rem";
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
@@ -242,25 +242,26 @@ function Sidebar({
   );
 }
 
-function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar();
+function SidebarTrigger({ collapsedOnly, className }: { collapsedOnly?: boolean; className?: string }) {
+  const { isMobile, open, openMobile, toggleSidebar } = useSidebar();
+  if (collapsedOnly && !isMobile && open) {
+    return null;
+  }
+
+  const expanded = isMobile ? openMobile : open;
+  const label = expanded ? "Close sidebar" : "Open sidebar";
 
   return (
-    <Button
+    <TooltipButton
       data-sidebar="trigger"
       data-slot="sidebar-trigger"
-      variant="ghost"
-      size="icon-sm"
-      className={cn(className)}
-      onClick={(event) => {
-        onClick?.(event);
-        toggleSidebar();
-      }}
-      {...props}
+      label={label}
+      tooltip={isMobile ? label : <Shortcut label={label} hotkey={`mod+${SIDEBAR_KEYBOARD_SHORTCUT}`} />}
+      onClick={toggleSidebar}
+      className={className}
     >
       <PanelLeftIcon />
-      <span className="sr-only">Toggle Sidebar</span>
-    </Button>
+    </TooltipButton>
   );
 }
 

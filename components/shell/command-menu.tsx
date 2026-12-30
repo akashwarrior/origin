@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { confirmLeave } from "@/components/session/unsaved-changes";
 import { useTheme } from "next-themes";
 import { ReviewIcon, MoonIcon, SettingsIcon, SquarePenIcon, SunIcon } from "@/components/common/contour";
 
@@ -17,7 +18,7 @@ import {
   CommandSeparator,
   CommandShortcut,
 } from "@/components/ui/command";
-import { useSessions } from "@/hooks/use-sessions";
+import { useAgentSessionSearch } from "@/hooks/use-sessions";
 import { timeAgo } from "@/lib/sessions/time";
 
 /** Jump to any session or action. Opens with Ctrl/⌘+K or the sidebar's search button. */
@@ -32,14 +33,24 @@ export function CommandMenu({
   const { resolvedTheme, setTheme } = useTheme();
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
+
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 200);
     return () => window.clearTimeout(timer);
   }, [search]);
-  const sessions = useSessions(open, query);
+
+  const sessions = useAgentSessionSearch(query, open);
+
   const run = (action: () => void) => {
     onOpenChange(false);
     action();
+  };
+
+  const navigate = (href: string) => {
+    onOpenChange(false);
+    if (href !== location.pathname) {
+      confirmLeave(() => router.push(href));
+    }
   };
 
   return (
@@ -68,15 +79,15 @@ export function CommandMenu({
             </CommandEmpty>
           )}
           <CommandGroup heading="Actions">
-            <CommandItem onSelect={() => run(() => router.push("/"))}>
+            <CommandItem onSelect={() => navigate("/")}>
               <SquarePenIcon />
               New session
             </CommandItem>
-            <CommandItem onSelect={() => run(() => router.push("/review"))}>
+            <CommandItem onSelect={() => navigate("/review")}>
               <ReviewIcon />
               Review pull requests
             </CommandItem>
-            <CommandItem onSelect={() => run(() => router.push("/settings"))}>
+            <CommandItem onSelect={() => navigate("/settings/general")}>
               <SettingsIcon />
               Settings
             </CommandItem>
@@ -96,9 +107,9 @@ export function CommandMenu({
                   <CommandItem
                     key={session.id}
                     value={`${session.title} ${session.id}`}
-                    onSelect={() => run(() => router.push(`/sessions/${session.id}`))}
+                    onSelect={() => navigate(`/sessions/${session.id}`)}
                   >
-                    <SessionStatusIcon status={session.status} />
+                    <SessionStatusIcon status={session.status} unread={!!session.unreadRunId} />
                     <span className="truncate">{session.title}</span>
                     <CommandShortcut className="tracking-normal">
                       {sessionStatusLabel(session.status)} · {timeAgo(session.updatedAt)}

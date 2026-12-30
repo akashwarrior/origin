@@ -4,24 +4,20 @@ import dynamic from "next/dynamic";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import {
   ChevronRightIcon,
-  FileCodeIcon,
   FileDiffIcon,
   FileIcon,
-  FileJsonIcon,
-  FileTextIcon,
   FilesIcon,
   FolderIcon,
   FolderOpenIcon,
-  ImageIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
   RefreshCwIcon,
   SearchIcon,
 } from "@/components/common/contour";
 
+import { FileTypeIcon } from "@/components/common/file-type-icon";
 import { Keys, Shortcut, TooltipButton } from "@/components/common/tooltip-button";
 import { LoadingLines, Placeholder } from "@/components/common/states";
-import { useFileDraft } from "@/components/session/file-drafts";
 import { MachineUnavailable } from "@/components/session/workspace-panel";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -40,12 +36,14 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
+  type SessionFile,
   useFileSearch,
   useSaveFile,
   useSessionDiff,
   useSessionFile,
   useSessionFiles,
 } from "@/hooks/use-sessions";
+import { imageMediaType } from "@/lib/assets";
 import type { SessionDetails } from "@/lib/sessions/session-types";
 import { cn } from "@/lib/utils";
 
@@ -94,32 +92,12 @@ export function ExplorerProvider({ children }: { children: React.ReactNode }) {
   return <ExplorerContext value={value}>{children}</ExplorerContext>;
 }
 
-function useExplorer() {
+export function useExplorer() {
   const context = useContext(ExplorerContext);
   if (!context) {
     throw new Error("useExplorer must be used inside ExplorerProvider");
   }
   return context;
-}
-
-const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif|ico|bmp)$/i;
-const CODE =
-  /\.(m?[jt]sx?|c[jt]s|py|rb|go|rs|java|kt|swift|c|h|cpp|hpp|cs|php|sh|bash|zsh|sql|css|scss|html|vue|svelte|ya?ml|toml|prisma)$/i;
-
-export function FileTypeIcon({ path, className }: { path: string; className?: string }) {
-  if (IMAGE.test(path)) {
-    return <ImageIcon className={className} />;
-  }
-  if (/\.json5?$/i.test(path)) {
-    return <FileJsonIcon className={className} />;
-  }
-  if (/\.(md|mdx|txt|rst)$/i.test(path)) {
-    return <FileTextIcon className={className} />;
-  }
-  if (CODE.test(path)) {
-    return <FileCodeIcon className={className} />;
-  }
-  return <FileIcon className={className} />;
 }
 
 function PathName({ path }: { path: string }) {
@@ -567,14 +545,15 @@ function OpenFile({
   reveal?: { line: number };
   onDirtyChange: (dirty: boolean) => void;
 }) {
-  const isImage = IMAGE.test(path);
+  const isImage = !!imageMediaType(path);
   const running = session.machineState === "RUNNING";
   const file = useSessionFile(session.id, path, active && running && !isImage);
-  const [draft, setDraft] = useFileDraft(session.id, path);
+  const [draft, setDraft] = useState<{ base: SessionFile; content: string } | null>(null);
   const base = draft?.base ?? file.data;
   const save = useSaveFile(session.id);
   const crumbs = path.split("/");
   const dirty = Boolean(draft) || save.isPending;
+
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
   if (!running && !draft) {
@@ -641,17 +620,16 @@ function OpenFile({
               if (!draft || save.isPending || content === base.content) {
                 return;
               }
-              // Keep newer edits against the revision acknowledged by the machine, even after navigation.
-              void save.mutateAsync({ ...base, content }).then(
-                (saved) => {
-                  setDraft((current) => {
-                    if (!current || current.base.revision !== base.revision) {
-                      return current ?? null;
-                    }
-                    return current.content === saved.content ? null : { ...current, base: saved };
-                  });
+              save.mutate(
+                { ...base, content },
+                {
+                  onSuccess: (saved) => {
+                    // Keep edits typed while the save was in flight.
+                    setDraft((current) =>
+                      current && current.content !== saved.content ? { ...current, base: saved } : null,
+                    );
+                  },
                 },
-                () => undefined,
               );
             }}
           />
@@ -719,5 +697,3 @@ export function CodeWorkspace({
     </div>
   );
 }
-
-export { useExplorer };

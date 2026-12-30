@@ -11,7 +11,7 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { useCreateSession } from "@/hooks/use-sessions";
+import { useCreateAgentSession } from "@/hooks/use-sessions";
 import {
   MAX_GITHUB_FILE_PAGES,
   PR_FILES_PER_PAGE,
@@ -403,7 +403,8 @@ export function usePullRequestMutations(ref: PullRequestRef) {
 /** Creates an Origin coding session checked out on this PR's repo & branch and hands it a starting prompt. */
 export function useOpenPullRequestInSession() {
   const router = useRouter();
-  const { mutate, isPending } = useCreateSession();
+  const client = useQueryClient();
+  const { mutate, isPending } = useCreateAgentSession();
 
   const open = useCallback(
     (pr: PullRequestSummary, prompt?: string) => {
@@ -421,10 +422,16 @@ export function useOpenPullRequestInSession() {
           repository: { fullName, branch: pr.head.ref },
           prompt: `${task}\n\nPR #${pr.number} ("${pr.title}", ${pr.githubUrl}) from ${fullName}:${pr.head.ref} targets ${pr.repository.fullName}:${pr.base.ref}. Use the GitHub PR diff or compare against the merge base with ${pr.base.sha}.`,
         },
-        { onSuccess: (session) => router.push(`/sessions/${session.id}`) },
+        {
+          onSuccess: (session) => {
+            // Review and sessions share a mounted sidebar. Home gets a fresh one on navigation.
+            void client.invalidateQueries({ queryKey: keys.agentSessions() });
+            router.push(`/sessions/${session.id}`);
+          },
+        },
       );
     },
-    [mutate, router],
+    [client, mutate, router],
   );
 
   return { open, isPending };

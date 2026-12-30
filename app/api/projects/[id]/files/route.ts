@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { z } from "zod";
 
+import { imageMediaType } from "@/lib/assets";
 import { HttpError, parseJson, parseSearchParams, route } from "@/lib/http.server";
 import { machineGitStatus } from "@/lib/sessions/changes.server";
 import { FileConflict, MAX_READ_BYTES, readFile, readFileBytes } from "@/lib/sessions/container";
@@ -37,18 +38,6 @@ const saveSchema = z.strictObject({
   content: z.string().refine((value) => Buffer.byteLength(value) <= MAX_READ_BYTES),
 });
 
-const IMAGE_TYPES: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  svg: "image/svg+xml",
-  avif: "image/avif",
-  ico: "image/x-icon",
-  bmp: "image/bmp",
-};
-
 /**
  * The machine's /workspace: the tree with git status (no params), one file's text (`path`), its bytes
  * for previews (`path` + `raw=1`), or a text search (`q`). Reads only a running machine; it never boots one.
@@ -72,12 +61,11 @@ export const GET = route(async (request, { params }: RouteContext<"/api/projects
     const path = query.path;
     try {
       if (query.raw) {
-        const extension = path.split(".").pop()?.toLowerCase() ?? "";
         const bytes = await readFileBytes(machine, path, 15 * 1024 * 1024, request.signal);
         return new Response(new Uint8Array(bytes), {
           headers: {
             ...noStore,
-            "Content-Type": IMAGE_TYPES[extension] ?? "application/octet-stream",
+            "Content-Type": imageMediaType(path) ?? "application/octet-stream",
             // Served from the app's origin, so never let a file run as a page.
             "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
             "X-Content-Type-Options": "nosniff",

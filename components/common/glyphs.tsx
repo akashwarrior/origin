@@ -227,7 +227,7 @@ export function WorkingDots({ className, ...props }: GlyphProps) {
   );
 }
 
-const NOT_STARTED_DOTS = ringOf(8, 6.5);
+const QUEUED_DOTS = ringOf(8, 6.5);
 const WAITING_DOTS: Point[] = [
   [10, 10],
   [10, 5],
@@ -235,7 +235,7 @@ const WAITING_DOTS: Point[] = [
   [10, 15],
   [5, 10],
 ];
-const SLEEPING_DOTS: Point[] = [
+const IDLE_DOTS: Point[] = [
   [5, 7.5],
   [10, 7.5],
   [15, 7.5],
@@ -258,9 +258,9 @@ const FAILED_DOTS: Point[] = [
   [5, 15],
 ];
 
-/** Not started: a ring of dots, faint. */
-export function NotStartedDots(props: GlyphProps) {
-  return <Dots dots={NOT_STARTED_DOTS} dim {...props} />;
+/** Queued: a ring of dots, faint. */
+export function QueuedDots(props: GlyphProps) {
+  return <Dots dots={QUEUED_DOTS} dim {...props} />;
 }
 
 /** Waiting for you: a plus, its centre held while the arms pulse. */
@@ -268,9 +268,9 @@ export function WaitingDots(props: GlyphProps) {
   return <Dots dots={WAITING_DOTS} motion="pulse" {...props} />;
 }
 
-/** Sleeping (a session's machine, or a subagent you stopped): a 3×2 grid breathing slowly. */
-export function SleepingDots(props: GlyphProps) {
-  return <Dots dots={SLEEPING_DOTS} motion="breathe" {...props} />;
+/** Idle (a new session or a stopped subagent): a 3×2 grid breathing slowly. */
+export function IdleDots(props: GlyphProps) {
+  return <Dots dots={IDLE_DOTS} motion="breathe" {...props} />;
 }
 
 /** Done: a check drawn in dots. */

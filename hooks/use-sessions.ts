@@ -2,10 +2,17 @@
 
 import { useEffect } from "react";
 import { toast } from "sonner";
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  useSuspenseInfiniteQuery,
+} from "@tanstack/react-query";
 
 import {
   type AgentSettings,
+  acknowledgeSession,
   fetchJson,
   githubQuery,
   keys,
@@ -14,34 +21,32 @@ import {
   agentSettingsQuery,
   repositoriesQuery,
   sendJson,
-  sessionQuery,
-  sessionsQuery,
+  agentSessionQuery,
+  agentSessionsQuery,
 } from "@/lib/queries";
 import type { MachineConfig } from "@/lib/sessions/machines";
 import type {
   RepoDiff,
   SessionDetails,
-  BackgroundProcess,
   SideChatSummary,
   TerminalSummary,
 } from "@/lib/sessions/session-types";
 
 /* Sessions */
 
-export const useSessions = (enabled = true, query = "") =>
-  useInfiniteQuery({
-    ...sessionsQuery(query),
-    enabled,
-    select: ({ pages }) => pages.flatMap((page) => page.sessions),
-  });
-export const useSession = (id: string) => useQuery(sessionQuery(id));
+export const useAgentSessions = () => useSuspenseInfiniteQuery(agentSessionsQuery());
+
+export const useAgentSessionSearch = (query: string, enabled: boolean) =>
+  useInfiniteQuery({ ...agentSessionsQuery(query), enabled });
+
+export const useAgentSession = (id: string) => useQuery(agentSessionQuery(id));
 
 /** A prefetch or a hidden tab does not count as reading the session. */
 export function useReadReceipt(session: SessionDetails | undefined) {
   const client = useQueryClient();
-  const { id, unreadRunId, unreadPulls } = session ?? {};
+  const { id, unreadRunId } = session ?? {};
   useEffect(() => {
-    if (!id || (!unreadRunId && !unreadPulls?.length)) {
+    if (!id || !unreadRunId) {
       return;
     }
     let timer: ReturnType<typeof setTimeout>;
@@ -51,17 +56,9 @@ export function useReadReceipt(session: SessionDetails | undefined) {
         return;
       }
       timer = setTimeout(() => {
-        const body = { runId: unreadRunId, pulls: unreadPulls?.slice(0, 100) };
-        void sendJson(`/api/projects/${id}/read`, "POST", body, "Could not mark session read")
-          .then(() =>
-            Promise.all([
-              client.invalidateQueries({ queryKey: sessionQuery(id).queryKey }),
-              client.invalidateQueries({ queryKey: keys.sessions() }),
-            ]),
-          )
-          .catch(() => {
-            /* Keep the result unread until the next focus or refresh. */
-          });
+        void acknowledgeSession(client, id, unreadRunId).catch(() => {
+          /* Keep the result unread until the next focus or refresh. */
+        });
       }, 600);
     };
     markVisible();
@@ -74,37 +71,32 @@ export function useReadReceipt(session: SessionDetails | undefined) {
       window.removeEventListener("focus", markVisible);
       window.removeEventListener("blur", markVisible);
     };
-  }, [client, id, unreadRunId, unreadPulls]);
+  }, [client, id, unreadRunId]);
 }
 
-export function useCreateSession() {
-  const client = useQueryClient();
+export function useCreateAgentSession() {
   return useMutation({
     mutationFn: (input: {
       machine: MachineConfig;
       prompt?: string;
       repository?: { fullName: string; branch: string };
     }) => sendJson<{ id: string }>("/api/projects", "POST", input, "Failed to start a session"),
-    onSuccess: () => {
-      // Opening the session doesn't depend on the sidebar having refreshed.
-      void client.invalidateQueries({ queryKey: keys.sessions() });
-    },
   });
 }
 
-export function useUpdateSession(id: string) {
+export function useUpdateAgentSession(id: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: { title?: string; pinned?: boolean; compactAt?: number | null }) =>
       sendJson<SessionDetails>(`/api/projects/${id}`, "PATCH", input, "Failed to update the session"),
     onSuccess: (data) => {
-      client.setQueryData(sessionQuery(id).queryKey, data);
-      void client.invalidateQueries({ queryKey: keys.sessions() });
+      client.setQueryData(agentSessionQuery(id).queryKey, data);
+      void client.invalidateQueries({ queryKey: keys.agentSessions() });
     },
   });
 }
 
-export function useDeleteSession() {
+export function useDeleteAgentSession() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (id: string) =>
@@ -118,7 +110,7 @@ export function useDeleteSession() {
       if (result?.cleanupPending) {
         toast.info("Session deleted. Machine and file cleanup will retry automatically.");
       }
-      return client.invalidateQueries({ queryKey: keys.sessions() });
+      return client.invalidateQueries({ queryKey: keys.agentSessions() });
     },
   });
 }
@@ -139,17 +131,17 @@ export function useMachineAction(id: string) {
       ),
     onSettled: () =>
       Promise.all([
-        client.invalidateQueries({ queryKey: keys.session(id) }),
-        client.invalidateQueries({ queryKey: keys.sessions() }),
+        client.invalidateQueries({ queryKey: keys.agentSession(id) }),
+        client.invalidateQueries({ queryKey: keys.agentSessions() }),
       ]),
   });
 }
 
-/* What the session has open besides its chat: side chats, terminals and the agent's background processes */
+/* What the session has open besides its chat: side chats and terminals */
 
 export const useSideChats = (id: string, enabled: boolean) =>
   useQuery({
-    queryKey: keys.session(id, "side-chats"),
+    queryKey: keys.agentSession(id, "side-chats"),
     queryFn: ({ signal }) =>
       fetchJson<{ sideChats: SideChatSummary[] }>(
         `/api/projects/${id}/side-chats`,
@@ -171,25 +163,9 @@ export function listTerminals(id: string, signal?: AbortSignal) {
 
 export const useTerminals = (id: string, enabled: boolean) =>
   useQuery({
-    queryKey: keys.session(id, "terminals"),
+    queryKey: keys.agentSession(id, "terminals"),
     queryFn: ({ signal }) => listTerminals(id, signal),
-    select: (data) => data.terminals,
-    enabled,
-    staleTime: 0,
-  });
-
-export const useBackgroundProcesses = (id: string, enabled: boolean) =>
-  useQuery({
-    queryKey: keys.session(id, "processes"),
-    queryFn: ({ signal }) =>
-      fetchJson<{ processes: BackgroundProcess[] }>(
-        `/api/projects/${id}/processes`,
-        "Failed to load processes",
-        signal,
-      ),
-    select: (data) => (enabled ? data.processes : []),
-    refetchOnWindowFocus: true,
-    refetchInterval: 10_000,
+    select: (data) => (enabled ? data.terminals : []),
     enabled,
     staleTime: 0,
   });
@@ -198,7 +174,7 @@ export const useBackgroundProcesses = (id: string, enabled: boolean) =>
 
 export function useSessionDiff(id: string, enabled: boolean) {
   return useQuery({
-    queryKey: keys.session(id, "diff"),
+    queryKey: keys.agentSession(id, "diff"),
     queryFn: ({ signal }) =>
       fetchJson<{ available: boolean; repos: RepoDiff[]; truncated: boolean }>(
         `/api/projects/${id}/diff`,
@@ -211,7 +187,7 @@ export function useSessionDiff(id: string, enabled: boolean) {
 
 export function useFileDiff(id: string, repo: string, path: string, enabled: boolean) {
   return useQuery({
-    queryKey: keys.session(id, "diff", repo, path),
+    queryKey: keys.agentSession(id, "diff", repo, path),
     queryFn: ({ signal }) =>
       fetchJson<{ chunk: string; truncated: boolean }>(
         `/api/projects/${id}/diff?${new URLSearchParams({ repo, path })}`,
@@ -224,7 +200,7 @@ export function useFileDiff(id: string, repo: string, path: string, enabled: boo
 
 export function useSessionFiles(id: string, enabled: boolean) {
   return useQuery({
-    queryKey: keys.session(id, "files"),
+    queryKey: keys.agentSession(id, "files"),
     queryFn: ({ signal }) =>
       fetchJson<{ available: boolean; files: string[]; status: Record<string, string> }>(
         `/api/projects/${id}/files`,
@@ -239,7 +215,7 @@ export type SessionFile = { path: string; content: string; revision: string };
 
 export function useSessionFile(id: string, path: string, enabled: boolean) {
   return useQuery({
-    queryKey: keys.session(id, "file", path),
+    queryKey: keys.agentSession(id, "file", path),
     queryFn: ({ signal }) =>
       fetchJson<SessionFile>(
         `/api/projects/${id}/files?path=${encodeURIComponent(path)}`,
@@ -262,21 +238,21 @@ export function useSaveFile(id: string) {
       );
       return { ...file, revision: saved.revision };
     },
-    onError: (_, file) => client.invalidateQueries({ queryKey: keys.session(id, "file", file.path) }),
+    onError: (_, file) => client.invalidateQueries({ queryKey: keys.agentSession(id, "file", file.path) }),
     onSuccess: async (file) => {
-      const queryKey = keys.session(id, "file", file.path);
+      const queryKey = keys.agentSession(id, "file", file.path);
       await client.cancelQueries({ queryKey });
       client.setQueryData(queryKey, file);
-      void client.invalidateQueries({ queryKey: keys.session(id, "files") });
-      void client.invalidateQueries({ queryKey: keys.session(id, "diff") });
-      void client.invalidateQueries({ queryKey: keys.session(id, "search") });
+      void client.invalidateQueries({ queryKey: keys.agentSession(id, "files") });
+      void client.invalidateQueries({ queryKey: keys.agentSession(id, "diff") });
+      void client.invalidateQueries({ queryKey: keys.agentSession(id, "search") });
     },
   });
 }
 
 export function useFileSearch(id: string, query: string, enabled: boolean) {
   return useQuery({
-    queryKey: keys.session(id, "search", query),
+    queryKey: keys.agentSession(id, "search", query),
     queryFn: ({ signal }) =>
       fetchJson<{ matches: Array<{ path: string; line: number; text: string }>; truncated: boolean }>(
         `/api/projects/${id}/files?q=${encodeURIComponent(query)}`,
@@ -313,25 +289,27 @@ export function useBranches(fullName: string, enabled: boolean) {
 
 export const useMemoryNotes = () => useQuery(memoryQuery());
 
-export function useMemoryMutations() {
+export function useSaveMemoryNote() {
   const client = useQueryClient();
-  const onSuccess = () => client.invalidateQueries({ queryKey: keys.memory });
-  const add = useMutation({
-    mutationFn: (note: { repository: string | null; content: string }) =>
-      sendJson("/api/memory", "POST", note, "Could not save the note"),
-    onSuccess,
+  return useMutation({
+    mutationFn: ({ id, ...note }: { id?: string; repository: string | null; content: string }) =>
+      sendJson(
+        id ? `/api/memory/${id}` : "/api/memory",
+        id ? "PATCH" : "POST",
+        note,
+        "Could not save the note",
+      ),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.memory }),
   });
-  const update = useMutation({
-    mutationFn: ({ id, ...note }: { id: string; repository: string | null; content: string }) =>
-      sendJson(`/api/memory/${id}`, "PATCH", note, "Could not save the note"),
-    onSuccess,
-  });
-  const remove = useMutation({
+}
+
+export function useDeleteMemoryNote() {
+  const client = useQueryClient();
+  return useMutation({
     mutationFn: (id: string) =>
       sendJson(`/api/memory/${id}`, "DELETE", undefined, "Could not delete the note"),
-    onSuccess,
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.memory }),
   });
-  return { add, update, remove };
 }
 
 export const useUsage = () => useQuery(usageQuery());

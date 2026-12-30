@@ -13,7 +13,7 @@ import {
   FailedDots,
   orbSeed,
   PulsingDots,
-  SleepingDots,
+  IdleDots,
   SubagentDots,
 } from "@/components/common/glyphs";
 import { TooltipButton } from "@/components/common/tooltip-button";
@@ -138,7 +138,7 @@ function SubagentStatusIcon({
   }
 
   if (status === "stopped") {
-    return <SleepingDots className={cn("text-muted-foreground", className)} {...props} />;
+    return <IdleDots className={cn("text-muted-foreground", className)} {...props} />;
   }
   return <FailedDots className={cn("text-destructive", className)} {...props} />;
 }

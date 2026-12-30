@@ -2,7 +2,8 @@ import "server-only";
 
 import type { AgentEnvironment, AssetStore, MemoryStore, PlanItem } from "@/ai/environment";
 import { AssetStatus } from "@/generated/prisma/enums";
-import { isSupportedChatAttachmentType, type SupportedChatAttachmentType } from "@/lib/assets";
+import { isSupportedChatAttachmentType } from "@/lib/assets";
+import { existingSessionPull, publishPullRequest, requirePushAccess } from "@/lib/github/repositories.server";
 import prisma from "@/lib/prisma";
 import { saveProjectAsset } from "@/lib/projects/uploads.server";
 import { getAssetObjectBytes } from "@/lib/storage";
@@ -11,7 +12,6 @@ import { readFile, readFileBytes } from "./container";
 import { sessionBrowserHost } from "./browser.server";
 import { publishBranch, repositoryUrl } from "./git.server";
 import { withSessionLink } from "./pr-body";
-import { createPullRequest, requirePushAccess, updatePullRequest } from "@/lib/github/repositories.server";
 import {
   ensureMachine,
   inspectMachine,
@@ -78,10 +78,7 @@ export function sessionEnvironment(
       if (branch === defaultBranch || branch === selected.branch) {
         throw new Error("Create a new agent/<topic> branch before publishing.");
       }
-      const existing = await prisma.sessionPullRequest.findFirst({
-        where: { projectId, repoFullName: repository, branch, state: { in: ["OPEN", "DRAFT"] } },
-        orderBy: { createdAt: "desc" },
-      });
+      const existing = await existingSessionPull(token, repository, branch, projectId);
       const base = existing?.base ?? requestedBase ?? defaultBranch;
       await publishBranch(
         await ensureMachine(projectId, signal),
@@ -92,50 +89,14 @@ export function sessionEnvironment(
         token,
         signal,
       );
-      const pr = existing
-        ? await updatePullRequest(repository, existing.number, { title, body })
-        : await createPullRequest(repository, {
-            title,
-            body,
-            head: branch,
-            base,
-            draft,
-          });
-      const published = {
+      const pr = await publishPullRequest(repository, {
         title,
-        url: pr.url,
-        headSha: pr.headSha,
-        nextSyncAt: new Date(),
-        state: pr.state,
-      };
-      await prisma.sessionPullRequest.upsert({
-        where: {
-          projectId_repoFullName_number: {
-            projectId,
-            repoFullName: repository,
-            number: pr.number,
-          },
-        },
-        create: {
-          projectId,
-          repoFullName: repository,
-          number: pr.number,
-          ...published,
-          branch,
-          base,
-        },
-        update: {
-          ...published,
-          ci: null,
-          review: null,
-          conflict: false,
-          checks: [],
-          checkCount: 0,
-          syncedAt: null,
-        },
+        body,
+        ...(existing ? { number: existing.number } : { head: branch, base, draft }),
       });
       return {
         status: existing ? "updated" : "opened",
+        state: pr.state,
         number: pr.number,
         url: pr.url,
       };
@@ -160,7 +121,7 @@ export function sessionEnvironment(
         }
         return saveProjectAsset(projectId, {
           filename: filename.slice(0, 200) || "image",
-          mediaType: mediaType as SupportedChatAttachmentType,
+          mediaType,
           bytes,
         });
       },

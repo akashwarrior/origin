@@ -25,7 +25,7 @@ import { PrOverview } from "@/components/review/pr-overview";
 import { ReviewScrollArea } from "@/components/review/review-scroll-area";
 import { PrRightPane } from "@/components/review/pr-right-pane";
 import { RightPane } from "@/components/session/right-pane";
-import { PageHeader } from "@/components/shell/app-shell";
+import { PageHeader } from "@/components/shell/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {

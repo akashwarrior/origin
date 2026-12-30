@@ -5,7 +5,6 @@ import { BrandMark } from "@/components/common/logo";
 import { BrandArt } from "@/components/common/brand-art";
 import { BRAND } from "@/lib/brand";
 
-/** Sign in and sign up: the brand artwork beside the form (a masthead above it on small screens). */
 export default function AuthLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <main className="min-h-svh md:grid md:grid-cols-2">
@@ -24,7 +23,7 @@ export default function AuthLayout({ children }: Readonly<{ children: ReactNode 
         </Link>
       </aside>
       <section className="flex justify-center px-6 py-10 md:min-h-svh md:items-center md:px-8 md:py-12 lg:px-12">
-        <div className="w-full max-w-sm [&_[data-slot=input]]:h-10 [&_[data-slot=input-group]]:h-10">
+        <div className="flex w-full max-w-sm flex-col [&_[data-slot=input]]:h-10 [&_[data-slot=input-group]]:h-10">
           {children}
         </div>
       </section>

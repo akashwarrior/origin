@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
 import { BRAND } from "@/lib/brand";
+import { workspacePort } from "@/lib/preview/target";
 import { fetchJson, sendJson } from "@/lib/queries";
 import { cn, errorMessage } from "@/lib/utils";
 import type { ActivePort, ElementRect, InspectedElement } from "@/lib/sessions/session-types";
@@ -49,20 +50,17 @@ function formatSegmentedUrl(
   if (!raw || raw === "about:blank") {
     return null;
   }
-  try {
-    const parsed = new URL(raw);
-    const isLocal = ["localhost", "127.0.0.1", "0.0.0.0"].includes(parsed.hostname);
-    const port = parsed.port ? Number(parsed.port) : undefined;
-    const host = isLocal ? `${BRAND.slug.toLowerCase()}${port ? `:${port}` : ""}` : parsed.host;
-    return {
-      scheme: `${parsed.protocol}//`,
-      host,
-      path: `${parsed.pathname}${parsed.search}${parsed.hash}` || "/",
-      port: isLocal ? (port ?? (parsed.protocol === "https:" ? 443 : 80)) : undefined,
-    };
-  } catch {
+  const parsed = URL.parse(raw);
+  if (!parsed) {
     return null;
   }
+  const port = workspacePort(parsed);
+  return {
+    scheme: `${parsed.protocol}//`,
+    host: port === undefined ? parsed.host : BRAND.slug + (parsed.port ? ":" + parsed.port : ""),
+    path: parsed.pathname + parsed.search + parsed.hash || "/",
+    port,
+  };
 }
 
 export function BrowserView({

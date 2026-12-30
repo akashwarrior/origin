@@ -5,7 +5,7 @@ import {
   MAX_CHAT_ATTACHMENT_SIZE,
   MAX_CHAT_ATTACHMENTS,
   MAX_CHAT_ATTACHMENTS_SIZE,
-  SUPPORTED_CHAT_ATTACHMENT_TYPES,
+  isSupportedChatAttachmentType,
 } from "@/lib/assets";
 import { HttpError, parseJson, route } from "@/lib/http.server";
 import { requireProject } from "@/lib/projects/access.server";
@@ -22,7 +22,7 @@ const createSchema = z.strictObject({
     .array(
       z.strictObject({
         filename: z.string().trim().min(1).max(255),
-        mediaType: z.enum(SUPPORTED_CHAT_ATTACHMENT_TYPES),
+        mediaType: z.string().refine(isSupportedChatAttachmentType),
         size: z.int().positive().max(MAX_CHAT_ATTACHMENT_SIZE),
       }),
     )

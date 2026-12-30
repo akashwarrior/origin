@@ -1,6 +1,6 @@
 import type { PullRequestResult } from "../environment";
 
-export type PublishedPullRequest = Pick<PullRequestResult, "number" | "status"> & {
+export type PublishedPullRequest = Pick<PullRequestResult, "number" | "status" | "state"> & {
   owner: string;
   repo: string;
   title: string;

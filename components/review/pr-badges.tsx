@@ -3,7 +3,7 @@
 import { CircleCheckIcon, ClockIcon, XCircleIcon } from "@/components/common/contour";
 import { pullIcons } from "@/components/common/pull-icons";
 import { Badge } from "@/components/ui/badge";
-import type { PullState } from "@/generated/prisma/enums";
+import type { PullState } from "@/lib/github/pull-state";
 import { cn } from "@/lib/utils";
 
 export function PrStatusIcon({ state }: { state: PullState }) {

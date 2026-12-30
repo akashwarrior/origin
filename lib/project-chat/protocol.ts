@@ -29,7 +29,7 @@ export type ChatThread = {
   name: string;
   title: string | null;
   /** For a side chat: where in the session it was opened. */
-  branchedFrom: { messageId?: string; label: string } | null;
+  branchLabel: string | null;
 };
 
 export type ProjectChatSnapshot = {

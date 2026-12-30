@@ -25,6 +25,7 @@ it("tells the agent which uncommitted changes a pull request left out", async ()
     number: 7,
     url: "https://github.com/acme/app/pull/7",
     status: "opened" as const,
+    state: "OPEN",
   });
   const result = (await openPullRequest(env, signal).execute!(
     { repoPath: "/workspace/app", title: "Fix", body: "Fixes it.", draft: false },

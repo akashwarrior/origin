@@ -14,7 +14,7 @@ import { toast } from "sonner";
 
 import { TooltipButton } from "@/components/common/tooltip-button";
 import { Label } from "@/components/ui/label";
-import { FileTypeIcon } from "@/components/session/code-workspace";
+import { FileTypeIcon } from "@/components/common/file-type-icon";
 import { PrCommentComposer, PrCommentThread } from "@/components/review/pr-comment-thread";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

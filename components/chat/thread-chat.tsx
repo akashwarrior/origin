@@ -20,15 +20,16 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useAtomValue, useSetAtom } from "jotai";
+import { useAtomValue } from "jotai";
 import { toast } from "sonner";
 
+import { chatPulls } from "@/lib/project-chat/activity";
+import type { PublishedPullRequest } from "@/ai/message/data-part";
 import type { ReplyTo } from "@/ai/message/metadata";
 import { GitHubMark } from "@/components/common/github-mark";
 import { Loading, Placeholder } from "@/components/common/states";
 import { TooltipButton } from "@/components/common/tooltip-button";
 import { isActive, SUBAGENT_STATUS_LABEL, SubagentChip, useSubagents } from "@/components/chat/subagents";
-import { OpeningPrompt, openingPromptAtom } from "@/components/chat/opening-prompt";
 import { ChatMessages } from "@/components/chat/chat-messages";
 import { ContextMeter } from "@/components/chat/context-meter";
 import {
@@ -52,7 +53,7 @@ import {
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useSession, useUpdateAgentSettings, useUpdateSession } from "@/hooks/use-sessions";
+import { useAgentSession, useUpdateAgentSession, useUpdateAgentSettings } from "@/hooks/use-sessions";
 import { useThreadChat } from "@/hooks/use-thread-chat";
 import { MAX_CHAT_ATTACHMENTS, MAX_CHAT_ATTACHMENT_SIZE, type ChatFilePart } from "@/lib/assets";
 import { BRAND } from "@/lib/brand";
@@ -154,6 +155,7 @@ export function ThreadChat({
   header,
   takePendingMessage,
   onSideQuestion,
+  onPulls,
   onThread,
   chatRef,
 }: {
@@ -173,11 +175,12 @@ export function ThreadChat({
   /** `/btw <question>` in the session's chat opens a side chat instead. */
   onSideQuestion?: (question: string, branchLabel?: string) => void;
   onThread?: (thread: ChatThread) => void;
+  onPulls?: (pulls: PublishedPullRequest[]) => void;
   chatRef?: RefObject<ThreadChatHandle | null>;
 }) {
   const main = !threadId;
   const alertCompletion = useCompletionAlert();
-  const session = useSession(projectId);
+  const session = useAgentSession(projectId);
   const chat = useThreadChat({
     projectId,
     threadId,
@@ -188,6 +191,12 @@ export function ThreadChat({
       : undefined,
   });
   const { messages, busy, streaming, settling, run, thread } = chat;
+  useEffect(() => {
+    if (!onPulls || streaming) {
+      return;
+    }
+    onPulls(chatPulls(messages));
+  }, [messages, streaming, onPulls]);
   useImperativeHandle(
     chatRef,
     () => ({
@@ -427,10 +436,10 @@ function Composer({
   replyTo: ReplyTo | null;
   setReplyTo: (reply: ReplyTo | null) => void;
 }) {
-  const session = useSession(projectId);
+  const session = useAgentSession(projectId);
   // The session's chat shows where its agent works; side chats leave that to it.
   const workspace = withCompaction ? session.data : undefined;
-  const updateSession = useUpdateSession(projectId);
+  const updateSession = useUpdateAgentSession(projectId);
   const updateAgentSettings = useUpdateAgentSettings();
   const compaction =
     withCompaction && session.data
@@ -525,18 +534,16 @@ export function SessionChat({
   projectId,
   initialMessages,
   onSideQuestion,
+  onPulls,
   chatRef,
 }: {
   projectId: string;
   initialMessages: Promise<ProjectChatMessage[]>;
   onSideQuestion: (question: string, branchLabel?: string) => void;
+  onPulls?: (pulls: PublishedPullRequest[]) => void;
   chatRef?: RefObject<ThreadChatHandle | null>;
 }) {
   const messages = use(initialMessages);
-  const setOpeningPrompt = useSetAtom(openingPromptAtom);
-  useEffect(() => {
-    setOpeningPrompt((prompt) => (prompt?.projectId === projectId ? null : prompt));
-  }, [projectId, setOpeningPrompt]);
 
   return (
     <ThreadChat
@@ -544,6 +551,7 @@ export function SessionChat({
       initialMessages={messages}
       takePendingMessage={() => readFirstPrompt(projectId)}
       onSideQuestion={onSideQuestion}
+      onPulls={onPulls}
       chatRef={chatRef}
       placeholder={(busy) =>
         busy
@@ -554,11 +562,7 @@ export function SessionChat({
   );
 }
 
-export function SessionChatFallback({ projectId }: { projectId: string }) {
-  const prompt = useAtomValue(openingPromptAtom);
-  if (prompt?.projectId === projectId) {
-    return <OpeningPrompt prompt={prompt} />;
-  }
+export function SessionChatFallback() {
   return (
     <>
       <div className="flex w-full max-w-177 flex-1 flex-col gap-5 p-4 pt-8">

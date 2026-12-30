@@ -33,6 +33,8 @@ describe("parsePullRequestInput", () => {
     expect(parsePullRequestInput("")).toBeNull();
     expect(parsePullRequestInput("https://github.com/acme/web/issues/42")).toBeNull();
     expect(parsePullRequestInput("https://github.com/acme/web/pull/0")).toBeNull();
+    expect(parsePullRequestInput("acme/..#42")).toBeNull();
+    expect(parsePullRequestInput("acme/web#9007199254740993")).toBeNull();
     expect(parsePullRequestInput("not a pr")).toBeNull();
   });
 });

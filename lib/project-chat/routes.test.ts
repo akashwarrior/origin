@@ -9,13 +9,15 @@ import { POST as stop } from "@/app/api/projects/[id]/chat/stop/route";
 import { GET as browse, PUT as save } from "@/app/api/projects/[id]/files/route";
 import { DELETE as remove } from "@/app/api/projects/[id]/route";
 import { FileConflict } from "@/lib/sessions/container";
-import { activeChatRun, registerChatRun } from "./runs.server";
+import { activeChatRun, registerChatRun, settleFailedRun } from "./runs.server";
 import { recoverSubagents } from "./subagents.server";
 import { retryWorkspaceCleanup } from "./workspace-owner.server";
 
 const mocks = vi.hoisted(() => ({
   updateRuns: vi.fn(),
-  lock: vi.fn(),
+  updateProject: vi.fn(),
+  endingRuns: vi.fn(),
+  queryRaw: vi.fn(),
   count: vi.fn(),
   active: vi.fn(),
   updateThread: vi.fn(),
@@ -46,10 +48,12 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession: async () => ({ user: { id: "user" } }) } } }));
 vi.mock("@/lib/prisma", () => {
   const db = {
-    $queryRaw: mocks.lock,
+    $queryRaw: mocks.queryRaw,
     $transaction: (run: ((tx: unknown) => unknown) | Promise<unknown>[]) =>
       Array.isArray(run) ? Promise.all(run) : run(db),
     project: {
+      update: mocks.updateProject,
+      updateMany: mocks.updateProject,
       findFirst: async () => ({ id: "project", machineState: "RUNNING" }),
       findMany: mocks.listProjects,
       findUnique: async () => null,
@@ -58,6 +62,7 @@ vi.mock("@/lib/prisma", () => {
       delete: mocks.removeProject,
     },
     thread: {
+      count: async () => 0,
       create: mocks.createThread,
       findUniqueOrThrow: async () => ({ id: "main", kind: "MAIN", projectId: "project" }),
       findMany: mocks.findThreads,
@@ -69,6 +74,7 @@ vi.mock("@/lib/prisma", () => {
     asset: { findMany: mocks.assets },
     workspaceCleanup: mocks.cleanup,
     chatRun: {
+      findMany: mocks.endingRuns,
       updateManyAndReturn: mocks.updateRuns,
       count: mocks.count,
       findFirst: mocks.active,
@@ -128,7 +134,8 @@ const request = (method: string, body?: unknown) =>
 
 beforeEach(() => {
   mocks.changeRuns.mockResolvedValue({ count: 1 });
-  mocks.lock.mockResolvedValue([{ machineState: "RUNNING" }]);
+  mocks.endingRuns.mockResolvedValue([]);
+  mocks.queryRaw.mockResolvedValue([{ machineState: "RUNNING" }]);
   mocks.updateThread.mockResolvedValue({ id: "main", kind: "MAIN" });
   mocks.findThreads.mockResolvedValue([]);
   mocks.assets.mockResolvedValue([{ objectKey: "project/image.jpg", createdAt: new Date(0) }]);
@@ -140,10 +147,11 @@ afterEach(() => {
 });
 
 it.each([
-  { cpus: 5, memoryGb: 4 },
-  { cpus: 2, memoryGb: 5 },
-])("rejects oversized session requests %o", async (size) => {
-  const response = await create(request("POST", { machine: { system: "ubuntu-24.04", ...size } }), {});
+  { cpus: 5, memoryGb: 8 },
+  { cpus: 4, memoryGb: 9 },
+  { cpus: 2, memoryGb: 8 },
+])("rejects unsupported machine sizes %o", async (size) => {
+  const response = await create(request("POST", { machine: { system: "debian-13", ...size } }), {});
   expect(response.status).toBe(400);
 });
 
@@ -156,7 +164,13 @@ it("queues the first text turn at session creation with a saved, retryable messa
   expect(await response.json()).toEqual({ id: "new-project" });
   const { data: thread } = mocks.createThread.mock.calls[0][0];
   const { data: run } = mocks.createRun.mock.calls[0][0];
-  expect(thread.project.create.userId).toBe("user");
+  expect(thread.project.create).toMatchObject({
+    userId: "user",
+    status: "QUEUED",
+    machineSystem: "ubuntu-24.04",
+    cpus: 2,
+    memoryGb: 2,
+  });
   expect(thread.messages.create.parts).toEqual([{ type: "text", text: "Review the diff" }]);
   expect(run.threadId).toBe(thread.id);
   expect(run.targetMessageId).toBe(thread.messages.create.id);
@@ -182,24 +196,24 @@ it("opens the saved session for retry when its first queue delivery fails", asyn
   expect(mocks.updateThreads).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "IDLE" } }));
 });
 
-it("searches the user's sessions by title or ID and distinguishes queued main threads from running ones", async () => {
+it("searches the user's sessions by title or ID and shows unread results on the matching session", async () => {
+  const project = {
+    id: "project",
+    title: "Project",
+    updatedAt: new Date(),
+    pinnedAt: null,
+    unreadRunId: null,
+    status: "QUEUED",
+    machineState: "NONE",
+    machineSystem: "debian-13",
+    cpus: 8,
+    memoryGb: 16,
+  };
   mocks.listProjects.mockResolvedValue([
-    {
-      id: "project",
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      _count: { threads: 0 },
-      pullRequests: [],
-      machineSystem: "ubuntu-24.04",
-      cpus: 8,
-      memoryGb: 16,
-      threads: [{ status: "QUEUED", runs: [] }],
-    },
+    project,
+    { ...project, id: "other", status: "COMPLETED", unreadRunId: id },
   ]);
-  const response = await list(
-    new NextRequest("https://example.test/api/projects?query=proj&view=active"),
-    {},
-  );
+  const response = await list(new NextRequest("https://example.test/api/projects?query=proj"), {});
   expect(mocks.listProjects.mock.calls[0][0].where).toEqual({
     userId: "user",
     OR: [
@@ -208,7 +222,10 @@ it("searches the user's sessions by title or ID and distinguishes queued main th
     ],
   });
   expect(await response.json()).toMatchObject({
-    sessions: [{ id: "project", status: "queued", machine: { cpus: 4, memoryGb: 4 } }],
+    sessions: [
+      { id: "project", status: "QUEUED", unreadRunId: null, machine: { cpus: 4, memoryGb: 4 } },
+      { id: "other", status: "COMPLETED", unreadRunId: id },
+    ],
   });
 });
 
@@ -268,6 +285,22 @@ it("closes a late chat stream if the worker loses its lease during startup", asy
   expect(activeChatRun("main")).toBeUndefined();
   expect(redis.set).not.toHaveBeenCalled();
   expect(mocks.runAgent).not.toHaveBeenCalled();
+});
+
+it("only marks the session failed if recovery ended its latest main run", async () => {
+  mocks.endingRuns.mockResolvedValue([{ id, threadId: "main", thread: { projectId: "project" } }]);
+  mocks.active
+    .mockResolvedValueOnce({ id, status: "RUNNING" })
+    .mockResolvedValueOnce({ id: "new", status: "FAILED" })
+    .mockResolvedValueOnce({ id, status: "FAILED" });
+  await settleFailedRun(id, "Timeout");
+  await settleFailedRun(id, "Timeout");
+  expect(mocks.updateProject).not.toHaveBeenCalled();
+  await settleFailedRun(id, "Timeout");
+  expect(mocks.updateProject).toHaveBeenCalledExactlyOnceWith({
+    where: { id: "project", status: { in: ["QUEUED", "RUNNING"] } },
+    data: { status: "FAILED", unreadRunId: id },
+  });
 });
 
 it("ends a claimed job when the initial run lookup fails without replaying its tools", async () => {
@@ -346,8 +379,13 @@ it("keeps a report queued through Redis failures and executes it only once when 
   await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
   expect(mocks.saveMessage.mock.calls.map(([{ data }]) => data.role)).toEqual(["REPORT", "ASSISTANT"]);
   expect(mocks.createRun).toHaveBeenCalledTimes(1);
-  expect(subscribe.mock.calls[1][0]).toContain(mocks.createRun.mock.calls[0][0].data.id);
+  const runId = mocks.createRun.mock.calls[0][0].data.id;
+  expect(subscribe.mock.calls[1][0]).toContain(runId);
   expect(mocks.runAgent).toHaveBeenCalledTimes(1);
+  expect(mocks.updateProject).toHaveBeenCalledWith({
+    where: { id: "project" },
+    data: { status: "COMPLETED", unreadRunId: runId },
+  });
   expect(JSON.stringify(mocks.runAgent.mock.calls[0][0].messages)).toContain(child.report);
   // A second process may already have read the old queue entry before the first run committed.
   mocks.claimThread.mockResolvedValueOnce(null);
@@ -390,6 +428,9 @@ it("aborts only the controller that owns the stopped database run", async () => 
     mocks.updateRuns.mockResolvedValueOnce([{ id, threadId: "main" }]).mockResolvedValueOnce([]);
     expect((await stop(request("POST", { runId: id }), { params })).status).toBe(204);
     expect(active.run.controller.signal.aborted).toBe(true);
+    expect(mocks.updateProject).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "STOPPED", unreadRunId: null } }),
+    );
   } finally {
     active.unregister();
   }
@@ -430,7 +471,7 @@ it.each(["q=", "raw=1", "path=app.ts&q=test"])("rejects ambiguous file requests 
 it("holds the project lock when checking whether deletion is safe", async () => {
   mocks.active.mockResolvedValue({ id });
   expect((await remove(request("DELETE"), { params })).status).toBe(409);
-  expect(mocks.lock).toHaveBeenCalledBefore(mocks.active);
+  expect(mocks.queryRaw).toHaveBeenCalledBefore(mocks.active);
   expect(mocks.removeProject).not.toHaveBeenCalled();
   expect(mocks.removeMachine).not.toHaveBeenCalled();
 });

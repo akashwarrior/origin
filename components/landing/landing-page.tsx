@@ -1,4 +1,6 @@
 import Link from "next/link";
+
+import { BrandArt } from "@/components/common/brand-art";
 import {
   ArrowDownIcon,
   ArrowRightIcon,
@@ -6,7 +8,6 @@ import {
   ArrowUpRightIcon,
   MenuIcon,
 } from "@/components/common/contour";
-import { BrandArt } from "@/components/common/brand-art";
 import { BrandMark } from "@/components/common/logo";
 import { SessionDemo } from "@/components/landing/session-demo";
 import { WorkspaceSketch } from "@/components/landing/sketches";
@@ -22,10 +23,10 @@ import { BRAND } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 
 const SECTIONS = [
-  { label: "Demo", href: "#demo" },
+  { label: "Demo", href: "#demo", footerLabel: "Interactive demo" },
   { label: "Workspace", href: "#workspace" },
   { label: "FAQ", href: "#faq" },
-] as const;
+];
 
 const FEATURES = [
   {
@@ -82,10 +83,10 @@ function Wordmark({ large = false }: { large?: boolean }) {
       href="/"
       aria-label={`${BRAND.name} home`}
       className={cn(
-        "flex w-fit items-center [&_svg]:size-[1em]",
+        "flex w-fit items-center leading-none [&_svg]:size-[1em]",
         large
-          ? "gap-[0.25em] text-[clamp(32px,3vw,52px)] font-[630] tracking-[-0.067em] min-[396px]:max-md:text-[28px] max-[395px]:text-2xl leading-none"
-          : "gap-[9px] text-[26px] font-[580] tracking-[-0.062em] max-md:gap-1.5 max-md:text-[23px] leading-none",
+          ? "gap-[0.25em] text-[clamp(32px,3vw,52px)] font-[630] tracking-[-0.067em] max-md:text-[clamp(24px,7vw,28px)]"
+          : "gap-[9px] text-[26px] font-[580] tracking-[-0.062em] max-md:gap-1.5 max-md:text-[23px]",
       )}
     >
       <BrandMark />
@@ -111,8 +112,9 @@ function StartButton({ className }: { className?: string }) {
 }
 
 const linkClassName = "font-[510] transition-colors hover:text-primary";
+const footerLink = "font-[435] text-muted-foreground transition-colors hover:text-primary";
+const sectionTitle = "text-(length:--scale) leading-[1.07] font-normal tracking-[-0.058em] text-balance";
 
-/** The public landing page (Sketch): hero, a working example session, the workspace, FAQ and footer. */
 export function LandingPage() {
   return (
     <div
@@ -166,7 +168,7 @@ export function LandingPage() {
           className="relative mx-(--edge) pt-[clamp(65px,6.4vw,115px)] pb-[clamp(80px,7.6vw,135px)] max-md:flex max-md:flex-col max-md:items-center max-md:pt-0 max-md:pb-12 max-md:text-center"
         >
           <BrandArt
-            sizes="(max-width: 768px) 95vw, 55vw"
+            sizes="(max-width: 500px) 68vw, (max-width: 767px) 340px, (max-width: 1460px) 43vw, 618px"
             className="absolute top-[48%] -right-[1%] -z-10 w-[49%] -translate-y-1/2 contrast-[1.08] brightness-[1.03] mask-[radial-gradient(ellipse_51%_48%_at_52%_55%,black_55%,transparent_100%)] max-[1000px]:-right-[6%] max-md:relative max-md:top-auto max-md:right-0 max-md:mt-[max(-99px,-21%)] max-md:mb-[max(-72px,-15%)] max-md:w-[min(76%,340px)] max-md:translate-y-0"
           />
           <h1
@@ -197,10 +199,7 @@ export function LandingPage() {
           aria-labelledby="workspace-title"
           className="mx-(--edge) my-(--space) scroll-mt-[clamp(28px,6vh,80px)]"
         >
-          <h2
-            id="workspace-title"
-            className="text-(length:--scale) leading-[1.07] font-normal tracking-[-0.058em] text-balance"
-          >
+          <h2 id="workspace-title" className={sectionTitle}>
             A workspace for every task.
           </h2>
           <div className="mt-[clamp(48px,5vw,84px)] grid grid-cols-3 gap-[6%] max-[1000px]:gap-[3%] max-md:grid-cols-1 max-md:gap-[38px]">
@@ -229,25 +228,23 @@ export function LandingPage() {
           aria-labelledby="faq-title"
           className="mx-(--edge) grid scroll-mt-24 grid-cols-[39%_53%] justify-between border-t py-(--space) max-md:grid-cols-1 max-md:gap-[30px]"
         >
-          <h2
-            id="faq-title"
-            className="max-w-[8em] text-(length:--scale) leading-[1.07] font-normal tracking-[-0.058em] text-balance max-md:max-w-[13em]"
-          >
+          <h2 id="faq-title" className={cn(sectionTitle, "max-w-[8em] max-md:max-w-[13em]")}>
             Frequently asked questions
           </h2>
-          <Accordion defaultValue={["pricing"]}>
+          <Accordion defaultValue={["pricing"]} hiddenUntilFound>
             {QUESTIONS.map((item) => (
               <AccordionItem
                 key={item.id}
                 value={item.id}
-                id={item.id}
-                className="scroll-mt-[90px] first:**:data-[slot=accordion-trigger]:pt-[9px]"
+                className="first:**:data-[slot=accordion-trigger]:pt-[9px]"
               >
                 <AccordionTrigger className="items-center gap-3.5 rounded-none border-0 py-[21px] text-[clamp(17px,1.32vw,21px)] font-[510] tracking-[-0.032em] hover:text-primary hover:no-underline **:data-[slot=accordion-trigger-icon]:size-[18px] aria-expanded:**:data-[slot=accordion-trigger-icon]:text-primary">
                   {item.question}
                 </AccordionTrigger>
                 <AccordionContent className="pb-6 text-(length:--body) leading-[1.55] text-muted-foreground">
-                  {item.answer}
+                  <p id={item.id} className="scroll-mt-40">
+                    {item.answer}
+                  </p>
                 </AccordionContent>
               </AccordionItem>
             ))}
@@ -256,29 +253,25 @@ export function LandingPage() {
       </main>
 
       <footer className="border-t bg-muted/60 px-(--edge) pt-[clamp(46px,5vw,88px)] pb-[50px] text-[15px]">
-        <div className="grid grid-cols-[3fr_1fr_0.75fr] gap-8 pb-[clamp(44px,4.5vw,74px)] max-md:grid-cols-2 min-[396px]:max-md:gap-x-[18px] min-[396px]:max-md:gap-y-[34px] min-[396px]:max-md:text-[14px] max-[395px]:gap-x-3 max-[395px]:gap-y-7 max-[395px]:text-[13px]">
+        <div className="grid grid-cols-[3fr_1fr_0.75fr] gap-8 pb-[clamp(44px,4.5vw,74px)] max-md:grid-cols-2 max-md:gap-x-4 max-md:gap-y-7 max-md:text-sm">
           <div className="max-md:col-span-full max-md:flex max-md:flex-wrap max-md:items-center max-md:justify-between max-md:gap-4">
             <Wordmark large />
-            <StartButton className="mt-7 min-h-11 gap-3 px-[19px] text-[15px] max-md:mt-0 max-md:gap-[7px] max-md:text-[14px] min-[396px]:max-md:px-[15px] max-[395px]:px-[11px]" />
+            <StartButton className="mt-7 min-h-11 gap-3 px-[19px] text-[15px] max-md:mt-0 max-md:gap-2 max-md:px-3 max-md:text-sm" />
           </div>
           <nav aria-label="Product" className="flex flex-col items-start gap-3">
             <strong className="mb-[5px] font-[560]">Product</strong>
-            <a href="#demo" className={cn(linkClassName, "font-[435] text-muted-foreground")}>
-              Interactive demo
-            </a>
-            <a href="#workspace" className={cn(linkClassName, "font-[435] text-muted-foreground")}>
-              Workspace
-            </a>
-            <a href="#faq" className={cn(linkClassName, "font-[435] text-muted-foreground")}>
-              FAQ
-            </a>
+            {SECTIONS.map(({ href, label, footerLabel }) => (
+              <a key={href} href={href} className={footerLink}>
+                {footerLabel ?? label}
+              </a>
+            ))}
           </nav>
           <nav aria-label={BRAND.name} className="flex flex-col items-start gap-3">
             <strong className="mb-[5px] font-[560]">{BRAND.name}</strong>
-            <a href="#pricing" className={cn(linkClassName, "font-[435] text-muted-foreground")}>
+            <a href="#pricing" className={footerLink}>
               Pricing
             </a>
-            <Link href="/login" className={cn(linkClassName, "font-[435] text-muted-foreground")}>
+            <Link href="/login" className={footerLink}>
               Sign in
             </Link>
           </nav>
@@ -287,10 +280,7 @@ export function LandingPage() {
           <small className="text-[14px]">
             © {new Date().getFullYear()} {BRAND.name}
           </small>
-          <a
-            href="#top"
-            className={cn("flex min-h-9 items-center gap-1.5 text-[14px]", linkClassName, "font-[435]")}
-          >
+          <a href="#top" className={cn(footerLink, "flex min-h-9 items-center gap-1.5 text-sm")}>
             Back to top
             <ArrowUpIcon className="size-[15px]" />
           </a>

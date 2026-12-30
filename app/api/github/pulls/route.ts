@@ -1,13 +1,17 @@
 import { z } from "zod";
 
+import { isRepositorySegment } from "@/lib/github/repository-name";
 import { REVIEW_REPO_LIMIT } from "@/lib/github/pull-request-review";
 import { listPullRequests } from "@/lib/github/pull-request-review.server";
 import { parseSearchParams, requireUserId, route } from "@/lib/http.server";
 
 const repository = z
   .string()
-  .regex(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/)
-  .max(200);
+  .max(200)
+  .refine((value) => {
+    const parts = value.split("/");
+    return parts.length === 2 && parts.every(isRepositorySegment);
+  });
 const querySchema = z.object({
   repos: z
     .string()

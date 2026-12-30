@@ -8,7 +8,7 @@ export default async function Home() {
   if (session) {
     return (
       <Workspace user={session.user}>
-        <HomeComposer />
+        <HomeComposer user={{ id: session.user.id, name: session.user.name }} />
       </Workspace>
     );
   }

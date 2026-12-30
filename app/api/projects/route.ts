@@ -1,12 +1,13 @@
 import { after } from "next/server";
 import { z } from "zod";
 
+import { isRepositoryName } from "@/lib/github/repository-name";
 import { parseJson, parseSearchParams, requireUserId, route } from "@/lib/http.server";
 import { checkFrequency } from "@/lib/sessions/limits.server";
 import { checkUsageLimit } from "@/lib/sessions/usage.server";
 import { DEFAULT_MACHINE, machineConfigSchema } from "@/lib/sessions/machines";
 import { createSession } from "@/lib/project-chat/run.server";
-import { listSessions } from "@/lib/sessions/sessions.server";
+import { listAgentSessions } from "@/lib/sessions/sessions.server";
 import { UNTITLED_SESSION } from "@/lib/sessions/session-title.server";
 import { maintainWhileActive } from "@/lib/startup.server";
 
@@ -22,10 +23,7 @@ const createSchema = z.strictObject({
   machine: machineConfigSchema.default(DEFAULT_MACHINE),
   repository: z
     .strictObject({
-      fullName: z
-        .string()
-        .regex(/^[A-Za-z0-9-]+\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/, "Invalid repository")
-        .max(200),
+      fullName: z.string().max(200).refine(isRepositoryName, "Invalid repository"),
       // Git's ref rules, roughly: no spaces, control characters, "..", or a leading "-".
       branch: z
         .string()
@@ -43,7 +41,7 @@ export const GET = route(async (request) => {
   if (process.env.VERCEL === "1" && !options.cursor) {
     after(maintainWhileActive);
   }
-  return Response.json(await listSessions(userId, options));
+  return Response.json(await listAgentSessions(userId, options));
 });
 
 export const POST = route(async (request) => {

@@ -1,33 +1,19 @@
 "use client";
 
-import { SettingsGroup, SettingsLoadError, SettingsPage } from "@/components/settings/settings-section";
+import { SettingsGroup, SettingsQueryState } from "@/components/settings/settings-section";
 import { Progress } from "@/components/ui/progress";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useUsage } from "@/hooks/use-sessions";
 import { cn } from "@/lib/utils";
 
 const number = new Intl.NumberFormat("en-US");
-const money = (value: number) => `$${value.toFixed(value < 1 ? 4 : 2)}`;
+const money = (value: number) => `$${value.toFixed(value > 0 && value < 1 ? 4 : 2)}`;
 
 export function UsageSettings() {
   const usage = useUsage();
   const data = usage.data;
 
-  if (usage.isPending) {
-    return (
-      <SettingsPage title="Usage">
-        <Skeleton className="h-24 w-full rounded-xl" />
-        <Skeleton className="h-40 w-full rounded-xl" />
-      </SettingsPage>
-    );
-  }
-
   if (!data) {
-    return (
-      <SettingsPage title="Usage">
-        <SettingsLoadError title="Couldn’t load usage" query={usage} />
-      </SettingsPage>
-    );
+    return <SettingsQueryState title="Couldn’t load usage" query={usage} />;
   }
 
   const month = new Date(data.since).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" });
@@ -36,20 +22,19 @@ export function UsageSettings() {
     { label: "Uncached input", value: data.inputTokens, color: "bg-primary/45" },
     { label: "Output", value: data.outputTokens, color: "bg-muted-foreground" },
   ];
-  const total = tokens.reduce((sum, item) => sum + item.value, 0);
 
   return (
-    <SettingsPage title="Usage">
+    <>
       <SettingsGroup title={month}>
-        <dl className="grid grid-cols-3 divide-x py-4 tabular-nums">
+        <dl className="grid grid-cols-[1.35fr_1fr_1fr] divide-x py-4 tabular-nums @md/settings:grid-cols-3">
           {[
             ["Estimated cost", money(data.costUsd)],
             ["Agent runs", number.format(data.runs)],
             ["Sessions", number.format(data.sessions)],
           ].map(([label, value]) => (
-            <div key={label} className="flex flex-col gap-1.5 px-6 first:pl-0">
-              <dt className="text-sm text-muted-foreground">{label}</dt>
-              <dd className="text-3xl font-medium tracking-tight">{value}</dd>
+            <div key={label} className="flex flex-col gap-1.5 px-2 first:pl-0 last:pr-0 @md/settings:px-6">
+              <dt className="text-xs text-muted-foreground @md/settings:text-sm">{label}</dt>
+              <dd className="text-xl font-medium tracking-tight @md/settings:text-3xl">{value}</dd>
             </div>
           ))}
         </dl>
@@ -82,8 +67,9 @@ export function UsageSettings() {
 
       <SettingsGroup title="Token usage">
         <div aria-hidden className="my-4 flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-muted">
-          {total > 0 &&
-            tokens.map((item) => (
+          {tokens
+            .filter((item) => item.value > 0)
+            .map((item) => (
               <span key={item.label} className={item.color} style={{ flexGrow: item.value }} />
             ))}
         </div>
@@ -99,6 +85,6 @@ export function UsageSettings() {
           ))}
         </dl>
       </SettingsGroup>
-    </SettingsPage>
+    </>
   );
 }

@@ -1,10 +1,11 @@
 "use client";
 
+import { useQueryErrorResetBoundary } from "@tanstack/react-query";
+import { catchError, type ErrorInfo } from "next/error";
 import Link from "next/link";
-import { useQueryClient } from "@tanstack/react-query";
 import { PinIcon, PinOffIcon } from "lucide-react";
 import { useParams, usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import {
   ArrowLeftIcon,
   BotIcon,
@@ -22,18 +23,15 @@ import {
 import { GitHubMark } from "@/components/common/github-mark";
 import { BrandMark } from "@/components/common/logo";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { pullDescription } from "@/lib/sessions/session-outcome";
-import { SessionStatusIcon, sessionStatusLabel } from "@/components/common/session-status";
+import { machineLabels, SessionStatusIcon, sessionStatusLabel } from "@/components/common/session-status";
 import { Keys } from "@/components/common/tooltip-button";
-import type { SignedInUser } from "@/components/shell/app-shell";
 import { CommandMenu } from "@/components/shell/command-menu";
-import { NavUser } from "@/components/shell/nav-user";
+import { NavUser, type AvatarUser } from "@/components/shell/nav-user";
 import {
   DeleteSessionDialog,
   SessionTitleInput,
   useSessionPower,
 } from "@/components/session/session-actions";
-import { SidebarToggle } from "@/components/shell/sidebar-toggle";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -61,11 +59,11 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSkeleton,
+  SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
 import { useHotkeys } from "@/hooks/use-hotkeys";
-import { useSessions, useUpdateSession } from "@/hooks/use-sessions";
-import { prefetchReview } from "@/lib/queries";
+import { useAgentSessions, useUpdateAgentSession } from "@/hooks/use-sessions";
 import { BRAND } from "@/lib/brand";
 import type { SessionSummary } from "@/lib/sessions/session-types";
 import { recencyGroup, shortTimeAgo } from "@/lib/sessions/time";
@@ -93,7 +91,7 @@ function SessionActionItems({
 }) {
   const Item = menu === "context" ? ContextMenuItem : DropdownMenuItem;
   const Separator = menu === "context" ? ContextMenuSeparator : DropdownMenuSeparator;
-  const update = useUpdateSession(session.id);
+  const update = useUpdateAgentSession(session.id);
   const power = useSessionPower(session);
 
   return (
@@ -121,11 +119,20 @@ function SessionActionItems({
   );
 }
 
+const machineIndicators: Partial<Record<SessionSummary["machineState"], string>> = {
+  RUNNING: "bg-chart-2",
+  BOOTING: "bg-primary motion-safe:animate-pulse",
+  FAILED: "bg-destructive",
+  MISSING: "bg-destructive",
+};
+
 function SessionRow({ session, active }: { session: SessionSummary; active: boolean }) {
   const router = useRouter();
   const [renaming, setRenaming] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const working = session.status === "working";
+  const unread = !!session.unreadRunId;
+  const working = session.status === "RUNNING";
+  const indicator = machineIndicators[session.machineState];
   const actions = {
     onRename: () => setRenaming(true),
     onDelete: () => setConfirmDelete(true),
@@ -150,43 +157,45 @@ function SessionRow({ session, active }: { session: SessionSummary; active: bool
           isActive={active}
           render={<ContextMenuTrigger render={<Link href={`/sessions/${session.id}`} />} />}
           className={cn(
+            "group-has-data-[sidebar=menu-action]/menu-item:pr-10",
             working && "font-medium text-sidebar-accent-foreground",
-            session.unread && "text-sidebar-accent-foreground",
+            unread && "text-sidebar-accent-foreground",
           )}
         >
           <Tooltip>
             <TooltipTrigger render={<span className="flex shrink-0" />}>
-              <SessionStatusIcon status={session.status} />
+              <SessionStatusIcon status={session.status} unread={unread} />
             </TooltipTrigger>
             <TooltipContent side="top" align="start" className="block max-w-72">
               <div>
                 {sessionStatusLabel(session.status)}
-                {session.unread && " · Unread"}
+                {unread && " · Unread"}
               </div>
-              {session.featuredPull && (
-                <div className="mt-1 wrap-anywhere opacity-80">
-                  {session.featuredPull.repoFullName}#{session.featuredPull.number} ·{" "}
-                  {pullDescription(session.featuredPull)}
-                  {session.pullRequestCount > 1 && ` · +${session.pullRequestCount - 1} more`}
-                </div>
-              )}
-              {session.machineState === "ARCHIVED" && <div className="opacity-80">Machine archived</div>}
-              {session.machineState === "MISSING" && <div className="opacity-80">Workspace missing</div>}
-              {session.machineState === "SLEEPING" && session.status !== "sleeping" && (
-                <div className="opacity-80">Machine asleep</div>
-              )}
+              <div className="opacity-80">Machine {machineLabels[session.machineState]}</div>
             </TooltipContent>
           </Tooltip>
-          {session.unread && <span className="sr-only">Unread</span>}
+          {unread && <span className="sr-only">Unread</span>}
           <span
             className={cn(
               "flex-1 truncate",
-              session.unread && "font-semibold",
+              unread && "font-semibold",
               working && "shimmer shimmer-color-primary",
             )}
           >
             {session.title}
           </span>
+          {indicator && (
+            <Tooltip>
+              <TooltipTrigger render={<span />} className="flex h-full shrink-0 items-center">
+                <span
+                  role="img"
+                  aria-label={`Machine ${machineLabels[session.machineState]}`}
+                  className={cn("size-1.5 rounded-full", indicator)}
+                />
+              </TooltipTrigger>
+              <TooltipContent>Machine {machineLabels[session.machineState]}</TooltipContent>
+            </Tooltip>
+          )}
         </SidebarMenuButton>
 
         <ContextMenuContent>
@@ -228,7 +237,7 @@ function SessionRow({ session, active }: { session: SessionSummary; active: bool
   );
 }
 
-export function SessionListSkeleton() {
+function SessionListSkeleton() {
   return (
     <SidebarGroup>
       <SidebarMenu>
@@ -240,22 +249,37 @@ export function SessionListSkeleton() {
   );
 }
 
-export function SessionList() {
+const SessionListError = catchError(function SessionListFallback(
+  _props: { children?: React.ReactNode },
+  { reset }: ErrorInfo,
+) {
+  const query = useQueryErrorResetBoundary();
+  return (
+    <SidebarGroup>
+      <SidebarMenuButton
+        onClick={() => {
+          query.reset();
+          reset();
+        }}
+      >
+        Couldn’t load sessions. Retry
+      </SidebarMenuButton>
+    </SidebarGroup>
+  );
+});
+
+function SessionList() {
   const { id: activeId } = useParams<{ id?: string }>();
-  const sessions = useSessions();
+  const sessions = useAgentSessions();
 
   const groups: { label: string; sessions: SessionSummary[] }[] = [];
 
-  for (const session of sessions.data ?? []) {
+  for (const session of sessions.data) {
     const label = session.pinned ? "Pinned" : recencyGroup(session.updatedAt);
     if (groups.at(-1)?.label !== label) {
       groups.push({ label, sessions: [] });
     }
     groups.at(-1)!.sessions.push(session);
-  }
-
-  if (sessions.isLoading) {
-    return <SessionListSkeleton />;
   }
 
   if (sessions.isSuccess && !groups.length) {
@@ -322,7 +346,7 @@ function SettingsNavigation() {
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
-        <SidebarToggle />
+        <SidebarTrigger />
       </SidebarHeader>
       <SidebarContent>
         {groups.map((group) => (
@@ -353,17 +377,10 @@ function SettingsNavigation() {
  * One column: the brand and the toggle, navigation, the sessions by recency, and the account at
  * the foot; in Settings, its pages instead. Hidden, it slides away entirely; on mobile it is a sheet.
  */
-export function AppSidebar({ user, sessions }: { user: SignedInUser; sessions: React.ReactNode }) {
+export function AppSidebar({ user }: { user: AvatarUser }) {
   const pathname = usePathname();
   const { setOpenMobile } = useSidebar();
-  useEffect(() => setOpenMobile(false), [pathname, setOpenMobile]);
-  const client = useQueryClient();
-  const warmReview = () => {
-    if (pathname !== "/review") {
-      void prefetchReview(client);
-    }
-  };
-  const [commandOpen, setCommandOpen] = useState<boolean>();
+  const [commandOpen, setCommandOpen] = useState<boolean>(false);
 
   const openSearch = () => {
     setOpenMobile(false);
@@ -387,7 +404,7 @@ export function AppSidebar({ user, sessions }: { user: SignedInUser; sessions: R
                 <BrandMark className="size-5" />
                 {BRAND.name}
               </Link>
-              <SidebarToggle />
+              <SidebarTrigger />
             </SidebarHeader>
 
             <SidebarGroup>
@@ -412,7 +429,7 @@ export function AppSidebar({ user, sessions }: { user: SignedInUser; sessions: R
                 <SidebarMenuItem>
                   <SidebarMenuButton
                     isActive={pathname.startsWith("/review")}
-                    render={<Link href="/review" onMouseEnter={warmReview} onFocus={warmReview} />}
+                    render={<Link href="/review" />}
                   >
                     <ReviewIcon />
                     <span>Review</span>
@@ -421,7 +438,13 @@ export function AppSidebar({ user, sessions }: { user: SignedInUser; sessions: R
               </SidebarMenu>
             </SidebarGroup>
 
-            <SidebarContent className="pb-4 scroll-fade-y">{sessions}</SidebarContent>
+            <SidebarContent className="pb-4 scroll-fade-y">
+              <SessionListError>
+                <Suspense fallback={<SessionListSkeleton />}>
+                  <SessionList />
+                </Suspense>
+              </SessionListError>
+            </SidebarContent>
           </>
         )}
         <SidebarFooter>
@@ -429,7 +452,7 @@ export function AppSidebar({ user, sessions }: { user: SignedInUser; sessions: R
         </SidebarFooter>
       </Sidebar>
 
-      {commandOpen !== undefined && <CommandMenu open={commandOpen} onOpenChange={setCommandOpen} />}
+      <CommandMenu open={commandOpen} onOpenChange={setCommandOpen} />
     </>
   );
 }

@@ -1,60 +1,25 @@
-import type { PullRequestCheck } from "@/lib/github/pull-request-review";
-import type { MachineState, PullState } from "@/generated/prisma/enums";
+import type { MachineState, SessionStatus } from "@/generated/prisma/enums";
 import type { PlanItem } from "@/ai/environment";
+import type { MachineConfig } from "./machines";
 
 /** Shapes shared by the session API and its client. */
-
-export type SessionStatus =
-  | "new"
-  | "queued"
-  | "working"
-  | "awaiting"
-  | "completed"
-  | "stopped"
-  | "sleeping"
-  | "failed"
-  | "pr-open"
-  | "pr-draft"
-  | "pr-merged"
-  | "pr-closed"
-  | "pr-attention";
 
 export type SessionSummary = {
   id: string;
   title: string;
   /** The machine asked for; a smaller host gives what it has. */
-  machine: { system: string; cpus: number; memoryGb: number };
+  machine: MachineConfig;
   machineState: MachineState;
   /** The repository and branch the session started from, if any. */
   repository: { fullName: string; branch: string } | null;
   status: SessionStatus;
-  pullRequestCount: number;
-  featuredPull: PullSummary | null;
-  unread: boolean;
+  unreadRunId: string | null;
   /** Pinned to the top of the session list. */
   pinned: boolean;
   updatedAt: string;
 };
 
 export type { PlanItem };
-
-export type PullSummary = {
-  state: PullState;
-  number: number;
-  repoFullName: string;
-  ci: string | null;
-  review: string | null;
-  conflict: boolean;
-};
-
-export type SessionPullRequest = PullSummary & {
-  id: string;
-  title: string;
-  headSha: string | null;
-  checks: PullRequestCheck[];
-  checkCount: number;
-  syncedAt: string | null;
-};
 
 export type SessionDetails = SessionSummary & {
   machineError: string | null;
@@ -65,9 +30,6 @@ export type SessionDetails = SessionSummary & {
   /** The user's default threshold, or the built-in one. */
   defaultCompactAt: number;
   plan: PlanItem[] | null;
-  pullRequests: SessionPullRequest[];
-  unreadRunId: string | null;
-  unreadPulls: Array<{ id: string; version: string }>;
   subagents: SubagentSummary[];
   /** The latest run of each thread, by thread id. */
   latestRuns: Record<string, string>;
@@ -87,6 +49,8 @@ export type GitHubRepository = {
   private: boolean;
   description: string | null;
 };
+
+export const MEMORY_NOTE_MAX = 500;
 
 /** A memory note as Settings shows it: about the user (`repository` null) or about one repository. */
 export type MemoryNoteView = {

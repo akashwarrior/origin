@@ -13,28 +13,26 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 
-export function DiscardChangesDialog({
-  path,
-  reload = false,
-  onDiscard,
-  children,
-}: {
-  path: string;
-  reload?: boolean;
+type Props = {
   onDiscard: () => void;
-  children: ReactElement;
-}) {
+} & ({ path: string; reload?: boolean; children: ReactElement } | { open: boolean; onCancel: () => void });
+
+export function DiscardChangesDialog(props: Props) {
   const [open, setOpen] = useState(false);
+  const leaving = "onCancel" in props;
+  const action = leaving ? "leave" : props.reload ? "reload" : "close";
   return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogTrigger render={children} />
+    <AlertDialog open={leaving ? props.open : open} onOpenChange={leaving ? props.onCancel : setOpen}>
+      {!leaving && <AlertDialogTrigger render={props.children} />}
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
           <AlertDialogDescription className="wrap-anywhere">
-            {reload
-              ? `Reloading ${path} will replace your edits with the version on the machine.`
-              : `Closing ${path} will discard your edits.`}
+            {leaving
+              ? "Leaving this session will discard your unsaved file edits."
+              : props.reload
+                ? `Reloading ${props.path} will replace your edits with the version on the machine.`
+                : `Closing ${props.path} will discard your edits.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -43,10 +41,10 @@ export function DiscardChangesDialog({
             variant="destructive"
             onClick={() => {
               setOpen(false);
-              onDiscard();
+              props.onDiscard();
             }}
           >
-            {reload ? "Discard and reload" : "Discard and close"}
+            Discard and {action}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

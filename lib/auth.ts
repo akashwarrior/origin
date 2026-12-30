@@ -1,6 +1,6 @@
 import "server-only";
 
-import { betterAuth } from "better-auth";
+import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { nextCookies } from "better-auth/next-js";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { headers } from "next/headers";
@@ -32,7 +32,7 @@ export const socialProviders = (Object.keys(providers) as SocialProvider[]).filt
 
 const baseurl = process.env.BETTER_AUTH_URL || "http://localhost:3000";
 
-export const auth = betterAuth({
+export const auth = betterAuth<BetterAuthOptions>({
   secret: process.env.BETTER_AUTH_SECRET,
   baseURL: baseurl,
 
@@ -47,6 +47,7 @@ export const auth = betterAuth({
   ),
 
   account: {
+    encryptOAuthTokens: true,
     accountLinking: {
       enabled: true,
       // Signing in with GitHub, then Google, with the same verified email reaches the same account.
@@ -60,6 +61,8 @@ export const auth = betterAuth({
   session: { cookieCache: { enabled: false } },
   plugins: [nextCookies()],
 });
+
+export type SignedInUser = typeof auth.$Infer.Session.user;
 
 export const getServerSession = cache(async () => auth.api.getSession({ headers: await headers() }));
 

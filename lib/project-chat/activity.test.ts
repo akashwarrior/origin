@@ -96,7 +96,13 @@ describe("published pull requests", () => {
     state: "output-available",
     toolCallId: "publish",
     input: { repoPath: "/workspace/web", title: "Fix exports", body: "Full PR description", draft: false },
-    output: { repository: "acme/web", url: "https://github.com/acme/web/pull/7", number: 7, status },
+    output: {
+      repository: "acme/web",
+      url: "https://github.com/acme/web/pull/7",
+      number: 7,
+      status,
+      state: "OPEN",
+    },
   });
 
   it("saves PR metadata without sending the full tool history", () => {
@@ -112,7 +118,9 @@ describe("published pull requests", () => {
           runId: "run",
           group: 0,
           count: 2,
-          pullRequests: [{ owner: "acme", repo: "web", title: "Fix exports", number: 7, status }],
+          pullRequests: [
+            { owner: "acme", repo: "web", title: "Fix exports", number: 7, status, state: "OPEN" },
+          ],
         },
       });
     }

@@ -89,7 +89,6 @@ import { BrandMark } from "@/components/common/logo";
 import { pullRequestPath } from "@/lib/github/pull-request-review";
 import { ResultChip } from "@/components/common/result-chip";
 import { PublishedPull } from "@/components/chat/published-pull";
-import type { SessionPullRequest } from "@/lib/sessions/session-types";
 import { conversationSegments, type ChatPart, type ConversationSegment } from "@/lib/project-chat/activity";
 import { getMessageFiles, getMessageText } from "@/lib/project-chat/message";
 import {
@@ -242,7 +241,6 @@ function MessageActions({
 
 /** What the chat can open in the session's side pane: a browser preview, or the Progress tab. */
 type ChatWorkspace = {
-  pulls?: SessionPullRequest[];
   openPreview: (url: string, title?: string) => void;
   openProgress: () => void;
 };
@@ -669,18 +667,6 @@ const AssistantMessagePart = memo(function AssistantMessagePart({ part }: { part
   return null;
 });
 
-function SessionPullResult({
-  pull,
-}: {
-  pull: Extract<ConversationSegment, { type: "pull-request" }>["pull"];
-}) {
-  const repo = `${pull.owner}/${pull.repo}`.toLowerCase();
-  const current = use(ChatWorkspaceContext)?.pulls?.find(
-    (pr) => pr.number === pull.number && pr.repoFullName.toLowerCase() === repo,
-  );
-  return <PublishedPull pull={pull} current={current} />;
-}
-
 /** A plan update that opens the plan in the Progress tab, where the session has one. */
 function PlanStep({ line }: { line: React.ReactNode }) {
   const openProgress = use(ChatWorkspaceContext)?.openProgress;
@@ -914,7 +900,7 @@ function ReplySegments({
         }
         if (segment.type === "pull-request") {
           const { runId, pull } = segment;
-          return <SessionPullResult key={`${runId}:${pullRequestPath(pull)}`} pull={pull} />;
+          return <PublishedPull key={`${runId}:${pullRequestPath(pull)}`} pull={pull} />;
         }
         if (segment.type === "work") {
           const run = runs.get(segment.runId);
@@ -1032,6 +1018,7 @@ export const ChatMessages = memo(function ChatMessages({
     const latestStep = parts.slice(parts.findLastIndex((part) => part.type === "step-start") + 1);
     return { latestStep, busy, onSubmit: onSubmitUserInput };
   }, [messages, onReply, busy, onSubmitUserInput]);
+
   const failedByMessage = useMemo(() => {
     const byMessage = new Map<string, FailedChatRun[]>();
     for (const run of failedRuns) {

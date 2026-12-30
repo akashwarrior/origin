@@ -18,7 +18,7 @@ import type { GitHubRepository } from "@/lib/sessions/session-types";
 
 export type RepositoryPage = Awaited<ReturnType<typeof repositoryPage>>;
 
-export function useRepositoryPages(page: RepositoryPage | undefined, searching = false) {
+function useRepositoryPages(page: RepositoryPage | undefined, searching: boolean) {
   const first = page?.repositories ?? [];
   const { data, fetchNextPage, hasNextPage, isFetching, isError, isRefetchError, refetch } = useInfiniteQuery(
     {
@@ -69,7 +69,7 @@ export function RepositoryCommand({
   value?: string | null;
   onSelect: (repo: GitHubRepository) => void;
   heading?: string;
-  children: ReactNode;
+  children: ReactNode | ((repos: ReadonlyMap<string, GitHubRepository>) => ReactNode);
   footer?: ReactNode;
 }) {
   const [search, setSearch] = useState("");
@@ -96,7 +96,7 @@ export function RepositoryCommand({
           <CommandEmpty>No repositories found.</CommandEmpty>
         )}
         <CommandGroup heading={heading}>
-          {children}
+          {typeof children === "function" ? children(repos) : children}
           {Array.from(repos.values(), (repo) => (
             <CommandItem
               key={repo.fullName}

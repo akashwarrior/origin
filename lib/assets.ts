@@ -18,18 +18,36 @@ export const MAX_CHAT_ATTACHMENTS = 8;
 export const MAX_CHAT_ATTACHMENT_SIZE = 5 * BYTES_PER_MB;
 export const MAX_CHAT_ATTACHMENTS_SIZE = 25 * BYTES_PER_MB;
 
-export const SUPPORTED_CHAT_ATTACHMENT_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-  "text/plain",
-] as const;
+export const ATTACHMENT_EXTENSIONS = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "text/plain": "txt",
+} as const;
 
-export type SupportedChatAttachmentType = (typeof SUPPORTED_CHAT_ATTACHMENT_TYPES)[number];
+export type SupportedChatAttachmentType = keyof typeof ATTACHMENT_EXTENSIONS;
+export const CHAT_ATTACHMENT_ACCEPT = Object.keys(ATTACHMENT_EXTENSIONS).join(",");
 
-export const CHAT_ATTACHMENT_ACCEPT = SUPPORTED_CHAT_ATTACHMENT_TYPES.join(",");
+export function isSupportedChatAttachmentType(mediaType: string): mediaType is SupportedChatAttachmentType {
+  return Object.hasOwn(ATTACHMENT_EXTENSIONS, mediaType);
+}
 
-export function isSupportedChatAttachmentType(mediaType: string) {
-  return (SUPPORTED_CHAT_ATTACHMENT_TYPES as readonly string[]).includes(mediaType);
+// The file explorer can preview more formats than the model accepts.
+const imageTypes = new Map<string, string>([
+  ["jpeg", "image/jpeg"],
+  ["svg", "image/svg+xml"],
+  ["avif", "image/avif"],
+  ["ico", "image/x-icon"],
+  ["bmp", "image/bmp"],
+]);
+for (const [type, extension] of Object.entries(ATTACHMENT_EXTENSIONS)) {
+  if (type.startsWith("image/")) {
+    imageTypes.set(extension, type);
+  }
+}
+
+export function imageMediaType(path: string) {
+  const dot = path.lastIndexOf(".");
+  return dot < 0 ? undefined : imageTypes.get(path.slice(dot + 1).toLowerCase());
 }

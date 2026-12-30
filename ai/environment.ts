@@ -26,7 +26,12 @@ type PullRequestRequest = {
   draft: boolean;
 };
 
-export type PullRequestResult = { status: "opened" | "updated"; number: number; url: string };
+export type PullRequestResult = {
+  status: "opened" | "updated";
+  state: "OPEN" | "DRAFT" | "CLOSED" | "MERGED";
+  number: number;
+  url: string;
+};
 
 /** Files attached to the conversation or saved by tools for sharing in chat. */
 export type AssetStore = {

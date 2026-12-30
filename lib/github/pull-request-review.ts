@@ -1,5 +1,6 @@
-import type { PullState } from "@/generated/prisma/enums";
+import type { PullState } from "@/lib/github/pull-state";
 import type { FileDiffMetadata, Hunk } from "@pierre/diffs";
+import { isRepositorySegment } from "./repository-name";
 
 export type PullRequestRef = {
   owner: string;
@@ -42,6 +43,17 @@ export type PullRequestCheck = {
   status: string;
   conclusion: string | null;
   url: string | null;
+};
+
+export type PullRequestChecks = {
+  title: string;
+  state: PullState;
+  headSha: string;
+  conflict: boolean;
+  review: string | null;
+  ci: string | null;
+  checks: PullRequestCheck[];
+  checkCount: number;
 };
 
 export type PullRequestCommit = {
@@ -190,23 +202,34 @@ export function isLargeOrGeneratedFile(file: PullRequestFile, patch: string | nu
   return false;
 }
 
-const PR_URL_PATTERN =
-  /^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)\/pull\/(\d+)(?:[/?#].*)?$/i;
-const PR_SHORTHAND_PATTERN =
-  /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)(?:#|\/pull\/)(\d+)$/i;
+const PR_URL_PATTERN = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#].*)?$/i;
+const PR_SHORTHAND_PATTERN = /^([^/]+)\/([^/#]+)(?:#|\/pull\/)(\d+)$/i;
 
-/** Parses a GitHub PR URL (`https://github.com/owner/repo/pull/123`) or shorthand (`owner/repo#123`). */
+export function parsePullRequestRef({
+  owner,
+  repo,
+  number,
+}: {
+  owner: string;
+  repo: string;
+  number: string;
+}): PullRequestRef | null {
+  const id = Number(number);
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(owner) || !isRepositorySegment(repo)) {
+    return null;
+  }
+  return /^\d+$/.test(number) && Number.isSafeInteger(id) && id > 0 ? { owner, repo, number: id } : null;
+}
+
+/** Accept a GitHub PR URL or shorthand such as owner/repo#123. */
 export function parsePullRequestInput(raw: string): PullRequestRef | null {
   const trimmed = raw.trim();
   const match = PR_URL_PATTERN.exec(trimmed) ?? PR_SHORTHAND_PATTERN.exec(trimmed);
   if (!match) {
     return null;
   }
-  const number = Number(match[3]);
-  if (!Number.isInteger(number) || number <= 0) {
-    return null;
-  }
-  return { owner: match[1], repo: match[2], number };
+  const [, owner, repo, number] = match;
+  return parsePullRequestRef({ owner, repo, number });
 }
 
 export function pullApiBase(ref: PullRequestRef) {

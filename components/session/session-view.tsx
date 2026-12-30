@@ -16,8 +16,9 @@ import { toast } from "sonner";
 
 import { ChatWorkspaceProvider } from "@/components/chat/chat-messages";
 import ChatSessionErrorBoundary from "@/components/chat/error-boundary";
-import { PageHeader } from "@/components/shell/app-shell";
+import { PageHeader } from "@/components/shell/page-header";
 import { RightPane } from "@/components/session/right-pane";
+import { UnsavedChangesWarning } from "@/components/session/unsaved-changes";
 import { SubagentsProvider, useSubagentsValue } from "@/components/chat/subagents";
 import { TooltipButton } from "@/components/common/tooltip-button";
 import { SessionChat, SessionChatFallback, type ThreadChatHandle } from "@/components/chat/thread-chat";
@@ -36,9 +37,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHotkeys } from "@/hooks/use-hotkeys";
-import { useReadReceipt, useSession } from "@/hooks/use-sessions";
+import { useAgentSession, useReadReceipt } from "@/hooks/use-sessions";
 import { tabParam, useWorkspaceTabs, type TabKind } from "@/hooks/use-workspace-tabs";
 import { SIDE_CHAT_TITLE, type ProjectChatMessage } from "@/lib/project-chat/protocol";
+import type { PublishedPullRequest } from "@/ai/message/data-part";
 import type { SessionDetails, SubagentSummary } from "@/lib/sessions/session-types";
 import { cn, errorMessage } from "@/lib/utils";
 import { savePaneState, type PaneState } from "@/lib/workspace-pane";
@@ -161,9 +163,10 @@ export function SessionView({
   pane: PaneState;
   paneWidth: number | null;
 }) {
-  const session = useSession(sessionId);
+  const session = useAgentSession(sessionId);
+  const [pullRequests, setPullRequests] = useState<PublishedPullRequest[]>([]);
   useReadReceipt(session.data);
-  const workspace = useWorkspaceTabs(sessionId, pane.tabs, pane.active);
+  const workspace = useWorkspaceTabs(pane.tabs, pane.active);
   const { tabs, open: openTab, update: updateTab, close: closeTab } = workspace;
   const [panelOpen, setPanelOpen] = useState(pane.open);
 
@@ -207,9 +210,7 @@ export function SessionView({
           "POST",
           {
             ...(options.question && { title: options.question.slice(0, 60) }),
-            ...(options.branchLabel && {
-              branchedFrom: { label: options.branchLabel.slice(0, 300) },
-            }),
+            branchLabel: options.branchLabel?.slice(0, 300),
           },
           "Could not start a side chat",
         );
@@ -249,6 +250,14 @@ export function SessionView({
     hadTabs.current = tabs.length > 0;
   }, [panelOpen, tabs.length, openTab, closePanel]);
 
+  const lastShell = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const active = tabs.find((tab) => tab.id === activeId);
+    if (active?.kind === "terminal" && active.terminalId) {
+      lastShell.current = active.terminalId;
+    }
+  }, [tabs, activeId]);
+
   // Captured, so they work while the terminal or the editor has focus.
   useHotkeys(
     {
@@ -259,7 +268,7 @@ export function SessionView({
         if (terminal) {
           workspace.activate(terminal.id);
         } else {
-          openTab("terminal");
+          openTab("terminal", { terminalId: lastShell.current });
         }
       },
       "alt+t": () => {
@@ -286,13 +295,14 @@ export function SessionView({
     [openTab, showPanel],
   );
   const chatWorkspace = useMemo(
-    () => ({ openPreview, openProgress: () => void openTool("progress"), pulls: session.data?.pullRequests }),
-    [openPreview, openTool, session.data?.pullRequests],
+    () => ({ openPreview, openProgress: () => void openTool("progress") }),
+    [openPreview, openTool],
   );
 
   return (
     <SubagentsProvider value={subagents}>
       <ChatWorkspaceProvider value={chatWorkspace}>
+        {tabs.some((tab) => tab.dirty) && <UnsavedChangesWarning />}
         <div className="@container/split relative flex h-full min-h-0">
           <div
             className={cn(
@@ -313,10 +323,11 @@ export function SessionView({
 
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col items-center">
               <ChatSessionErrorBoundary>
-                <Suspense fallback={<SessionChatFallback projectId={sessionId} />}>
+                <Suspense fallback={<SessionChatFallback />}>
                   <SessionChat
                     projectId={sessionId}
                     initialMessages={initialMessages}
+                    onPulls={setPullRequests}
                     chatRef={chatRef}
                     onSideQuestion={(question, branchLabel) =>
                       void openTool("side-chat", { question, branchLabel })
@@ -330,7 +341,7 @@ export function SessionView({
           <RightPane open={panelOpen} expanded={expanded} initialWidth={paneWidth}>
             {!panelOpen && !tabs.length ? null : session.data ? (
               <WorkspacePane
-                session={session.data}
+                session={{ ...session.data, pullRequests }}
                 workspace={workspace}
                 visible={panelOpen}
                 expanded={expanded}

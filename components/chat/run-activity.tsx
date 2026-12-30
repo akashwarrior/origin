@@ -2,11 +2,10 @@
 
 import { useReducedMotionConfig } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { NumberFlow } from "@/components/ui/number-flow";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Trace,
   TraceCollapsible,
@@ -19,6 +18,7 @@ import {
 import type { ActivityMarker, ChatPart, Segment } from "@/lib/project-chat/activity";
 import type { FailedChatRun } from "@/lib/project-chat/protocol";
 import { fetchJson, keys } from "@/lib/queries";
+import { cn } from "cn";
 
 /** "12s" or "3m 4s", with each number rolling as it changes. */
 function Elapsed({ milliseconds }: { milliseconds: number }) {
@@ -47,7 +47,7 @@ function LiveElapsed({ since }: { since: number }) {
 /** A finished run's steps, by group; loaded once, when one of its groups is first opened. */
 function useRunGroups(projectId: string, runId: string, enabled: boolean) {
   return useQuery({
-    queryKey: keys.session(projectId, "run", runId),
+    queryKey: keys.agentSession(projectId, "run", runId),
     enabled,
     staleTime: Infinity,
     queryFn: ({ signal }) =>
@@ -88,29 +88,11 @@ function StepsDisclosure({
   leading?: ReactNode;
   renderParts: (parts: ChatPart[]) => ReactNode;
 }) {
-  const [open, setOpen] = useState(live);
-  const [wasLive, setWasLive] = useState(live);
-  if (wasLive !== live) {
-    setWasLive(live);
-    setOpen(live);
-  }
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
-
-  // Keep the newest step in view unless the reader has scrolled up.
-  useLayoutEffect(() => {
-    if (!live || !open || !pinned.current) {
-      return;
-    }
-    const viewport = viewportRef.current;
-    if (viewport) {
-      viewport.scrollTop = viewport.scrollHeight;
-    }
-  }, [live, parts, open]);
+  const [open, setOpen] = useState<boolean>(false);
 
   return (
     <TraceCollapsible
-      open={open}
+      open={live || open}
       onOpenChange={(next) => {
         setOpen(next);
         onOpenChange?.(next);
@@ -122,42 +104,35 @@ function StepsDisclosure({
           {description && <TraceDescription>{description}</TraceDescription>}
         </TraceLine>
       </TraceCollapsibleTrigger>
-      <TraceCollapsibleContent>
-        <ScrollArea
-          viewportProps={{
-            ref: viewportRef,
-            className: "max-h-[40svh]",
-            onScroll: ({ currentTarget }) => {
-              pinned.current =
-                currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 48;
-            },
-          }}
-        >
-          <Trace className="py-1 pr-2">
-            {leading}
-            {parts?.length ? (
-              renderParts(parts)
-            ) : failedToLoad ? (
-              <Button variant="ghost" size="xs" onClick={onRetry} className="w-fit">
-                <TraceLine status="error">
-                  <TraceTitle>Couldn’t load the steps. Retry</TraceTitle>
-                </TraceLine>
-              </Button>
-            ) : leading && !live && !loading ? null : (
-              <TraceLine status={live || loading ? "running" : "pending"}>
-                <TraceTitle>
-                  {live ? "Getting started" : loading ? "Loading the steps" : "No saved steps"}
-                </TraceTitle>
+
+      <TraceCollapsibleContent
+        className={cn(
+          "relative overflow-y-auto max-h-[40vh] flex scrollbar-thumb-accent",
+          live ? "flex-col-reverse" : "flex-col scroll-fade",
+        )}
+      >
+        <Trace className="py-1 pr-2">
+          {leading}
+          {parts?.length ? (
+            renderParts(parts)
+          ) : failedToLoad ? (
+            <Button variant="ghost" size="xs" onClick={onRetry} className="w-fit">
+              <TraceLine status="error">
+                <TraceTitle>Couldn’t load the steps. Retry</TraceTitle>
               </TraceLine>
-            )}
-          </Trace>
-        </ScrollArea>
+            </Button>
+          ) : leading && !live && !loading ? null : (
+            <TraceLine status={live || loading ? "running" : "pending"}>
+              <TraceTitle>
+                {live ? "Getting started" : loading ? "Loading the steps" : "No saved steps"}
+              </TraceTitle>
+            </TraceLine>
+          )}
+        </Trace>
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );
 }
-
-const stepsLabel = (count: number) => `${count} ${count === 1 ? "step" : "steps"}`;
 
 /**
  * A run's steps, in one disclosure that says how long the run took. A run of a single step shows
@@ -197,7 +172,7 @@ export function WorkGroup({
         ) : timed ? (
           <Elapsed milliseconds={finished - run.startedAt} />
         ) : (
-          stepsLabel(segment.count)
+          `${segment.count} ${segment.count === 1 ? "step" : "steps"}`
         )
       }
       status={live ? "running" : undefined}

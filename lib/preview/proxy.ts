@@ -18,7 +18,7 @@ import {
   type Grant,
   type PreviewStore,
 } from "./access.ts";
-import { parseTarget, previewOrigin, type PreviewConfig, type Target } from "./target.ts";
+import { parseTarget, previewOrigin, workspacePort, type PreviewConfig, type Target } from "./target.ts";
 
 export type Dependencies = {
   config: PreviewConfig;
@@ -115,14 +115,9 @@ export function browserHeaders(input: IncomingHttpHeaders, url: URL, port: numbe
   headers["referrer-policy"] = "no-referrer";
   headers["x-frame-options"] = "DENY";
   const location = headers.location;
-  if (location && URL.canParse(location, url)) {
-    const redirect = new URL(location, url);
-    if (
-      ["localhost", "127.0.0.1", "0.0.0.0"].includes(redirect.hostname) &&
-      Number(redirect.port || (redirect.protocol === "https:" ? 443 : 80)) === port
-    ) {
-      headers.location = url.origin + redirect.pathname + redirect.search + redirect.hash;
-    }
+  const redirect = location && URL.parse(location, url);
+  if (redirect && workspacePort(redirect) === port) {
+    headers.location = url.origin + redirect.pathname + redirect.search + redirect.hash;
   }
   return headers;
 }

@@ -1,6 +1,7 @@
 import {
+  environmentManager,
+  type InfiniteData,
   infiniteQueryOptions,
-  isServer,
   MutationCache,
   QueryClient,
   queryOptions,
@@ -9,7 +10,7 @@ import { toast } from "sonner";
 
 import { REVIEW_REPO_LIMIT, type PullRequestListPage } from "@/lib/github/pull-request-review";
 import { errorMessage } from "@/lib/utils";
-import type { ChatPart } from "@/lib/project-chat/activity";
+import { publishedPull, type ChatPart } from "@/lib/project-chat/activity";
 
 import type {
   GitHubAccount,
@@ -26,8 +27,8 @@ import type {
  */
 
 export const keys = {
-  sessions: () => ["sessions"],
-  session: (id: string, ...scope: string[]) => ["session", id, ...scope],
+  agentSessions: () => ["sessions"],
+  agentSession: (id: string, ...scope: string[]) => ["session", id, ...scope],
   repositories: ["repositories"],
   memory: ["memory"],
   usage: ["usage"],
@@ -82,22 +83,21 @@ export async function sendJson<T = void>(
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
 
-export const sessionsQuery = (query = "") =>
+type AgentSessionsPage = { sessions: SessionSummary[]; nextCursor: string | null };
+
+export const agentSessionsQuery = (query = "") =>
   infiniteQueryOptions({
-    queryKey: [...keys.sessions(), query],
+    queryKey: [...keys.agentSessions(), query],
     initialPageParam: null as string | null,
     queryFn: ({ signal, pageParam }) => {
       const params = new URLSearchParams({ query, limit: "50" });
       if (pageParam) {
         params.set("cursor", pageParam);
       }
-      return fetchJson<{ sessions: SessionSummary[]; nextCursor: string | null }>(
-        `/api/projects?${params}`,
-        "Failed to load sessions",
-        signal,
-      );
+      return fetchJson<AgentSessionsPage>(`/api/projects?${params}`, "Failed to load sessions", signal);
     },
     getNextPageParam: (page) => page.nextCursor,
+    select: ({ pages }) => pages.flatMap((page) => page.sessions),
     refetchOnWindowFocus: true,
     // Statuses change on the server too: a turn ends, a subagent finishes, an idle machine sleeps.
     refetchInterval: ({ state }) => {
@@ -105,23 +105,21 @@ export const sessionsQuery = (query = "") =>
         return false;
       }
       const sessions = state.data?.pages.flatMap((page) => page.sessions) ?? [];
-      if (sessions.some((session) => session.status === "working" || session.status === "queued")) {
+      if (sessions.some((session) => session.status === "RUNNING" || session.status === "QUEUED")) {
         return 15_000;
       }
-      if (sessions.some((session) => session.pullRequestCount)) {
+      if (sessions.some((session) => session.status === "PR_OPEN")) {
         return 30_000;
       }
-      return sessions.some((session) =>
-        ["RUNNING", "BOOTING", "STOPPING", "ARCHIVING"].includes(session.machineState),
-      )
+      return sessions.some((session) => ["RUNNING", "BOOTING", "STOPPING"].includes(session.machineState))
         ? 60_000
         : false;
     },
   });
 
-export const sessionQuery = (id: string) =>
+export const agentSessionQuery = (id: string) =>
   queryOptions({
-    queryKey: keys.session(id, "details"),
+    queryKey: keys.agentSession(id, "details"),
     refetchOnWindowFocus: true,
     queryFn: ({ signal }) =>
       fetchJson<SessionDetails>(`/api/projects/${id}`, "Failed to load the session", signal),
@@ -133,22 +131,43 @@ export const sessionQuery = (id: string) =>
       if (!data) {
         return false;
       }
-      if (["BOOTING", "STOPPING", "ARCHIVING"].includes(data.machineState)) {
+      if (["BOOTING", "STOPPING"].includes(data.machineState)) {
         return 4_000;
       }
-      if (data.status === "working" || data.status === "queued") {
+      if (data.status === "RUNNING" || data.status === "QUEUED") {
         return 15_000;
       }
-      if (data.pullRequests.some((pr) => !pr.syncedAt || pr.ci === "PENDING" || pr.ci === "EXPECTED")) {
-        return 15_000;
-      }
-      return data.pullRequestCount || data.machineState === "RUNNING"
+      return data.status === "PR_OPEN" || data.machineState === "RUNNING"
         ? 30_000
         : data.machineState === "NONE"
           ? false
           : 60_000;
     },
   });
+
+export async function acknowledgeSession(client: QueryClient, id: string, runId: string) {
+  await sendJson(`/api/projects/${id}/read`, "POST", { runId }, "Could not mark session read");
+  const key = agentSessionQuery(id).queryKey;
+  const current = client.getQueryData(key);
+  if (!current || current.unreadRunId !== runId) {
+    return;
+  }
+  client.setQueryData(key, { ...current, unreadRunId: null });
+  client.setQueriesData<InfiniteData<AgentSessionsPage>>({ queryKey: keys.agentSessions() }, (data) => {
+    if (!data) {
+      return;
+    }
+    return {
+      ...data,
+      pages: data.pages.map((page) => ({
+        ...page,
+        sessions: page.sessions.map((row) =>
+          row.id === id && row.unreadRunId === runId ? { ...row, unreadRunId: null } : row,
+        ),
+      })),
+    };
+  });
+}
 
 export function repositoryPage(page: number, signal: AbortSignal) {
   return fetchJson<{ repositories: GitHubRepository[]; nextPage: number | null }>(
@@ -190,14 +209,6 @@ export const pullsQuery = (repos: string[], state: "open" | "closed") =>
     retry: false,
   });
 
-export async function prefetchReview(client: QueryClient) {
-  void client.prefetchQuery(githubQuery());
-  const page = await client.ensureQueryData(repositoriesQuery()).catch(() => null);
-  if (page?.repositories.length) {
-    await client.prefetchInfiniteQuery(pullsQuery(reviewScope(page.repositories), "open"));
-  }
-}
-
 export const memoryQuery = () =>
   queryOptions({
     queryKey: keys.memory,
@@ -229,8 +240,9 @@ export const agentSettingsQuery = () =>
 export const githubQuery = () =>
   queryOptions({
     queryKey: keys.github,
-    queryFn: ({ signal }) =>
-      fetchJson<{ account: GitHubAccount | null }>("/api/github", "Failed to load GitHub", signal).then(
+    // Let the shared account lookup finish across picker remounts.
+    queryFn: () =>
+      fetchJson<{ account: GitHubAccount | null }>("/api/github", "Failed to load GitHub").then(
         (data) => data.account,
       ),
   });
@@ -251,8 +263,7 @@ export function refreshAfterTools(client: QueryClient, id: string, parts: ChatPa
     }
     seen.add(part.toolCallId);
     if (part.type === "tool-shell") {
-      // A shell call may have started or restarted a background process.
-      scopes.add("processes");
+      scopes.add("terminals");
     } else if (part.type === "tool-editFile" || part.type === "tool-writeFile") {
       if (part.output?.status !== "success" || !part.output.path.startsWith("/workspace/")) {
         continue;
@@ -264,17 +275,21 @@ export function refreshAfterTools(client: QueryClient, id: string, parts: ChatPa
     } else if (
       part.type === "tool-updatePlan" ||
       part.type === "tool-subagent" ||
-      part.type === "tool-stopSubagent" ||
-      part.type === "tool-openPullRequest"
+      part.type === "tool-stopSubagent"
     ) {
       scopes.add("details");
+    } else if (part.type === "tool-openPullRequest") {
+      const pull = publishedPull(part);
+      if (pull) {
+        void client.invalidateQueries({ queryKey: keys.pull(pull.owner, pull.repo, pull.number) });
+      }
     }
   }
   for (const scope of scopes) {
-    void client.invalidateQueries({ queryKey: keys.session(id, scope) });
+    void client.invalidateQueries({ queryKey: keys.agentSession(id, scope) });
   }
   for (const path of paths) {
-    void client.invalidateQueries({ queryKey: keys.session(id, "file", path) });
+    void client.invalidateQueries({ queryKey: keys.agentSession(id, "file", path) });
   }
 }
 
@@ -282,17 +297,17 @@ export function refreshAfterTools(client: QueryClient, id: string, parts: ChatPa
  * After a turn: what it may have changed (details, plan, processes, diff, files), and its status in
  * the session list. Finished runs' steps don't change.
  */
-export function refreshSession(client: QueryClient, id: string) {
+export function refreshAgentSession(client: QueryClient, id: string) {
   return Promise.all([
     client.invalidateQueries({
-      queryKey: keys.session(id),
+      queryKey: keys.agentSession(id),
       predicate: ({ queryKey }) => queryKey[2] !== "run",
     }),
-    client.invalidateQueries({ queryKey: keys.sessions() }),
+    client.invalidateQueries({ queryKey: keys.agentSessions() }),
   ]);
 }
 
-export function makeQueryClient() {
+function makeQueryClient() {
   return new QueryClient({
     defaultOptions: {
       queries: { staleTime: 30_000, refetchOnWindowFocus: false },
@@ -300,7 +315,7 @@ export function makeQueryClient() {
     // Every failed change tells the person why; call sites only add what else should happen.
     mutationCache: new MutationCache({
       onError: (error) => {
-        if (!isServer) {
+        if (!environmentManager.isServer()) {
           toast.error(errorMessage(error, "Something went wrong. Try again."));
         }
       },
@@ -310,9 +325,9 @@ export function makeQueryClient() {
 
 let browserClient: QueryClient | undefined;
 
-/** One client for the browser session; the server makes one per request (see `queries.server.ts`). */
+/** Only the browser reuses the provider's client across renders. */
 export function getQueryClient() {
-  if (isServer) {
+  if (environmentManager.isServer()) {
     return makeQueryClient();
   }
   return (browserClient ??= makeQueryClient());

@@ -1,6 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import { confirmLeave, redirectAfterLogout } from "@/components/session/unsaved-changes";
 import Link from "next/link";
 import { useTheme } from "next-themes";
 import { useState } from "react";
@@ -15,7 +16,6 @@ import {
   SunIcon,
 } from "@/components/common/contour";
 
-import type { SignedInUser } from "@/components/shell/app-shell";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -23,6 +23,7 @@ import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
+import type { SignedInUser } from "@/lib/auth";
 import { authClient } from "@/lib/auth-client";
 import { errorMessage } from "@/lib/utils";
 
@@ -48,7 +49,7 @@ function useSignOut() {
       }
       queryClient.clear();
       // A full navigation also drops the router's cached authenticated pages.
-      window.location.replace("/");
+      redirectAfterLogout();
     } catch (error) {
       toast.error(errorMessage(error, "Could not log out"));
       setPending(false);
@@ -67,7 +68,9 @@ function initials(name: string) {
     .join("");
 }
 
-export function UserAvatar({ user, className }: { user: SignedInUser; className?: string }) {
+export type AvatarUser = Pick<SignedInUser, "name" | "image">;
+
+export function UserAvatar({ user, className }: { user: AvatarUser; className?: string }) {
   return (
     <Avatar className={className}>
       <AvatarImage src={user.image || undefined} alt="" />
@@ -78,7 +81,7 @@ export function UserAvatar({ user, className }: { user: SignedInUser; className?
   );
 }
 
-export function NavUser({ user }: { user: SignedInUser }) {
+export function NavUser({ user }: { user: AvatarUser }) {
   const { signOut, pending } = useSignOut();
   const { theme, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
@@ -107,7 +110,7 @@ export function NavUser({ user }: { user: SignedInUser }) {
               variant="ghost"
               className={row}
               nativeButton={false}
-              render={<Link href="/settings" />}
+              render={<Link href="/settings/general" />}
               onClick={() => setOpen(false)}
             >
               <SettingsIcon />
@@ -146,7 +149,7 @@ export function NavUser({ user }: { user: SignedInUser }) {
               </ToggleGroup>
             </div>
             <Separator className="my-1" />
-            <Button variant="ghost" className={row} disabled={pending} onClick={() => void signOut()}>
+            <Button variant="ghost" className={row} disabled={pending} onClick={() => confirmLeave(signOut)}>
               <LogOutIcon />
               {pending ? "Logging out…" : "Log out"}
             </Button>

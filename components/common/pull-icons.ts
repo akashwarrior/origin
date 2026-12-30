@@ -4,7 +4,7 @@ import {
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
 } from "@/components/common/contour";
-import type { PullState } from "@/generated/prisma/enums";
+import type { PullState } from "@/lib/github/pull-state";
 
 export const pullIcons = {
   OPEN: [GitPullRequestIcon, "text-chart-2"],

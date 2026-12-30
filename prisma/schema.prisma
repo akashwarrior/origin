@@ -62,6 +62,7 @@ model Account {
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
+  @@unique([providerId, accountId])
   @@index([userId])
   @@map("account")
 }
@@ -78,24 +79,41 @@ model Verification {
   @@map("verification")
 }
 
+enum SessionStatus {
+  NEW
+  QUEUED
+  RUNNING
+  AWAITING_INPUT
+  COMPLETED
+  STOPPED
+  FAILED
+  PR_OPEN
+  PR_DRAFT
+  PR_MERGED
+  PR_CLOSED
+}
+
 /// One agent session: its machine, its threads (the main chat, subagents, side chats) and what
 /// it produced. Named Project for the routes (/api/projects); the UI calls it a session.
 model Project {
-  id               String       @id @default(cuid())
+  id               String        @id @default(cuid())
+  status           SessionStatus @default(NEW)
+  /// Only the matching receipt can clear the latest unread main result.
+  unreadRunId      String?
   userId           String
   title            String
   /// The machine asked for (see lib/sessions/machines.ts): its system, vCPUs and memory in GB.
-  machineSystem    String       @default("ubuntu-24.04")
-  cpus             Int          @default(2)
-  memoryGb         Int          @default(2)
-  machineState     MachineState @default(NONE)
+  machineSystem    String        @default("ubuntu-24.04")
+  cpus             Int           @default(2)
+  memoryGb         Int           @default(2)
+  machineState     MachineState  @default(NONE)
   machineError     String?
   bootStartedAt    DateTime?
-  sandboxId        String?      @unique
+  sandboxId        String?       @unique
   machineCheckedAt DateTime?
-  restorePending   Boolean      @default(false)
+  restorePending   Boolean       @default(false)
   backupAt         DateTime?
-  backupFailed     Boolean      @default(false)
+  backupFailed     Boolean       @default(false)
   /// The repository ("owner/name") and branch chosen for this session, cloned into /workspace when its
   /// machine is created; null when it started without one.
   repository       String?
@@ -106,15 +124,14 @@ model Project {
   plan             Json?
   /// When the user pinned this session to the top of their list; null when it isn't pinned.
   pinnedAt         DateTime?
-  createdAt        DateTime     @default(now())
+  createdAt        DateTime      @default(now())
   /// Session activity. Pinning and machine lifecycle events leave it unchanged.
-  updatedAt        DateTime     @default(now())
+  updatedAt        DateTime      @default(now())
 
-  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  threads      Thread[]
-  assets       Asset[]
-  pullRequests SessionPullRequest[]
-  memoryNotes  MemoryNote[]
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  threads     Thread[]
+  assets      Asset[]
+  memoryNotes MemoryNote[]
 
   @@index([userId, updatedAt])
 }
@@ -180,8 +197,8 @@ model Thread {
   report            String?
   reportId          String?
   reportDeliveredAt DateTime?
-  /// For side chats: where in the parent it branched from, { messageId, label }.
-  branchedFrom      Json?
+  /// Excerpt from the parent conversation where a side chat started.
+  branchLabel       String?
   createdAt         DateTime     @default(now())
   updatedAt         DateTime     @updatedAt
   finishedAt        DateTime?
@@ -245,8 +262,6 @@ model ChatRun {
   threadId          String
   requestId         String
   status            ChatRunStatus @default(RUNNING)
-  needsInput        Boolean       @default(false)
-  seen              Boolean       @default(false)
   targetMessageId   String?
   responseMessageId String?
   /// What the person sent, so a failed or stopped run can be retried.
@@ -277,7 +292,6 @@ model ContextCheckpoint {
   throughMessageId   String   @unique
   /// The compacted prefix plus any exact tail created after compaction in the same run.
   checkpointMessages Json
-  retainedAssetIds   String[] @default([])
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -302,44 +316,6 @@ model MemoryNote {
   sourceProject Project? @relation(fields: [sourceProjectId], references: [id], onDelete: SetNull)
 
   @@index([userId, repository])
-}
-
-enum PullState {
-  OPEN
-  DRAFT
-  CLOSED
-  MERGED
-}
-
-/// A pull request the agent opened during a session, with its latest GitHub snapshot.
-model SessionPullRequest {
-  id           String    @id @default(cuid())
-  projectId    String
-  repoFullName String
-  number       Int
-  url          String
-  title        String
-  branch       String
-  base         String
-  state        PullState @default(OPEN)
-  headSha      String?
-  review       String?
-  ci           String?
-  conflict     Boolean   @default(false)
-  checks       Json?
-  checkCount   Int       @default(0)
-  syncedAt     DateTime?
-  nextSyncAt   DateTime?
-  unread       Boolean   @default(false)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-
-  @@unique([projectId, repoFullName, number])
-  @@index([repoFullName, number])
-  @@index([repoFullName, headSha])
-  @@index([nextSyncAt])
 }
 
 enum AssetStatus {

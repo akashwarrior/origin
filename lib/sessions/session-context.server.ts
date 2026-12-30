@@ -24,7 +24,7 @@ const SUBAGENT_STATUS: Record<ThreadStatus, string> = {
 };
 
 /** The facts about this session the agent needs at the start of each turn. */
-export async function buildSessionContext(projectId: string, signal?: AbortSignal) {
+export async function buildSessionContext(projectId: string, signal: AbortSignal, checkout: Promise<void>) {
   const [project, workspace, ports, currentBrowser] = await Promise.all([
     prisma.project.findUniqueOrThrow({
       where: { id: projectId },
@@ -35,10 +35,6 @@ export async function buildSessionContext(projectId: string, signal?: AbortSigna
         repository: true,
         branch: true,
         user: { select: { accounts: { where: { providerId: "github" }, select: { id: true } } } },
-        pullRequests: {
-          select: { repoFullName: true, number: true, url: true, branch: true },
-          orderBy: { createdAt: "asc" },
-        },
         // The session agent's own subagents, newest first: the ones it can message instead of starting another.
         threads: {
           where: { depth: 1, kind: { in: [...SUBAGENT_KINDS] } },
@@ -48,8 +44,10 @@ export async function buildSessionContext(projectId: string, signal?: AbortSigna
         },
       },
     }),
-    describeWorkspace(projectId, signal).catch(
-      (error) => `(could not inspect: ${errorMessage(error, String(error))})`,
+    checkout.then(() =>
+      describeWorkspace(projectId, signal).catch(
+        (error) => `(could not inspect: ${errorMessage(error, String(error))})`,
+      ),
     ),
     listActivePorts(projectId, signal).catch(() => []),
     getBrowser(projectId, signal),
@@ -69,8 +67,8 @@ export async function buildSessionContext(projectId: string, signal?: AbortSigna
   } else {
     lines.push(
       usesDaytona
-        ? "GitHub: read-only Git access to the selected repository. Publish with openPullRequest."
-        : "GitHub: Origin handles checkout and publishing. Shell commands have no private GitHub access.",
+        ? "GitHub: read-only Git access to the selected repository."
+        : "GitHub: Origin handles checkout. Shell commands have no private GitHub access.",
     );
   }
   if (project.repository) {
@@ -90,12 +88,6 @@ export async function buildSessionContext(projectId: string, signal?: AbortSigna
       lines.push(
         `- Browser tab is open at ${currentBrowser.url}${currentBrowser.title ? ` (“${currentBrowser.title}”)` : ""}.`,
       );
-    }
-  }
-  if (project.pullRequests.length) {
-    lines.push("", "Pull requests opened in this session:");
-    for (const pr of project.pullRequests) {
-      lines.push(`- ${pr.repoFullName}#${pr.number} from ${pr.branch}: ${pr.url}`);
     }
   }
   if (project.threads.length) {

@@ -27,6 +27,8 @@ function describePart(part: Part): string | null {
   switch (part.type) {
     case "text":
       return part.text?.trim() ? `Agent: ${part.text.trim()}` : null;
+    case "tool-stopProcess":
+      return `  stopped process: ${first(input.name)}`;
     case "tool-shell":
       return `  ran: ${first(input.command)}${part.output && "exitCode" in part.output ? ` (exit ${String(part.output.exitCode)})` : ""}`;
     case "tool-readFile":
@@ -91,14 +93,12 @@ async function sessionTranscript(projectId: string) {
     : transcript;
 }
 
-export async function sideChatInstructions(projectId: string, branchedFrom: { label?: string } | null) {
+export async function sideChatInstructions(projectId: string, branchLabel: string | null) {
   const transcript = await sessionTranscript(projectId);
   return [
     `You are ${BRAND.name}, answering a side question about one of your work sessions while it carries on. You can read the transcript below and the session's files in /workspace; you can't change files, run commands or affect the session.`,
     "Answer in a sentence or two first, then any details that matter. Read files only for questions about code, and cite what you read as `path/to/file.ts:42`. If the answer depends on something you couldn't find, say what. No headings in short answers.",
-    branchedFrom?.label
-      ? `The user opened this side chat from this point in the session: "${branchedFrom.label}"`
-      : "",
+    branchLabel ? `The user opened this side chat from this point in the session: "${branchLabel}"` : "",
     `# Session transcript\n${transcript || "(nothing has happened yet)"}`,
   ]
     .filter(Boolean)

@@ -1,4 +1,6 @@
-import type { PullState } from "@/generated/prisma/enums";
+import type { PullRequestResult } from "@/ai/environment";
+
+export type PullState = PullRequestResult["state"];
 
 export function graphPullState(pull: { state: "OPEN" | "CLOSED" | "MERGED"; isDraft: boolean }): PullState {
   return pull.state === "OPEN" && pull.isDraft ? "DRAFT" : pull.state;

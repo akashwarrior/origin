@@ -14,3 +14,14 @@ export function withSessionLink(body: string, projectId: string, appUrl = proces
   }
   return `${text}\n\n${SESSION_LINK}\n---\nOpened by ${BRAND.name} · [view the session](${base}/sessions/${projectId})`;
 }
+
+/** The body is editable. This is only a hint until the saved publish result matches. */
+export function linkedSession(body: string | null, appUrl = process.env.BETTER_AUTH_URL) {
+  const base = appUrl?.replace(/\/$/, "");
+  if (!base || !body) {
+    return null;
+  }
+  const footer = body.split(SESSION_LINK).at(1);
+  const target = footer?.split(`[view the session](${base}/sessions/`).at(1);
+  return target?.match(/^([a-zA-Z0-9_-]{1,64})\)/)?.[1] ?? null;
+}

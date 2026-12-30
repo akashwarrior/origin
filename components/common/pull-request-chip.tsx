@@ -1,13 +1,32 @@
 import type { PublishedPullRequest } from "@/ai/message/data-part";
 import { ResultChip } from "@/components/common/result-chip";
 import { PrStatusIcon } from "@/components/review/pr-badges";
-import { ChevronDownIcon } from "@/components/common/contour";
+import { ChevronDownIcon, GitPullRequestIcon } from "@/components/common/contour";
 import { CollapsibleTrigger } from "@/components/ui/collapsible";
-import type { SessionPullRequest } from "@/lib/sessions/session-types";
-import { pullAttention, pullDescription } from "@/lib/sessions/session-outcome";
+import type { PullRequestChecks } from "@/lib/github/pull-request-review";
+import { isOpenPull } from "@/lib/github/pull-state";
+
+function pullDescription(pull: PullRequestChecks) {
+  if (!isOpenPull(pull.state)) {
+    return pull.state === "MERGED" ? "Merged" : "Closed";
+  }
+  if (pull.conflict) {
+    return "Merge conflicts";
+  }
+  if (pull.review === "CHANGES_REQUESTED") {
+    return "Changes requested";
+  }
+  if (pull.ci) {
+    if (pull.ci === "SUCCESS") {
+      return "Checks passed";
+    }
+    return ["PENDING", "EXPECTED"].includes(pull.ci) ? "Checks pending" : "Checks failed";
+  }
+  return pull.state === "DRAFT" ? "Draft" : "Open";
+}
 
 type Props =
-  | { pull: PublishedPullRequest; current?: SessionPullRequest }
+  | { pull: PublishedPullRequest; current?: PullRequestChecks }
   | { title: string; number: number; onClick: () => void };
 
 /** The public demo opens a local patch. In a session the entire chip toggles the PR details. */
@@ -21,13 +40,18 @@ export function PullRequestChip(props: Props) {
     : pull?.status === "updated"
       ? "Pull request updated"
       : "Pull request opened";
-  const attention = current && pullAttention(current);
   const reference = pull ? `${pull.owner}/${pull.repo}#${number}` : `#${number}`;
   const actionLabel = pull ? "Toggle details and checks" : "View example changes";
 
   return (
     <ResultChip
-      icon={<PrStatusIcon state={current?.state ?? "OPEN"} />}
+      icon={
+        current ? (
+          <PrStatusIcon state={current.state} />
+        ) : (
+          <GitPullRequestIcon className="size-4 text-chart-2" />
+        )
+      }
       heading={<span className="line-clamp-2 wrap-anywhere whitespace-normal">{heading}</span>}
       detail={
         <span className="text-pretty whitespace-normal">
@@ -36,7 +60,7 @@ export function PullRequestChip(props: Props) {
               {pull.repo}
             </span>
           )}
-          #{number} · {attention ? <span className="text-destructive">{attention}</span> : description}
+          #{number} · {description}
         </span>
       }
       aria-label={`${actionLabel} · ${reference} · ${heading} · ${description}`}

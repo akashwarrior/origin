@@ -22,7 +22,15 @@ import type {
   ProjectChatMessage,
   ProjectChatSnapshot,
 } from "@/lib/project-chat/protocol";
-import { fetchJson, keys, refreshAfterTools, refreshSession, sendJson } from "@/lib/queries";
+import {
+  agentSessionQuery,
+  agentSessionsQuery,
+  fetchJson,
+  keys,
+  refreshAfterTools,
+  refreshAgentSession,
+  sendJson,
+} from "@/lib/queries";
 import { randomUuid } from "@/lib/utils";
 
 /**
@@ -216,10 +224,17 @@ export function useThreadChat({
 
   // A turn has started: the session list shows it working (and polls until it isn't).
   useEffect(() => {
-    if (chat.status === "streaming") {
-      void client.invalidateQueries({ queryKey: keys.sessions() });
+    if (chat.status !== "streaming") {
+      return;
     }
-  }, [chat.status, client]);
+    const list = client.getQueryData(agentSessionsQuery().queryKey);
+    const working = list?.pages.some((page) =>
+      page.sessions.some((row) => row.id === projectId && row.status === "RUNNING"),
+    );
+    if (!working) {
+      void client.invalidateQueries({ queryKey: keys.agentSessions() });
+    }
+  }, [chat.status, client, projectId]);
 
   // Refresh relevant workspace caches as tool calls complete on the live SSE stream (no blind polling).
   const seenToolResults = useRef(new Set<string>());
@@ -250,10 +265,14 @@ export function useThreadChat({
         params.set("after", last.id);
         params.set("updatedAt", String(last.metadata.updatedAt));
       }
-      const result = await fetchJson<ProjectChatSnapshot>(
-        `${base}?${params}`,
-        "Failed to check the chat",
-        signal,
+      const url = `${base}?${params}`;
+      const read = (signal?: AbortSignal) =>
+        fetchJson<ProjectChatSnapshot>(url, "Failed to check the chat", signal);
+      // Share the opening read across remounts. A turn finishing always needs a fresh snapshot.
+      const result = await (
+        signal && !order.current.applied
+          ? client.query({ queryKey: ["chat", url], queryFn: () => read(), gcTime: 0, retry: false })
+          : read(signal)
       ).catch(() => null);
       if (signal?.aborted || sequence < order.current.applied || receipt !== connection.receipt()) {
         return null;
@@ -264,6 +283,7 @@ export function useThreadChat({
         }
         return null;
       }
+      const firstSnapshot = order.current.applied === 0;
       order.current.applied = sequence;
       connection.accept(result.run?.requestId);
       if (!threadId && result.run) {
@@ -283,8 +303,21 @@ export function useThreadChat({
         setMessages(confirmed.current);
         loadedRef.current = true;
         setLoaded(true);
-        if (result.run?.status !== "RUNNING" && (receipt || result.run || previous.length)) {
-          void refreshSession(client, projectId);
+        // Opening an unchanged chat already has fresh session data from the page.
+        const session = client.getQueryData(agentSessionQuery(projectId).queryKey);
+        const unchanged =
+          firstSnapshot &&
+          result.after &&
+          !result.messages.length &&
+          session &&
+          session.latestRuns[result.thread.id] === result.run?.id &&
+          session.status !== "RUNNING" &&
+          session.status !== "QUEUED";
+        if (
+          result.run?.status !== "RUNNING" &&
+          (receipt || (!unchanged && (result.run || previous.length)))
+        ) {
+          void refreshAgentSession(client, projectId);
         }
       }
       return result.run;

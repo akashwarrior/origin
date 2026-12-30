@@ -1,7 +1,9 @@
 "use client";
 
+import { useReducedMotionConfig } from "motion/react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+
 import {
   ArrowUpIcon,
   CheckIcon,
@@ -21,7 +23,6 @@ import {
   SearchIcon,
   SquarePenIcon,
   SquareTerminalIcon,
-  XIcon,
 } from "@/components/common/contour";
 import { GitHubMark } from "@/components/common/github-mark";
 import { WorkingMark } from "@/components/common/glyphs";
@@ -39,36 +40,28 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import { BRAND } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 
 type Panel = "changes" | "terminal";
-const navRow = "h-8 w-full min-w-0 justify-start gap-2 px-2 text-[13px] font-normal hover:bg-sidebar-accent";
+const navRow = "flex h-8 w-full min-w-0 items-center justify-start gap-2 px-2 text-[13px] font-normal";
+const sessionGroups = Object.groupBy(DEMO_SESSIONS, (item) => (item.time === "1d" ? "Yesterday" : "Today"));
 const enter =
   "motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-300";
 
 function DemoSidebar({
   session,
-  working,
+  status,
   select,
   collapse,
-  review,
 }: {
   session: DemoSession;
-  working: boolean;
+  status: "QUEUED" | "RUNNING" | "PR_OPEN";
   select: (session: DemoSession) => void;
   collapse: () => void;
-  review: () => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [searching, setSearching] = useState(false);
-  const visible = DEMO_SESSIONS.filter((item) =>
-    item.title.toLowerCase().includes(query.trim().toLowerCase()),
-  );
-
   return (
     <aside className="hidden w-[22%] min-w-52 max-w-64 shrink-0 flex-col px-3 pt-2 pb-3 text-sidebar-foreground @min-[820px]/demo:flex">
       <div className="mb-3 flex h-12 items-center gap-2 pl-2 text-lg font-semibold tracking-tight">
@@ -86,77 +79,42 @@ function DemoSidebar({
       >
         <SquarePenIcon className="text-primary" /> New session
       </Button>
-      {searching ? (
-        <InputGroup className="h-8 bg-background">
-          <InputGroupAddon>
-            <SearchIcon />
-          </InputGroupAddon>
-          <InputGroupInput
-            autoFocus
-            aria-label="Search example sessions"
-            placeholder="Search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                setQuery("");
-                setSearching(false);
-              }
-              if (event.key === "Enter" && visible[0]) {
-                select(visible[0]);
-              }
-            }}
-          />
-          <InputGroupAddon align="inline-end">
-            <InputGroupButton
-              size="icon-xs"
-              aria-label="Close search"
-              onClick={() => {
-                setQuery("");
-                setSearching(false);
-              }}
+      <div className={navRow}>
+        <SearchIcon className="size-4" /> Search
+      </div>
+      <div className={navRow}>
+        <ReviewIcon className="size-4" /> Review
+      </div>
+      {Object.entries(sessionGroups).map(([label, group]) => (
+        <div key={label} className="mt-5 flex min-w-0 flex-col gap-0.5">
+          <div className="mb-1 px-2 text-xs text-muted-foreground">{label}</div>
+          {group.map((item) => (
+            <Button
+              key={item.pr}
+              variant="ghost"
+              aria-current={session === item ? "true" : undefined}
+              className={cn(
+                navRow,
+                "hover:bg-sidebar-accent",
+                session === item && "bg-sidebar-accent font-medium",
+              )}
+              onClick={() => select(item)}
             >
-              <XIcon />
-            </InputGroupButton>
-          </InputGroupAddon>
-        </InputGroup>
-      ) : (
-        <Button variant="ghost" className={navRow} onClick={() => setSearching(true)}>
-          <SearchIcon /> Search
-        </Button>
-      )}
-      <Button variant="ghost" className={navRow} onClick={review}>
-        <ReviewIcon /> Review
-      </Button>
-      {["Today", "Yesterday"].map((label, index) => {
-        const group = visible.filter((item) => (item.time === "1d") === (index === 1));
-        return group.length ? (
-          <div key={label} className="mt-5 flex min-w-0 flex-col gap-0.5">
-            <div className="mb-1 px-2 text-xs text-muted-foreground">{label}</div>
-            {group.map((item) => (
-              <Button
-                key={item.pr}
-                variant="ghost"
-                aria-current={session === item ? "true" : undefined}
-                className={cn(navRow, session === item && "bg-sidebar-accent font-medium")}
-                onClick={() => select(item)}
-              >
-                <SessionStatusIcon
-                  status={session === item ? (working ? "working" : "pr-open") : "pr-merged"}
-                />
-                <span className="truncate">{item.title}</span>
-                <span className="ml-auto text-xs font-normal text-muted-foreground">{item.time}</span>
-              </Button>
-            ))}
-          </div>
-        ) : null;
-      })}
-      {!visible.length && <p className="px-2 pt-5 text-xs text-muted-foreground">No matching sessions</p>}
+              <SessionStatusIcon status={session === item ? status : "PR_MERGED"} />
+              <span className="truncate">{item.title}</span>
+              <span className="ml-auto text-xs font-normal text-muted-foreground">{item.time}</span>
+            </Button>
+          ))}
+        </div>
+      ))}
     </aside>
   );
 }
 
-function Workspace({
+const tabClassName =
+  "h-8 gap-1.5 px-2.5 text-[13px] font-normal data-active:bg-secondary group-data-[variant=default]/tabs-list:data-active:shadow-none dark:data-active:bg-secondary";
+
+function DemoWorkspace({
   session,
   panel,
   change,
@@ -177,16 +135,10 @@ function Workspace({
     >
       <div className="flex h-14 items-center gap-1 border-b px-2">
         <TabsList aria-label="Session tools" className="gap-1 bg-transparent p-0">
-          <TabsTrigger
-            value="changes"
-            className="h-8 gap-1.5 px-2.5 text-[13px] font-normal data-active:bg-secondary group-data-[variant=default]/tabs-list:data-active:shadow-none dark:data-active:bg-secondary"
-          >
+          <TabsTrigger value="changes" className={tabClassName}>
             <FileDiffIcon /> Changes
           </TabsTrigger>
-          <TabsTrigger
-            value="terminal"
-            className="h-8 gap-1.5 px-2.5 text-[13px] font-normal data-active:bg-secondary group-data-[variant=default]/tabs-list:data-active:shadow-none dark:data-active:bg-secondary"
-          >
+          <TabsTrigger value="terminal" className={tabClassName}>
             <SquareTerminalIcon /> Terminal
           </TabsTrigger>
         </TabsList>
@@ -234,14 +186,19 @@ function Workspace({
   );
 }
 
-const delays = [750, 1600, 950, 1250];
-const done = delays.length;
+const steps = [
+  { label: "Checking the code", delay: 750 },
+  { label: "Updating code", delay: 1600 },
+  { label: "Running tests", delay: 950 },
+  { label: "Opening pull request", delay: 1250 },
+];
+const done = steps.length;
 
-function Working({ label }: { label: string }) {
+function Working({ step }: { step: number }) {
   return (
     <div className="absolute inset-x-0 top-0 flex items-center gap-2 text-sm text-muted-foreground">
       <WorkingMark />
-      <span className="shimmer">{label}</span>
+      <span className="shimmer">{steps[step].label}</span>
     </div>
   );
 }
@@ -274,12 +231,12 @@ function Conversation({
         </Trace>
         {/* Keep each step's space so the composer and the page below stay still during playback. */}
         <div className="relative">
-          {step === 0 && <Working label="Checking the code" />}
+          {step === 0 && <Working step={step} />}
           <p className={cn("text-pretty", step >= 1 ? enter : "invisible")}>{session.diagnosis}</p>
         </div>
         <Trace className="gap-2.5">
           <div className="relative">
-            {step === 1 && <Working label="Updating code" />}
+            {step === 1 && <Working step={step} />}
             <button
               className={cn("flex max-w-full rounded-md", step >= 2 ? enter : "invisible")}
               onClick={() => inspect("changes")}
@@ -294,7 +251,7 @@ function Conversation({
             </button>
           </div>
           <div className="relative">
-            {step === 2 && <Working label="Running tests" />}
+            {step === 2 && <Working step={step} />}
             <button
               className={cn("flex max-w-full rounded-md", step >= 3 ? enter : "invisible")}
               onClick={() => inspect("terminal")}
@@ -312,7 +269,7 @@ function Conversation({
           </div>
         </Trace>
         <div className="relative">
-          {step === 3 && <Working label="Opening pull request" />}
+          {step === 3 && <Working step={step} />}
           <div className={cn("flex flex-col items-start gap-3", step === done ? enter : "invisible")}>
             <p className="text-pretty">{session.result}</p>
             <PullRequestChip title={session.title} number={session.pr} onClick={() => inspect("changes")} />
@@ -345,7 +302,9 @@ function Conversation({
         </DropdownMenu>
         <div className="mt-2.5 flex items-center gap-1.5 px-2 text-xs text-muted-foreground">
           <GitHubMark className="size-3.5" /> web <span className="opacity-60">/</span>
-          <span className="truncate">agent/{session.branch}</span>
+          <span className="truncate">
+            {BRAND.branchPrefix}/{session.branch}
+          </span>
         </div>
       </div>
     </div>
@@ -360,9 +319,10 @@ export function SessionDemo() {
   const [step, setStep] = useState(0);
   const [visible, setVisible] = useState(false);
   const frame = useRef<HTMLElement>(null);
+  const reduceMotion = useReducedMotionConfig();
 
   useEffect(() => {
-    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), {
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.intersectionRatio >= 0.25), {
       threshold: 0.25,
     });
     observer.observe(frame.current!);
@@ -373,12 +333,12 @@ export function SessionDemo() {
     if (!visible || step === done) {
       return;
     }
-    const reduced =
-      matchMedia("(prefers-reduced-motion: reduce)").matches ||
-      document.documentElement.hasAttribute("data-reduce-motion");
-    const timer = window.setTimeout(() => setStep(reduced ? done : step + 1), reduced ? 0 : delays[step]);
+    const timer = window.setTimeout(
+      () => setStep(reduceMotion ? done : step + 1),
+      reduceMotion ? 0 : steps[step].delay,
+    );
     return () => window.clearTimeout(timer);
-  }, [session, step, visible]);
+  }, [session, step, visible, reduceMotion]);
 
   function select(next: DemoSession) {
     setSession(next);
@@ -389,6 +349,9 @@ export function SessionDemo() {
   function inspect(next: Panel) {
     setStep(done);
     setPanel(next);
+    if (frame.current && frame.current.getBoundingClientRect().top < 0) {
+      frame.current.scrollIntoView({ block: "start" });
+    }
   }
 
   const sidebar = !panel && !collapsed;
@@ -402,10 +365,9 @@ export function SessionDemo() {
       {sidebar && (
         <DemoSidebar
           session={session}
-          working={step < done}
+          status={step === done ? "PR_OPEN" : visible ? "RUNNING" : "QUEUED"}
           select={select}
           collapse={() => setCollapsed(true)}
-          review={() => inspect("changes")}
         />
       )}
       <div
@@ -466,8 +428,9 @@ export function SessionDemo() {
           </header>
           <Conversation key={session.pr} session={session} step={step} inspect={inspect} />
         </div>
+
         {panel && (
-          <Workspace session={session} panel={panel} change={setPanel} close={() => setPanel(null)} />
+          <DemoWorkspace session={session} panel={panel} change={setPanel} close={() => setPanel(null)} />
         )}
       </div>
     </section>

@@ -1,24 +1,23 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { ArrowRightIcon } from "@/components/common/contour";
+import { useState, type SubmitEvent } from "react";
 
-import { AuthHeading } from "@/components/auth/auth-heading";
-import { PasswordInput } from "@/components/auth/password-input";
+import { AuthHeading, AuthSubmit, EmailField, PasswordField, authLink } from "@/components/auth/auth-fields";
 import { GitHubMark } from "@/components/common/github-mark";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { authClient } from "@/lib/auth-client";
 import type { SocialProvider } from "@/lib/auth";
+import { authClient } from "@/lib/auth-client";
 import { BRAND } from "@/lib/brand";
 import { errorMessage } from "@/lib/utils";
 
-type Pending = "email" | SocialProvider | null;
+const socialButtons = {
+  github: { label: "GitHub", Icon: GitHubMark },
+  google: { label: "Google", Icon: GoogleMark },
+};
 
 export function AuthForm({
   type,
@@ -28,44 +27,39 @@ export function AuthForm({
 }: {
   type: "login" | "signup";
   providers: SocialProvider[];
-  error?: string | null;
+  error: string | null;
   preview?: string;
 }) {
-  const router = useRouter();
   const isLogin = type === "login";
   const callback = preview ? `/preview/${preview}` : "/";
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [pending, setPending] = useState<Pending>(null);
-  const [error, setError] = useState<string | null>(initialError ?? null);
+  const [pending, setPending] = useState<"email" | SocialProvider | null>(null);
+  const [error, setError] = useState(initialError);
 
-  const submit = async (event: React.SubmitEvent<HTMLFormElement>) => {
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) {
       return;
     }
+    const fields = new FormData(event.currentTarget);
+    const email = String(fields.get("email")).trim();
+    const password = String(fields.get("password"));
     setPending("email");
     setError(null);
     try {
       const { error } = isLogin
         ? await authClient.signIn.email({ email, password, rememberMe: true })
-        : await authClient.signUp.email({ email, password, name });
+        : await authClient.signUp.email({ email, password, name: String(fields.get("name")).trim() });
       if (error) {
         throw new Error(error.message);
       }
-      if (preview) {
-        return window.location.replace(callback);
-      }
-      router.replace(callback);
-      router.refresh();
+      window.location.replace(callback);
     } catch (cause) {
       setError(errorMessage(cause, isLogin ? "Couldn't sign you in" : "Couldn't create your account"));
       setPending(null);
     }
-  };
+  }
 
-  const social = async (provider: SocialProvider) => {
+  async function social(provider: SocialProvider) {
     if (pending) {
       return;
     }
@@ -76,7 +70,7 @@ export function AuthForm({
       const { error } = await authClient.signIn.social({
         provider,
         callbackURL: callback,
-        errorCallbackURL: preview ? `/login?preview=${preview}` : isLogin ? "/login" : "/signup",
+        errorCallbackURL: preview ? `/login?preview=${preview}` : `/${type}`,
       });
       if (error) {
         throw new Error(error.message);
@@ -85,28 +79,23 @@ export function AuthForm({
       setError(errorMessage(cause, "Couldn't reach the sign-in provider"));
       setPending(null);
     }
-  };
+  }
 
   return (
-    <div className="flex flex-col">
-      <AuthHeading>{isLogin ? `Sign in to ${BRAND.name}` : "Create your account"}</AuthHeading>
-      <p className="mt-2.5 mb-7 text-[15px] leading-6 text-muted-foreground">
+    <>
+      <AuthHeading title={isLogin ? `Sign in to ${BRAND.name}` : "Create your account"}>
         {isLogin ? `New to ${BRAND.name}? ` : "Already have an account? "}
-        <Link
-          replace
-          href={isLogin ? "/signup" : "/login"}
-          className="font-medium text-primary underline-offset-4 hover:underline"
-        >
+        <Link replace href={isLogin ? "/signup" : "/login"} className={authLink}>
           {isLogin ? "Create an account" : "Sign in"}
         </Link>
-      </p>
+      </AuthHeading>
 
       <FieldGroup>
         {providers.length > 0 && (
           <>
             <div className="grid grid-cols-2 gap-3">
               {providers.map((provider) => {
-                const label = provider === "github" ? "GitHub" : "Google";
+                const { label, Icon } = socialButtons[provider];
                 return (
                   <Button
                     key={provider}
@@ -118,13 +107,7 @@ export function AuthForm({
                     onClick={() => void social(provider)}
                     className="only:col-span-2"
                   >
-                    {pending === provider ? (
-                      <Spinner />
-                    ) : provider === "github" ? (
-                      <GitHubMark />
-                    ) : (
-                      <GoogleMark />
-                    )}
+                    {pending === provider ? <Spinner /> : <Icon />}
                     {label}
                   </Button>
                 );
@@ -134,85 +117,30 @@ export function AuthForm({
           </>
         )}
 
-        <form onSubmit={submit} className="flex flex-col gap-4">
+        <form method="post" onSubmit={submit} className="flex flex-col gap-4">
           {!isLogin && (
             <Field>
               <FieldLabel htmlFor="name">Name</FieldLabel>
-              <Input
-                id="name"
-                autoComplete="name"
-                placeholder="Your name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-              />
+              <Input id="name" name="name" autoComplete="name" placeholder="Your name" required />
             </Field>
           )}
-          <Field>
-            <FieldLabel htmlFor="email">Email</FieldLabel>
-            <Input
-              id="email"
-              type="email"
-              autoComplete="email"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder="you@example.com"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              required
-            />
-          </Field>
-          <Field>
-            <div className="flex items-center justify-between gap-2">
-              <FieldLabel htmlFor="password">Password</FieldLabel>
-              {isLogin ? (
-                <Link
-                  href="/forgot-password"
-                  className="text-sm font-medium text-primary underline-offset-4 hover:underline"
-                >
-                  Forgot password?
-                </Link>
-              ) : (
-                <FieldDescription>8 characters minimum</FieldDescription>
-              )}
-            </div>
-            <PasswordInput
-              id="password"
-              autoComplete={isLogin ? "current-password" : "new-password"}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder={isLogin ? "Enter your password" : "Choose a password"}
-            />
-          </Field>
-
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-
-          <Button type="submit" size="lg" disabled={pending !== null} className="group mt-2">
-            {pending === "email" && <Spinner />}
+          <EmailField />
+          <PasswordField kind={type} />
+          <AuthSubmit pending={pending === "email"} disabled={pending !== null} error={error}>
             {isLogin ? "Sign in" : "Create account"}
-            {pending !== "email" && (
-              <ArrowRightIcon
-                data-icon="inline-end"
-                className="transition-transform group-hover:translate-x-0.5"
-              />
-            )}
-          </Button>
+          </AuthSubmit>
         </form>
       </FieldGroup>
 
       {!isLogin && (
         <p className="mt-5 text-center text-sm text-muted-foreground">
           Free during beta.{" "}
-          <Link href="/#pricing" className="font-medium text-primary underline-offset-4 hover:underline">
+          <Link href="/#pricing" className={authLink}>
             See what’s included
           </Link>
         </p>
       )}
-    </div>
+    </>
   );
 }
 

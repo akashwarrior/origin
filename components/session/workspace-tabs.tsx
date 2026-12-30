@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { confirmLeave } from "@/components/session/unsaved-changes";
 import { toast } from "sonner";
 import { useState } from "react";
 import { GitBranchIcon, MessageCircleIcon, type LucideIcon } from "lucide-react";
@@ -8,6 +9,7 @@ import {
   FileDiffIcon,
   FolderTreeIcon,
   GlobeIcon,
+  GitPullRequestIcon,
   ListChecksIcon,
   Maximize2Icon,
   Minimize2Icon,
@@ -15,21 +17,17 @@ import {
   PlusIcon,
   SearchIcon,
   SquareTerminalIcon,
+  Trash2Icon,
   XIcon,
 } from "@/components/common/contour";
 
-import { PrStatusIcon } from "@/components/review/pr-badges";
-import { ChangesTab, ProgressView } from "@/components/session/workspace-panel";
+import { FileTypeIcon } from "@/components/common/file-type-icon";
+import { ChangesTab, ProgressView, type WorkspaceSession } from "@/components/session/workspace-panel";
 import { pullRequestPath } from "@/lib/github/pull-request-review";
-import {
-  CodeWorkspace,
-  ExplorerProvider,
-  FileTypeIcon,
-  useExplorer,
-} from "@/components/session/code-workspace";
+import { CodeWorkspace, ExplorerProvider, useExplorer } from "@/components/session/code-workspace";
 import { Loading, Placeholder } from "@/components/common/states";
 import { BrowserView } from "@/components/session/browser-view";
-import { discardDrafts } from "@/components/session/file-drafts";
+import type { TerminalSummary } from "@/lib/sessions/session-types";
 import { TerminalView } from "@/components/session/terminal-view";
 import { ThreadChat } from "@/components/chat/thread-chat";
 import { Keys, Shortcut, TooltipButton } from "@/components/common/tooltip-button";
@@ -52,11 +50,9 @@ import { orbSeed, SubagentDots } from "@/components/common/glyphs";
 
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useQueryClient } from "@tanstack/react-query";
-import { listTerminals, useBackgroundProcesses, useSideChats, useTerminals } from "@/hooks/use-sessions";
+import { useSideChats, useTerminals } from "@/hooks/use-sessions";
 import type { TabKind, WorkspaceTab, WorkspaceTabs } from "@/hooks/use-workspace-tabs";
-import type { SessionDetails } from "@/lib/sessions/session-types";
 import { cn, errorMessage } from "@/lib/utils";
-import { BRAND } from "@/lib/brand";
 import { keys, sendJson } from "@/lib/queries";
 import { SIDE_CHAT_TITLE } from "@/lib/project-chat/protocol";
 import { shortTimeAgo } from "@/lib/sessions/time";
@@ -89,10 +85,10 @@ const TOOLS: Array<{
   },
   {
     kind: "terminal",
-    label: "Terminal",
+    label: "New terminal",
     icon: SquareTerminalIcon,
     hotkey: "ctrl+j",
-    description: "A shell on the machine",
+    description: "Open a shell in the workspace",
   },
   {
     kind: "browser",
@@ -119,22 +115,16 @@ function TabIcon({ tab }: { tab: WorkspaceTab }) {
   if (tab.kind === "subagent") {
     return <SubagentDots seed={orbSeed(tab.threadId)} className={className} />;
   }
-  if (tab.kind === "process") {
-    return <SquareTerminalIcon className={className} />;
-  }
   const tool = TOOLS.find((entry) => entry.kind === tab.kind)!;
   return <tool.icon className={className} />;
 }
 
 function tabLabel(tab: WorkspaceTab) {
+  if (tab.kind === "terminal") {
+    return "Terminal";
+  }
   if (tab.kind === "launcher") {
     return "New tab";
-  }
-  if (tab.kind === "terminal") {
-    return "/bin/bash";
-  }
-  if (tab.kind === "process") {
-    return tab.process ?? "Process";
   }
   if (tab.kind === "browser") {
     return tab.title || "Browser";
@@ -162,86 +152,22 @@ function CloseItemButton({ label, onClose }: { label: string; onClose: () => voi
       size="icon-xs"
       variant="ghost"
       aria-label={label}
-      className="-my-1 text-muted-foreground"
+      title={label}
+      className="-my-1 text-muted-foreground hover:text-destructive"
       onPointerDown={stop}
       onClick={(event) => {
         stop(event);
         onClose();
       }}
     >
-      <XIcon />
+      <Trash2Icon />
     </Button>
   );
 }
 
-async function deleteTarget(url: string, fallback: string) {
-  try {
-    await sendJson(url, "DELETE", undefined, fallback);
-  } catch (error) {
-    if (!(error instanceof Error && "status" in error && error.status === 404)) {
-      throw error;
-    }
-  }
-}
-
-/** Closing a process tab ends just its log viewer. Only the launcher stops the process itself. */
-function useCloseTerminal(projectId: string, workspace: WorkspaceTabs) {
-  const client = useQueryClient();
-  const base = `/api/projects/${projectId}`;
-  const close = async (
-    target: { terminalId: string } | { process: string } | WorkspaceTab,
-    stopped = false,
-  ) => {
-    const tab = "kind" in target ? target : undefined;
-    const process = "process" in target ? target.process : undefined;
-    const terminalId = "terminalId" in target ? target.terminalId : undefined;
-    const matches = tab
-      ? [tab]
-      : workspace.tabs.filter((item) =>
-          process ? item.process === process : item.terminalId === terminalId,
-        );
-    const remove = (id: string) =>
-      deleteTarget(`${base}/terminals/${encodeURIComponent(id)}`, "Could not close terminal");
-    try {
-      if (process) {
-        if (!tab && !stopped) {
-          await deleteTarget(
-            `${base}/processes?name=${encodeURIComponent(process)}`,
-            "Could not stop process",
-          );
-          stopped = true;
-        }
-        await Promise.allSettled(matches.map((item) => item.opening));
-        const { terminals } = await listTerminals(projectId);
-        await Promise.all(
-          terminals.filter((entry) => entry.follow === process).map((entry) => remove(entry.id)),
-        );
-      } else {
-        const id = (await tab?.opening?.catch(() => undefined)) ?? terminalId;
-        if (id) {
-          await remove(id);
-        }
-      }
-      for (const match of matches) {
-        workspace.close(match.id);
-      }
-    } catch (error) {
-      toast.error(errorMessage(error, "Could not close terminal"), {
-        action: { label: "Retry", onClick: () => void close(target, stopped) },
-      });
-    } finally {
-      void client.invalidateQueries({ queryKey: keys.session(projectId, "terminals") });
-      if (process && !tab) {
-        void client.invalidateQueries({ queryKey: keys.session(projectId, "processes") });
-      }
-    }
-  };
-  return close;
-}
-
 /**
  * A new tab, keyboard first: the tools, and everything the session already has open elsewhere, so
- * it can be reopened (subagents, side chats, terminals, the agent's processes, pull requests).
+ * it can be reopened (subagents, side chats, terminals, pull requests).
  */
 function Launcher({
   session,
@@ -249,21 +175,47 @@ function Launcher({
   workspace,
   active,
 }: {
-  session: SessionDetails;
+  session: WorkspaceSession;
   onOpen: (kind: TabKind) => void;
   workspace: WorkspaceTabs;
   active: boolean;
 }) {
   const onOpenTab = workspace.open;
-  const closeTerminal = useCloseTerminal(session.id, workspace);
+  const client = useQueryClient();
   const router = useRouter();
   const [query, setQuery] = useState("");
   const sideChats = useSideChats(session.id, active).data ?? [];
-  const shells = (useTerminals(session.id, active).data ?? [])
-    .filter((terminal) => !terminal.follow)
-    .sort((a, b) => a.createdAt - b.createdAt);
-  const processes =
-    useBackgroundProcesses(session.id, active && session.machineState === "RUNNING").data ?? [];
+  const showTerminals = active && session.machineState === "RUNNING";
+  const terminals = useTerminals(session.id, showTerminals).data ?? [];
+
+  async function stopTerminal(id: string) {
+    const queryKey = keys.agentSession(session.id, "terminals");
+    await client.cancelQueries({ queryKey });
+    client.setQueryData<{ terminals: TerminalSummary[] }>(
+      queryKey,
+      (data) => data && { terminals: data.terminals.filter((terminal) => terminal.id !== id) },
+    );
+    try {
+      await sendJson(
+        `/api/projects/${session.id}/terminals/${encodeURIComponent(id)}`,
+        "DELETE",
+        undefined,
+        "Could not stop terminal",
+      );
+    } catch (error) {
+      if (!(error instanceof Error && "status" in error && error.status === 404)) {
+        void client.invalidateQueries({ queryKey });
+        toast.error(errorMessage(error, "Could not stop terminal"));
+        return;
+      }
+    }
+    for (const tab of workspace.tabs) {
+      if (tab.terminalId === id) {
+        workspace.close(tab.id);
+      }
+    }
+  }
+
   return (
     <ScrollArea className="h-full">
       <div className="mx-auto flex w-full max-w-md flex-col gap-5 px-4 py-12">
@@ -295,6 +247,28 @@ function Launcher({
                 </CommandItem>
               ))}
             </CommandGroup>
+            {terminals.length > 0 && (
+              <CommandGroup heading="Terminals">
+                {terminals.map(({ id, createdAt }, index) => (
+                  <CommandItem
+                    key={id}
+                    value={`terminal-${id}`}
+                    keywords={[`Terminal ${index + 1}`, "shell", "bash"]}
+                    onSelect={() => onOpenTab("terminal", { terminalId: id })}
+                  >
+                    <SquareTerminalIcon />
+                    <span>Terminal {index + 1}</span>
+                    <CommandShortcut className="tracking-normal">
+                      {shortTimeAgo(new Date(createdAt).toISOString())}
+                    </CommandShortcut>
+                    <CloseItemButton
+                      label={`Stop Terminal ${index + 1}`}
+                      onClose={() => void stopTerminal(id)}
+                    />
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
             {session.subagents.length > 0 && (
               <CommandGroup heading="Subagents">
                 {session.subagents.map((agent) => (
@@ -329,64 +303,21 @@ function Launcher({
                 ))}
               </CommandGroup>
             )}
-            {(shells.length > 0 || processes.length > 0) && (
-              <CommandGroup heading="Terminals">
-                {shells.map((terminal, index) => (
-                  <CommandItem
-                    key={terminal.id}
-                    value={`terminal-${terminal.id}`}
-                    keywords={["terminal", "shell", "bash"]}
-                    onSelect={() => onOpenTab("terminal", { terminalId: terminal.id })}
-                  >
-                    <SquareTerminalIcon />
-                    <span className="truncate">Terminal {index + 1}</span>
-                    <CommandShortcut className="tracking-normal">
-                      {shortTimeAgo(new Date(terminal.createdAt).toISOString())}
-                    </CommandShortcut>
-                    <CloseItemButton
-                      label={`Close Terminal ${index + 1}`}
-                      onClose={() => closeTerminal({ terminalId: terminal.id })}
-                    />
-                  </CommandItem>
-                ))}
-                {processes.map((process) => (
-                  <CommandItem
-                    key={process.name}
-                    value={`process-${process.name}`}
-                    keywords={["process", "server", "log", process.name]}
-                    onSelect={() => onOpenTab("process", { process: process.name })}
-                  >
-                    <SquareTerminalIcon />
-                    <span className="truncate font-mono text-xs">{process.name}</span>
-                    <CommandShortcut className="tracking-normal">
-                      {process.running ? `${BRAND.name} · running` : `${BRAND.name} · exited`}
-                    </CommandShortcut>
-                    {process.running && (
-                      <CloseItemButton
-                        label={`Stop ${process.name}`}
-                        onClose={() => closeTerminal({ process: process.name })}
-                      />
-                    )}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
             {session.pullRequests.length > 0 && (
               <CommandGroup heading="Pull requests">
                 {session.pullRequests.map((pr) => (
                   <CommandItem
-                    key={pr.id}
-                    value={`pr-${pr.id}`}
-                    keywords={[pr.title, pr.repoFullName, String(pr.number)]}
+                    key={pullRequestPath(pr)}
+                    value={pullRequestPath(pr)}
+                    keywords={[pr.title, pr.owner, pr.repo, String(pr.number)]}
                     onSelect={() => {
-                      const [owner, repo] = pr.repoFullName.split("/");
-                      router.push(pullRequestPath({ owner, repo, number: pr.number }));
+                      confirmLeave(() => router.push(pullRequestPath(pr)));
                     }}
                   >
-                    <PrStatusIcon state={pr.state} />
+                    <GitPullRequestIcon className="size-4" />
                     <span className="truncate">{pr.title}</span>
                     <CommandShortcut className="tracking-normal">
-                      {pr.repoFullName}#{pr.number}
+                      {pr.owner}/{pr.repo}#{pr.number}
                     </CommandShortcut>
                   </CommandItem>
                 ))}
@@ -408,7 +339,7 @@ function TabBody({
   onSendChat,
 }: {
   tab: WorkspaceTab;
-  session: SessionDetails;
+  session: WorkspaceSession;
   active: boolean;
   workspace: WorkspaceTabs;
   onOpenTool: (kind: TabKind) => void;
@@ -435,18 +366,12 @@ function TabBody({
     case "changes":
       return <ChangesTab session={session} active={active} />;
     case "terminal":
-    case "process":
-      if (tab.kind === "process" && !tab.process) {
-        return null;
-      }
       return (
         <TerminalView
           projectId={session.id}
           terminalId={tab.terminalId}
-          follow={tab.kind === "process" ? tab.process : undefined}
           active={active}
-          onOpening={(opening) => workspace.update(tab.id, { opening })}
-          onTerminalId={(terminalId) => workspace.update(tab.id, { terminalId, opening: undefined })}
+          onTerminalId={(terminalId) => workspace.update(tab.id, { terminalId })}
         />
       );
     case "browser":
@@ -478,7 +403,7 @@ function TabBody({
           onThread={(thread) =>
             thread.title && tab.title !== thread.title && workspace.update(tab.id, { title: thread.title })
           }
-          header={(thread) => thread?.branchedFrom && <BranchedFrom label={thread.branchedFrom.label} />}
+          header={(thread) => thread?.branchLabel && <BranchLabel label={thread.branchLabel} />}
           empty={<SideChatEmpty />}
           takePendingMessage={() => {
             const question = tab.pendingQuestion;
@@ -513,7 +438,7 @@ function Pane({
   onOpenTool,
   onSendChat,
 }: {
-  session: SessionDetails;
+  session: WorkspaceSession;
   workspace: WorkspaceTabs;
   visible: boolean;
   expanded: boolean;
@@ -523,8 +448,6 @@ function Pane({
   onSendChat: (text: string) => Promise<void>;
 }) {
   const explorer = useExplorer();
-  const client = useQueryClient();
-  const closeTerminal = useCloseTerminal(session.id, workspace);
   useHotkeys(
     { "mod+shift+\\": () => explorer.setVisible(!explorer.visible) },
     { enabled: visible, capture: true },
@@ -553,17 +476,7 @@ function Pane({
                   size="icon-sm"
                   variant={selected ? "secondary" : "ghost"}
                   aria-label={`Close ${tabLabel(tab)}`}
-                  onClick={
-                    tab.dirty
-                      ? undefined
-                      : () => {
-                          if (tab.kind === "terminal" || tab.kind === "process") {
-                            void closeTerminal(tab);
-                          } else {
-                            workspace.close(tab.id);
-                          }
-                        }
-                  }
+                  onClick={tab.dirty ? undefined : () => workspace.close(tab.id)}
                   className={cn(
                     "opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100",
                     selected && "opacity-100",
@@ -579,13 +492,7 @@ function Pane({
                     className="h-8 min-w-0 flex-initial gap-1 px-2.5 font-normal text-muted-foreground hover:bg-muted data-active:bg-secondary group-data-[variant=default]/tabs-list:data-active:shadow-none dark:data-active:border-transparent dark:data-active:bg-secondary"
                   >
                     <TabIcon tab={tab} />
-                    <span
-                      className={cn(
-                        "truncate",
-                        tab.kind === "terminal" && "font-mono text-xs",
-                        tab.kind === "launcher" && "italic",
-                      )}
-                    >
+                    <span className={cn("truncate", tab.kind === "launcher" && "italic")}>
                       {tabLabel(tab)}
                     </span>
                     {tab.dirty && (
@@ -598,12 +505,7 @@ function Pane({
                   {tab.dirty ? (
                     <DiscardChangesDialog
                       path={tab.path ?? tabLabel(tab)}
-                      onDiscard={() => {
-                        if (tab.path) {
-                          discardDrafts(client, session.id, tab.path);
-                        }
-                        workspace.close(tab.id);
-                      }}
+                      onDiscard={() => workspace.close(tab.id)}
                     >
                       {closeButton}
                     </DiscardChangesDialog>
@@ -656,7 +558,7 @@ function Pane({
 
 /** What a side chat adds to a thread chat: where it was opened from, and what it is for. */
 
-function BranchedFrom({ label }: { label: string }) {
+function BranchLabel({ label }: { label: string }) {
   return (
     <Item variant="muted" size="sm" className="mx-4 mt-4 w-auto max-w-3xl self-stretch">
       <ItemMedia variant="icon">

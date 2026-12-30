@@ -27,7 +27,7 @@ import {
 import type { ReviewFiles } from "@/hooks/use-pull-request-review";
 import { ReviewScrollArea } from "@/components/review/review-scroll-area";
 import { TooltipButton } from "@/components/common/tooltip-button";
-import { FileTypeIcon } from "@/components/session/code-workspace";
+import { FileTypeIcon } from "@/components/common/file-type-icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";

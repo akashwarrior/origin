@@ -1,6 +1,7 @@
 import "server-only";
 import sharp from "sharp";
 import type { BrowserHost, BrowserScreenshot } from "@/ai/environment";
+import { workspacePort } from "@/lib/preview/target";
 import { saveProjectAsset } from "@/lib/projects/uploads.server";
 import { ensureMachine, getPreviewUrl, listActivePorts } from "./machine.server";
 import { machineName } from "./machine-runtime";
@@ -35,10 +36,7 @@ function resolveExternalPreviewUrl(
   if (!parsed) {
     return {};
   }
-  if (!["localhost", "127.0.0.1", "0.0.0.0"].includes(parsed.hostname)) {
-    return {};
-  }
-  const port = parsed.port ? Number(parsed.port) : parsed.protocol === "https:" ? 443 : 80;
+  const port = workspacePort(parsed);
   if (!port) {
     return {};
   }

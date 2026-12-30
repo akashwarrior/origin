@@ -26,7 +26,7 @@ export const threadSelect = {
   report: true,
   reportDeliveredAt: true,
   reportId: true,
-  branchedFrom: true,
+  branchLabel: true,
 } satisfies Prisma.ThreadSelect;
 
 export type ThreadRef = Prisma.ThreadGetPayload<{ select: typeof threadSelect }>;

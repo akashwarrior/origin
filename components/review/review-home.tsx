@@ -18,7 +18,6 @@ import { LoadingLines } from "@/components/common/states";
 import { TooltipButton } from "@/components/common/tooltip-button";
 import { CheckStatusIcon, PrStatusIcon } from "@/components/review/pr-badges";
 import { RepositoryFilter } from "@/components/review/repository-filter";
-import { SidebarOpenToggle } from "@/components/shell/sidebar-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -32,6 +31,7 @@ import {
 } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useGitHubAccount, useRepositories } from "@/hooks/use-sessions";
@@ -210,7 +210,7 @@ export function ReviewHome() {
   if (account.isSuccess && !installed) {
     return (
       <div className="relative flex h-full items-center justify-center">
-        <SidebarOpenToggle className="absolute top-3 left-3" />
+        <SidebarTrigger collapsedOnly className="absolute top-3 left-3" />
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -242,7 +242,7 @@ export function ReviewHome() {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      <SidebarOpenToggle className="absolute top-3 left-3 z-10" />
+      <SidebarTrigger collapsedOnly className="absolute top-3 left-3 z-10" />
       <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto flex w-full max-w-205 flex-col gap-8 px-6 pt-16 pb-12 lg:pt-24">
           <div className="flex flex-col gap-5">

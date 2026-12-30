@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createSign } from "node:crypto";
+import { decryptOAuthToken } from "better-auth/oauth2";
 
 import { auth } from "@/lib/auth";
 import { HttpError } from "@/lib/http.server";
@@ -51,7 +52,7 @@ const local = globalThis as typeof globalThis & {
 };
 
 /** The app's URL name (github.com/apps/<slug>), asked of GitHub once rather than configured. */
-function appSlug() {
+export function appSlug() {
   local.appSlug ??= github<{ slug: string }>(appJwt(), "/app")
     .then(({ data }) => data.slug)
     .catch((error) => {
@@ -149,7 +150,7 @@ export function userToken(userId: string): Promise<string> {
     }
     const expiresAt = account.accessTokenExpiresAt?.getTime() ?? Infinity;
     if (expiresAt - Date.now() > USER_TOKEN_MARGIN_MS) {
-      return account.accessToken;
+      return decryptOAuthToken(account.accessToken, await auth.$context);
     }
     if (!account.refreshToken) {
       throw new HttpError(409, RECONNECT);
@@ -232,15 +233,19 @@ export async function getGitHubAccount(userId: string): Promise<GitHubAccount | 
 
 /** Verify access during quota checks. Only issue the credential after the machine is reserved. */
 export async function prepareRepositoryReader(userId: string, fullName: string) {
-  const { data: repo } = await github<{ id: number; full_name: string; permissions?: { pull?: boolean } }>(
-    await userToken(userId),
-    "/repos/" + fullName,
-  );
+  const jwt = appJwt();
+  const [{ data: repo }, { data: installation }] = await Promise.all([
+    userToken(userId).then((token) =>
+      github<{ id: number; full_name: string; permissions?: { pull?: boolean } }>(
+        token,
+        "/repos/" + fullName,
+      ),
+    ),
+    github<{ id: number }>(jwt, `/repos/${fullName}/installation`),
+  ]);
   if (repo.full_name.toLowerCase() !== fullName.toLowerCase() || !repo.permissions?.pull) {
     throw new HttpError(403, "You do not have read access to this repository.");
   }
-  const jwt = appJwt();
-  const { data: installation } = await github<{ id: number }>(jwt, `/repos/${fullName}/installation`);
   return async function issueToken() {
     const { data } = await github<{ token: string }>(
       jwt,

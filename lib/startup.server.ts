@@ -1,6 +1,5 @@
 import "server-only";
 
-import { syncDuePulls } from "./github/session-pulls.server";
 import { localPreview } from "./preview/target";
 import { startPreviewService } from "./preview/service";
 import prisma from "./prisma";
@@ -19,6 +18,7 @@ async function recoverSessions() {
     where: { threads: { some: { OR: [...strandedThreads(), { runs: { some: expiredRun() } }] } } },
     select: { id: true },
   });
+
   for (const { id } of projects) {
     try {
       await recoverInterruptedRuns(id);
@@ -100,7 +100,6 @@ export async function maintain() {
   await Promise.all([
     recoverSessions(),
     reconcileMachines(),
-    syncDuePulls(),
     expireProjectUploads(),
     retryWorkspaceCleanup(),
   ]);
@@ -112,16 +111,6 @@ export async function maintainWhileActive() {
   const { redis } = await chatStreams();
   if (await redis.set("origin:maintenance:active", "1", { NX: true, EX: 60 })) {
     await maintain();
-  }
-}
-
-async function syncPulls() {
-  try {
-    await syncDuePulls();
-  } catch (error) {
-    console.error("Could not sync session PRs", error);
-  } finally {
-    setTimeout(syncPulls, 5_000).unref();
   }
 }
 
@@ -143,7 +132,7 @@ async function cleanup() {
 }
 
 export function startServerTasks() {
-  // Next.js can reload this module during development. Only start one listener and poller.
+  // Next.js can reload this module during development. Only start one listener and cleanup loop.
   const server = globalThis as typeof globalThis & { originTasksStarted?: boolean };
   if (server.originTasksStarted) {
     return;
@@ -152,6 +141,5 @@ export function startServerTasks() {
     startPreviewService().on("error", (error) => console.error("Preview proxy unavailable", error));
   }
   server.originTasksStarted = true;
-  setTimeout(syncPulls, 5_000).unref();
   setTimeout(recover, 5_000).unref();
 }

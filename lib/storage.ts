@@ -10,7 +10,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
-import type { SupportedChatAttachmentType } from "@/lib/assets";
+import { ATTACHMENT_EXTENSIONS, type SupportedChatAttachmentType } from "@/lib/assets";
 
 /** Chat attachments in S3-compatible object storage (MinIO locally). */
 
@@ -18,14 +18,6 @@ const UPLOAD_URL_TTL_SECONDS = 5 * 60;
 // A PUT started before its URL expired can finish after cancellation.
 export const UPLOAD_RECHECK_MS = (UPLOAD_URL_TTL_SECONDS + 60) * 1000;
 const DOWNLOAD_URL_TTL_SECONDS = 24 * 60 * 60;
-
-const FILE_EXTENSIONS: Record<SupportedChatAttachmentType, string> = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/gif": "gif",
-  "text/plain": "txt",
-};
 
 const local = globalThis as typeof globalThis & { storage?: { client: S3Client; bucket: string } };
 
@@ -62,7 +54,7 @@ export function createAssetObjectKey(
   assetId: string,
   mediaType: SupportedChatAttachmentType,
 ) {
-  return `${projectId}/${assetId}.${FILE_EXTENSIONS[mediaType]}`;
+  return `${projectId}/${assetId}.${ATTACHMENT_EXTENSIONS[mediaType]}`;
 }
 
 export function createAssetUploadUrl(

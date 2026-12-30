@@ -1,9 +1,9 @@
 import { z } from "zod";
 
-import { compactAtSchema, resolveCompactAt } from "@/ai/context/budget";
-import { DEFAULT_SUBAGENT_DEPTH, MAX_SUBAGENT_DEPTH } from "@/ai/subagent-limits";
+import { compactAtSchema } from "@/ai/context/budget";
+import { MAX_SUBAGENT_DEPTH } from "@/ai/subagent-limits";
 import { parseJson, requireUserId, route } from "@/lib/http.server";
-import prisma from "@/lib/prisma";
+import { getAgentSettings, updateAgentSettings } from "@/lib/sessions/agent-settings.server";
 
 /** The user's defaults for new and existing sessions that don't set their own. */
 const settingsSchema = z.strictObject({
@@ -12,22 +12,13 @@ const settingsSchema = z.strictObject({
   subagentDepth: z.number().int().min(0).max(MAX_SUBAGENT_DEPTH).nullable().optional(),
 });
 
-async function read(userId: string) {
-  const user = await prisma.user.findUniqueOrThrow({
-    where: { id: userId },
-    select: { compactAt: true, subagentDepth: true },
-  });
-  return {
-    compactAt: resolveCompactAt(null, user.compactAt),
-    subagentDepth: user.subagentDepth ?? DEFAULT_SUBAGENT_DEPTH,
-  };
-}
-
-export const GET = route(async (request) => Response.json(await read(await requireUserId(request))));
+export const GET = route(async (request) => {
+  const userId = await requireUserId(request);
+  return Response.json(await getAgentSettings(userId));
+});
 
 export const PATCH = route(async (request) => {
   const userId = await requireUserId(request);
   const data = await parseJson(request, settingsSchema, "Invalid settings");
-  await prisma.user.update({ where: { id: userId }, data });
-  return Response.json(await read(userId));
+  return Response.json(await updateAgentSettings(userId, data));
 });

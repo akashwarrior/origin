@@ -1,5 +1,15 @@
+/** Resolve a workspace-local URL to the port used by the browser and preview proxy. */
+export function workspacePort(url: URL) {
+  if (!["localhost", "127.0.0.1", "0.0.0.0"].includes(url.hostname)) {
+    return undefined;
+  }
+  return url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
+}
+
 // Keep infrastructure ports (including Chromium, Docker and sandbox control services) private.
-const reserved = new Set([2222, 2280, 2375, 2376, 3306, 5432, 6379, 9222, 9223, 11211, 22222, 27017]);
+const reserved = new Set([
+  2222, 2280, 2281, 2375, 2376, 3306, 5432, 6379, 9222, 9223, 11211, 22220, 22222, 27017,
+]);
 
 export function previewablePort(port: number) {
   return (

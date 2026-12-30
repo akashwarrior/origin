@@ -17,7 +17,7 @@ import { validateUserInputResponse } from "@/ai/tools/request-user-input";
 import { TraceLogger } from "@/ai/trace-logger";
 import { sseStream, UIMessageBuilder, type UIChunk, type UIPart } from "@/ai/ui-stream";
 import { Prisma } from "@/generated/prisma/client";
-import { AssetStatus, ChatMessageRole } from "@/generated/prisma/enums";
+import { AssetStatus, ChatMessageRole, type SessionStatus } from "@/generated/prisma/enums";
 import { HttpError } from "@/lib/http.server";
 import prisma from "@/lib/prisma";
 import { errorMessage } from "@/lib/utils";
@@ -37,8 +37,8 @@ import type { MachineConfig } from "@/lib/sessions/machines";
 import { checkFrequency } from "@/lib/sessions/limits.server";
 import { checkpointUsage, recordUsage, checkUsageLimit } from "@/lib/sessions/usage.server";
 
-import { failedRunActivity, stepCount, type ActivityMarker } from "./activity";
-import { checkpointForStorage, checkpointMessages } from "./checkpoint.server";
+import { failedRunActivity, lastPublishedPull, stepCount, type ActivityMarker } from "./activity";
+import { checkpointMessages } from "./checkpoint.server";
 import { getMessageText } from "./message";
 import { normalizeSubmittedMessageAssets } from "./message-assets.server";
 import {
@@ -63,7 +63,14 @@ import {
 } from "./runs.server";
 import { chatStreams, chatUnavailable, resumeChatStream, streamResponse } from "./streams.server";
 import { afterThreadRun, subagentHost, type RunEnd } from "./subagents.server";
-import { agentRole, isSubagent, threadSelect, type ThreadRef } from "./threads.server";
+import {
+  ACTIVE_STATUSES,
+  SUBAGENT_KINDS,
+  agentRole,
+  isSubagent,
+  threadSelect,
+  type ThreadRef,
+} from "./threads.server";
 import { lockWorkspace, workspaceBusy } from "./workspace-owner.server";
 
 /**
@@ -361,8 +368,14 @@ async function startRun({
         where: { id: thread.id },
         data: { status: "RUNNING", finishedAt: null },
       });
-      if (trigger.kind === "user") {
-        await tx.project.update({ where: { id: thread.projectId }, data: { updatedAt: new Date() } });
+      if (thread.kind === "MAIN" || trigger.kind === "user") {
+        await tx.project.update({
+          where: { id: thread.projectId },
+          data: {
+            ...(thread.kind === "MAIN" && { status: queuedRuns ? "QUEUED" : "RUNNING", unreadRunId: null }),
+            ...(trigger.kind === "user" && { updatedAt: new Date() }),
+          },
+        });
       }
       return { thread, target };
     },
@@ -416,7 +429,7 @@ export async function createSession(
           kind: "MAIN",
           path: "",
           status: "RUNNING",
-          project: { create: project },
+          project: { create: { ...project, status: queuedRuns ? "QUEUED" : "RUNNING" } },
           messages: { create: { id: message.id, role: "USER", parts } },
         },
         select: threadSelect,
@@ -618,11 +631,11 @@ async function produce({ run, write, close }: Producer, params: Execution, lease
 export async function consumeAgentJob(ticket: string) {
   // Allow 20s for in-flight calls to settle and 30s for persistence and the 25s workspace backup.
   const now = Date.now();
-  const worker = { invokedAt: now, pauseAt: now + 250_000, deadline: now + 270_000 };
   const job = await claim(ticket);
   if (!job) {
     return;
   }
+  const claimedAt = Date.now();
   const { runId, checkpoint } = job;
   let record;
   let started = false;
@@ -641,6 +654,13 @@ export async function consumeAgentJob(ticket: string) {
     if (!record) {
       return;
     }
+    const worker = {
+      invokedAt: now,
+      ticketMs: claimedAt - now,
+      runLookupMs: Date.now() - claimedAt,
+      pauseAt: now + 250_000,
+      deadline: now + 270_000,
+    };
     const { thread, requestId, createdAt: startedAt } = record;
     if (record.stopRequestedAt) {
       await settleFailedRun(runId, "You stopped this run.");
@@ -675,6 +695,18 @@ export async function consumeAgentJob(ticket: string) {
       }
       if (!claimed.value.count || Date.now() >= lease.getTime()) {
         throw new Error("Run stopped before starting.");
+      }
+      if (thread.kind === "MAIN" && !checkpoint) {
+        await prisma.project.updateMany({
+          where: {
+            id: thread.projectId,
+            status: "QUEUED",
+            threads: {
+              some: { id: thread.id, runs: { some: { id: runId, ...liveRun(), stopRequestedAt: null } } },
+            },
+          },
+          data: { status: "RUNNING" },
+        });
       }
       await local.redis.set("origin:agent:stream:" + runId, ticket, { EX: 3600 });
     } catch (error) {
@@ -806,6 +838,9 @@ type RunScorecard = AgentOutcome["scorecard"] & {
   /** Elapsed from run creation. Workspace timings measure the shared boot and this run's wait. */
   startup?: {
     workerInvokedMs?: number;
+    ticketMs?: number;
+    runLookupMs?: number;
+    contextMs?: number;
     workerStartedMs: number;
     workspaceMs?: number;
     checkoutMs?: number;
@@ -847,7 +882,7 @@ async function execute({
   logger: TraceLogger;
   write: (chunk: UIChunk) => void;
   checkpoint?: RunCheckpoint;
-  worker?: { invokedAt: number; pauseAt: number; deadline: number };
+  worker?: { invokedAt: number; ticketMs: number; runLookupMs: number; pauseAt: number; deadline: number };
 }) {
   const deadline = worker?.deadline;
   const signal = deadline
@@ -858,7 +893,11 @@ async function execute({
   const elapsed = () => Date.now() - startedAt.getTime();
   if (!checkpoint) {
     scorecard.startup = {
-      ...(worker && { workerInvokedMs: worker.invokedAt - startedAt.getTime() }),
+      ...(worker && {
+        workerInvokedMs: worker.invokedAt - startedAt.getTime(),
+        ticketMs: worker.ticketMs,
+        runLookupMs: worker.runLookupMs,
+      }),
       workerStartedMs: elapsed(),
     };
     void logger.write("worker.started", { durationMs: scorecard.startup.workerStartedMs });
@@ -906,7 +945,7 @@ async function execute({
   let outcome: AgentOutcome | undefined;
   let aborted = false;
   let failure = "The run ended before completion. You can retry it.";
-  let saved: { reply: string; finishedAt: number; steps: number } | null = null;
+  let saved: Awaited<ReturnType<typeof saveTurn>> | null = null;
   try {
     const [prepared, subagents] = await Promise.all([
       checkpoint?.prepared ?? prepareContext(thread, trigger, env, signal, logger, target, scorecard),
@@ -1077,17 +1116,21 @@ async function prepareContext(
         return machine;
       }),
     ]);
-  // Repository instructions must come from the selected checkout. Side chats and subagents share it.
-  if (thread.kind === "MAIN" && settings.repository) {
-    const checkoutStarted = Date.now();
-    await checkoutRepository(machine, settings.repository, settings.branch, settings.userId, signal);
-    if (scorecard.startup) {
-      scorecard.startup.checkoutMs = Date.now() - checkoutStarted;
-    }
-  }
+  // Read repository instructions and the workspace tree only after checkout. Other context can load during it.
+  const checkoutStarted = Date.now();
+  const checkout =
+    thread.kind === "MAIN" && settings.repository
+      ? checkoutRepository(machine, settings.repository, settings.branch, settings.userId, signal).then(
+          () => {
+            if (scorecard.startup) {
+              scorecard.startup.checkoutMs = Date.now() - checkoutStarted;
+            }
+          },
+        )
+      : Promise.resolve();
   const [instructions, context] = await Promise.all([
-    instructionsFor(thread, env, signal),
-    contextMessageId ? buildSessionContext(thread.projectId, signal) : undefined,
+    checkout.then(() => instructionsFor(thread, env, signal)),
+    contextMessageId ? buildSessionContext(thread.projectId, signal, checkout) : undefined,
   ]);
   const currentTurnContext = context === undefined ? undefined : turnContext(context);
   if (contextMessageId) {
@@ -1095,6 +1138,9 @@ async function prepareContext(
       where: { id: contextMessageId },
       data: { modelContext: currentTurnContext },
     });
+  }
+  if (scorecard.startup) {
+    scorecard.startup.contextMs = Date.now() - checkoutStarted - (scorecard.startup.checkoutMs ?? 0);
   }
   const compactAt = resolveCompactAt(settings.compactAt, settings.user.compactAt);
   await logger.write("generation.prepared", {
@@ -1124,18 +1170,16 @@ async function prepareHistory(
   const checkpoint = await prisma.contextCheckpoint.findUnique({
     where: { threadId: thread.id },
     select: {
-      throughMessageId: true,
       checkpointMessages: true,
-      retainedAssetIds: true,
       throughMessage: { select: { id: true, createdAt: true } },
     },
   });
   // A continuation rewrites the checkpointed reply's ending, so its checkpoint no longer holds.
   const usable =
-    checkpoint && (!continuation || checkpoint.throughMessageId !== continuation.id) ? checkpoint : null;
+    checkpoint && (!continuation || checkpoint.throughMessage.id !== continuation.id) ? checkpoint : null;
   const [{ rows, messages: history }, prior] = await Promise.all([
     getModelMessages(thread.id, { after: usable?.throughMessage, through: target }),
-    usable ? checkpointMessages(usable, env.assets) : [],
+    usable ? checkpointMessages(usable.checkpointMessages, env.assets) : [],
   ]);
   const messages: ModelMessage[] = [...prior, ...history];
   let storedModelParts: ModelMessage[] = [];
@@ -1191,9 +1235,17 @@ async function saveTurn({
   run: ActiveRun;
   signal: AbortSignal;
 }) {
-  const checkpoint = outcome.compacted ? checkpointForStorage(outcome.finalMessages) : null;
+  const checkpoint = outcome.compacted
+    ? {
+        throughMessageId: responseId,
+        checkpointMessages: JSON.parse(JSON.stringify(outcome.finalMessages)) as Prisma.InputJsonValue,
+      }
+    : null;
   return prisma.$transaction(async (tx) => {
     signal.throwIfAborted();
+    if (thread.kind === "MAIN") {
+      await lockWorkspace(tx, thread.projectId);
+    }
     const committed = await tx.chatRun.updateMany({
       where: {
         id: runId,
@@ -1239,11 +1291,10 @@ async function saveTurn({
       });
     }
     if (checkpoint) {
-      const stored = { throughMessageId: responseId, ...checkpoint };
       await tx.contextCheckpoint.upsert({
         where: { threadId: thread.id },
-        create: { threadId: thread.id, ...stored },
-        update: stored,
+        create: { threadId: thread.id, ...checkpoint },
+        update: checkpoint,
       });
     } else if (continuation && prepared.checkpointed === false) {
       await tx.contextCheckpoint.deleteMany({
@@ -1281,11 +1332,32 @@ async function saveTurn({
       where: { id: runId },
       data: {
         responseMessageId: responseId,
-        needsInput: outcome.awaitingUserInput,
         finishedAt: now,
         submission: Prisma.DbNull,
       },
     });
+    if (thread.kind === "MAIN") {
+      const active = await tx.thread.count({
+        where: {
+          projectId: thread.projectId,
+          kind: { in: [...SUBAGENT_KINDS] },
+          status: { in: ACTIVE_STATUSES },
+        },
+      });
+      const published = lastPublishedPull(parts, runId);
+      let status: SessionStatus = "COMPLETED";
+      if (active) {
+        status = "RUNNING";
+      } else if (outcome.awaitingUserInput) {
+        status = "AWAITING_INPUT";
+      } else if (published) {
+        status = `PR_${published.state}`;
+      }
+      await tx.project.update({
+        where: { id: thread.projectId },
+        data: { status, unreadRunId: runId },
+      });
+    }
     const reply = outcome.awaitingUserInput
       ? ""
       : getMessageText({
@@ -1299,7 +1371,7 @@ async function saveTurn({
 function instructionsFor(thread: ThreadRef, env: ReturnType<typeof sessionEnvironment>, signal: AbortSignal) {
   const role = agentRole(thread);
   if (role === "side") {
-    return sideChatInstructions(thread.projectId, thread.branchedFrom as { label?: string } | null);
+    return sideChatInstructions(thread.projectId, thread.branchLabel);
   }
   if (role === "main") {
     return agentInstructions(env, signal);

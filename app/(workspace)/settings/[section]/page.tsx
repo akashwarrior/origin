@@ -8,24 +8,13 @@ import { GitHubSettings } from "@/components/settings/github-settings";
 import { MemorySettings } from "@/components/settings/memory-settings";
 import { UsageSettings } from "@/components/settings/usage-settings";
 import { requireServerUser } from "@/lib/auth";
-import { dehydratedState, prefetch } from "@/lib/queries.server";
-import { SETTINGS_SECTIONS, type SettingsSectionId } from "@/lib/settings-sections";
+import { prefetch } from "@/lib/queries.server";
+import { SETTINGS_SECTIONS } from "@/lib/settings-sections";
 
-const PAGES: Record<
-  SettingsSectionId,
-  { render: (error: string | null) => React.ReactNode; prefetch?: (userId: string) => Promise<unknown> }
-> = {
-  general: { render: () => <GeneralSettings /> },
-  github: { render: (error) => <GitHubSettings linkError={error} />, prefetch: prefetch.github },
-  agent: { render: () => <AgentSettings /> },
-  memory: { render: () => <MemorySettings />, prefetch: prefetch.memory },
-  usage: { render: () => <UsageSettings />, prefetch: prefetch.usage },
-};
-
-const find = (id: string) => SETTINGS_SECTIONS.find((section) => section.id === id);
+const findSection = (id: string) => SETTINGS_SECTIONS.find((section) => section.id === id);
 
 export async function generateMetadata({ params }: PageProps<"/settings/[section]">): Promise<Metadata> {
-  const section = find((await params).section);
+  const section = findSection((await params).section);
   return { title: section ? `${section.title} settings` : "Settings" };
 }
 
@@ -44,17 +33,33 @@ function githubLinkError(code: string | string[] | undefined) {
   }
 }
 
+const panels = { agent: AgentSettings, memory: MemorySettings, usage: UsageSettings };
+
 export default async function SettingsSectionPage({
   params,
   searchParams,
 }: PageProps<"/settings/[section]">) {
-  const section = find((await params).section);
+  const section = findSection((await params).section);
   if (!section) {
     notFound();
   }
-  const page = PAGES[section.id];
-  const user = await requireServerUser();
-  await page.prefetch?.(user.id);
-  const linkError = section.id === "github" ? githubLinkError((await searchParams).error) : null;
-  return <HydrationBoundary state={dehydratedState()}>{page.render(linkError)}</HydrationBoundary>;
+  const { id, name, email, image } = await requireServerUser();
+  const { id: key, title } = section;
+  let content;
+  if (key === "general") {
+    content = <GeneralSettings user={{ name, email, image }} />;
+  } else if (key === "github") {
+    content = <GitHubSettings linkError={githubLinkError((await searchParams).error)} />;
+  } else {
+    const Panel = panels[key];
+    content = <Panel />;
+  }
+  return (
+    <article className="@container/settings flex min-w-0 flex-col gap-7 sm:gap-8">
+      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      <HydrationBoundary state={key === "general" ? undefined : await prefetch[key](id)}>
+        {content}
+      </HydrationBoundary>
+    </article>
+  );
 }

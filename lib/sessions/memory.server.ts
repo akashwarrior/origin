@@ -4,11 +4,10 @@ import { z } from "zod";
 
 import { HttpError } from "@/lib/http.server";
 import prisma from "@/lib/prisma";
-import type { MemoryNoteView } from "./session-types";
+import { MEMORY_NOTE_MAX, type MemoryNoteView } from "./session-types";
 
 /** Memory notes: saved by the agent when the user asks it to remember something, or added in Settings. */
 
-const MEMORY_NOTE_MAX = 500;
 const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
 
 const select = { id: true, repository: true, content: true, updatedAt: true } as const;
@@ -64,7 +63,8 @@ export async function saveMemoryNote(
       select,
     });
   }
-  const { count } = await prisma.memoryNote.updateMany({
+  const [updated] = await prisma.memoryNote.updateManyAndReturn({
+    select,
     where: { id: note.id, userId },
     data: {
       repository: note.repository,
@@ -72,10 +72,10 @@ export async function saveMemoryNote(
       ...(note.sourceProjectId && { sourceProjectId: note.sourceProjectId }),
     },
   });
-  if (!count) {
+  if (!updated) {
     throw new HttpError(404, `No note ${note.id}`);
   }
-  return prisma.memoryNote.findUniqueOrThrow({ where: { id: note.id }, select });
+  return updated;
 }
 
 export async function deleteMemoryNote(userId: string, id: string) {

@@ -1,30 +1,16 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 
-import { draftPaths } from "@/components/session/file-drafts";
 import { randomUuid } from "@/lib/utils";
 
 export type TabKind =
-  | "launcher"
-  | "progress"
-  | "files"
-  | "file"
-  | "changes"
-  | "terminal"
-  | "process"
-  | "browser"
-  | "side-chat"
-  | "subagent";
+  "launcher" | "progress" | "files" | "file" | "changes" | "terminal" | "browser" | "side-chat" | "subagent";
 
 export type WorkspaceTab = {
   id: string;
   kind: TabKind;
   terminalId?: string;
-  opening?: Promise<string>;
-  /** For process tabs: the agent's background process whose log it follows. */
-  process?: string;
   sideChatId?: string;
   /** For subagent tabs: the subagent's thread. */
   threadId?: string;
@@ -47,9 +33,6 @@ const SINGLETONS = new Set<TabKind>(["progress", "files", "changes", "browser"])
 export function tabParam(tab: WorkspaceTab) {
   if (tab.kind === "terminal") {
     return tab.terminalId ? `terminal:${tab.terminalId}` : "terminal";
-  }
-  if (tab.kind === "process") {
-    return tab.process ? `process:${tab.process}` : null;
   }
   if (tab.kind === "side-chat") {
     return tab.sideChatId ? `side-chat:${tab.sideChatId}` : null;
@@ -80,8 +63,6 @@ function tabFromParam(param: string, id: string): WorkspaceTab | null {
       return { id, kind };
     case "terminal":
       return { id, kind: "terminal", terminalId: ref || undefined };
-    case "process":
-      return ref ? { id, kind: "process", process: ref } : null;
     case "side-chat":
       return ref ? { id, kind: "side-chat", sideChatId: ref } : null;
     case "subagent":
@@ -105,19 +86,10 @@ function place({ tabs }: State, index: number, next: WorkspaceTab): State {
  * Browser-style tabs for the session's side pane, starting from the ones saved for the session
  * (`lib/workspace-pane.ts`).
  */
-export function useWorkspaceTabs(sessionId: string, saved: string[], savedActive: number) {
-  const client = useQueryClient();
+export function useWorkspaceTabs(saved: string[], savedActive: number) {
   const [state, setState] = useState<State>(() => {
     // Fixed ids, so the server's render and the browser's agree.
     const tabs = saved.flatMap((param, index) => tabFromParam(param, `saved-${index}`) ?? []);
-    for (const path of draftPaths(client, sessionId)) {
-      const existing = tabs.find((tab) => tab.path === path);
-      if (existing) {
-        existing.dirty = true;
-      } else {
-        tabs.push({ id: `draft-${tabs.length}`, kind: "file", path, dirty: true });
-      }
-    }
     return {
       tabs,
       activeId: tabs.find((tab) => tab.id === `saved-${savedActive}`)?.id ?? tabs[0]?.id ?? null,
@@ -132,7 +104,6 @@ export function useWorkspaceTabs(sessionId: string, saved: string[], savedActive
           (SINGLETONS.has(kind) && tab.kind === kind) ||
           (extra.sideChatId && tab.sideChatId === extra.sideChatId) ||
           (extra.terminalId && tab.terminalId === extra.terminalId) ||
-          (extra.process && tab.process === extra.process) ||
           (extra.threadId && tab.threadId === extra.threadId),
       );
       if (existing) {
@@ -177,17 +148,13 @@ export function useWorkspaceTabs(sessionId: string, saved: string[], savedActive
     });
   }, []);
 
-  /** Closes a tab; closing the active one focuses its neighbour. */
   const close = useCallback((id: string) => {
     setState((current) => {
       const index = current.tabs.findIndex((tab) => tab.id === id);
-      const remaining = current.tabs.filter((tab) => tab.id !== id);
+      const tabs = current.tabs.filter((tab) => tab.id !== id);
       return {
-        tabs: remaining,
-        activeId:
-          current.activeId === id
-            ? (remaining[Math.min(index, remaining.length - 1)]?.id ?? null)
-            : current.activeId,
+        tabs,
+        activeId: current.activeId === id ? ((tabs[index] ?? tabs[index - 1])?.id ?? null) : current.activeId,
       };
     });
   }, []);

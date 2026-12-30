@@ -6,7 +6,7 @@ import { parseJson, route } from "@/lib/http.server";
 import prisma from "@/lib/prisma";
 import { requireProject } from "@/lib/projects/access.server";
 import { deleteWorkspace } from "@/lib/project-chat/workspace-owner.server";
-import { getSessionDetails } from "@/lib/sessions/sessions.server";
+import { getAgentSessionDetails } from "@/lib/sessions/sessions.server";
 
 const updateSchema = z.strictObject({
   title: z.string().trim().min(1).max(120).optional(),
@@ -17,7 +17,7 @@ const updateSchema = z.strictObject({
 
 export const GET = route(async (request, { params }: RouteContext<"/api/projects/[id]">) => {
   const project = await requireProject(request, (await params).id);
-  return Response.json(await getSessionDetails(project.id), {
+  return Response.json(await getAgentSessionDetails(project.id), {
     headers: { "Cache-Control": "private, no-store" },
   });
 });
@@ -34,7 +34,7 @@ export const PATCH = route(async (request, { params }: RouteContext<"/api/projec
       ...(title !== undefined || compactAt !== undefined ? { updatedAt: new Date() } : {}),
     },
   });
-  return Response.json(await getSessionDetails(project.id));
+  return Response.json(await getAgentSessionDetails(project.id));
 });
 
 /** Deletes the session, its machine and its stored attachments. */

@@ -97,7 +97,7 @@ describe("private previews", () => {
     ]) {
       expect(parseTarget(bad, config)).toBeNull();
     }
-    for (const port of [22, 2375, 5432, 9222, 9223, 22222, 65536]) {
+    for (const port of [22, 2280, 2281, 2375, 5432, 9222, 9223, 22220, 22222, 65536]) {
       expect(() => previewOrigin({ ...target, port }, config)).toThrow();
     }
     vi.stubEnv("BETTER_AUTH_URL", "https://origin.example");

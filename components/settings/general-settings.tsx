@@ -1,20 +1,15 @@
 "use client";
 
-import { useState, useSyncExternalStore, type SubmitEvent } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useAtom } from "jotai";
 import { useTheme } from "next-themes";
-import { ArrowUpIcon, PencilIcon, PlusIcon } from "@/components/common/contour";
 import { toast } from "sonner";
 
+import { ArrowUpIcon, PencilIcon, PlusIcon } from "@/components/common/contour";
 import { BrandMark } from "@/components/common/logo";
-import {
-  SettingsGroup,
-  SettingsPage,
-  SettingsProfile,
-  SettingsRow,
-} from "@/components/settings/settings-section";
-import { useUser } from "@/components/shell/app-shell";
+import { SettingsGroup, SettingsProfile, SettingsRow } from "@/components/settings/settings-section";
 import { THEMES, UserAvatar } from "@/components/shell/nav-user";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel, FieldTitle } from "@/components/ui/field";
@@ -22,9 +17,10 @@ import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { Spinner } from "@/components/ui/spinner";
+import type { SignedInUser } from "@/lib/auth";
 import { authClient } from "@/lib/auth-client";
 import { preferencesAtom, type Preferences } from "@/lib/preferences";
-import { cn, errorMessage } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 const PREFERENCES: { key: keyof Preferences; title: string; description: string }[] = [
   {
@@ -42,40 +38,38 @@ const PREFERENCES: { key: keyof Preferences; title: string; description: string 
 
 const subscribe = () => () => {};
 
-function Profile() {
-  const router = useRouter();
-  const user = useUser();
-  const [name, setName] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const trimmed = name?.trim() ?? "";
+type ProfileProps = { user: Pick<SignedInUser, "name" | "email" | "image"> };
 
-  async function save(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!trimmed || trimmed === user.name || saving) {
-      return;
-    }
-    setSaving(true);
-    try {
-      const { error } = await authClient.updateUser({ name: trimmed });
+function Profile({ user }: ProfileProps) {
+  const router = useRouter();
+  const [name, setName] = useState<string | null>(null);
+  const trimmed = name?.trim() ?? "";
+  const { mutate: save, isPending: saving } = useMutation({
+    mutationFn: async (name: string) => {
+      const { error } = await authClient.updateUser({ name });
       if (error) {
-        throw new Error(error.message || "Couldn't save your name");
+        throw new Error(error.message || "Couldn’t save your name");
       }
-      toast.success("Name saved");
+    },
+    onSuccess: () => {
       setName(null);
       router.refresh();
-    } catch (error) {
-      toast.error(errorMessage(error, "Couldn't save your name"));
-    } finally {
-      setSaving(false);
-    }
-  }
+      toast.success("Name saved");
+    },
+  });
+  const canSave = trimmed.length > 0 && trimmed !== user.name && !saving;
 
   if (name !== null) {
     return (
       <form
-        onSubmit={save}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canSave) {
+            save(trimmed);
+          }
+        }}
         onKeyDown={(event) => !saving && event.key === "Escape" && setName(null)}
-        className="flex items-center gap-2 border-b pb-6"
+        className="flex flex-wrap items-center justify-end gap-2 border-b pb-6"
       >
         <UserAvatar user={user} className="size-12" />
         <Input
@@ -87,12 +81,12 @@ function Profile() {
           value={name}
           disabled={saving}
           onChange={(event) => setName(event.target.value)}
-          className="flex-1"
+          className="min-w-0 flex-1 basis-52"
         />
         <Button type="button" variant="ghost" disabled={saving} onClick={() => setName(null)}>
           Cancel
         </Button>
-        <Button type="submit" disabled={!trimmed || trimmed === user.name || saving}>
+        <Button type="submit" disabled={!canSave}>
           {saving && <Spinner />}
           Save
         </Button>
@@ -118,7 +112,7 @@ function Profile() {
 function Miniature({ theme, className }: { theme: "light" | "dark"; className?: string }) {
   return (
     <span aria-hidden className={cn(theme, "flex h-full bg-background text-foreground", className)}>
-      <span className="flex w-1/4 flex-col gap-1.5 bg-sidebar p-2">
+      <span className="flex w-1/4 flex-col gap-1.5 bg-sidebar p-1.5 @md/settings:p-2">
         <BrandMark className="mb-1 size-2.5" />
         {[0, 1, 2, 3].map((line) => (
           <span key={line} className="h-1 rounded-full bg-sidebar-accent" />
@@ -151,19 +145,27 @@ function Appearance() {
         aria-label="Appearance"
         value={mounted ? (theme ?? "system") : ""}
         onValueChange={(value) => setTheme(String(value))}
-        className="grid-cols-3 gap-4 pt-2"
+        className="grid-cols-3 gap-2 pt-2 @md/settings:gap-4"
       >
         {THEMES.map(({ value, label }) => (
-          <FieldLabel key={value} htmlFor={`theme-${value}`} className="overflow-hidden">
-            <span className="relative block h-28 w-full overflow-hidden border-b">
+          <FieldLabel
+            key={value}
+            htmlFor={`theme-${value}`}
+            className="min-w-0 gap-0 overflow-hidden *:data-[slot=field]:p-2 @md/settings:*:data-[slot=field]:p-3"
+          >
+            <span className="relative block h-20 w-full overflow-hidden border-b @md/settings:h-28">
               <Miniature theme={value === "system" ? "light" : value} />
               {value === "system" && (
                 <Miniature theme="dark" className="absolute inset-0 [clip-path:inset(0_0_0_50%)]" />
               )}
             </span>
-            <Field orientation="horizontal">
-              <FieldTitle>{label}</FieldTitle>
-              <RadioGroupItem id={`theme-${value}`} value={value} className="ml-auto" />
+            <Field orientation="horizontal" className="gap-1">
+              <FieldTitle className="text-xs @md/settings:text-sm">{label}</FieldTitle>
+              <RadioGroupItem
+                id={`theme-${value}`}
+                value={value}
+                className="ml-auto @max-[18rem]/settings:sr-only"
+              />
             </Field>
           </FieldLabel>
         ))}
@@ -178,10 +180,12 @@ function PreferenceSwitches() {
   async function setPreference(key: keyof Preferences, enabled: boolean) {
     if (key === "completionNotification" && enabled) {
       if (!("Notification" in window)) {
-        return void toast.error("This browser doesn't support notifications");
+        toast.error("This browser doesn't support notifications");
+        return;
       }
       if ((await Notification.requestPermission()) !== "granted") {
-        return void toast.error("Allow notifications for this site in your browser settings first");
+        toast.error("Allow notifications for this site in your browser settings first");
+        return;
       }
     }
     setPreferences({ [key]: enabled });
@@ -205,12 +209,12 @@ function PreferenceSwitches() {
   );
 }
 
-export function GeneralSettings() {
+export function GeneralSettings({ user }: ProfileProps) {
   return (
-    <SettingsPage title="General">
-      <Profile />
+    <>
+      <Profile user={user} />
       <Appearance />
       <PreferenceSwitches />
-    </SettingsPage>
+    </>
   );
 }
