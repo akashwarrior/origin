@@ -2,10 +2,6 @@ import { useId } from 'react';
 
 import { cn } from '@/lib/utils';
 
-/**
- * The brand mark: four lobes joined around a rounded-square opening. Inside a `group/logo`, hovering
- * the group turns it a quarter.
- */
 export function BrandMark({ className }: { className?: string }) {
   const mask = useId();
   return (
@@ -26,11 +22,7 @@ export function BrandMark({ className }: { className?: string }) {
         </g>
         <rect x="10" y="10" width="12" height="12" rx="3.2" fill="black" />
       </mask>
-      <g
-        className={
-          'origin-center transition-transform duration-700 ease-out group-hover/logo:rotate-90'
-        }
-      >
+      <g className="origin-center transition-transform duration-700 ease-out group-hover/logo:rotate-90">
         <rect
           width="32"
           height="32"

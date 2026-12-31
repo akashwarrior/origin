@@ -1,4 +1,3 @@
-/** What better-auth's `?error=` codes mean to the person who just tried to sign in. */
 const SIGN_IN_ERRORS: Record<string, string> = {
   access_denied: 'Sign-in was cancelled.',
   account_not_linked:

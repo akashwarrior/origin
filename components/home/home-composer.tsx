@@ -114,7 +114,7 @@ export function HomeComposer({
 }) {
   const router = useRouter();
   const [machine, setMachine] = useMachineChoice();
-  const [repository, setRepository] = useState<RepositoryChoice>(null);
+  const [repository, setRepository] = useState<RepositoryChoice>();
   const create = useCreateAgentSession();
   const remove = useDeleteAgentSession();
   const [busy, setBusy] = useState<boolean>(false);

@@ -1,3 +1,5 @@
+import type { ComponentType } from 'react';
+
 import { SquareIcon } from '@/components/common/contour';
 import { pullIcons } from '@/components/common/pull-icons';
 import {
@@ -30,7 +32,7 @@ const states = {
   ],
 } as const satisfies Record<
   SessionStatus,
-  readonly [React.ElementType, string, string]
+  readonly [ComponentType<{ className?: string }>, string, string]
 >;
 
 export function sessionStatusLabel(status: SessionStatus) {

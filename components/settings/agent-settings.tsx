@@ -10,14 +10,29 @@ import {
   CloudMachinePicker,
   useMachineChoice,
 } from '@/components/home/machine-picker';
+import { Button } from '@/components/ui/button';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { useAgentSettings, useUpdateAgentSettings } from '@/hooks/use-sessions';
+
 import {
   SettingsGroup,
   SettingsQueryState,
   SettingsRow,
-} from '@/components/settings/settings-section';
-import { Button } from '@/components/ui/button';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { useAgentSettings, useUpdateAgentSettings } from '@/hooks/use-sessions';
+} from './settings-section';
+
+const depthOptions = Array.from(
+  { length: MAX_SUBAGENT_DEPTH + 1 },
+  (_, level) => (
+    <ToggleGroupItem
+      key={level}
+      value={String(level)}
+      aria-label={level === 0 ? 'Off' : `Depth ${level}`}
+      className="min-w-10 tabular-nums aria-pressed:bg-primary/10 aria-pressed:text-primary"
+    >
+      {level === 0 ? 'Off' : level}
+    </ToggleGroupItem>
+  ),
+);
 
 function depthDescription(depth: number) {
   if (depth === 0) {
@@ -34,9 +49,8 @@ export function AgentSettings() {
   const update = useUpdateAgentSettings();
   const [machine, setMachine] = useMachineChoice();
   const [editing, setEditing] = useState(false);
-  const data = settings.data;
 
-  if (!data) {
+  if (!settings.data) {
     return (
       <SettingsQueryState
         title="Couldn’t load agent settings"
@@ -45,6 +59,7 @@ export function AgentSettings() {
     );
   }
 
+  const { compactAt, subagentDepth } = settings.data;
   return (
     <>
       <SettingsGroup title="Session defaults">
@@ -60,14 +75,14 @@ export function AgentSettings() {
         </SettingsRow>
         <SettingsRow
           title="Subagent depth"
-          description={depthDescription(data.subagentDepth)}
+          description={depthDescription(subagentDepth)}
         >
           <ToggleGroup
             variant="outline"
             spacing={0}
             size="sm"
             aria-label="Subagent depth"
-            value={[String(data.subagentDepth)]}
+            value={[String(subagentDepth)]}
             disabled={update.isPending}
             onValueChange={([depth]) => {
               if (depth !== undefined) {
@@ -75,16 +90,7 @@ export function AgentSettings() {
               }
             }}
           >
-            {Array.from({ length: MAX_SUBAGENT_DEPTH + 1 }, (_, level) => (
-              <ToggleGroupItem
-                key={level}
-                value={String(level)}
-                aria-label={level === 0 ? 'Off' : `Depth ${level}`}
-                className="min-w-10 tabular-nums aria-pressed:bg-primary/10 aria-pressed:text-primary"
-              >
-                {level === 0 ? 'Off' : level}
-              </ToggleGroupItem>
-            ))}
+            {depthOptions}
           </ToggleGroup>
         </SettingsRow>
       </SettingsGroup>
@@ -101,7 +107,7 @@ export function AgentSettings() {
             disabled={update.isPending}
             onClick={() => setEditing(true)}
           >
-            {data.compactAt.toLocaleString('en-US')} tokens
+            {compactAt.toLocaleString('en-US')} tokens
             <PencilIcon data-icon="inline-end" />
           </Button>
         </SettingsRow>
@@ -110,7 +116,7 @@ export function AgentSettings() {
       <CompactAtDialog
         open={editing}
         onOpenChange={setEditing}
-        value={data.compactAt}
+        value={compactAt}
         defaultValue={DEFAULT_COMPACT_AT}
         scope={{ kind: 'default' }}
         onSave={value => update.mutate({ compactAt: value })}

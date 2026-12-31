@@ -1,6 +1,5 @@
 import { cn } from '@/lib/utils';
 
-/** GitHub's mark. Brand logos are not part of the icon set, so it lives here. */
 export function GitHubMark({ className }: { className?: string }) {
   return (
     <svg

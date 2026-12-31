@@ -1,16 +1,3 @@
-/** Hotkeys are written like "mod+k" (⌘ on Apple platforms, Ctrl elsewhere), "ctrl+shift+d" or "mod+shift+\\". */
-type Hotkey = {
-  key: string;
-  mod: boolean;
-  ctrl: boolean;
-  meta: boolean;
-  alt: boolean;
-  shift: boolean;
-};
-type Modifier = 'mod' | 'ctrl' | 'meta' | 'alt' | 'shift';
-
-const MODIFIERS = new Set(['mod', 'ctrl', 'meta', 'alt', 'shift']);
-
 const APPLE_LABELS: Record<string, string> = {
   escape: 'Esc',
   meta: '⌘',
@@ -32,37 +19,27 @@ export function isApplePlatform() {
   if (typeof navigator === 'undefined') {
     return false;
   }
-  const { userAgentData } = navigator as Navigator & {
-    userAgentData?: { platform?: string };
-  };
-  return /mac|iphone|ipad|ipod/i.test(
-    userAgentData?.platform || navigator.platform || navigator.userAgent,
-  );
+  return /mac|iphone|ipad|ipod/i.test(navigator.userAgent);
 }
 
-/** A trailing "+" is the plus key ("mod++"). Null for a hotkey without exactly one key. */
-function parseHotkey(hotkey: string): Hotkey | null {
-  const parsed: Hotkey = {
-    key: '',
-    mod: false,
-    ctrl: false,
-    meta: false,
-    alt: false,
-    shift: false,
-  };
-  for (const token of hotkey
+const MODIFIERS = ['ctrl', 'alt', 'shift', 'meta'];
+
+function parseHotkey(hotkey: string, apple: boolean) {
+  // Keep the final plus intact in shortcuts such as mod++.
+  const tokens = hotkey
     .trim()
-    .split(/\+(?!$)/)
-    .map(token => token.toLowerCase())) {
-    if (MODIFIERS.has(token)) {
-      parsed[token as Modifier] = true;
-    } else if (parsed.key) {
-      return null;
-    } else {
-      parsed.key = token;
-    }
+    .toLowerCase()
+    .split(/\+(?!$)/);
+  const key = tokens.pop();
+  if (!key) {
+    return null;
   }
-  return parsed.key ? parsed : null;
+  const mod = apple ? 'meta' : 'ctrl';
+  const modifiers = tokens.map(token => (token === 'mod' ? mod : token));
+  if (modifiers.some(token => !MODIFIERS.includes(token))) {
+    return null;
+  }
+  return { key, modifiers };
 }
 
 function physicalKey(code: string) {
@@ -72,54 +49,40 @@ function physicalKey(code: string) {
   return /^(?:Key|Digit)(.)$/.exec(code)?.[1].toLowerCase();
 }
 
-/** Whether `event` is `hotkey`, with exactly its modifiers held. */
 export function matchesHotkey(
   event: KeyboardEvent,
   hotkey: string,
   apple = isApplePlatform(),
 ) {
-  const want = parseHotkey(hotkey);
-  // Autofill dispatches keydown without a key.
+  const want = parseHotkey(hotkey, apple);
   if (!want || !event.key) {
     return false;
   }
   if (
-    event.metaKey !== (want.meta || (want.mod && apple)) ||
-    event.ctrlKey !== (want.ctrl || (want.mod && !apple)) ||
-    event.altKey !== want.alt ||
-    event.shiftKey !== want.shift
+    event.metaKey !== want.modifiers.includes('meta') ||
+    event.ctrlKey !== want.modifiers.includes('ctrl') ||
+    event.altKey !== want.modifiers.includes('alt') ||
+    event.shiftKey !== want.modifiers.includes('shift')
   ) {
     return false;
   }
   if (event.key.toLowerCase() === want.key) {
     return true;
   }
-  // Alt and Shift change the typed character (⌥T is "†", ⇧\ is "|"), and so do non-Latin layouts:
-  // then match the key's place. An ASCII character typed plainly is trusted, so AZERTY's A is "a".
+  // Use key position for remapped characters such as ⌥T (†) and non-Latin layouts.
   const remapped = event.altKey || event.shiftKey || !/^[ -~]$/.test(event.key);
-  return remapped && physicalKey(event.code ?? '') === want.key;
+  return remapped && physicalKey(event.code) === want.key;
 }
 
-/** The keycaps for `hotkey` on this platform, modifiers in the platform's order: ["⇧", "⌘", "\\"]. */
 export function hotkeyLabels(hotkey: string, apple: boolean) {
-  const want = parseHotkey(hotkey);
+  const want = parseHotkey(hotkey, apple);
   if (!want) {
     return [];
   }
   const labels = apple ? APPLE_LABELS : OTHER_LABELS;
-  const parts: string[] = [];
-  if (want.ctrl || (want.mod && !apple)) {
-    parts.push(labels.ctrl);
-  }
-  if (want.alt) {
-    parts.push(labels.alt);
-  }
-  if (want.shift) {
-    parts.push(labels.shift);
-  }
-  if (want.meta || (want.mod && apple)) {
-    parts.push(labels.meta);
-  }
+  const parts = MODIFIERS.filter(modifier =>
+    want.modifiers.includes(modifier),
+  ).map(modifier => labels[modifier]);
   const { key } = want;
   parts.push(labels[key] ?? key[0].toUpperCase() + key.slice(1));
   return parts;

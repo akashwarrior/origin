@@ -77,7 +77,7 @@ export async function listAgentSessions(
   {
     query = '',
     cursor,
-    limit = 50,
+    limit = 20,
   }: { query?: string; cursor?: string; limit?: number } = {},
 ) {
   const rows = await prisma.project.findMany({

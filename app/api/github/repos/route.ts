@@ -1,15 +1,16 @@
 import { z } from 'zod';
 
+import { listRepositories } from '@/lib/github/repositories.server';
 import {
-  HttpError,
+  decimalParam,
   parseSearchParams,
+  privateJson,
   requireUserId,
   route,
 } from '@/lib/http.server';
-import { listRepositories } from '@/lib/github/repositories.server';
 
 const querySchema = z.object({
-  page: z.coerce.number().int().positive().default(1),
+  page: decimalParam.pipe(z.int().positive()).default(1),
 });
 
 export const GET = route(async request => {
@@ -19,13 +20,5 @@ export const GET = route(async request => {
     querySchema,
     'Invalid repository page',
   );
-  const result = await listRepositories(userId, page).catch(error => {
-    if (error instanceof HttpError && error.status === 409) {
-      return { repositories: [], nextPage: null };
-    }
-    throw error;
-  });
-  return Response.json(result, {
-    headers: { 'Cache-Control': 'private, no-store' },
-  });
+  return privateJson(await listRepositories(userId, page, request.signal));
 });

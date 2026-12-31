@@ -1,9 +1,10 @@
+import type { Metadata } from 'next';
+
 import { AuthForm } from '@/components/auth/auth-form';
 import { socialProviders } from '@/lib/auth';
 import { signInErrorMessage } from '@/lib/auth-errors';
-import { BRAND } from '@/lib/brand';
 
-export const metadata = { title: `Create account · ${BRAND.name}` };
+export const metadata: Metadata = { title: 'Create account' };
 
 export default async function SignupPage({
   searchParams,

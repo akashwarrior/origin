@@ -14,7 +14,7 @@ function insertText(element: HTMLTextAreaElement, text: string) {
   }
 }
 
-function isImeEnter(event: KeyboardEvent) {
+function isComposing(event: KeyboardEvent) {
   return event.isComposing || event.keyCode === 229;
 }
 
@@ -36,4 +36,4 @@ function countLines(text: string) {
   return text.split('\n').length;
 }
 
-export { countLines, formatBytes, insertText, isImeEnter };
+export { countLines, formatBytes, insertText, isComposing };

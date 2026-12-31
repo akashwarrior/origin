@@ -1,15 +1,6 @@
 'use client';
 
 import {
-  memo,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from 'react';
-import {
   processFile,
   Virtualizer,
   type DiffLineAnnotation,
@@ -22,23 +13,28 @@ import {
   useVirtualizer,
 } from '@pierre/diffs/react';
 import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { toast } from 'sonner';
+
+import {
   ArrowUpRightIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CopyIcon,
   UnfoldVerticalIcon,
 } from '@/components/common/contour';
-import { toast } from 'sonner';
-
-import { TooltipButton } from '@/components/common/tooltip-button';
-import { Label } from '@/components/ui/label';
 import { FileTypeIcon } from '@/components/common/file-type-icon';
-import {
-  PrCommentComposer,
-  PrCommentThread,
-} from '@/components/review/pr-comment-thread';
+import { TooltipButton } from '@/components/common/tooltip-button';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePullRequestFileContent } from '@/hooks/use-pull-request-review';
 import {
@@ -51,13 +47,16 @@ import {
   type ReviewThread,
 } from '@/lib/github/pull-request-review';
 
+import { copyText } from './clipboard';
+import { PrCommentComposer, PrCommentThread } from './pr-comment-thread';
+
 const DIFF_THEME = {
   dark: 'github-dark-default',
   light: 'github-light-default',
 } as const;
 
 // One dedicated Shiki worker + bounded AST LRU keeps memory low while staying off the main thread.
-const workerPoolOptions = {
+const WORKER_POOL_OPTIONS = {
   workerFactory: () =>
     new Worker(
       new URL('@pierre/diffs/worker/worker-portable.js', import.meta.url),
@@ -66,7 +65,7 @@ const workerPoolOptions = {
   totalASTLRUCacheSize: 40,
 };
 
-const highlighterOptions = {
+const HIGHLIGHTER_OPTIONS = {
   theme: DIFF_THEME,
   tokenizeMaxLineLength: 600,
   maxLineDiffLength: 600,
@@ -92,12 +91,10 @@ export function DiffWorkerPool({
 
   return (
     <WorkerPoolContextProvider
-      poolOptions={workerPoolOptions}
-      highlighterOptions={highlighterOptions}
+      poolOptions={WORKER_POOL_OPTIONS}
+      highlighterOptions={HIGHLIGHTER_OPTIONS}
     >
-      <VirtualizerContext.Provider value={virtualizer}>
-        {children}
-      </VirtualizerContext.Provider>
+      <VirtualizerContext value={virtualizer}>{children}</VirtualizerContext>
     </WorkerPoolContextProvider>
   );
 }
@@ -237,6 +234,22 @@ type DiffProps = {
   onReply: (commentId: string, body: string, onSuccess: () => void) => void;
   onResolve: (threadId: string, resolved: boolean) => void;
 };
+
+function emptyDiffMessage(file: PullRequestFile) {
+  if (file.changes) {
+    return 'Binary or very large diff not shown inline.';
+  }
+  switch (file.status) {
+    case 'added':
+      return 'Empty file added.';
+    case 'deleted':
+      return 'Empty file deleted.';
+    case 'renamed':
+      return 'File renamed without content changes.';
+    default:
+      return 'No textual changes.';
+  }
+}
 
 const DiffBody = memo(function DiffBody({
   headSha,
@@ -440,19 +453,9 @@ const DiffBody = memo(function DiffBody({
   );
 
   if (!fileDiff) {
-    const emptyNote =
-      file.changes === 0
-        ? file.status === 'added'
-          ? 'Empty file added.'
-          : file.status === 'deleted'
-            ? 'Empty file deleted.'
-            : file.status === 'renamed'
-              ? 'File renamed without content changes.'
-              : 'No textual changes.'
-        : 'Binary or very large diff not shown inline.';
     return (
       <div className="flex items-center justify-between gap-3 px-4 py-4 text-xs text-muted-foreground">
-        <span>{emptyNote}</span>
+        <span>{emptyDiffMessage(file)}</span>
         {file.changes > 0 && (
           <Button
             size="xs"
@@ -479,7 +482,7 @@ const DiffBody = memo(function DiffBody({
   // virtualizer there introduces a frame of empty lines on scrollbar jumps.
   const windowLines = fileDiff.unifiedLineCount > 350 || !fileDiff.isPartial;
   return (
-    <VirtualizerContext.Provider value={windowLines ? virtualizer : undefined}>
+    <VirtualizerContext value={windowLines ? virtualizer : undefined}>
       <FileDiff
         key={fileDiff.cacheKey}
         fileDiff={fileDiff}
@@ -488,7 +491,7 @@ const DiffBody = memo(function DiffBody({
         selectedLines={selectedLines}
         renderAnnotation={lineAnnotations ? renderAnnotation : undefined}
       />
-    </VirtualizerContext.Provider>
+    </VirtualizerContext>
   );
 });
 
@@ -576,11 +579,7 @@ export const FileDiffCard = memo(function FileDiffCard({
           size="icon-xs"
           label="Copy file path"
           className="text-muted-foreground"
-          onClick={() =>
-            void navigator.clipboard
-              .writeText(file.path)
-              .then(() => toast.success('Path copied'))
-          }
+          onClick={() => void copyText(file.path, 'Path copied')}
         >
           <CopyIcon className="size-3.5" />
         </TooltipButton>

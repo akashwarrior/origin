@@ -2,13 +2,10 @@ import 'server-only';
 
 import { z } from 'zod';
 
+import { isRepositoryName } from '@/lib/github/repository-name';
 import { HttpError } from '@/lib/http.server';
 import prisma from '@/lib/prisma';
 import { MEMORY_NOTE_MAX, type MemoryNoteView } from './session-types';
-
-/** Memory notes: saved by the agent when the user asks it to remember something, or added in Settings. */
-
-const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
 
 const select = {
   id: true,
@@ -17,19 +14,19 @@ const select = {
   updatedAt: true,
 } as const;
 
-function clean(content: string, repository: string | null) {
-  const text = content.trim();
-  if (!text) {
-    throw new HttpError(400, 'A note needs some text');
-  }
-  if (text.length > MEMORY_NOTE_MAX) {
-    throw new HttpError(400, `Keep a note under ${MEMORY_NOTE_MAX} characters`);
-  }
-  if (repository !== null && !REPOSITORY.test(repository)) {
-    throw new HttpError(400, 'Use owner/name for the repository');
-  }
-  return text;
-}
+export const noteSchema = z.strictObject({
+  repository: z
+    .string()
+    .trim()
+    .max(200)
+    .refine(isRepositoryName, 'Use owner/name for the repository')
+    .nullable(),
+  content: z
+    .string()
+    .trim()
+    .min(1, 'A note needs some text')
+    .max(MEMORY_NOTE_MAX, `Keep a note under ${MEMORY_NOTE_MAX} characters`),
+});
 
 /** Notes about the user, and about any of these repositories, newest first (what the agent reads). */
 export function notesFor(userId: string, repositories: string[]) {
@@ -64,36 +61,30 @@ export async function listMemoryNotes(
 
 export async function saveMemoryNote(
   userId: string,
-  note: {
-    id?: string;
-    repository: string | null;
-    content: string;
-    sourceProjectId?: string;
-  },
+  {
+    id,
+    sourceProjectId,
+    ...note
+  }: z.infer<typeof noteSchema> & { id?: string; sourceProjectId?: string },
 ) {
-  const content = clean(note.content, note.repository);
-  if (!note.id) {
+  const parsed = noteSchema.safeParse(note);
+  if (!parsed.success) {
+    throw new HttpError(400, parsed.error.issues[0].message);
+  }
+  const data = { ...parsed.data, sourceProjectId };
+  if (!id) {
     return prisma.memoryNote.create({
-      data: {
-        userId,
-        repository: note.repository,
-        content,
-        sourceProjectId: note.sourceProjectId,
-      },
+      data: { userId, ...data },
       select,
     });
   }
   const [updated] = await prisma.memoryNote.updateManyAndReturn({
     select,
-    where: { id: note.id, userId },
-    data: {
-      repository: note.repository,
-      content,
-      ...(note.sourceProjectId && { sourceProjectId: note.sourceProjectId }),
-    },
+    where: { id, userId },
+    data,
   });
   if (!updated) {
-    throw new HttpError(404, `No note ${note.id}`);
+    throw new HttpError(404, `No note ${id}`);
   }
   return updated;
 }
@@ -104,9 +95,3 @@ export async function deleteMemoryNote(userId: string, id: string) {
   });
   return count > 0;
 }
-
-/** A note as the memory routes take it. */
-export const noteSchema = z.strictObject({
-  repository: z.string().trim().max(200).nullable(),
-  content: z.string().max(2_000),
-});

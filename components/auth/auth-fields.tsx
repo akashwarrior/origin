@@ -1,5 +1,3 @@
-'use client';
-
 import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
 
@@ -60,11 +58,14 @@ export function EmailField() {
   );
 }
 
-export function PasswordField({
-  kind,
-}: {
-  kind: 'login' | 'signup' | 'reset' | 'confirm';
-}) {
+const passwordLabels = {
+  login: 'Password',
+  signup: 'Password',
+  reset: 'New password',
+  confirm: 'Confirm password',
+};
+
+export function PasswordField({ kind }: { kind: keyof typeof passwordLabels }) {
   const [visible, setVisible] = useState(false);
   const login = kind === 'login';
   const confirm = kind === 'confirm';
@@ -73,13 +74,7 @@ export function PasswordField({
   return (
     <Field>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <FieldLabel htmlFor={name}>
-          {confirm
-            ? 'Confirm password'
-            : kind === 'reset'
-              ? 'New password'
-              : 'Password'}
-        </FieldLabel>
+        <FieldLabel htmlFor={name}>{passwordLabels[kind]}</FieldLabel>
         {login && (
           <Link href="/forgot-password" className={`text-sm ${authLink}`}>
             Forgot password?

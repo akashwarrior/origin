@@ -3,7 +3,6 @@ import Image from 'next/image';
 import { cn } from '@/lib/utils';
 import art from '@/public/brand/folio.png';
 
-/** The brand illustration: multiplied onto light pages, inverted back to blue on dark ones. */
 export function BrandArt({
   className,
   sizes,

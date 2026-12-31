@@ -1,17 +1,16 @@
 import { z } from 'zod';
 
-import { isRepositorySegment } from '@/lib/github/repository-name';
 import { REVIEW_REPO_LIMIT } from '@/lib/github/pull-request-review';
 import { listPullRequests } from '@/lib/github/pull-request-review.server';
-import { parseSearchParams, requireUserId, route } from '@/lib/http.server';
+import { isRepositoryName } from '@/lib/github/repository-name';
+import {
+  parseSearchParams,
+  privateJson,
+  requireUserId,
+  route,
+} from '@/lib/http.server';
 
-const repository = z
-  .string()
-  .max(200)
-  .refine(value => {
-    const parts = value.split('/');
-    return parts.length === 2 && parts.every(isRepositorySegment);
-  });
+const repository = z.string().max(200).refine(isRepositoryName);
 const querySchema = z.object({
   repos: z
     .string()
@@ -33,9 +32,7 @@ export const GET = route(async request => {
     repos,
     state,
     cursor,
-    AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]),
+    request.signal,
   );
-  return Response.json(page, {
-    headers: { 'Cache-Control': 'private, no-store' },
-  });
+  return privateJson(page);
 });

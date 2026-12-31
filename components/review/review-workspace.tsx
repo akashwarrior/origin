@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
@@ -13,20 +14,9 @@ import {
   RefreshCwIcon,
   XIcon,
 } from '@/components/common/contour';
-import { toast } from 'sonner';
-
 import { GitHubMark } from '@/components/common/github-mark';
 import { LoadingLines, Placeholder } from '@/components/common/states';
 import { TooltipButton } from '@/components/common/tooltip-button';
-import { CommentDrafts } from '@/components/review/pr-comment-thread';
-import {
-  PrDiffSection,
-  type PrDiffSectionHandle,
-} from '@/components/review/pr-diff-section';
-import { PrFileTreePane } from '@/components/review/pr-file-tree';
-import { PrOverview } from '@/components/review/pr-overview';
-import { ReviewScrollArea } from '@/components/review/review-scroll-area';
-import { PrRightPane } from '@/components/review/pr-right-pane';
 import { RightPane } from '@/components/session/right-pane';
 import { PageHeader } from '@/components/shell/page-header';
 import { Badge } from '@/components/ui/badge';
@@ -64,6 +54,14 @@ import type {
   ReviewEvent,
 } from '@/lib/github/pull-request-review';
 import { isOpenPull } from '@/lib/github/pull-state';
+
+import { copyText } from './clipboard';
+import { CommentDrafts } from './pr-comment-thread';
+import { PrDiffSection, type PrDiffSectionHandle } from './pr-diff-section';
+import { PrFileTreePane } from './pr-file-tree';
+import { PrOverview } from './pr-overview';
+import { PrRightPane } from './pr-right-pane';
+import { ReviewScrollArea } from './review-scroll-area';
 
 const EMPTY_VIEWED: string[] = [];
 
@@ -120,6 +118,7 @@ function ReviewDialog({
   const [body, setBody] = useState('');
   const [event, setEvent] = useState<ReviewEvent>('COMMENT');
   const needsBody = event !== 'APPROVE' && !body.trim() && pendingCount === 0;
+  const canSubmit = !changed && !disabled && !busy && !needsBody;
 
   return (
     <Dialog
@@ -136,7 +135,7 @@ function ReviewDialog({
           className="flex flex-col gap-5"
           onSubmit={formEvent => {
             formEvent.preventDefault();
-            if (changed || disabled || busy || needsBody) {
+            if (!canSubmit) {
               return;
             }
             onSubmit(event, body.trim() || null, () => {
@@ -180,7 +179,14 @@ function ReviewDialog({
           <RadioGroup
             disabled={busy}
             value={event}
-            onValueChange={value => setEvent(value as ReviewEvent)}
+            onValueChange={value => {
+              const choice = REVIEW_CHOICES.find(
+                choice => choice.value === value,
+              );
+              if (choice) {
+                setEvent(choice.value);
+              }
+            }}
           >
             {REVIEW_CHOICES.map(choice => (
               <Field key={choice.value} orientation="horizontal">
@@ -212,10 +218,7 @@ function ReviewDialog({
             <DialogClose render={<Button type="button" variant="outline" />}>
               Cancel
             </DialogClose>
-            <Button
-              type="submit"
-              disabled={disabled || changed || busy || needsBody}
-            >
+            <Button type="submit" disabled={!canSubmit}>
               {submitting && <Spinner />}
               Submit review
             </Button>
@@ -244,7 +247,6 @@ function OverviewSkeleton() {
 }
 
 export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
-  // File pages belong to the revision being reviewed.
   const summaryQuery = usePullRequestSummary(pullRef);
   const activityQuery = usePullRequestActivity(pullRef);
   const filesQuery = usePullRequestFiles(pullRef, summaryQuery.data);
@@ -276,11 +278,6 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
   const activity = activityQuery.data;
   const viewedFiles = activity?.viewedFiles ?? EMPTY_VIEWED;
   const activityReady = activityQuery.isSuccess;
-  const { refetch: refetchActivity } = activityQuery;
-  const retryActivity = useCallback(
-    () => void refetchActivity(),
-    [refetchActivity],
-  );
   const failed = summaryQuery.isError && !summary;
 
   // The shell sidebar and file tree both reduce the space available for a split.
@@ -354,7 +351,8 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
 
   const { mutate: mutateViewed } = setViewed;
   const handleSetViewed = useCallback(
-    (paths: string[], viewed: boolean) => mutateViewed({ paths, viewed }),
+    (paths: string[], viewed: boolean, onSuccess?: () => void) =>
+      mutateViewed({ paths, viewed }, { onSuccess }),
     [mutateViewed],
   );
 
@@ -459,9 +457,7 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
                 label="Copy link"
                 className="text-muted-foreground @max-[460px]/review-header:hidden"
                 onClick={() =>
-                  void navigator.clipboard
-                    .writeText(window.location.href)
-                    .then(() => toast.success('Link copied'))
+                  void copyText(window.location.href, 'Link copied')
                 }
               >
                 <LinkIcon />
@@ -553,7 +549,7 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
                     void summaryQuery.refetch();
                   }
                   if (activityQuery.isError) {
-                    retryActivity();
+                    void activityQuery.refetch();
                   }
                 }}
               >
@@ -653,7 +649,7 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
             <PrRightPane
               onClose={closeInfo}
               activityFailed={activityQuery.isError}
-              onRetry={retryActivity}
+              onRetry={activityQuery.refetch}
               pullRef={pullRef}
               summary={summary}
               activity={activity}

@@ -1,112 +1,85 @@
-'use client';
-
 import type { ChatFilePart } from '@/lib/assets';
 import { sendJson } from '@/lib/queries';
+import type { SignedUpload } from './uploads.server';
 
-/**
- * Attachments go straight to storage: the app hands out an upload URL, the browser PUTs the file
- * there (with progress), and the app then checks it arrived and returns it as a chat file part.
- */
-
-const assetsUrl = (projectId: string) => `/api/projects/${projectId}/assets`;
-
-function deleteAsset(projectId: string, assetId: string) {
-  // keepalive: it still goes out when the page is closing.
-  return fetch(`${assetsUrl(projectId)}/${assetId}`, {
-    method: 'DELETE',
-    keepalive: true,
-  });
+interface UploadOptions {
+  signal?: AbortSignal;
+  onProgress?: (percent: number) => void;
 }
 
-function aborted() {
-  return new DOMException('Upload aborted', 'AbortError');
-}
-
-/** PUTs the file to storage, reporting bytes sent (fetch can't report upload progress). */
-function put(
-  url: string,
-  headers: Record<string, string>,
+// XMLHttpRequest exposes upload progress while the browser sends the file to storage.
+function uploadFile(
+  { uploadUrl, headers }: SignedUpload,
   file: File,
-  signal: AbortSignal | undefined,
-  onProgress: (loaded: number) => void,
+  { signal, onProgress }: UploadOptions,
 ) {
-  return new Promise<void>((resolve, reject) => {
-    if (signal?.aborted) {
-      return reject(aborted());
-    }
-    const request = new XMLHttpRequest();
-    const abort = () => request.abort();
-    const settle = (error?: Error) => {
-      signal?.removeEventListener('abort', abort);
-      if (error) {
-        reject(error);
-      } else {
-        resolve();
+  signal?.throwIfAborted();
+  const request = new XMLHttpRequest();
+  const abort = () => request.abort();
+  request.open('PUT', uploadUrl);
+  for (const [name, value] of Object.entries(headers)) {
+    request.setRequestHeader(name, value);
+  }
+  if (onProgress) {
+    request.upload.onprogress = ({ loaded, total }) => {
+      if (total > 0) {
+        onProgress(Math.min(99, Math.round((loaded / total) * 100)));
       }
     };
-    request.open('PUT', url);
-    for (const [name, value] of Object.entries(headers)) {
-      request.setRequestHeader(name, value);
-    }
-    request.upload.onprogress = event =>
-      event.lengthComputable && onProgress(event.loaded);
-    request.onload = () =>
-      settle(
-        request.status >= 200 && request.status < 300
-          ? undefined
-          : new Error(`Attachment upload failed (${request.status})`),
-      );
+  }
+  return new Promise<void>((resolve, reject) => {
+    request.onload = () => {
+      if (request.status >= 200 && request.status < 300) {
+        resolve();
+      } else {
+        reject(new Error(`Attachment upload failed (${request.status})`));
+      }
+    };
     request.onerror = () =>
-      settle(new Error('Failed to upload the attachment'));
-    request.onabort = () => settle(aborted());
+      reject(new Error('Failed to upload the attachment'));
+    request.onabort = () =>
+      reject(
+        signal?.reason ?? new DOMException('Upload aborted', 'AbortError'),
+      );
     signal?.addEventListener('abort', abort, { once: true });
     request.send(file);
-  });
+  }).finally(() => signal?.removeEventListener('abort', abort));
 }
 
-/** Uploads one attachment; if anything fails on the way, what was stored is deleted again. */
 export async function uploadProjectAsset(
   projectId: string,
   file: File,
-  {
-    signal,
-    onProgress,
-  }: { signal?: AbortSignal; onProgress?: (progress: number) => void } = {},
+  options: UploadOptions = {},
 ): Promise<ChatFilePart> {
+  const url = `/api/projects/${projectId}/assets`;
   const {
     assets: [asset],
-  } = await sendJson<{
-    assets: Array<{
-      id: string;
-      uploadUrl: string;
-      headers: Record<string, string>;
-    }>;
-  }>(
-    assetsUrl(projectId),
+  } = await sendJson<{ assets: SignedUpload[] }>(
+    url,
     'POST',
     { files: [{ filename: file.name, mediaType: file.type, size: file.size }] },
     'Failed to prepare the attachment',
-    signal,
+    options.signal,
   );
   try {
-    await put(asset.uploadUrl, asset.headers, file, signal, loaded => {
-      if (file.size > 0) {
-        onProgress?.(Math.min(99, Math.round((loaded / file.size) * 100)));
-      }
-    });
+    await uploadFile(asset, file, options);
     const {
       files: [stored],
     } = await sendJson<{ files: ChatFilePart[] }>(
-      assetsUrl(projectId),
+      url,
       'PATCH',
       { assetIds: [asset.id] },
       'Failed to finish the attachment',
-      signal,
+      options.signal,
     );
-    onProgress?.(100);
+    options.onProgress?.(100);
     return stored;
   } catch (error) {
-    await deleteAsset(projectId, asset.id).catch(() => undefined);
+    // Let the user retry immediately. Expiration handles any missed cleanup.
+    void fetch(`${url}/${asset.id}`, {
+      method: 'DELETE',
+      keepalive: true,
+    }).catch(() => undefined);
     throw error;
   }
 }

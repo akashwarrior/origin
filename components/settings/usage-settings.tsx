@@ -1,16 +1,20 @@
 'use client';
 
-import {
-  SettingsGroup,
-  SettingsQueryState,
-} from '@/components/settings/settings-section';
 import { Progress } from '@/components/ui/progress';
 import { useUsage } from '@/hooks/use-sessions';
 import { cn } from '@/lib/utils';
 
-const number = new Intl.NumberFormat('en-US');
-const money = (value: number) =>
-  `$${value.toFixed(value > 0 && value < 1 ? 4 : 2)}`;
+import { SettingsGroup, SettingsQueryState } from './settings-section';
+
+const count = new Intl.NumberFormat('en-US');
+const month = new Intl.DateTimeFormat('en-US', {
+  month: 'long',
+  timeZone: 'UTC',
+});
+
+function formatUsd(value: number) {
+  return `$${value.toFixed(value > 0 && value < 1 ? 4 : 2)}`;
+}
 
 export function UsageSettings() {
   const usage = useUsage();
@@ -20,10 +24,12 @@ export function UsageSettings() {
     return <SettingsQueryState title="Couldn’t load usage" query={usage} />;
   }
 
-  const month = new Date(data.since).toLocaleDateString('en-US', {
-    month: 'long',
-    timeZone: 'UTC',
-  });
+  const cost = formatUsd(data.costUsd);
+  const summary = [
+    ['Estimated cost', cost],
+    ['Agent runs', count.format(data.runs)],
+    ['Sessions', count.format(data.sessions)],
+  ];
   const tokens = [
     {
       label: 'Cached input',
@@ -40,13 +46,9 @@ export function UsageSettings() {
 
   return (
     <>
-      <SettingsGroup title={month}>
+      <SettingsGroup title={month.format(new Date(data.since))}>
         <dl className="grid grid-cols-[1.35fr_1fr_1fr] divide-x py-4 tabular-nums @md/settings:grid-cols-3">
-          {[
-            ['Estimated cost', money(data.costUsd)],
-            ['Agent runs', number.format(data.runs)],
-            ['Sessions', number.format(data.sessions)],
-          ].map(([label, value]) => (
+          {summary.map(([label, value]) => (
             <div
               key={label}
               className="flex flex-col gap-1.5 px-2 first:pl-0 last:pr-0 @md/settings:px-6"
@@ -64,7 +66,7 @@ export function UsageSettings() {
           <div className="flex justify-between text-sm text-muted-foreground">
             <span>Monthly limit</span>
             <span className="tabular-nums">
-              {money(data.costUsd)} of {money(data.limitUsd)}
+              {cost} of {formatUsd(data.limitUsd)}
             </span>
           </div>
           <Progress
@@ -75,11 +77,11 @@ export function UsageSettings() {
         <dl className="flex flex-col divide-y text-sm tabular-nums">
           <div className="flex justify-between py-3">
             <dt>Model usage</dt>
-            <dd>{money(data.modelCostUsd)}</dd>
+            <dd>{formatUsd(data.modelCostUsd)}</dd>
           </div>
           <div className="flex justify-between py-3">
             <dt>Daytona workspaces</dt>
-            <dd>{money(data.daytonaCostUsd)}</dd>
+            <dd>{formatUsd(data.daytonaCostUsd)}</dd>
           </div>
         </dl>
         <p className="pt-3 text-sm text-muted-foreground">
@@ -92,27 +94,23 @@ export function UsageSettings() {
           aria-hidden
           className="my-4 flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-muted"
         >
-          {tokens
-            .filter(item => item.value > 0)
-            .map(item => (
-              <span
-                key={item.label}
-                className={item.color}
-                style={{ flexGrow: item.value }}
-              />
-            ))}
+          {tokens.map(({ label, color, value }) =>
+            value > 0 ? (
+              <span key={label} className={color} style={{ flexGrow: value }} />
+            ) : null,
+          )}
         </div>
         <dl className="flex flex-col divide-y text-sm tabular-nums">
-          {tokens.map(item => (
+          {tokens.map(({ label, color, value }) => (
             <div
-              key={item.label}
+              key={label}
               className="flex items-center justify-between gap-3 py-3"
             >
               <dt className="flex items-center gap-2.5">
-                <span className={cn('size-2.5 rounded-sm', item.color)} />
-                {item.label}
+                <span className={cn('size-2.5 rounded-sm', color)} />
+                {label}
               </dt>
-              <dd className="font-medium">{number.format(item.value)}</dd>
+              <dd className="font-medium">{count.format(value)}</dd>
             </div>
           ))}
         </dl>

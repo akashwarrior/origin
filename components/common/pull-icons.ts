@@ -1,3 +1,5 @@
+import type { ComponentType } from 'react';
+
 import {
   GitMergeIcon,
   GitPullRequestClosedIcon,
@@ -11,4 +13,7 @@ export const pullIcons = {
   DRAFT: [GitPullRequestDraftIcon, 'text-muted-foreground'],
   MERGED: [GitMergeIcon, 'text-chart-4'],
   CLOSED: [GitPullRequestClosedIcon, 'text-destructive'],
-} as const satisfies Record<PullState, readonly [React.ElementType, string]>;
+} as const satisfies Record<
+  PullState,
+  readonly [ComponentType<{ className?: string }>, string]
+>;

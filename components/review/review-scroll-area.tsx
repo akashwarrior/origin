@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReactNode, Ref } from 'react';
+
 import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
 
 // The virtualizers and the thumb must read the same viewport. Content observes

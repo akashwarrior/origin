@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-import { pullRoute } from '@/lib/github/pull-route.server';
 import { resolveReviewThread } from '@/lib/github/pull-request-review.server';
+import { pullRoute } from '@/lib/github/pull-route.server';
 import { parseJson } from '@/lib/http.server';
 
 const resolveSchema = z.strictObject({

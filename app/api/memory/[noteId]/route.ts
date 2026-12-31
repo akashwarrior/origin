@@ -1,16 +1,22 @@
 import {
+  HttpError,
+  parseJson,
+  privateJson,
+  requireUserId,
+  route,
+} from '@/lib/http.server';
+import {
   deleteMemoryNote,
   saveMemoryNote,
   noteSchema,
 } from '@/lib/sessions/memory.server';
-import { HttpError, parseJson, requireUserId, route } from '@/lib/http.server';
 
 export const PATCH = route(
   async (request, { params }: RouteContext<'/api/memory/[noteId]'>) => {
     const userId = await requireUserId(request);
     const { noteId } = await params;
     const note = await parseJson(request, noteSchema, 'Invalid note');
-    return Response.json({
+    return privateJson({
       note: await saveMemoryNote(userId, { id: noteId, ...note }),
     });
   },

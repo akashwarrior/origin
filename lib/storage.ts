@@ -4,9 +4,10 @@ import {
   DeleteObjectsCommand,
   GetObjectCommand,
   HeadObjectCommand,
-  ListObjectsV2Command,
+  paginateListObjectsV2,
   PutObjectCommand,
   S3Client,
+  S3ServiceException,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -15,48 +16,36 @@ import {
   type SupportedChatAttachmentType,
 } from '@/lib/assets';
 
-/** Chat attachments in S3-compatible object storage (MinIO locally). */
-
 const UPLOAD_URL_TTL_SECONDS = 5 * 60;
 // A PUT started before its URL expired can finish after cancellation.
 export const UPLOAD_RECHECK_MS = (UPLOAD_URL_TTL_SECONDS + 60) * 1000;
 const DOWNLOAD_URL_TTL_SECONDS = 24 * 60 * 60;
 
-const local = globalThis as typeof globalThis & {
-  storage?: { client: S3Client; bucket: string };
-};
+let store: { client: S3Client; bucket: string } | undefined;
 
-/** The client and bucket, from the environment on first use (it throws if something is missing). */
 function storage() {
-  if (local.storage) {
-    return local.storage;
+  if (store) {
+    return store;
   }
-  const config = {
-    bucket: process.env.S3_BUCKET || 'project-assets',
-    endpoint: process.env.S3_ENDPOINT,
-    region: process.env.S3_REGION || 'us-east-1',
-    accessKeyId: process.env.S3_ACCESS_KEY_ID,
-    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
-  };
-  const missing = Object.entries(config)
-    .filter(([, value]) => !value)
-    .map(([key]) => key);
-  if (missing.length) {
+  const {
+    S3_ENDPOINT: endpoint,
+    S3_ACCESS_KEY_ID: accessKeyId,
+    S3_SECRET_ACCESS_KEY: secretAccessKey,
+  } = process.env;
+  if (!endpoint || !accessKeyId || !secretAccessKey) {
     throw new Error(
-      `Missing object storage configuration: ${missing.join(', ')}`,
+      'Object storage requires S3_ENDPOINT, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY',
     );
   }
   const client = new S3Client({
-    endpoint: config.endpoint,
-    region: config.region,
+    endpoint,
+    region: process.env.S3_REGION || 'us-east-1',
     forcePathStyle: true,
     requestChecksumCalculation: 'WHEN_REQUIRED',
-    credentials: {
-      accessKeyId: config.accessKeyId!,
-      secretAccessKey: config.secretAccessKey!,
-    },
+    credentials: { accessKeyId, secretAccessKey },
   });
-  return (local.storage = { client, bucket: config.bucket });
+  store = { client, bucket: process.env.S3_BUCKET || 'project-assets' };
+  return store;
 }
 
 export function createAssetObjectKey(
@@ -99,9 +88,8 @@ export function createAssetDownloadUrl(objectKey: string): Promise<string> {
 }
 
 const ascii = (bytes: Uint8Array, start: number, end: number) =>
-  String.fromCharCode(...bytes.slice(start, end));
+  String.fromCharCode(...bytes.subarray(start, end));
 
-/** Whether an image's first bytes are what its type says, so a file can't pass as an image it isn't. */
 function hasExpectedImageSignature(
   bytes: Uint8Array,
   mediaType: Exclude<SupportedChatAttachmentType, 'text/plain'>,
@@ -120,65 +108,63 @@ function hasExpectedImageSignature(
   }
 }
 
-/** The stored upload's size if it is there and is what it claimed to be; null otherwise. */
 export async function validateStoredAttachment(
   objectKey: string,
   expectedMediaType: SupportedChatAttachmentType,
 ) {
   const { client, bucket } = storage();
-  const head = await client
-    .send(new HeadObjectCommand({ Bucket: bucket, Key: objectKey }))
-    .catch((error: unknown) => {
-      const status = (error as { $metadata?: { httpStatusCode?: number } })
-        ?.$metadata?.httpStatusCode;
-      if (status === 404) {
-        return null;
-      }
-      throw error;
-    });
-  if (!head) {
-    return null;
+  const input = { Bucket: bucket, Key: objectKey };
+  try {
+    if (expectedMediaType === 'text/plain') {
+      const { ContentType, ContentLength: size } = await client.send(
+        new HeadObjectCommand(input),
+      );
+      return size &&
+        ContentType?.split(';', 1)[0].toLowerCase() === expectedMediaType
+        ? { size }
+        : null;
+    }
+    // The range covers every supported image signature. Content-Range includes the full size.
+    const { Body, ContentRange, ContentType } = await client.send(
+      new GetObjectCommand({ ...input, Range: 'bytes=0-11' }),
+    );
+    const bytes = await Body?.transformToByteArray();
+    const size = Number(ContentRange?.split('/')[1]);
+    if (
+      !bytes ||
+      !size ||
+      ContentType?.split(';', 1)[0].toLowerCase() !== expectedMediaType
+    ) {
+      return null;
+    }
+    return hasExpectedImageSignature(bytes, expectedMediaType)
+      ? { size }
+      : null;
+  } catch (error) {
+    if (
+      error instanceof S3ServiceException &&
+      [404, 416].includes(error.$metadata.httpStatusCode ?? 0)
+    ) {
+      return null;
+    }
+    throw error;
   }
-  const mediaType = head.ContentType?.split(';', 1)[0]?.toLowerCase();
-  const size = head.ContentLength;
-  if (!size || mediaType !== expectedMediaType) {
-    return null;
-  }
-  if (expectedMediaType === 'text/plain') {
-    return { size };
-  }
-  const object = await client.send(
-    new GetObjectCommand({
-      Bucket: bucket,
-      Key: objectKey,
-      Range: 'bytes=0-15',
-    }),
-  );
-  const bytes = await object.Body?.transformToByteArray();
-  return bytes && hasExpectedImageSignature(bytes, expectedMediaType)
-    ? { size }
-    : null;
 }
 
 export async function listStoredObjects(prefix: string) {
   const { client, bucket } = storage();
   const keys: string[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await client.send(
-      new ListObjectsV2Command({
-        Bucket: bucket,
-        Prefix: prefix,
-        ContinuationToken: cursor,
-      }),
-    );
+  const pages = paginateListObjectsV2(
+    { client },
+    { Bucket: bucket, Prefix: prefix },
+  );
+  for await (const page of pages) {
     for (const item of page.Contents ?? []) {
       if (item.Key) {
         keys.push(item.Key);
       }
     }
-    cursor = page.NextContinuationToken;
-  } while (cursor);
+  }
   return keys;
 }
 

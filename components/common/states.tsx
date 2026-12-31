@@ -1,4 +1,4 @@
-import type { LucideIcon } from 'lucide-react';
+import type { ComponentType, ReactNode } from 'react';
 
 import {
   Empty,
@@ -19,10 +19,10 @@ export function Placeholder({
   children,
   className,
 }: {
-  icon?: LucideIcon;
+  icon?: ComponentType;
   title?: string;
-  description: React.ReactNode;
-  children?: React.ReactNode;
+  description: ReactNode;
+  children?: ReactNode;
   className?: string;
 }) {
   return (
@@ -36,7 +36,7 @@ export function Placeholder({
         {title && <EmptyTitle>{title}</EmptyTitle>}
         <EmptyDescription>{description}</EmptyDescription>
       </EmptyHeader>
-      {children && <EmptyContent>{children}</EmptyContent>}
+      {children != null && <EmptyContent>{children}</EmptyContent>}
     </Empty>
   );
 }

@@ -1,4 +1,3 @@
-/** "just now", "5 min ago", "3 days ago", "last month": how long since a moment, for lists. */
 export function timeAgo(iso: string) {
   const seconds = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
   if (seconds < 60) {
@@ -25,34 +24,46 @@ export function timeAgo(iso: string) {
       });
 }
 
-/** The heading a moment is listed under, newest first: "Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older". */
-export function recencyGroup(iso: string) {
-  const now = new Date();
-  const time = new Date(iso).getTime();
-  const midnight = (daysAgo: number) =>
-    new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() - daysAgo,
-    ).getTime();
-  if (time >= midnight(0)) {
-    return 'Today';
-  }
-  if (time >= midnight(1)) {
-    return 'Yesterday';
-  }
-  if (time >= midnight(7)) {
-    return 'Previous 7 days';
-  }
-  return time >= midnight(30) ? 'Previous 30 days' : 'Older';
+export function currentMinute() {
+  return Math.floor(Date.now() / 60_000) * 60_000;
 }
 
-/** "now", "5m", "3h", "2d", "4w": the compact age shown beside a session in the sidebar. */
-export function shortTimeAgo(iso: string) {
-  const minutes = Math.max(
-    0,
-    Math.floor((Date.now() - new Date(iso).getTime()) / 60_000),
-  );
+export function sessionGrouper(now: number, timeZone: string) {
+  let calendar: Intl.DateTimeFormat;
+  try {
+    calendar = new Intl.DateTimeFormat('en-US', { timeZone });
+  } catch {
+    calendar = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC' });
+  }
+
+  // Compare calendar dates, including days with a daylight saving change.
+  function day(timestamp: number) {
+    const { year, month, day } = Object.fromEntries(
+      calendar
+        .formatToParts(timestamp)
+        .map(part => [part.type, Number(part.value)]),
+    );
+    return Date.UTC(year, month - 1, day) / 86_400_000;
+  }
+
+  const today = day(now);
+  return (iso: string) => {
+    const days = today - day(Date.parse(iso));
+    if (days <= 0) {
+      return 'Today';
+    }
+    if (days === 1) {
+      return 'Yesterday';
+    }
+    if (days < 7) {
+      return 'Previous 7 days';
+    }
+    return days < 30 ? 'Previous 30 days' : 'Older';
+  };
+}
+
+export function shortTimeAgo(iso: string, now = Date.now()) {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
   if (minutes < 1) {
     return 'now';
   }

@@ -12,9 +12,7 @@ import {
   REVIEW_REPO_LIMIT,
   type PullRequestListPage,
 } from '@/lib/github/pull-request-review';
-import { errorMessage } from '@/lib/utils';
 import { publishedPull, type ChatPart } from '@/lib/project-chat/activity';
-
 import type {
   GitHubAccount,
   GitHubRepository,
@@ -23,11 +21,7 @@ import type {
   SessionDetails,
   SessionSummary,
 } from '@/lib/sessions/session-types';
-
-/**
- * Query keys and fetchers for the app's data, shared by client hooks and by server components that
- * prefetch the same keys (see `lib/queries.server.ts`), so a server-rendered page hydrates the cache.
- */
+import { errorMessage } from '@/lib/utils';
 
 export const keys = {
   agentSessions: () => ['sessions'],
@@ -53,53 +47,51 @@ export const keys = {
   ],
 } as const;
 
-/** Throws the API's `{ error }` message, or `fallback`, when the response is not ok. */
-async function ensureResponseOk(response: Response, fallback: string) {
-  if (response.ok) {
-    return;
+async function requestJson<T>(
+  url: string,
+  options: RequestInit,
+  fallback: string,
+): Promise<T> {
+  const response = await fetch(url, options);
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null);
+    const error =
+      body && typeof body === 'object' && 'error' in body
+        ? body.error
+        : undefined;
+    const message =
+      typeof error === 'string' && error.trim() ? error : fallback;
+    throw Object.assign(new Error(message), { status: response.status });
   }
-  const body: unknown = await response.json().catch(() => null);
-  const message =
-    body &&
-    typeof body === 'object' &&
-    'error' in body &&
-    typeof body.error === 'string' &&
-    body.error.trim()
-      ? body.error
-      : fallback;
-  throw Object.assign(new Error(message), { status: response.status });
+  return (response.status === 204 ? undefined : await response.json()) as T;
 }
 
-export async function fetchJson<T>(
+export function fetchJson<T>(
   url: string,
   fallback: string,
   signal?: AbortSignal,
 ) {
-  const response = await fetch(url, { signal, cache: 'no-store' });
-  await ensureResponseOk(response, fallback);
-  return (await response.json()) as T;
+  return requestJson<T>(url, { signal, cache: 'no-store' }, fallback);
 }
 
-/** Sends a JSON body (or none) and returns the parsed reply, if any. */
-export async function sendJson<T = void>(
+export function sendJson<T = void>(
   url: string,
   method: string,
   body: unknown,
   fallback: string,
   signal?: AbortSignal,
 ) {
-  const response = await fetch(url, {
-    method,
-    signal,
-    ...(body === undefined
-      ? {}
-      : {
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        }),
-  });
-  await ensureResponseOk(response, fallback);
-  return (response.status === 204 ? undefined : await response.json()) as T;
+  return requestJson<T>(
+    url,
+    {
+      method,
+      signal,
+      headers:
+        body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+    fallback,
+  );
 }
 
 type AgentSessionsPage = {
@@ -112,7 +104,7 @@ export const agentSessionsQuery = (query = '') =>
     queryKey: [...keys.agentSessions(), query],
     initialPageParam: null as string | null,
     queryFn: ({ signal, pageParam }) => {
-      const params = new URLSearchParams({ query, limit: '50' });
+      const params = new URLSearchParams({ query });
       if (pageParam) {
         params.set('cursor', pageParam);
       }
@@ -125,28 +117,27 @@ export const agentSessionsQuery = (query = '') =>
     getNextPageParam: page => page.nextCursor,
     select: ({ pages }) => pages.flatMap(page => page.sessions),
     refetchOnWindowFocus: true,
-    // Statuses change on the server too: a turn ends, a subagent finishes, an idle machine sleeps.
     refetchInterval: ({ state }) => {
-      if (state.error) {
+      if (state.error || !state.data) {
         return false;
       }
-      const sessions = state.data?.pages.flatMap(page => page.sessions) ?? [];
-      if (
-        sessions.some(
-          session =>
-            session.status === 'RUNNING' || session.status === 'QUEUED',
-        )
-      ) {
-        return 15_000;
+      let interval: number | false = false;
+      for (const { sessions } of state.data.pages) {
+        for (const { status, machineState } of sessions) {
+          if (status === 'RUNNING' || status === 'QUEUED') {
+            return 15_000;
+          }
+          if (status === 'PR_OPEN') {
+            interval = 30_000;
+          } else if (
+            !interval &&
+            ['RUNNING', 'BOOTING', 'STOPPING'].includes(machineState)
+          ) {
+            interval = 60_000;
+          }
+        }
       }
-      if (sessions.some(session => session.status === 'PR_OPEN')) {
-        return 30_000;
-      }
-      return sessions.some(session =>
-        ['RUNNING', 'BOOTING', 'STOPPING'].includes(session.machineState),
-      )
-        ? 60_000
-        : false;
+      return interval;
     },
   });
 
@@ -160,12 +151,8 @@ export const agentSessionQuery = (id: string) =>
         'Failed to load the session',
         signal,
       ),
-    refetchInterval: query => {
-      if (query.state.error) {
-        return false;
-      }
-      const data = query.state.data;
-      if (!data) {
+    refetchInterval: ({ state: { data, error } }) => {
+      if (error || !data) {
         return false;
       }
       if (['BOOTING', 'STOPPING'].includes(data.machineState)) {
@@ -174,11 +161,10 @@ export const agentSessionQuery = (id: string) =>
       if (data.status === 'RUNNING' || data.status === 'QUEUED') {
         return 15_000;
       }
-      return data.status === 'PR_OPEN' || data.machineState === 'RUNNING'
-        ? 30_000
-        : data.machineState === 'NONE'
-          ? false
-          : 60_000;
+      if (data.status === 'PR_OPEN' || data.machineState === 'RUNNING') {
+        return 30_000;
+      }
+      return data.machineState === 'NONE' ? false : 60_000;
     },
   });
 
@@ -195,10 +181,9 @@ export async function acknowledgeSession(
   );
   const key = agentSessionQuery(id).queryKey;
   const current = client.getQueryData(key);
-  if (!current || current.unreadRunId !== runId) {
-    return;
+  if (current?.unreadRunId === runId) {
+    client.setQueryData(key, { ...current, unreadRunId: null });
   }
-  client.setQueryData(key, { ...current, unreadRunId: null });
   client.setQueriesData<InfiniteData<AgentSessionsPage>>(
     { queryKey: keys.agentSessions() },
     data => {
@@ -316,22 +301,15 @@ export function refreshAfterTools(
   const scopes = new Set<string>();
   const paths = new Set<string>();
   for (const part of parts) {
-    if (!('toolCallId' in part) || !('state' in part)) {
-      continue;
-    }
-    if (part.state !== 'output-available' && part.state !== 'output-error') {
-      continue;
-    }
-    if (seen.has(part.toolCallId)) {
+    if (
+      !('toolCallId' in part) ||
+      part.state !== 'output-available' ||
+      seen.has(part.toolCallId)
+    ) {
       continue;
     }
     seen.add(part.toolCallId);
-    if (part.type === 'tool-shell' || part.type === 'tool-stopProcess') {
-      scopes.add('terminals');
-    } else if (
-      part.type === 'tool-editFile' ||
-      part.type === 'tool-writeFile'
-    ) {
+    if (part.type === 'tool-editFile' || part.type === 'tool-writeFile') {
       if (
         part.output?.status !== 'success' ||
         !part.output.path.startsWith('/workspace/')
@@ -345,6 +323,7 @@ export function refreshAfterTools(
     } else if (
       part.type === 'tool-updatePlan' ||
       part.type === 'tool-subagent' ||
+      part.type === 'tool-messageSubagent' ||
       part.type === 'tool-stopSubagent'
     ) {
       scopes.add('details');
@@ -367,15 +346,13 @@ export function refreshAfterTools(
   }
 }
 
-/**
- * After a turn: what it may have changed (details, plan, processes, diff, files), and its status in
- * the session list. Finished runs' steps don't change.
- */
+// Saved activity is immutable. Agent processes run separately from user terminals.
 export function refreshAgentSession(client: QueryClient, id: string) {
   return Promise.all([
     client.invalidateQueries({
       queryKey: keys.agentSession(id),
-      predicate: ({ queryKey }) => queryKey[2] !== 'run',
+      predicate: ({ queryKey }) =>
+        queryKey[2] !== 'run' && queryKey[2] !== 'terminals',
     }),
     client.invalidateQueries({ queryKey: keys.agentSessions() }),
   ]);

@@ -58,7 +58,7 @@ import {
 } from '@/components/ui/tooltip';
 
 import { haptic } from './haptics';
-import { formatBytes, insertText, isImeEnter } from './text';
+import { formatBytes, insertText, isComposing } from './text';
 import {
   usePromptFiles,
   type PromptFile,
@@ -833,7 +833,7 @@ function PromptInputTextarea({
           setDismissed(null);
         }}
         onKeyDown={event => {
-          if (matches.length > 0 && !isImeEnter(event.nativeEvent)) {
+          if (matches.length > 0 && !isComposing(event.nativeEvent)) {
             const step =
               event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
             if (step) {
@@ -866,7 +866,7 @@ function PromptInputTextarea({
           if (event.defaultPrevented) {
             return;
           }
-          if (isImeEnter(event.nativeEvent)) {
+          if (isComposing(event.nativeEvent)) {
             return;
           }
           const mod = event.metaKey || event.ctrlKey;

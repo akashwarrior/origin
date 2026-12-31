@@ -10,9 +10,6 @@ function height(element: HTMLElement) {
 }
 
 export function morphHeight(element: HTMLElement) {
-  if (typeof element.animate !== 'function') {
-    return;
-  }
   let settled = height(element);
   let animation: Animation | null = null;
 
@@ -59,19 +56,16 @@ export function morphHeight(element: HTMLElement) {
     characterData: true,
   });
 
-  const resize =
-    typeof ResizeObserver === 'undefined'
-      ? null
-      : new ResizeObserver(() => {
-          if (!animation) {
-            settled = height(element);
-          }
-        });
-  resize?.observe(element);
+  const resize = new ResizeObserver(() => {
+    if (!animation) {
+      settled = height(element);
+    }
+  });
+  resize.observe(element);
 
   return () => {
     mutations.disconnect();
-    resize?.disconnect();
+    resize.disconnect();
     animation?.cancel();
     element.removeAttribute('data-morphing');
   };

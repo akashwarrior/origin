@@ -1,8 +1,9 @@
 'use client';
 
+import Link from 'next/link';
 import {
   memo,
-  useCallback,
+  type PointerEvent,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -11,7 +12,7 @@ import {
   useState,
 } from 'react';
 import { flushSync } from 'react-dom';
-import Link from 'next/link';
+
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -23,15 +24,13 @@ import {
   InboxIcon,
   XIcon,
 } from '@/components/common/contour';
-
-import type { ReviewFiles } from '@/hooks/use-pull-request-review';
-import { ReviewScrollArea } from '@/components/review/review-scroll-area';
-import { TooltipButton } from '@/components/common/tooltip-button';
 import { FileTypeIcon } from '@/components/common/file-type-icon';
+import { TooltipButton } from '@/components/common/tooltip-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
+import type { ReviewFiles } from '@/hooks/use-pull-request-review';
 import {
   buildFileTree,
   flattenVisibleFileTree,
@@ -39,6 +38,8 @@ import {
   type PullRequestRef,
 } from '@/lib/github/pull-request-review';
 import { cn } from '@/lib/utils';
+
+import { ReviewScrollArea } from './review-scroll-area';
 
 const ROW_HEIGHT = 28;
 const ROW_OVERSCAN = 14;
@@ -58,7 +59,6 @@ function collectDirectoryKeys(
   }
 }
 
-/** Resizable, virtualized, path-compacted PR folder tree living inside the PR Review workspace. */
 export const PrFileTreePane = memo(function PrFileTreePane({
   open,
   pullRef,
@@ -80,7 +80,6 @@ export const PrFileTreePane = memo(function PrFileTreePane({
 }) {
   const { slots, files, loading: loadingMore, prioritize } = reviewFiles;
   const [width, setWidth] = useState(DEFAULT_WIDTH);
-  const [dragging, setDragging] = useState(false);
   const paneRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const previousTree = useRef({ slots, maxScroll: 0 });
@@ -108,7 +107,7 @@ export const PrFileTreePane = memo(function PrFileTreePane({
   const tree = useMemo(() => buildFileTree(filteredFiles), [filteredFiles]);
   // New directories from later pages follow the same default as the first page.
   const collapsedDirs = useMemo(() => {
-    if (expandByDefault) {
+    if (deferredFilter || expandByDefault) {
       return toggledDirs;
     }
     const collapsed = new Set<string>();
@@ -117,7 +116,7 @@ export const PrFileTreePane = memo(function PrFileTreePane({
       collapsed.delete(key);
     }
     return collapsed;
-  }, [tree, expandByDefault, toggledDirs]);
+  }, [tree, expandByDefault, toggledDirs, deferredFilter]);
 
   const rows = useMemo(() => {
     const visible = flattenVisibleFileTree(
@@ -147,18 +146,11 @@ export const PrFileTreePane = memo(function PrFileTreePane({
     return pending;
   }, [open, tree, slots, loadingMore, collapsedDirs, deferredFilter]);
 
-  const allDirsCollapsed = useMemo(() => {
-    let hasDir = false;
-    for (const node of tree) {
-      if (node.type === 'directory') {
-        hasDir = true;
-        if (!collapsedDirs.has(node.key)) {
-          return false;
-        }
-      }
-    }
-    return hasDir;
-  }, [tree, collapsedDirs]);
+  const directories = useMemo(
+    () => tree.filter(node => node.type === 'directory'),
+    [tree],
+  );
+  const allDirsCollapsed = directories.every(dir => collapsedDirs.has(dir.key));
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -226,30 +218,20 @@ export const PrFileTreePane = memo(function PrFileTreePane({
     }
   }, [open, pendingIndex, prioritize]);
 
-  const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setDragging(true);
-  };
-
-  const resize = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging || !paneRef.current) {
+  function resize(event: PointerEvent<HTMLDivElement>) {
+    if (
+      !event.currentTarget.hasPointerCapture(event.pointerId) ||
+      !paneRef.current
+    ) {
       return;
     }
-    const left = paneRef.current.getBoundingClientRect().left;
-    const next = Math.round(
-      Math.min(Math.max(event.clientX - left, MIN_WIDTH), MAX_WIDTH),
+    const width = Math.round(
+      event.clientX - paneRef.current.getBoundingClientRect().left,
     );
-    setWidth(next);
-  };
+    setWidth(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width)));
+  }
 
-  const endResize = () => {
-    if (dragging) {
-      setDragging(false);
-    }
-  };
-
-  const toggleDir = useCallback((dirKey: string) => {
+  function toggleDir(dirKey: string) {
     setToggledDirs(prev => {
       const next = new Set(prev);
       if (next.has(dirKey)) {
@@ -259,23 +241,15 @@ export const PrFileTreePane = memo(function PrFileTreePane({
       }
       return next;
     });
-  }, []);
+  }
 
-  const toggleAllDirs = useCallback(() => {
+  function toggleAllDirs() {
     setExpandByDefault(allDirsCollapsed);
     setToggledDirs(new Set());
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
     }
-  }, [allDirsCollapsed]);
-
-  const handleSelect = useCallback(
-    (path: string) => {
-      setActivePath(path);
-      onSelectFile(path);
-    },
-    [onSelectFile],
-  );
+  }
 
   if (!open) {
     return null;
@@ -310,7 +284,7 @@ export const PrFileTreePane = memo(function PrFileTreePane({
         </span>
         {loadingMore && <Spinner className="size-3 text-muted-foreground" />}
         <div className="ml-auto flex items-center gap-0.5">
-          {!deferredFilter && tree.some(n => n.type === 'directory') && (
+          {!deferredFilter && directories.length > 0 && (
             <TooltipButton
               label={
                 allDirsCollapsed ? 'Expand all folders' : 'Collapse all folders'
@@ -346,6 +320,7 @@ export const PrFileTreePane = memo(function PrFileTreePane({
 
       <div className="shrink-0 p-2 pb-1.5">
         <Input
+          aria-label="Filter changed files"
           placeholder={`Filter PR #${pullRef.number} files…`}
           value={filter}
           onChange={event => {
@@ -439,7 +414,10 @@ export const PrFileTreePane = memo(function PrFileTreePane({
                   key={row.key}
                   type="button"
                   title={file.path}
-                  onClick={() => handleSelect(file.path)}
+                  onClick={() => {
+                    setActivePath(file.path);
+                    onSelectFile(file.path);
+                  }}
                   style={{ height: ROW_HEIGHT, paddingLeft: paddingLeft + 14 }}
                   className={cn(
                     'w-full justify-start gap-1.5 text-left font-normal',
@@ -479,14 +457,12 @@ export const PrFileTreePane = memo(function PrFileTreePane({
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize file tree"
-        onPointerDown={startResize}
+        onPointerDown={event => {
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
         onPointerMove={resize}
-        onPointerUp={endResize}
-        onPointerCancel={endResize}
-        className={cn(
-          'absolute inset-y-4 right-0 z-10 w-1.5 cursor-col-resize rounded-full transition-colors hover:bg-primary/40 max-md:hidden',
-          dragging && 'bg-primary/60',
-        )}
+        className="absolute inset-y-4 right-0 z-10 w-1.5 touch-none cursor-col-resize rounded-full transition-colors hover:bg-primary/40 active:bg-primary/60 max-md:hidden"
       />
     </aside>
   );

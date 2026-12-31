@@ -15,7 +15,7 @@ export function PrStatusIcon({ state }: { state: PullState }) {
   return <Icon className={cn('size-4 shrink-0', tone)} />;
 }
 
-const badges = {
+const BADGES = {
   OPEN: ['Open', 'bg-chart-2/15 text-chart-2'],
   DRAFT: ['Draft', ''],
   MERGED: ['Merged', 'bg-chart-4/15 text-chart-4'],
@@ -24,7 +24,7 @@ const badges = {
 
 export function PrStateBadge({ state }: { state: PullState }) {
   const [Icon] = pullIcons[state];
-  const [label, tone] = badges[state];
+  const [label, tone] = BADGES[state];
   return (
     <Badge
       variant={state === 'CLOSED' ? 'destructive' : 'secondary'}
@@ -36,56 +36,56 @@ export function PrStateBadge({ state }: { state: PullState }) {
   );
 }
 
-export function CheckStatusIcon({
-  status,
-  conclusion,
-}: {
-  status?: string;
-  conclusion: string | null;
-}) {
-  const value = (conclusion ?? '').toUpperCase();
-  if (
-    status &&
-    status !== 'COMPLETED' &&
-    value !== 'SUCCESS' &&
-    value !== 'FAILURE' &&
-    value !== 'ERROR'
-  ) {
-    return (
-      <ClockIcon
-        className="size-3.5 shrink-0 text-chart-3"
-        aria-label="Checks pending"
-      />
-    );
+type CheckResult = { status?: string; conclusion: string | null };
+
+export function checkOutcome({ status, conclusion }: CheckResult) {
+  const value = conclusion?.toUpperCase();
+  if (value === 'SUCCESS') {
+    return 'passed';
   }
-  if (value === 'SUCCESS' || value === 'NEUTRAL' || value === 'SKIPPED') {
-    return (
-      <CircleCheckIcon
-        className="size-3.5 shrink-0 text-chart-2"
-        aria-label="Checks passed"
-      />
-    );
+  if (value === 'FAILURE' || value === 'ERROR') {
+    return 'failed';
   }
-  if (
-    value === 'FAILURE' ||
-    value === 'ERROR' ||
-    value === 'TIMED_OUT' ||
-    value === 'CANCELLED' ||
-    value === 'ACTION_REQUIRED' ||
-    value === 'STARTUP_FAILURE' ||
-    value === 'STALE'
-  ) {
-    return (
-      <XCircleIcon
-        className="size-3.5 shrink-0 text-destructive"
-        aria-label="Checks failed"
-      />
-    );
+  if (status && status !== 'COMPLETED') {
+    return 'pending';
   }
-  return (
-    <ClockIcon
-      className="size-3.5 shrink-0 text-chart-3"
-      aria-label="Checks pending"
-    />
-  );
+  switch (value) {
+    case 'NEUTRAL':
+    case 'SKIPPED':
+      return 'passed';
+    case 'TIMED_OUT':
+    case 'CANCELLED':
+    case 'ACTION_REQUIRED':
+    case 'STARTUP_FAILURE':
+    case 'STALE':
+      return 'failed';
+    default:
+      return 'pending';
+  }
+}
+
+export function CheckStatusIcon(check: CheckResult) {
+  switch (checkOutcome(check)) {
+    case 'passed':
+      return (
+        <CircleCheckIcon
+          className="size-3.5 shrink-0 text-chart-2"
+          aria-label="Checks passed"
+        />
+      );
+    case 'failed':
+      return (
+        <XCircleIcon
+          className="size-3.5 shrink-0 text-destructive"
+          aria-label="Checks failed"
+        />
+      );
+    case 'pending':
+      return (
+        <ClockIcon
+          className="size-3.5 shrink-0 text-chart-3"
+          aria-label="Checks pending"
+        />
+      );
+  }
 }

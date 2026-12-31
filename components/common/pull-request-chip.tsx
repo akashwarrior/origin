@@ -23,22 +23,22 @@ function pullDescription(pull: PullRequestChecks) {
     if (pull.ci === 'SUCCESS') {
       return 'Checks passed';
     }
-    return ['PENDING', 'EXPECTED'].includes(pull.ci)
+    return pull.ci === 'PENDING' || pull.ci === 'EXPECTED'
       ? 'Checks pending'
       : 'Checks failed';
   }
   return pull.state === 'DRAFT' ? 'Draft' : 'Open';
 }
 
-type Props =
+type PullRequestChipProps =
   | { pull: PublishedPullRequest; current?: PullRequestChecks }
   | { title: string; number: number; onClick: () => void };
 
 /** The public demo opens a local patch. In a session the entire chip toggles the PR details. */
-export function PullRequestChip(props: Props) {
-  const pull = 'pull' in props ? props.pull : null;
-  const current = 'pull' in props ? props.current : undefined;
-  const { number, title } = 'pull' in props ? props.pull : props;
+export function PullRequestChip(props: PullRequestChipProps) {
+  const inSession = 'pull' in props;
+  const { pull, current } = inSession ? props : {};
+  const { number, title } = inSession ? props.pull : props;
   const heading = current?.title ?? title;
   const description = current
     ? pullDescription(current)
@@ -83,7 +83,7 @@ export function PullRequestChip(props: Props) {
           {reference} · {heading}
         </>
       }
-      {...('pull' in props
+      {...(inSession
         ? { render: <CollapsibleTrigger /> }
         : { onClick: props.onClick })}
     >

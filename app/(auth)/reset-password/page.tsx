@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
+
 import { PasswordRecovery } from '@/components/auth/password-recovery';
-import { BRAND } from '@/lib/brand';
 
 export const metadata: Metadata = {
-  title: `Reset password · ${BRAND.name}`,
+  title: 'Reset password',
   referrer: 'no-referrer',
   robots: { index: false },
 };

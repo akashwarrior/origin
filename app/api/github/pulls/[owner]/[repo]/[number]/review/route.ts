@@ -1,10 +1,10 @@
 import { z } from 'zod';
 
-import { commitSha, pullRoute } from '@/lib/github/pull-route.server';
 import {
   discardPendingReview,
   submitPullRequestReview,
 } from '@/lib/github/pull-request-review.server';
+import { commitSha, pullRoute } from '@/lib/github/pull-route.server';
 import { parseJson } from '@/lib/http.server';
 
 const submitSchema = z.strictObject({

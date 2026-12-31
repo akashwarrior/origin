@@ -1,17 +1,15 @@
-'use client';
-
-import type { ReactNode } from 'react';
 import type { UseQueryResult } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
 
-import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
 import {
   FieldContent,
   FieldDescription,
   FieldLabel,
   FieldTitle,
 } from '@/components/ui/field';
+import { Skeleton } from '@/components/ui/skeleton';
+import { cn } from '@/lib/utils';
 
 export function SettingsQueryState({
   title,
@@ -58,9 +56,9 @@ export function SettingsRow({
   children,
 }: {
   title: ReactNode;
-  description?: ReactNode;
+  description?: string;
   htmlFor?: string;
-  children?: ReactNode;
+  children: ReactNode;
 }) {
   return (
     <div
@@ -75,13 +73,13 @@ export function SettingsRow({
         ) : (
           <FieldTitle className="w-full min-w-0">{title}</FieldTitle>
         )}
-        {description && <FieldDescription>{description}</FieldDescription>}
+        {description != null ? (
+          <FieldDescription>{description}</FieldDescription>
+        ) : null}
       </FieldContent>
-      {children && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {children}
-        </div>
-      )}
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {children}
+      </div>
     </div>
   );
 }
@@ -93,9 +91,9 @@ export function SettingsProfile({
   children,
 }: {
   media: ReactNode;
-  title: ReactNode;
-  description: ReactNode;
-  children?: ReactNode;
+  title: string;
+  description: string;
+  children: ReactNode;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-3.5 border-b pb-6">

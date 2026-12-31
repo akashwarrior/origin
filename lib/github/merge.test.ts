@@ -3,12 +3,24 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { POST } from '@/app/api/github/pulls/[owner]/[repo]/[number]/merge/route';
 
+import {
+  createInlineComment,
+  getPullRequestActivity,
+  getPullRequestChatContext,
+  getPullRequestFileContent,
+  getPullRequestFiles,
+  submitPullRequestReview,
+} from './pull-request-review.server';
+
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/auth', () => ({
   auth: { api: { getSession: async () => ({ user: { id: 'user' } }) } },
 }));
 vi.mock('./app.server', () => ({ userToken: async () => 'test-token' }));
 afterEach(() => vi.unstubAllGlobals());
+
+const ref = { owner: 'acme', repo: 'web', number: 42 };
+const revision = { base: 'a'.repeat(40), head: 'b'.repeat(40) };
 
 const merge = (sha?: string) =>
   POST(
@@ -121,13 +133,7 @@ it('includes subsequent pages of viewed files, threads and inline replies', asyn
     });
   });
   vi.stubGlobal('fetch', fetch);
-  const { getPullRequestActivity } =
-    await import('./pull-request-review.server');
-  const activity = await getPullRequestActivity('user', {
-    owner: 'acme',
-    repo: 'web',
-    number: 42,
-  });
+  const activity = await getPullRequestActivity('user', ref);
   expect(activity.viewedFiles).toEqual(['extra.ts']);
   expect(activity.threads[0].comments[0].body).toBe('Review this.');
   expect(activity.threads[0]).toMatchObject({
@@ -146,13 +152,9 @@ it('includes subsequent pages of viewed files, threads and inline replies', asyn
   expect(fetch).toHaveBeenCalledTimes(5);
 });
 
-const ref = { owner: 'acme', repo: 'web', number: 42 };
-const revision = { base: 'a'.repeat(40), head: 'b'.repeat(40) };
-
 it('rejects mutable file pages after a base or head change and preserves special filenames', async () => {
-  const { getPullRequestFiles } = await import('./pull-request-review.server');
   const filePage = [
-    { filename: '__proto__', patch: '@@ -1 +1 @@\\n-old\\n+new' },
+    { filename: '__proto__', patch: '@@ -1 +1 @@\n-old\n+new' },
   ];
   const pull = { baseRefOid: revision.base, headRefOid: revision.head };
   vi.stubGlobal(
@@ -175,8 +177,6 @@ it('rejects mutable file pages after a base or head change and preserves special
 });
 
 it('blocks pending comments and submissions on mismatched commits before any write', async () => {
-  const { submitPullRequestReview, createInlineComment } =
-    await import('./pull-request-review.server');
   const commitSha = revision.head;
   for (const [headRefOid, oid] of [
     [revision.base, commitSha],
@@ -216,8 +216,6 @@ it('blocks pending comments and submissions on mismatched commits before any wri
 });
 
 it('pins a new pending review to the displayed commit and verifies the returned head before publishing', async () => {
-  const { submitPullRequestReview } =
-    await import('./pull-request-review.server');
   const commitSha = revision.head;
   const pullRequest = {
     id: 'pr',
@@ -255,4 +253,52 @@ it('pins a new pending review to the displayed commit and verifies the returned 
     query: expect.stringContaining('commitOID: $commit'),
     variables: { commit: commitSha },
   });
+});
+
+it('keeps repository file reads within the contents path', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValue(Response.json({ encoding: 'base64', content: 'b2s=' }));
+  vi.stubGlobal('fetch', fetch);
+  await expect(
+    getPullRequestFileContent('user', ref, '../other', revision.head),
+  ).rejects.toMatchObject({ status: 400 });
+  expect(fetch).not.toHaveBeenCalled();
+  await expect(
+    getPullRequestFileContent('user', ref, 'src/#1?.ts', revision.head),
+  ).resolves.toBe('ok');
+  expect(fetch.mock.calls[0][0]).toContain('/contents/src/%231%3F.ts?ref=');
+});
+
+it('keeps later files in PR chat when a large patch does not fit and rejects stale pages', async () => {
+  const summary = {
+    base: { sha: revision.base, repo: { full_name: 'acme/web' } },
+    head: { sha: revision.head },
+    changed_files: 101,
+  };
+  const pullRequest = {
+    baseRefOid: revision.base,
+    headRefOid: revision.head,
+    reviewThreads: { nodes: [] },
+  };
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.endsWith('/graphql')) {
+      return Response.json({ data: { repository: { pullRequest } } });
+    }
+    if (url.endsWith('page=1')) {
+      return Response.json([{ filename: 'large', patch: 'x'.repeat(70_000) }]);
+    }
+    if (url.endsWith('page=2')) {
+      return Response.json([{ filename: 'small', patch: '+fix' }]);
+    }
+    return Response.json(summary);
+  });
+  const load = () =>
+    getPullRequestChatContext('user', ref, new AbortController().signal);
+  const context = await load();
+  expect(context.files.map(file => file.path)).toEqual(['large', 'small']);
+  expect(context.patches).toEqual([{ path: 'small', patch: '+fix' }]);
+  expect(context.truncated).toBe(true);
+  pullRequest.headRefOid = 'c'.repeat(40);
+  await expect(load()).rejects.toMatchObject({ status: 409 });
 });

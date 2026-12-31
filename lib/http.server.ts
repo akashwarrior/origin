@@ -1,7 +1,7 @@
 import 'server-only';
 
 import type { NextRequest } from 'next/server';
-import type { z } from 'zod';
+import { z } from 'zod';
 
 import { auth } from '@/lib/auth';
 
@@ -15,49 +15,76 @@ export class HttpError extends Error {
   }
 }
 
+export function privateJson(data: unknown, status = 200) {
+  return Response.json(data, {
+    status,
+    headers: { 'Cache-Control': 'private, no-store' },
+  });
+}
+
 export function errorResponse(
   status: number,
   message: string,
   details?: Record<string, unknown>,
 ) {
-  return Response.json({ error: message, ...details }, { status });
+  return privateJson({ error: message, ...details }, status);
 }
 
 export async function requireUserId(request: Request) {
+  return (await requireSession(request)).user.id;
+}
+
+export async function requireSession(request: Request) {
   const session = await auth.api.getSession({ headers: request.headers });
   if (!session) {
     throw new HttpError(401, 'Unauthorized');
   }
-  return session.user.id;
+  return session;
 }
 
-export async function parseJson<Schema extends z.ZodType>(
-  request: Request,
+function parseInput<Schema extends z.ZodType>(
   schema: Schema,
-  message = 'Invalid request',
-): Promise<z.output<Schema>> {
-  const parsed = schema.safeParse(await request.json().catch(() => undefined));
+  input: unknown,
+  message: string,
+): z.output<Schema> {
+  const parsed = schema.safeParse(input);
   if (!parsed.success) {
     throw new HttpError(400, message);
   }
   return parsed.data;
 }
+
+export async function parseJson<Schema extends z.ZodType>(
+  source: Request | Buffer,
+  schema: Schema,
+  message = 'Invalid request',
+) {
+  let body: unknown;
+  try {
+    body = Buffer.isBuffer(source)
+      ? JSON.parse(source.toString('utf8'))
+      : await source.json();
+  } catch {
+    throw new HttpError(400, message);
+  }
+  return parseInput(schema, body, message);
+}
+
+export const decimalParam = z.string().regex(/^\d+$/).transform(Number);
 
 export function parseSearchParams<Schema extends z.ZodType>(
   request: NextRequest,
   schema: Schema,
   message = 'Invalid request',
-): z.output<Schema> {
-  const parsed = schema.safeParse(
-    Object.fromEntries(request.nextUrl.searchParams),
-  );
-  if (!parsed.success) {
+) {
+  const params = request.nextUrl.searchParams;
+  const input = Object.fromEntries(params);
+  if (Object.keys(input).length !== params.size) {
     throw new HttpError(400, message);
   }
-  return parsed.data;
+  return parseInput(schema, input, message);
 }
 
-/** Turns thrown HttpErrors into their response and anything else into a logged 500. */
 export function route<Context>(
   handler: (request: NextRequest, context: Context) => Promise<Response>,
 ) {

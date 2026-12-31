@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
-import { pullRoute } from '@/lib/github/pull-route.server';
 import { VIEWED_PATH_LIMIT } from '@/lib/github/pull-request-review';
 import { setFilesViewed } from '@/lib/github/pull-request-review.server';
+import { pullRoute } from '@/lib/github/pull-route.server';
 import { parseJson } from '@/lib/http.server';
 
 const viewedSchema = z.strictObject({

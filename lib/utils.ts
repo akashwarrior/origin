@@ -1,5 +1,15 @@
 export { cn } from 'cn';
 
+export function countLines(text: string) {
+  let lines = 1;
+  let newline = text.indexOf('\n');
+  while (newline !== -1) {
+    lines++;
+    newline = text.indexOf('\n', newline + 1);
+  }
+  return lines;
+}
+
 export function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
 }

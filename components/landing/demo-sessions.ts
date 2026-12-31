@@ -1,4 +1,3 @@
-// Local examples for the public product walkthrough. These never contact GitHub or start a machine.
 export const DEMO_SESSIONS = [
   {
     title: 'Fix order exports',

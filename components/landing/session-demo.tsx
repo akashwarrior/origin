@@ -2,7 +2,7 @@
 
 import { useReducedMotionConfig } from 'motion/react';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import {
   ArrowUpIcon,
@@ -30,10 +30,6 @@ import { PullRequestChip } from '@/components/common/pull-request-chip';
 import { BrandMark } from '@/components/common/logo';
 import { SessionStatusIcon } from '@/components/common/session-status';
 import { TooltipButton } from '@/components/common/tooltip-button';
-import {
-  DEMO_SESSIONS,
-  type DemoSession,
-} from '@/components/landing/demo-sessions';
 import { DiffLines, FilePatch } from '@/components/session/file-patch';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Button } from '@/components/ui/button';
@@ -48,14 +44,37 @@ import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import { BRAND } from '@/lib/brand';
 import { cn } from '@/lib/utils';
 
+import { DEMO_SESSIONS, type DemoSession } from './demo-sessions';
+
 type Panel = 'changes' | 'terminal';
 const navRow =
   'flex h-8 w-full min-w-0 items-center justify-start gap-2 px-2 text-[13px] font-normal';
-const sessionGroups = Object.groupBy(DEMO_SESSIONS, item =>
-  item.time === '1d' ? 'Yesterday' : 'Today',
+const sessionGroups = Object.entries(
+  Object.groupBy(DEMO_SESSIONS, item =>
+    item.time === '1d' ? 'Yesterday' : 'Today',
+  ),
 );
 const enter =
   'motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-300';
+
+const sidebarNav = (
+  <>
+    <Button
+      nativeButton={false}
+      render={<Link href="/signup" />}
+      variant="outline"
+      className={cn(navRow, 'mb-1.5 font-medium')}
+    >
+      <SquarePenIcon className="text-primary" /> New session
+    </Button>
+    <div className={navRow}>
+      <SearchIcon className="size-4" /> Search
+    </div>
+    <div className={navRow}>
+      <ReviewIcon className="size-4" /> Review
+    </div>
+  </>
+);
 
 function DemoSidebar({
   session,
@@ -81,21 +100,8 @@ function DemoSidebar({
           <PanelLeftIcon />
         </TooltipButton>
       </div>
-      <Button
-        nativeButton={false}
-        render={<Link href="/signup" />}
-        variant="outline"
-        className={cn(navRow, 'mb-1.5 font-medium')}
-      >
-        <SquarePenIcon className="text-primary" /> New session
-      </Button>
-      <div className={navRow}>
-        <SearchIcon className="size-4" /> Search
-      </div>
-      <div className={navRow}>
-        <ReviewIcon className="size-4" /> Review
-      </div>
-      {Object.entries(sessionGroups).map(([label, group]) => (
+      {sidebarNav}
+      {sessionGroups.map(([label, group]) => (
         <div key={label} className="mt-5 flex min-w-0 flex-col gap-0.5">
           <div className="mb-1 px-2 text-xs text-muted-foreground">{label}</div>
           {group.map(item => (
@@ -141,10 +147,17 @@ function DemoWorkspace({
 }) {
   const [open, setOpen] = useState(true);
   const added = session.after.split('\n');
+  const patch = ['-' + session.before, ...added.map(line => '+' + line)].join(
+    '\n',
+  );
   return (
     <Tabs
       value={panel}
-      onValueChange={value => change(value as Panel)}
+      onValueChange={(value: unknown) => {
+        if (value === 'changes' || value === 'terminal') {
+          change(value);
+        }
+      }}
       className="min-w-0 flex-1 gap-0 @min-[820px]/demo:border-l motion-safe:animate-in motion-safe:fade-in"
     >
       <div className="flex h-14 items-center gap-1 border-b px-2">
@@ -179,13 +192,7 @@ function DemoWorkspace({
             open={open}
             onOpenChange={setOpen}
           >
-            <DiffLines
-              chunk={[
-                '-' + session.before,
-                ...added.map(line => '+' + line),
-              ].join('\n')}
-              wrap
-            />
+            <DiffLines chunk={patch} wrap />
           </FilePatch>
         </div>
         <Button
@@ -220,20 +227,58 @@ function DemoWorkspace({
   );
 }
 
-const steps = [
+const STEPS = [
   { label: 'Checking the code', delay: 750 },
   { label: 'Updating code', delay: 1600 },
   { label: 'Running tests', delay: 950 },
   { label: 'Opening pull request', delay: 1250 },
 ];
-const done = steps.length;
+const DONE = STEPS.length;
 
-function Working({ step }: { step: number }) {
+// Reserve the final content's space so the composer stays still during playback.
+function DemoStep({
+  current,
+  index,
+  children,
+}: {
+  current: number;
+  index: number;
+  children: ReactNode;
+}) {
   return (
-    <div className="absolute inset-x-0 top-0 flex items-center gap-2 text-sm text-muted-foreground">
-      <WorkingMark />
-      <span className="shimmer">{steps[step].label}</span>
+    <div className="relative">
+      {current === index && (
+        <div className="absolute inset-x-0 top-0 flex items-center gap-2 text-sm text-muted-foreground">
+          <WorkingMark />
+          <span className="shimmer">{STEPS[index].label}</span>
+        </div>
+      )}
+      <div className={current > index ? enter : 'invisible'}>{children}</div>
     </div>
+  );
+}
+
+function TraceAction({
+  icon,
+  children,
+  onClick,
+}: {
+  icon: ReactNode;
+  children: ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="flex max-w-full rounded-md"
+      onClick={onClick}
+    >
+      <TraceLine>
+        <TraceIcon>{icon}</TraceIcon>
+        <TraceTitle>{children}</TraceTitle>
+        <ChevronRightIcon className="size-3.5 shrink-0" />
+      </TraceLine>
+    </button>
   );
 }
 
@@ -269,61 +314,29 @@ function Conversation({
             <TraceTitle>Read {session.file}</TraceTitle>
           </TraceLine>
         </Trace>
-        {/* Keep each step's space so the composer and the page below stay still during playback. */}
-        <div className="relative">
-          {step === 0 && <Working step={step} />}
-          <p className={cn('text-pretty', step >= 1 ? enter : 'invisible')}>
-            {session.diagnosis}
-          </p>
-        </div>
+        <DemoStep current={step} index={0}>
+          <p className="text-pretty">{session.diagnosis}</p>
+        </DemoStep>
         <Trace className="gap-2.5">
-          <div className="relative">
-            {step === 1 && <Working step={step} />}
-            <button
-              className={cn(
-                'flex max-w-full rounded-md',
-                step >= 2 ? enter : 'invisible',
-              )}
+          <DemoStep current={step} index={1}>
+            <TraceAction
+              icon={<CodeXmlIcon />}
               onClick={() => inspect('changes')}
             >
-              <TraceLine>
-                <TraceIcon>
-                  <CodeXmlIcon />
-                </TraceIcon>
-                <TraceTitle>Edited {session.file}</TraceTitle>
-                <ChevronRightIcon className="size-3.5 shrink-0" />
-              </TraceLine>
-            </button>
-          </div>
-          <div className="relative">
-            {step === 2 && <Working step={step} />}
-            <button
-              className={cn(
-                'flex max-w-full rounded-md',
-                step >= 3 ? enter : 'invisible',
-              )}
+              Edited {session.file}
+            </TraceAction>
+          </DemoStep>
+          <DemoStep current={step} index={2}>
+            <TraceAction
+              icon={<SquareTerminalIcon />}
               onClick={() => inspect('terminal')}
             >
-              <TraceLine>
-                <TraceIcon>
-                  <SquareTerminalIcon />
-                </TraceIcon>
-                <TraceTitle>
-                  Ran <code className="text-[13px]">{session.command}</code>
-                </TraceTitle>
-                <ChevronRightIcon className="size-3.5 shrink-0" />
-              </TraceLine>
-            </button>
-          </div>
+              Ran <code className="text-[13px]">{session.command}</code>
+            </TraceAction>
+          </DemoStep>
         </Trace>
-        <div className="relative">
-          {step === 3 && <Working step={step} />}
-          <div
-            className={cn(
-              'flex flex-col items-start gap-3',
-              step === done ? enter : 'invisible',
-            )}
-          >
+        <DemoStep current={step} index={3}>
+          <div className="flex flex-col items-start gap-3">
             <p className="text-pretty">{session.result}</p>
             <PullRequestChip
               title={session.title}
@@ -331,7 +344,7 @@ function Conversation({
               onClick={() => inspect('changes')}
             />
           </div>
-        </div>
+        </DemoStep>
       </div>
       <div className="mt-auto pt-7">
         <DropdownMenu>
@@ -374,7 +387,6 @@ function Conversation({
   );
 }
 
-/** A self-contained walkthrough. Keep the conversation in view until someone opens a tool. */
 export function SessionDemo() {
   const [session, setSession] = useState<DemoSession>(DEMO_SESSIONS[0]);
   const [collapsed, setCollapsed] = useState(false);
@@ -383,28 +395,32 @@ export function SessionDemo() {
   const [visible, setVisible] = useState(false);
   const frame = useRef<HTMLElement>(null);
   const reduceMotion = useReducedMotionConfig();
+  const finished = step === DONE;
 
   useEffect(() => {
+    const element = frame.current;
+    if (!element || finished) {
+      return;
+    }
+    const threshold = 0.25;
     const observer = new IntersectionObserver(
-      ([entry]) => setVisible(entry.intersectionRatio >= 0.25),
-      {
-        threshold: 0.25,
-      },
+      ([entry]) => setVisible(entry.intersectionRatio >= threshold),
+      { threshold },
     );
-    observer.observe(frame.current!);
+    observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [finished]);
 
   useEffect(() => {
-    if (!visible || step === done) {
+    if (!visible || finished) {
       return;
     }
     const timer = window.setTimeout(
-      () => setStep(reduceMotion ? done : step + 1),
-      reduceMotion ? 0 : steps[step].delay,
+      () => setStep(reduceMotion ? DONE : step + 1),
+      reduceMotion ? 0 : STEPS[step].delay,
     );
     return () => window.clearTimeout(timer);
-  }, [session, step, visible, reduceMotion]);
+  }, [session, step, visible, finished, reduceMotion]);
 
   function select(next: DemoSession) {
     setSession(next);
@@ -413,7 +429,7 @@ export function SessionDemo() {
   }
 
   function inspect(next: Panel) {
-    setStep(done);
+    setStep(DONE);
     setPanel(next);
     if (frame.current && frame.current.getBoundingClientRect().top < 0) {
       frame.current.scrollIntoView({ block: 'start' });
@@ -431,7 +447,7 @@ export function SessionDemo() {
       {sidebar && (
         <DemoSidebar
           session={session}
-          status={step === done ? 'PR_OPEN' : visible ? 'RUNNING' : 'QUEUED'}
+          status={finished ? 'PR_OPEN' : visible ? 'RUNNING' : 'QUEUED'}
           select={select}
           collapse={() => setCollapsed(true)}
         />
@@ -481,7 +497,7 @@ export function SessionDemo() {
               </DropdownMenuContent>
             </DropdownMenu>
             <div className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground">
-              {step === done ? (
+              {finished ? (
                 <TooltipButton
                   label="Replay demo"
                   onClick={() => select(session)}
@@ -493,7 +509,7 @@ export function SessionDemo() {
                   size="sm"
                   variant="ghost"
                   className="px-2 text-xs font-normal"
-                  onClick={() => setStep(done)}
+                  onClick={() => setStep(DONE)}
                 >
                   Skip
                 </Button>

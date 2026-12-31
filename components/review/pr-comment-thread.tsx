@@ -1,15 +1,16 @@
 'use client';
 
-import { createContext, useContext, useState, type ReactNode } from 'react';
 import { MessageSquareIcon } from 'lucide-react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
+
+import { Markdown } from '@/components/chat/markdown';
 import {
   CircleCheckIcon,
   ChevronRightIcon,
   DiffIcon,
   RotateCcwIcon,
 } from '@/components/common/contour';
-
-import { Markdown } from '@/components/chat/markdown';
+import { isComposing } from '@/components/prompt-input/text';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -127,7 +128,11 @@ export function PrCommentComposer({
   onSubmit: (body: string, pending: boolean, onSuccess: () => void) => void;
   className?: string;
 }) {
-  const { bodies, write } = useContext(Drafts)!;
+  const drafts = useContext(Drafts);
+  if (!drafts) {
+    throw new Error('PrCommentComposer requires CommentDrafts.');
+  }
+  const { bodies, write } = drafts;
   const body = bodies.get(draftKey) ?? '';
   const setBody = (value: string) => write(draftKey, value);
   const cancel = () => {
@@ -136,13 +141,14 @@ export function PrCommentComposer({
   };
   const primaryPending = mode === 'thread';
 
-  const submit = (pending: boolean) => {
-    const trimmed = body.trim();
-    if (!trimmed || busy) {
+  const trimmed = body.trim();
+  const canSubmit = !busy && !!trimmed;
+  function submit(pending: boolean) {
+    if (!canSubmit) {
       return;
     }
     onSubmit(trimmed, pending, () => setBody(''));
-  };
+  }
 
   const insertSuggestion = () => {
     const block = `\`\`\`suggestion\n${suggestionSeed}\n\`\`\`\n`;
@@ -171,6 +177,9 @@ export function PrCommentComposer({
         rows={3}
         className="min-h-18 text-sm"
         onKeyDown={event => {
+          if (isComposing(event.nativeEvent)) {
+            return;
+          }
           if (event.key === 'Escape' && !busy) {
             event.stopPropagation();
             cancel();
@@ -210,13 +219,13 @@ export function PrCommentComposer({
               type="button"
               size="xs"
               variant="outline"
-              disabled={busy || !body.trim()}
+              disabled={!canSubmit}
               onClick={() => submit(false)}
             >
               Add single comment
             </Button>
           )}
-          <Button type="submit" size="xs" disabled={busy || !body.trim()}>
+          <Button type="submit" size="xs" disabled={!canSubmit}>
             {mode === 'reply'
               ? 'Reply'
               : hasPendingReview
@@ -251,6 +260,7 @@ export function PrCommentThread({
   const [expanded, setExpanded] = useState(false);
   const [replyOpen, setReplyOpen] = useState(false);
   const collapsed = thread.isResolved && !expanded;
+  const { id: threadId } = thread;
   const rootCommentId = thread.comments[0]?.id;
 
   if (collapsed) {
@@ -298,8 +308,8 @@ export function PrCommentThread({
         </div>
       )}
       <div className="flex flex-col gap-3">
-        {thread.comments.map((comment, idx) => (
-          <div key={comment.id || idx} className="flex min-w-0 gap-2.5">
+        {thread.comments.map(comment => (
+          <div key={comment.id} className="flex min-w-0 gap-2.5">
             <Avatar className="mt-0.5 size-6 shrink-0">
               <AvatarImage
                 src={comment.author?.avatarUrl}
@@ -352,7 +362,7 @@ export function PrCommentThread({
               Reply
             </Button>
           )}
-          {thread.id &&
+          {threadId &&
             (thread.isResolved
               ? thread.viewerCanUnresolve
               : thread.viewerCanResolve) && (
@@ -361,7 +371,7 @@ export function PrCommentThread({
                 size="xs"
                 variant="ghost"
                 disabled={resolving}
-                onClick={() => onResolve(thread.id!, !thread.isResolved)}
+                onClick={() => onResolve(threadId, !thread.isResolved)}
               >
                 {thread.isResolved ? <RotateCcwIcon /> : <CircleCheckIcon />}
                 {thread.isResolved ? 'Unresolve' : 'Resolve'}

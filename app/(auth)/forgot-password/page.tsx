@@ -1,7 +1,8 @@
-import { PasswordRecovery } from '@/components/auth/password-recovery';
-import { BRAND } from '@/lib/brand';
+import type { Metadata } from 'next';
 
-export const metadata = { title: `Forgot password · ${BRAND.name}` };
+import { PasswordRecovery } from '@/components/auth/password-recovery';
+
+export const metadata: Metadata = { title: 'Forgot password' };
 
 export default function ForgotPasswordPage() {
   return <PasswordRecovery mode="request" />;

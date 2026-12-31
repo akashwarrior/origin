@@ -1,21 +1,10 @@
 'use client';
 
-import { useEffect, useEffectEvent, useSyncExternalStore } from 'react';
+import { useEffect, useEffectEvent } from 'react';
 
-import { isApplePlatform, matchesHotkey } from '@/lib/hotkey';
+import { matchesHotkey } from '@/lib/hotkey';
 
-const subscribeNothing = () => () => {};
-
-/** Whether shortcuts use Apple's modifiers; false on the server. */
-export function useIsApple() {
-  return useSyncExternalStore(subscribeNothing, isApplePlatform, () => false);
-}
-
-/**
- * Window-wide shortcuts. A handler that returns `false` lets the key through; otherwise its default
- * is prevented, so other listeners skip it. `capture` handles keys before focused widgets (the
- * terminal, the editor) see them.
- */
+// Returning false lets the focused widget handle the shortcut.
 export function useHotkeys(
   bindings: Record<string, (event: KeyboardEvent) => void | false>,
   {

@@ -1,6 +1,11 @@
 import { symmetricEncrypt } from 'better-auth/crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { listInstallations, prepareRepositoryReader } from './app.server';
+
+import {
+  listInstallations,
+  prepareRepositoryReader,
+  publishingToken,
+} from './app.server';
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock('server-only', () => ({}));
@@ -58,7 +63,7 @@ it("limits sandbox access to reading the selected repository's contents", async 
   expect(jwt).toMatch(/\.test-signature$/);
   expect(endpoint).toBe('/app/installations/7/access_tokens');
   expect(options.method).toBe('POST');
-  expect(JSON.parse(options.body)).toEqual({
+  expect(options.body).toEqual({
     repository_ids: [42],
     permissions: { contents: 'read' },
   });
@@ -101,4 +106,23 @@ it('includes installations on subsequent GitHub pages', async () => {
     'second',
   ]);
   expect(request.mock.calls[1][1]).toContain('page=2');
+});
+
+it('shares a publishing token only within the requested repository', async () => {
+  const expires_at = new Date(Date.now() + 3_600_000).toISOString();
+  request.mockImplementation(async (_token, path, options) => {
+    if (path.endsWith('/installation')) {
+      return { data: { id: 7 } };
+    }
+    const { repositories, permissions } = options.body;
+    expect(permissions).toEqual({ pull_requests: 'write' });
+    return { data: { token: repositories.join(','), expires_at } };
+  });
+  const tokens = await Promise.all([
+    publishingToken('acme/web'),
+    publishingToken('Acme/web'),
+    publishingToken('acme/api'),
+  ]);
+  expect(tokens).toEqual(['web', 'web', 'api']);
+  expect(request).toHaveBeenCalledTimes(4);
 });

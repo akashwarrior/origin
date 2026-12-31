@@ -1,26 +1,26 @@
 import type { Metadata } from 'next';
 import { Inter } from 'next/font/google';
 
-import './globals.css';
 import { Providers } from '@/components/providers';
 import { BRAND } from '@/lib/brand';
-import { cn } from '@/lib/utils';
+import './globals.css';
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
 
 export const metadata: Metadata = {
-  title: BRAND.name,
+  title: {
+    default: BRAND.name,
+    template: `%s · ${BRAND.name}`,
+  },
   description: BRAND.description,
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{ children: React.ReactNode }>) {
+export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
     <html
       lang="en"
       suppressHydrationWarning
-      className={cn('font-sans', inter.variable)}
+      className={`font-sans ${inter.variable}`}
     >
       <body>
         <Providers>{children}</Providers>

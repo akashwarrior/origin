@@ -7,6 +7,7 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -17,16 +18,14 @@ import {
   PR_FILES_PER_PAGE,
   VIEWED_PATH_LIMIT,
   pullApiBase,
-} from '@/lib/github/pull-request-review';
-import type {
-  InlineCommentInput,
-  MergeMethod,
-  PullRequestActivity,
-  PullRequestFile,
-  PullRequestFilesPayload,
-  PullRequestRef,
-  PullRequestSummary,
-  ReviewEvent,
+  type InlineCommentInput,
+  type MergeMethod,
+  type PullRequestActivity,
+  type PullRequestFile,
+  type PullRequestFilesPayload,
+  type PullRequestRef,
+  type PullRequestSummary,
+  type ReviewEvent,
 } from '@/lib/github/pull-request-review';
 import { fetchJson, keys, sendJson } from '@/lib/queries';
 import { DEFAULT_MACHINE } from '@/lib/sessions/machines';
@@ -57,8 +56,20 @@ export function usePullRequestActivity(ref: PullRequestRef) {
   });
 }
 
-// Fetch independently so one slow GitHub page cannot block its neighbors.
-// Reserve one extra slot for a direct jump while background reads are busy.
+function refreshDetails(
+  client: QueryClient,
+  { owner, repo, number }: PullRequestRef,
+  cancelRefetch = true,
+) {
+  for (const section of ['summary', 'activity']) {
+    void client.invalidateQueries(
+      { queryKey: keys.pull(owner, repo, number, section) },
+      { cancelRefetch },
+    );
+  }
+}
+
+// Reserve one extra slot for a jump to a file while background reads are busy.
 const BACKGROUND_REQUESTS = 5;
 
 function createFileLoader(url: string, base: string, head: string) {
@@ -68,43 +79,45 @@ function createFileLoader(url: string, base: string, head: string) {
 
   function drain() {
     while (waiting.size && active < BACKGROUND_REQUESTS) {
-      const page = [...waiting.keys()].sort(
-        (a, b) => Math.abs(a - target) - Math.abs(b - target),
-      )[0];
-      waiting.get(page)!();
+      let nearest = Infinity;
+      for (const page of waiting.keys()) {
+        if (Math.abs(page - target) < Math.abs(nearest - target)) {
+          nearest = page;
+        }
+      }
+      waiting.get(nearest)!();
     }
     if (active === BACKGROUND_REQUESTS) {
       waiting.get(target)?.();
     }
   }
 
-  function load(page: number, signal: AbortSignal) {
-    return new Promise<PullRequestFilesPayload>((resolve, reject) => {
+  async function load(page: number, signal: AbortSignal) {
+    signal.throwIfAborted();
+    await new Promise<void>((resolve, reject) => {
       const cancel = () => {
         waiting.delete(page);
         reject(signal.reason);
       };
-      if (signal.aborted) {
-        return cancel();
-      }
       signal.addEventListener('abort', cancel, { once: true });
       waiting.set(page, () => {
         waiting.delete(page);
         signal.removeEventListener('abort', cancel);
         active++;
-        fetchJson<PullRequestFilesPayload>(
-          `${url}/files?page=${page}&base=${base}&head=${head}`,
-          'Failed to load changed files',
-          signal,
-        )
-          .then(resolve, reject)
-          .finally(() => {
-            active--;
-            drain();
-          });
+        resolve();
       });
       drain();
     });
+    try {
+      return await fetchJson<PullRequestFilesPayload>(
+        `${url}/files?page=${page}&base=${base}&head=${head}`,
+        'Failed to load changed files',
+        signal,
+      );
+    } finally {
+      active--;
+      drain();
+    }
   }
 
   function prioritize(index: number) {
@@ -119,7 +132,10 @@ function createFileLoader(url: string, base: string, head: string) {
   return { load, prioritize };
 }
 
-type FilePage = { files: PullRequestFile[]; patches: Map<string, string> };
+interface FilePage {
+  files: PullRequestFile[];
+  patches: Map<string, string>;
+}
 
 function combineFilePages(results: UseQueryResult<FilePage>[]) {
   return results.map(({ data, isError, refetch }) => ({
@@ -144,16 +160,8 @@ export function usePullRequestFiles(
   const { owner, repo, number } = ref;
   const { loader, order, queries } = useMemo(() => {
     const loader = createFileLoader(url, base, head);
-    const refresh = () => {
-      void client.invalidateQueries(
-        { queryKey: keys.pull(owner, repo, number, 'summary') },
-        { cancelRefetch: false },
-      );
-      void client.invalidateQueries(
-        { queryKey: keys.pull(owner, repo, number, 'activity') },
-        { cancelRefetch: false },
-      );
-    };
+    const refresh = () =>
+      refreshDetails(client, { owner, repo, number }, false);
     // Start both ends immediately, then work forward from the first page.
     const order = Array.from({ length: pageCount }, (_, index) => index + 1);
     if (pageCount > 2) {
@@ -171,8 +179,13 @@ export function usePullRequestFiles(
         String(page),
       ),
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
-        const data = await loader.load(page, signal).catch(error => {
-          if (error?.status === 409 && !signal.aborted) {
+        const data = await loader.load(page, signal).catch((error: unknown) => {
+          if (
+            error instanceof Error &&
+            'status' in error &&
+            error.status === 409 &&
+            !signal.aborted
+          ) {
             refresh();
           }
           throw error;
@@ -236,7 +249,6 @@ export function usePullRequestFiles(
 
 export type ReviewFiles = ReturnType<typeof usePullRequestFiles>;
 
-/** Lazily loads one file's full content at `headSha` only when the user asks to expand context on that file. */
 export function usePullRequestFileContent(
   ref: PullRequestRef,
   headSha: string,
@@ -266,23 +278,18 @@ export function usePullRequestFileContent(
 export function usePullRequestMutations(ref: PullRequestRef) {
   const client = useQueryClient();
   const base = pullApiBase(ref);
-  const summaryKey = keys.pull(ref.owner, ref.repo, ref.number, 'summary');
   const activityKey = keys.pull(ref.owner, ref.repo, ref.number, 'activity');
   const invalidateActivity = () =>
     client.invalidateQueries({ queryKey: activityKey });
-  const invalidateDetails = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: summaryKey }),
-      client.invalidateQueries({ queryKey: activityKey }),
-    ]);
+  const invalidateDetails = () => refreshDetails(client, ref);
 
   const invalidatePull = () => {
-    void invalidateDetails();
+    invalidateDetails();
     void client.invalidateQueries({ queryKey: ['github', 'pulls'] });
   };
   const refreshOnConflict = (error: Error) => {
     if ('status' in error && error.status === 409) {
-      void invalidateDetails();
+      invalidateDetails();
     }
   };
 
@@ -306,30 +313,29 @@ export function usePullRequestMutations(ref: PullRequestRef) {
     },
     onMutate: async ({ paths, viewed }) => {
       await client.cancelQueries({ queryKey: activityKey });
-      const previous = client.getQueryData<PullRequestActivity>(activityKey);
-      client.setQueryData<PullRequestActivity>(activityKey, current => {
-        if (!current) {
-          return current;
+      const activity = client.getQueryData<PullRequestActivity>(activityKey);
+      if (!activity) {
+        return;
+      }
+      const viewedFiles = new Set(activity.viewedFiles);
+      for (const path of paths) {
+        if (viewed) {
+          viewedFiles.add(path);
+        } else {
+          viewedFiles.delete(path);
         }
-        const set = new Set(current.viewedFiles);
-        for (const p of paths) {
-          if (viewed) {
-            set.add(p);
-          } else {
-            set.delete(p);
-          }
-        }
-        return { ...current, viewedFiles: [...set] };
+      }
+      client.setQueryData(activityKey, {
+        ...activity,
+        viewedFiles: [...viewedFiles],
       });
-      return { previous };
+      return activity.viewedFiles;
     },
-    onError: (_error, _vars, ctx) => {
-      const previous = ctx?.previous;
-      if (previous) {
+    onError: (_error, _vars, viewedFiles) => {
+      if (viewedFiles) {
         client.setQueryData<PullRequestActivity>(
           activityKey,
-          current =>
-            current && { ...current, viewedFiles: previous.viewedFiles },
+          current => current && { ...current, viewedFiles },
         );
       }
     },
@@ -337,9 +343,7 @@ export function usePullRequestMutations(ref: PullRequestRef) {
       // A failed batch can be partly applied. Reconcile it before another write,
       // but let successful clicks continue while the activity refresh runs.
       const refresh = invalidateActivity();
-      if (error) {
-        return refresh;
-      }
+      return error ? refresh : undefined;
     },
   });
 
@@ -353,7 +357,7 @@ export function usePullRequestMutations(ref: PullRequestRef) {
       ),
     onSuccess: () => {
       toast.success('Comment posted');
-      void invalidateDetails();
+      invalidateDetails();
     },
   });
 
@@ -373,7 +377,7 @@ export function usePullRequestMutations(ref: PullRequestRef) {
       if (vars.pending) {
         void invalidateActivity();
       } else {
-        void invalidateDetails();
+        invalidateDetails();
       }
     },
   });
@@ -386,30 +390,37 @@ export function usePullRequestMutations(ref: PullRequestRef) {
         { kind: 'reply', ...payload },
         'Failed to post reply',
       ),
-    onSuccess: () => void invalidateDetails(),
+    onSuccess: invalidateDetails,
   });
+
+  function setThreadResolved(threadId: string, isResolved: boolean) {
+    client.setQueryData<PullRequestActivity>(
+      activityKey,
+      activity =>
+        activity && {
+          ...activity,
+          threads: activity.threads.map(thread =>
+            thread.id === threadId ? { ...thread, isResolved } : thread,
+          ),
+        },
+    );
+  }
 
   const resolveThread = useMutation({
     mutationFn: (payload: { threadId: string; resolved: boolean }) =>
       sendJson(`${base}/threads`, 'PATCH', payload, 'Failed to update thread'),
     onMutate: async ({ threadId, resolved }) => {
       await client.cancelQueries({ queryKey: activityKey });
-      const previous = client.getQueryData<PullRequestActivity>(activityKey);
-      client.setQueryData<PullRequestActivity>(activityKey, current =>
-        current
-          ? {
-              ...current,
-              threads: current.threads.map(t =>
-                t.id === threadId ? { ...t, isResolved: resolved } : t,
-              ),
-            }
-          : current,
-      );
-      return { previous };
+      const activity = client.getQueryData<PullRequestActivity>(activityKey);
+      const thread = activity?.threads.find(thread => thread.id === threadId);
+      if (thread) {
+        setThreadResolved(threadId, resolved);
+      }
+      return thread?.isResolved;
     },
-    onError: (_error, _vars, ctx) => {
-      if (ctx?.previous) {
-        client.setQueryData(activityKey, ctx.previous);
+    onError: (_error, { threadId }, previous) => {
+      if (previous !== undefined) {
+        setThreadResolved(threadId, previous);
       }
     },
     onSettled: () => void invalidateActivity(),
@@ -487,7 +498,6 @@ export function usePullRequestMutations(ref: PullRequestRef) {
   };
 }
 
-/** Creates an Origin coding session checked out on this PR's repo & branch and hands it a starting prompt. */
 export function useOpenPullRequestInSession() {
   const router = useRouter();
   const client = useQueryClient();

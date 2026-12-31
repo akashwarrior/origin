@@ -1,5 +1,6 @@
 'use client';
 
+import { useTheme } from 'next-themes';
 import {
   memo,
   useCallback,
@@ -13,23 +14,14 @@ import {
   type RefObject,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { useTheme } from 'next-themes';
+
 import {
   CheckIcon,
   Columns2Icon,
   FileDiffIcon,
   Rows2Icon,
 } from '@/components/common/contour';
-
 import { Placeholder } from '@/components/common/states';
-import {
-  COLLAPSED_CARD_HEIGHT,
-  DiffCardSkeleton,
-  DiffWorkerPool,
-  estimateExpandedHeight,
-  FileDiffCard,
-  type DraftSite,
-} from '@/components/review/pr-diff-card';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -44,6 +36,15 @@ import {
   type PullRequestSummary,
   type ReviewThread,
 } from '@/lib/github/pull-request-review';
+
+import {
+  COLLAPSED_CARD_HEIGHT,
+  DiffCardSkeleton,
+  DiffWorkerPool,
+  estimateExpandedHeight,
+  FileDiffCard,
+  type DraftSite,
+} from './pr-diff-card';
 
 const EMPTY_THREADS: ReviewThread[] = [];
 const CARD_GAP = 12;
@@ -99,7 +100,11 @@ export const PrDiffSection = memo(function PrDiffSection({
   creatingComment: boolean;
   replying: boolean;
   resolving: boolean;
-  onSetViewed: (paths: string[], viewed: boolean) => void;
+  onSetViewed: (
+    paths: string[],
+    viewed: boolean,
+    onSuccess?: () => void,
+  ) => void;
   onCreateComment: (payload: InlineCommentInput, onSuccess: () => void) => void;
   onReply: (commentId: string, body: string, onSuccess: () => void) => void;
   onResolve: (threadId: string, resolved: boolean) => void;
@@ -110,9 +115,7 @@ export const PrDiffSection = memo(function PrDiffSection({
   const themeType = resolvedTheme === 'dark' ? 'dark' : 'light';
   const [diffStyle, setDiffStyle] = useState<'unified' | 'split'>('unified');
   const [collapseMode, setCollapseMode] = useState<CollapseMode>('default');
-  const [collapsedOverride, setCollapsedOverride] = useState<
-    Record<string, boolean>
-  >({});
+  const [overrides, setOverrides] = useState(() => new Map<string, boolean>());
   const [draft, setDraft] = useState<DraftSite | null>(null);
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -129,132 +132,100 @@ export const PrDiffSection = memo(function PrDiffSection({
   const jumpTarget = useRef<string | null>(null);
 
   const viewedSet = useMemo(
-    () => new Set(activity?.viewedFiles ?? []),
+    () => new Set(activity?.viewedFiles),
     [activity?.viewedFiles],
   );
 
-  const threadsByPath = useMemo(() => {
-    const map = new Map<string, ReviewThread[]>();
-    for (const thread of activity?.threads ?? []) {
-      const threads = map.get(thread.path);
-      if (threads) {
-        threads.push(thread);
-      } else {
-        map.set(thread.path, [thread]);
-      }
-    }
-    return map;
-  }, [activity?.threads]);
-
-  // Only genuinely huge or generated/lockfiles auto-collapse; normal files always start expanded.
-  const autoCollapsedSet = useMemo(() => {
-    const set = new Set<string>();
-    for (const file of files) {
-      if (isLargeOrGeneratedFile(file, patches[file.path] ?? null)) {
-        set.add(file.path);
-      }
-    }
-    return set;
-  }, [files, patches]);
-
-  const isFileCollapsed = useCallback(
-    (path: string) => {
-      if (Object.hasOwn(collapsedOverride, path)) {
-        return collapsedOverride[path];
-      }
-      if (collapseMode === 'collapsed') {
-        return true;
-      }
-      if (collapseMode === 'expanded') {
-        return false;
-      }
-      return viewedSet.has(path) || autoCollapsedSet.has(path);
-    },
-    [collapsedOverride, collapseMode, viewedSet, autoCollapsedSet],
+  const threadsByPath = useMemo(
+    () => Map.groupBy(activity?.threads ?? [], thread => thread.path),
+    [activity?.threads],
   );
+
+  const setCollapsed = useCallback((path: string, collapsed: boolean) => {
+    setOverrides(current => new Map(current).set(path, collapsed));
+  }, []);
 
   // Approximate pending pages from the visible size of loaded files. Counting
   // all the lines of a collapsed generated file would badly distort the thumb.
-  const { estimates, virtual, pendingHeight } = useMemo(() => {
-    let height = 0;
-    let size = 0;
-    const estimates = slots.map(file => {
-      if (!file) {
-        return 0;
-      }
-      const patch = patches[file.path] ?? null;
-      size += patch?.length ?? 0;
-      const estimate = isFileCollapsed(file.path)
-        ? COLLAPSED_CARD_HEIGHT
-        : estimateExpandedHeight(file, patch, diffStyle === 'split');
-      height += estimate;
-      return estimate;
-    });
-    const averageChanges =
-      (summary.stats.additions + summary.stats.deletions) /
-      Math.max(1, slots.length);
-    const initialHeight = Math.min(
-      1500,
-      Math.max(240, 180 + averageChanges * 20),
-    );
-    const pendingHeight =
-      collapseMode === 'collapsed'
-        ? COLLAPSED_CARD_HEIGHT
-        : Math.round(
-            files.length ? Math.max(120, height / files.length) : initialHeight,
-          );
-    return {
-      estimates,
-      pendingHeight,
-      virtual:
-        slots.length > MAX_STATIC_FILES ||
-        height > MAX_STATIC_HEIGHT ||
-        size > MAX_STATIC_PATCH_SIZE,
-    };
-  }, [
-    slots,
-    patches,
-    diffStyle,
-    isFileCollapsed,
-    summary.stats.additions,
-    summary.stats.deletions,
-    collapseMode,
-    files.length,
-  ]);
+  const { cards, virtual, pendingHeight, viewedCount, allCollapsed } =
+    useMemo(() => {
+      let height = 0;
+      let size = 0;
+      let viewedCount = 0;
+      let allCollapsed = files.length > 0;
+      const cards = slots.map(file => {
+        if (!file) {
+          return null;
+        }
+        const { path } = file;
+        const patch = patches[path] ?? null;
+        const viewed = viewedSet.has(path);
+        const autoCollapsed = isLargeOrGeneratedFile(file, patch);
+        const collapsed =
+          overrides.get(path) ??
+          (collapseMode === 'default'
+            ? viewed || autoCollapsed
+            : collapseMode === 'collapsed');
+        const estimate = collapsed
+          ? COLLAPSED_CARD_HEIGHT
+          : estimateExpandedHeight(file, patch, diffStyle === 'split');
+        if (viewed) {
+          viewedCount++;
+        }
+        allCollapsed &&= collapsed;
+        size += patch?.length ?? 0;
+        height += estimate;
+        return { file, patch, viewed, autoCollapsed, collapsed, estimate };
+      });
+      const averageChanges =
+        (summary.stats.additions + summary.stats.deletions) /
+        Math.max(1, slots.length);
+      const initialHeight = Math.min(
+        1500,
+        Math.max(240, 180 + averageChanges * 20),
+      );
+      const pendingHeight =
+        collapseMode === 'collapsed'
+          ? COLLAPSED_CARD_HEIGHT
+          : Math.round(
+              files.length
+                ? Math.max(120, height / files.length)
+                : initialHeight,
+            );
+      return {
+        cards,
+        allCollapsed,
+        viewedCount,
+        pendingHeight,
+        virtual:
+          slots.length > MAX_STATIC_FILES ||
+          height > MAX_STATIC_HEIGHT ||
+          size > MAX_STATIC_PATCH_SIZE,
+      };
+    }, [
+      slots,
+      patches,
+      diffStyle,
+      overrides,
+      viewedSet,
+      summary.stats.additions,
+      summary.stats.deletions,
+      collapseMode,
+      files.length,
+    ]);
 
-  const layout = useMemo(() => {
-    const offsets = new Float64Array(slots.length + 1);
-    let viewedCount = 0;
-    let allCollapsed = files.length > 0;
-    for (let i = 0; i < slots.length; i++) {
-      const file = slots[i];
-      if (!file) {
-        offsets[i + 1] = offsets[i] + pendingHeight + CARD_GAP;
-        continue;
-      }
-      const path = file.path;
-      if (viewedSet.has(path)) {
-        viewedCount++;
-      }
-      const collapsed = isFileCollapsed(path);
-      if (!collapsed) {
-        allCollapsed = false;
-      }
-      const height = collapsed
-        ? COLLAPSED_CARD_HEIGHT
-        : (measuredHeights.get(path) ?? estimates[i]);
-      offsets[i + 1] = offsets[i] + height + CARD_GAP;
+  const offsets = useMemo(() => {
+    const offsets = new Float64Array(cards.length + 1);
+    for (const [index, card] of cards.entries()) {
+      const height = !card
+        ? pendingHeight
+        : card.collapsed
+          ? COLLAPSED_CARD_HEIGHT
+          : (measuredHeights.get(card.file.path) ?? card.estimate);
+      offsets[index + 1] = offsets[index] + height + CARD_GAP;
     }
-    return { offsets, viewedCount, allCollapsed };
-  }, [
-    slots,
-    files.length,
-    estimates,
-    pendingHeight,
-    isFileCollapsed,
-    measuredHeights,
-    viewedSet,
-  ]);
+    return offsets;
+  }, [cards, pendingHeight, measuredHeights]);
 
   useLayoutEffect(() => {
     if (!virtual) {
@@ -265,12 +236,12 @@ export const PrDiffSection = memo(function PrDiffSection({
       // so React can replay the update without dropping measurements.
       const updates = new Map<string, number>();
       for (const entry of entries) {
-        const el = entry.target as HTMLElement;
-        const path = el.dataset.filePath;
+        const el = entry.target;
+        const path = el.getAttribute('data-file-path');
         const height = entry.borderBoxSize[0].blockSize;
         if (
           path &&
-          el.dataset.collapsed === 'false' &&
+          el.getAttribute('data-collapsed') === 'false' &&
           height > COLLAPSED_CARD_HEIGHT + 1
         ) {
           updates.set(path, height);
@@ -319,21 +290,24 @@ export const PrDiffSection = memo(function PrDiffSection({
 
   // A pending page can turn out to be much taller or shorter than its estimate.
   // Keep the same file under the viewport, or stay at the end if the user jumped there.
-  const previousLayout = useRef({ slots, offsets: layout.offsets });
+  const previousLayout = useRef({ slots, offsets });
   const position = useRef({ top: 0, scrollTop: 0, atEnd: false });
   const syncWindow = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     const prev = previousLayout.current;
-    previousLayout.current = { slots, offsets: layout.offsets };
+    previousLayout.current = { slots, offsets };
     const scroller = scrollContainerRef.current;
     const list = listRef.current;
-    if (!scroller || !list || !virtual || prev.slots.length !== slots.length) {
+    if (
+      !scroller ||
+      !list ||
+      !virtual ||
+      slots === prev.slots ||
+      prev.slots.length !== slots.length
+    ) {
       return;
     }
     const { top, scrollTop, atEnd } = position.current;
-    if (slots === prev.slots) {
-      return;
-    }
 
     // A drag/wheel may have moved the viewport before its scroll event fired.
     // Never undo that input with an older anchor.
@@ -348,20 +322,20 @@ export const PrDiffSection = memo(function PrDiffSection({
         );
         const within = Math.min(
           top - prev.offsets[index],
-          layout.offsets[index + 1] - layout.offsets[index] - 1,
+          offsets[index + 1] - offsets[index] - 1,
         );
         const listTop =
           list.getBoundingClientRect().top -
           scroller.getBoundingClientRect().top +
           scroller.scrollTop;
-        const target = listTop + layout.offsets[index] + within;
+        const target = listTop + offsets[index] + within;
         if (Math.abs(target - scroller.scrollTop) > 1) {
           scroller.scrollTop = target;
         }
       }
     }
     syncWindow.current?.();
-  }, [slots, layout.offsets, scrollContainerRef, virtual]);
+  }, [slots, offsets, scrollContainerRef, virtual]);
 
   useEffect(() => {
     const scroller = scrollContainerRef.current;
@@ -459,9 +433,9 @@ export const PrDiffSection = memo(function PrDiffSection({
           return;
         }
         jumpTarget.current = path;
-        setCollapsedOverride(prev => ({ ...prev, [path]: false }));
+        setCollapsed(path, false);
         if (virtual) {
-          const offset = layout.offsets[index];
+          const offset = offsets[index];
           const height = scrollContainerRef.current?.clientHeight ?? 0;
           setScrollWindow({
             top: Math.max(0, offset - 800),
@@ -471,7 +445,7 @@ export const PrDiffSection = memo(function PrDiffSection({
         }
       },
     }),
-    [indexByPath, layout, scrollContainerRef, virtual],
+    [indexByPath, offsets, scrollContainerRef, virtual, setCollapsed],
   );
 
   // Align the actual card after expansion, including when jumping to the last file.
@@ -489,9 +463,8 @@ export const PrDiffSection = memo(function PrDiffSection({
         scroller.getBoundingClientRect().top -
         16;
     }
-  }, [collapsedOverride, scrollContainerRef]);
+  }, [overrides, scrollContainerRef]);
 
-  const { offsets, viewedCount, allCollapsed } = layout;
   const startIndex = virtual
     ? Math.min(
         slots.length - 1,
@@ -504,33 +477,28 @@ export const PrDiffSection = memo(function PrDiffSection({
         Math.min(slots.length, upperBound(offsets, scrollWindow.bottom)),
       )
     : slots.length;
-  const visibleFiles = virtual ? slots.slice(startIndex, endIndex) : slots;
+  const visibleCards = virtual ? cards.slice(startIndex, endIndex) : cards;
   const allViewed = files.length > 0 && viewedCount === files.length;
 
-  const handleToggleCollapse = useCallback(
-    (path: string, collapsed: boolean) => {
-      setCollapsedOverride(prev => ({ ...prev, [path]: collapsed }));
-    },
-    [],
-  );
-
-  const handleToggleAllCollapse = useCallback(() => {
+  function toggleAll() {
     setCollapseMode(allCollapsed ? 'expanded' : 'collapsed');
-    setCollapsedOverride({});
-  }, [allCollapsed]);
+    setOverrides(new Map());
+  }
 
   const handleToggleViewed = useCallback(
     (path: string, next: boolean) => {
-      onSetViewed([path], next);
-      setCollapsedOverride(prev => ({ ...prev, [path]: next }));
+      onSetViewed([path], next, () => setCollapsed(path, next));
     },
-    [onSetViewed],
+    [onSetViewed, setCollapsed],
   );
 
-  const handleOpenDraft = useCallback((site: DraftSite) => {
-    setCollapsedOverride(prev => ({ ...prev, [site.path]: false }));
-    setDraft(site);
-  }, []);
+  const handleOpenDraft = useCallback(
+    (site: DraftSite) => {
+      setCollapsed(site.path, false);
+      setDraft(site);
+    },
+    [setCollapsed],
+  );
 
   const handleCancelDraft = useCallback(() => setDraft(null), []);
 
@@ -574,6 +542,7 @@ export const PrDiffSection = memo(function PrDiffSection({
           <div className="flex flex-wrap items-center gap-1.5">
             <ToggleGroup
               size="sm"
+              aria-label="Diff layout"
               variant="outline"
               value={[diffStyle]}
               onValueChange={(value: string[]) => {
@@ -594,11 +563,7 @@ export const PrDiffSection = memo(function PrDiffSection({
             </ToggleGroup>
             {files.length > 0 && (
               <>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={handleToggleAllCollapse}
-                >
+                <Button size="sm" variant="ghost" onClick={toggleAll}>
                   {allCollapsed ? 'Expand all' : 'Collapse all'}
                 </Button>
                 <Button
@@ -631,7 +596,11 @@ export const PrDiffSection = memo(function PrDiffSection({
               <Button
                 size="xs"
                 variant="outline"
-                onClick={() => failed.forEach(retry => retry())}
+                onClick={() => {
+                  for (const retry of failed.values()) {
+                    retry();
+                  }
+                }}
               >
                 Retry
               </Button>
@@ -668,9 +637,9 @@ export const PrDiffSection = memo(function PrDiffSection({
               paddingBottom: offsets[slots.length] - offsets[endIndex],
             }}
           >
-            {visibleFiles.map((file, i) => {
+            {visibleCards.map((card, i) => {
               const index = startIndex + i;
-              if (!file) {
+              if (!card) {
                 return (
                   <DiffCardSkeleton
                     key={`pending:${index}`}
@@ -681,9 +650,14 @@ export const PrDiffSection = memo(function PrDiffSection({
                   />
                 );
               }
-              const viewed = viewedSet.has(file.path);
-              const autoCollapsed = autoCollapsedSet.has(file.path);
-              const collapsed = isFileCollapsed(file.path);
+              const {
+                file,
+                patch,
+                viewed,
+                autoCollapsed,
+                collapsed,
+                estimate,
+              } = card;
               return (
                 <FileDiffCard
                   key={file.path}
@@ -691,9 +665,9 @@ export const PrDiffSection = memo(function PrDiffSection({
                   headSha={summary.head.sha}
                   baseSha={summary.base.sha}
                   file={file}
-                  patch={patches[file.path] ?? null}
+                  patch={patch}
                   autoCollapsed={autoCollapsed}
-                  estimatedHeight={estimates[index]}
+                  estimatedHeight={estimate}
                   deferHighlight={virtual && scrollWindow.fast}
                   diffStyle={diffStyle}
                   themeType={themeType}
@@ -707,7 +681,7 @@ export const PrDiffSection = memo(function PrDiffSection({
                   replying={replying}
                   resolving={resolving}
                   onRegisterNode={handleRegisterNode}
-                  onToggleCollapse={handleToggleCollapse}
+                  onToggleCollapse={setCollapsed}
                   onToggleViewed={handleToggleViewed}
                   onOpenDraft={handleOpenDraft}
                   onCancelDraft={handleCancelDraft}

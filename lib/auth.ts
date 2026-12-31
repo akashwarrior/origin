@@ -6,56 +6,42 @@ import { prismaAdapter } from 'better-auth/adapters/prisma';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { cache } from 'react';
+
 import { emailPasswordOptions } from '@/lib/password-reset.server';
 import prisma from '@/lib/prisma';
 
-/**
- * Sign-in providers whose OAuth app is configured; the others are left out (and their buttons hidden).
- * GitHub is the Origin GitHub App's own sign-in: signing in with it, or connecting it later from
- * Settings, leaves the user token the app's GitHub features use (see lib/github/app.server.ts).
- */
+function oauthCredentials(clientId?: string, clientSecret?: string) {
+  return clientId && clientSecret ? { clientId, clientSecret } : undefined;
+}
+
 const providers = {
-  github: {
-    clientId: process.env.GITHUB_CLIENT_ID,
-    clientSecret: process.env.GITHUB_CLIENT_SECRET,
-  },
-  google: {
-    clientId: process.env.GOOGLE_CLIENT_ID,
-    clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-  },
+  github: oauthCredentials(
+    process.env.GITHUB_CLIENT_ID,
+    process.env.GITHUB_CLIENT_SECRET,
+  ),
+  google: oauthCredentials(
+    process.env.GOOGLE_CLIENT_ID,
+    process.env.GOOGLE_CLIENT_SECRET,
+  ),
 };
 
 export type SocialProvider = keyof typeof providers;
 export const socialProviders = (
   Object.keys(providers) as SocialProvider[]
-).filter(name => providers[name].clientId && providers[name].clientSecret);
-
-const baseurl = process.env.BETTER_AUTH_URL || 'http://localhost:3000';
+).filter(name => providers[name]);
 
 export const auth = betterAuth<BetterAuthOptions>({
   secret: process.env.BETTER_AUTH_SECRET,
-  baseURL: baseurl,
-
-  database: prismaAdapter(prisma, {
-    provider: 'postgresql',
-  }),
-
+  baseURL: process.env.BETTER_AUTH_URL || 'http://localhost:3000',
+  database: prismaAdapter(prisma, { provider: 'postgresql' }),
   emailAndPassword: emailPasswordOptions(),
-
-  socialProviders: Object.fromEntries(
-    socialProviders.map(name => [
-      name,
-      providers[name] as { clientId: string; clientSecret: string },
-    ]),
-  ),
-
+  socialProviders: providers,
   account: {
     encryptOAuthTokens: true,
     accountLinking: {
       enabled: true,
-      // Signing in with GitHub, then Google, with the same verified email reaches the same account.
-      trustedProviders: Object.keys(providers),
-      // Connecting GitHub from Settings links it whatever its email: the person is already signed in.
+      trustedProviders: socialProviders,
+      // GitHub accounts linked from Settings can have a different email.
       allowDifferentEmails: true,
     },
   },
@@ -71,7 +57,6 @@ export const getServerSession = cache(async () =>
   auth.api.getSession({ headers: await headers() }),
 );
 
-/** The signed-in user, for pages that need one; anyone else is sent to sign in. */
 export async function requireServerUser() {
   const session = await getServerSession();
   if (!session) {

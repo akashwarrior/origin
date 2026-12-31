@@ -1,9 +1,11 @@
 'use client';
 
-import { useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { memo, useMemo, useState } from 'react';
+import { toast } from 'sonner';
+
 import {
   ArrowRightIcon,
   GitPullRequestIcon,
@@ -11,15 +13,11 @@ import {
   SearchIcon,
   XIcon,
 } from '@/components/common/contour';
-import { toast } from 'sonner';
-
 import { GitHubMark } from '@/components/common/github-mark';
 import { LoadingLines } from '@/components/common/states';
 import { TooltipButton } from '@/components/common/tooltip-button';
-import { CheckStatusIcon, PrStatusIcon } from '@/components/review/pr-badges';
-import { RepositoryFilter } from '@/components/review/repository-filter';
-import { Badge } from '@/components/ui/badge';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Empty,
@@ -39,8 +37,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { Spinner } from '@/components/ui/spinner';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { useGitHubAccount, useRepositories } from '@/hooks/use-sessions';
-import { BRAND } from '@/lib/brand';
+import { useGitHubRepositories } from '@/hooks/use-sessions';
 import { useConnectGitHub } from '@/lib/github/connect.client';
 import {
   parsePullRequestInput,
@@ -51,6 +48,9 @@ import { isOpenPull } from '@/lib/github/pull-state';
 import { pullsQuery, reviewScope } from '@/lib/queries';
 import { shortTimeAgo } from '@/lib/sessions/time';
 import { cn, errorMessage } from '@/lib/utils';
+
+import { CheckStatusIcon, PrStatusIcon } from './pr-badges';
+import { RepositoryFilter } from './repository-filter';
 
 const STATES = ['open', 'closed', 'all'] as const;
 type StateFilter = (typeof STATES)[number];
@@ -93,7 +93,7 @@ function Decision({ pull }: { pull: PullRequestListItem }) {
   return null;
 }
 
-function PullRow({ pull }: { pull: PullRequestListItem }) {
+const PullRow = memo(function PullRow({ pull }: { pull: PullRequestListItem }) {
   return (
     <Link
       href={pullRequestPath(pull)}
@@ -117,46 +117,90 @@ function PullRow({ pull }: { pull: PullRequestListItem }) {
       {pull.checkState && <CheckStatusIcon conclusion={pull.checkState} />}
       <time
         dateTime={pull.updatedAt}
-        suppressHydrationWarning
         className="w-8 text-right text-xs text-muted-foreground tabular-nums"
       >
         {shortTimeAgo(pull.updatedAt)}
       </time>
     </Link>
   );
+});
+
+function matchesSearch(pull: PullRequestListItem, term: string) {
+  return (
+    pull.title.toLowerCase().includes(term) ||
+    `${pull.owner}/${pull.repo}`.toLowerCase().includes(term) ||
+    pull.author?.login.toLowerCase().includes(term) ||
+    pull.headRef.toLowerCase().includes(term) ||
+    `#${pull.number}`.includes(term)
+  );
 }
 
-/** The review queue: pull requests across connected repositories, grouped by review requirements. */
+function GitHubSetup({ connected }: { connected: boolean }) {
+  const { connect, connecting } = useConnectGitHub();
+
+  return (
+    <Empty>
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <GitHubMark />
+        </EmptyMedia>
+        <EmptyTitle>
+          {connected ? 'Choose repositories to review' : 'Connect GitHub'}
+        </EmptyTitle>
+        <EmptyDescription>
+          {connected
+            ? 'Select the repositories you want to see here in GitHub settings.'
+            : 'Connect your GitHub account to see pull requests, review changes, and leave comments.'}
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        {connected ? (
+          <Button
+            nativeButton={false}
+            render={<Link href="/settings/github" />}
+          >
+            Open settings
+          </Button>
+        ) : (
+          <Button onClick={connect} disabled={connecting}>
+            {connecting ? <Spinner /> : <GitHubMark />}
+            Connect GitHub
+          </Button>
+        )}
+      </EmptyContent>
+    </Empty>
+  );
+}
+
 export function ReviewHome() {
   const router = useRouter();
-  const account = useGitHubAccount();
-  const connected = Boolean(account.data);
-  const installed = Boolean(account.data?.installations.length);
-  const repositories = useRepositories(account.isPending || installed);
+  const { account, installed, repositories } = useGitHubRepositories();
   const [repo, setRepo] = useState<string | null>(null);
   const [state, setState] = useState<StateFilter>('open');
   const [query, setQuery] = useState('');
-  const { connect, connecting } = useConnectGitHub();
 
-  const scope = repo
-    ? [repo]
-    : reviewScope(repositories.data?.repositories ?? []);
-  const enabled = scope.length > 0 && (account.isPending || installed);
+  const scope = !installed
+    ? []
+    : repo
+      ? [repo]
+      : reviewScope(repositories.data?.repositories ?? []);
+  const enabled = scope.length > 0;
   const open = useInfiniteQuery({ ...pullsQuery(scope, 'open'), enabled });
   const closed = useInfiniteQuery({
     ...pullsQuery(scope, 'closed'),
     enabled: enabled && (state !== 'open' || !open.isPending),
   });
-  const lists = {
-    open: open.data?.pages.flatMap(page => page.pulls) ?? [],
-    closed: closed.data?.pages.flatMap(page => page.pulls) ?? [],
-  };
-  const byState = {
-    ...lists,
-    all: [...lists.open, ...lists.closed].sort((a, b) =>
-      b.updatedAt.localeCompare(a.updatedAt),
-    ),
-  };
+  const pulls = useMemo(() => {
+    const pages =
+      state === 'all'
+        ? [...(open.data?.pages ?? []), ...(closed.data?.pages ?? [])]
+        : (state === 'open' ? open.data : closed.data)?.pages;
+    const results = pages?.flatMap(page => page.pulls) ?? [];
+    if (state === 'all') {
+      results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    }
+    return results;
+  }, [state, open.data, closed.data]);
   const openCount = open.data?.pages[0].total;
   const closedCount = closed.data?.pages[0].total;
   const counts = {
@@ -171,12 +215,11 @@ export function ReviewHome() {
     state === 'all' ? [open, closed] : [state === 'open' ? open : closed];
   const hasMore = visible.some(list => list.hasNextPage);
   const total = counts[state];
-  const loaded = byState[state].length;
+  const loaded = pulls.length;
   const partial = hasMore || (total !== undefined && loaded < total);
-  const waitingForRepos = !repo && repositories.isPending;
   const loading =
-    waitingForRepos ||
-    (account.isPending && !scope.length) ||
+    account.isPending ||
+    (!repo && repositories.isPending) ||
     (enabled && visible.some(list => list.isPending));
   const fetching =
     account.isFetching ||
@@ -184,11 +227,12 @@ export function ReviewHome() {
     visible.some(list => list.isFetching);
   const failure =
     account.error ??
-    (repo ? null : repositories.error) ??
+    (installed && !repo ? repositories.error : null) ??
     visible.find(list => list.isError)?.error;
-  const refresh = () => {
-    if (account.isError) {
+  function refresh() {
+    if (!installed) {
       void account.refetch();
+      return;
     }
     if (!repo && (!scope.length || repositories.isError)) {
       void repositories.refetch();
@@ -197,27 +241,22 @@ export function ReviewHome() {
       void open.refetch();
       void closed.refetch();
     }
-  };
+  }
 
-  const link = parsePullRequestInput(query);
+  const link = installed ? parsePullRequestInput(query) : null;
   const term = query.trim().toLowerCase();
   const items = link
     ? []
-    : byState[state].filter(pull =>
-        [
-          pull.title,
-          `${pull.owner}/${pull.repo}`,
-          pull.author?.login ?? '',
-          pull.headRef,
-          `#${pull.number}`,
-        ].some(field => field.toLowerCase().includes(term)),
-      );
-  const groups = GROUPS.map(label => ({
-    label,
-    pulls: items.filter(pull => groupOf(pull) === label),
-  })).filter(group => group.pulls.length);
+    : term
+      ? pulls.filter(pull => matchesSearch(pull, term))
+      : pulls;
+  const byGroup = Object.groupBy(items, groupOf);
+  const groups = GROUPS.flatMap(label => {
+    const pulls = byGroup[label];
+    return pulls ? [{ label, pulls }] : [];
+  });
 
-  const submit = () => {
+  function submit() {
     if (link) {
       return router.push(pullRequestPath(link));
     }
@@ -230,45 +269,6 @@ export function ReviewHome() {
         'Paste a GitHub pull request URL like https://github.com/owner/repo/pull/123',
       );
     }
-  };
-
-  if (account.isSuccess && !installed) {
-    return (
-      <div className="relative flex h-full items-center justify-center">
-        <SidebarTrigger collapsedOnly className="absolute top-3 left-3" />
-        <Empty>
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <GitHubMark />
-            </EmptyMedia>
-            <EmptyTitle>
-              {connected
-                ? 'Choose repositories to review'
-                : 'Connect GitHub to review pull requests'}
-            </EmptyTitle>
-            <EmptyDescription>
-              Review diffs, comment inline, ask about the change, and open any
-              pull request in {BRAND.name}.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            {connected ? (
-              <Button
-                nativeButton={false}
-                render={<Link href="/settings/github" />}
-              >
-                Open settings
-              </Button>
-            ) : (
-              <Button onClick={connect} disabled={connecting}>
-                {connecting ? <Spinner /> : <GitHubMark />}
-                Connect GitHub
-              </Button>
-            )}
-          </EmptyContent>
-        </Empty>
-      </div>
-    );
   }
 
   return (
@@ -284,12 +284,12 @@ export function ReviewHome() {
               <div className="flex min-w-0 items-center gap-1">
                 <RepositoryFilter
                   page={installed ? repositories.data : undefined}
-                  value={repo}
+                  value={installed ? repo : null}
                   onChange={setRepo}
                 />
                 <TooltipButton
                   label="Refresh pull requests"
-                  disabled={fetching}
+                  disabled={!installed || fetching}
                   onClick={refresh}
                 >
                   <RefreshCwIcon className={cn(fetching && 'animate-spin')} />
@@ -311,10 +311,11 @@ export function ReviewHome() {
                   <InputGroupInput
                     aria-label="Search or paste a GitHub pull request URL"
                     placeholder="Search or paste a GitHub PR link"
-                    value={query}
+                    disabled={!installed}
+                    value={installed ? query : ''}
                     onChange={event => setQuery(event.target.value)}
                   />
-                  {query && (
+                  {installed && query && (
                     <InputGroupAddon align="inline-end">
                       <InputGroupButton
                         size="icon-xs"
@@ -340,10 +341,14 @@ export function ReviewHome() {
               </form>
               <ToggleGroup
                 aria-label="Pull request state"
+                disabled={!installed}
                 value={[state]}
-                onValueChange={(next: string[]) =>
-                  next[0] && setState(next[0] as StateFilter)
-                }
+                onValueChange={([value]) => {
+                  const next = STATES.find(state => state === value);
+                  if (next) {
+                    setState(next);
+                  }
+                }}
               >
                 {STATES.map(value => (
                   <ToggleGroupItem
@@ -388,7 +393,9 @@ export function ReviewHome() {
                 ' GitHub limited these results. Choose a repository or paste a PR link.'}
             </p>
           )}
-          {groups.length ? (
+          {account.isSuccess && !installed ? (
+            <GitHubSetup connected={Boolean(account.data)} />
+          ) : groups.length ? (
             groups.map(group => (
               <section key={group.label} className="flex flex-col">
                 <h2 className="flex items-center gap-2 pb-2 text-sm font-medium text-muted-foreground">

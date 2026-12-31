@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
 
@@ -5,7 +7,7 @@ export function PageHeader({
   children,
   className,
 }: {
-  children?: React.ReactNode;
+  children?: ReactNode;
   className?: string;
 }) {
   return (

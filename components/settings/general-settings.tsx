@@ -1,19 +1,14 @@
 'use client';
 
-import { useState, useSyncExternalStore } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { useRouter } from 'next/navigation';
 import { useAtom } from 'jotai';
 import { useTheme } from 'next-themes';
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { ArrowUpIcon, PencilIcon, PlusIcon } from '@/components/common/contour';
 import { BrandMark } from '@/components/common/logo';
-import {
-  SettingsGroup,
-  SettingsProfile,
-  SettingsRow,
-} from '@/components/settings/settings-section';
 import { THEMES, UserAvatar } from '@/components/shell/nav-user';
 import { Button } from '@/components/ui/button';
 import { Field, FieldLabel, FieldTitle } from '@/components/ui/field';
@@ -21,16 +16,19 @@ import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Switch } from '@/components/ui/switch';
 import { Spinner } from '@/components/ui/spinner';
+import { useHydrated } from '@/hooks/use-hydrated';
 import type { SignedInUser } from '@/lib/auth';
 import { authClient } from '@/lib/auth-client';
 import { preferencesAtom, type Preferences } from '@/lib/preferences';
 import { cn } from '@/lib/utils';
 
-const PREFERENCES: {
-  key: keyof Preferences;
-  title: string;
-  description: string;
-}[] = [
+import {
+  SettingsGroup,
+  SettingsProfile,
+  SettingsRow,
+} from './settings-section';
+
+const PREFERENCES = [
   {
     key: 'completionSound',
     title: 'Completion sound',
@@ -46,16 +44,15 @@ const PREFERENCES: {
     title: 'Reduce motion',
     description: 'Limit animations and transitions.',
   },
-];
+] as const;
 
-const subscribe = () => () => {};
-
-type ProfileProps = { user: Pick<SignedInUser, 'name' | 'email' | 'image'> };
+interface ProfileProps {
+  user: Pick<SignedInUser, 'name' | 'email' | 'image'>;
+}
 
 function Profile({ user }: ProfileProps) {
   const router = useRouter();
   const [name, setName] = useState<string | null>(null);
-  const trimmed = name?.trim() ?? '';
   const { mutate: save, isPending: saving } = useMutation({
     mutationFn: async (name: string) => {
       const { error } = await authClient.updateUser({ name });
@@ -69,63 +66,68 @@ function Profile({ user }: ProfileProps) {
       toast.success('Name saved');
     },
   });
-  const canSave = trimmed.length > 0 && trimmed !== user.name && !saving;
 
-  if (name !== null) {
+  const avatar = <UserAvatar user={user} className="size-12" />;
+  if (name === null) {
     return (
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          if (canSave) {
-            save(trimmed);
-          }
-        }}
-        onKeyDown={event => !saving && event.key === 'Escape' && setName(null)}
-        className="flex flex-wrap items-center justify-end gap-2 border-b pb-6"
+      <SettingsProfile
+        media={avatar}
+        title={user.name}
+        description={user.email}
       >
-        <UserAvatar user={user} className="size-12" />
-        <Input
-          aria-label="Display name"
-          autoComplete="name"
-          autoFocus
-          required
-          maxLength={80}
-          value={name}
-          disabled={saving}
-          onChange={event => setName(event.target.value)}
-          className="min-w-0 flex-1 basis-52"
-        />
-        <Button
-          type="button"
-          variant="ghost"
-          disabled={saving}
-          onClick={() => setName(null)}
-        >
-          Cancel
+        <Button variant="outline" size="sm" onClick={() => setName(user.name)}>
+          <PencilIcon />
+          Edit name
         </Button>
-        <Button type="submit" disabled={!canSave}>
-          {saving && <Spinner />}
-          Save
-        </Button>
-      </form>
+      </SettingsProfile>
     );
   }
 
+  const trimmed = name.trim();
+  const canSave = !saving && trimmed.length > 0 && trimmed !== user.name;
   return (
-    <SettingsProfile
-      media={<UserAvatar user={user} className="size-12" />}
-      title={user.name}
-      description={user.email}
+    <form
+      onSubmit={event => {
+        event.preventDefault();
+        if (canSave) {
+          save(trimmed);
+        }
+      }}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !saving) {
+          setName(null);
+        }
+      }}
+      className="flex flex-wrap items-center justify-end gap-2 border-b pb-6"
     >
-      <Button variant="outline" size="sm" onClick={() => setName(user.name)}>
-        <PencilIcon />
-        Edit name
+      {avatar}
+      <Input
+        aria-label="Display name"
+        autoComplete="name"
+        autoFocus
+        required
+        maxLength={80}
+        value={name}
+        disabled={saving}
+        onChange={event => setName(event.target.value)}
+        className="min-w-0 flex-1 basis-52"
+      />
+      <Button
+        type="button"
+        variant="ghost"
+        disabled={saving}
+        onClick={() => setName(null)}
+      >
+        Cancel
       </Button>
-    </SettingsProfile>
+      <Button type="submit" disabled={!canSave}>
+        {saving && <Spinner />}
+        Save
+      </Button>
+    </form>
   );
 }
 
-/** A tiny drawing of the app in one theme; its colors come from that theme's tokens. */
 function Miniature({
   theme,
   className,
@@ -162,48 +164,44 @@ function Miniature({
   );
 }
 
+const themeOptions = THEMES.map(({ value, label }) => (
+  <FieldLabel
+    key={value}
+    htmlFor={`theme-${value}`}
+    className="min-w-0 gap-0 overflow-hidden *:data-[slot=field]:p-2 @md/settings:*:data-[slot=field]:p-3"
+  >
+    <span className="relative block h-20 w-full overflow-hidden border-b @md/settings:h-28">
+      <Miniature theme={value === 'system' ? 'light' : value} />
+      {value === 'system' && (
+        <Miniature
+          theme="dark"
+          className="absolute inset-0 [clip-path:inset(0_0_0_50%)]"
+        />
+      )}
+    </span>
+    <Field orientation="horizontal" className="gap-1">
+      <FieldTitle className="text-xs @md/settings:text-sm">{label}</FieldTitle>
+      <RadioGroupItem
+        id={`theme-${value}`}
+        value={value}
+        className="ml-auto @max-[18rem]/settings:sr-only"
+      />
+    </Field>
+  </FieldLabel>
+));
+
 function Appearance() {
   const { theme, setTheme } = useTheme();
-  const mounted = useSyncExternalStore(
-    subscribe,
-    () => true,
-    () => false,
-  );
+  const selected = useHydrated() ? (theme ?? 'system') : '';
   return (
     <SettingsGroup title="Appearance">
       <RadioGroup
         aria-label="Appearance"
-        value={mounted ? (theme ?? 'system') : ''}
-        onValueChange={value => setTheme(String(value))}
+        value={selected}
+        onValueChange={setTheme}
         className="grid-cols-3 gap-2 pt-2 @md/settings:gap-4"
       >
-        {THEMES.map(({ value, label }) => (
-          <FieldLabel
-            key={value}
-            htmlFor={`theme-${value}`}
-            className="min-w-0 gap-0 overflow-hidden *:data-[slot=field]:p-2 @md/settings:*:data-[slot=field]:p-3"
-          >
-            <span className="relative block h-20 w-full overflow-hidden border-b @md/settings:h-28">
-              <Miniature theme={value === 'system' ? 'light' : value} />
-              {value === 'system' && (
-                <Miniature
-                  theme="dark"
-                  className="absolute inset-0 [clip-path:inset(0_0_0_50%)]"
-                />
-              )}
-            </span>
-            <Field orientation="horizontal" className="gap-1">
-              <FieldTitle className="text-xs @md/settings:text-sm">
-                {label}
-              </FieldTitle>
-              <RadioGroupItem
-                id={`theme-${value}`}
-                value={value}
-                className="ml-auto @max-[18rem]/settings:sr-only"
-              />
-            </Field>
-          </FieldLabel>
-        ))}
+        {themeOptions}
       </RadioGroup>
     </SettingsGroup>
   );

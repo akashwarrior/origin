@@ -1,6 +1,8 @@
 'use client';
 
-import { memo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
+
+import { Markdown } from '@/components/chat/markdown';
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
@@ -13,11 +15,7 @@ import {
   MoreHorizontalIcon,
   PencilIcon,
 } from '@/components/common/contour';
-import { toast } from 'sonner';
-
-import { Markdown } from '@/components/chat/markdown';
-import { PrStateBadge, PrStatusIcon } from '@/components/review/pr-badges';
-import { PrCommentThread } from '@/components/review/pr-comment-thread';
+import { LoadingLines } from '@/components/common/states';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -39,7 +37,6 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { LoadingLines } from '@/components/common/states';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
@@ -52,7 +49,9 @@ import { isOpenPull } from '@/lib/github/pull-state';
 import { timeAgo } from '@/lib/sessions/time';
 import { cn } from '@/lib/utils';
 
-type OverviewTab = 'description' | 'discussion' | 'commits';
+import { copyText } from './clipboard';
+import { PrStateBadge, PrStatusIcon } from './pr-badges';
+import { PrCommentThread } from './pr-comment-thread';
 
 const MERGE_LABELS: Record<MergeMethod, string> = {
   squash: 'Squash and merge',
@@ -120,11 +119,11 @@ function PrActionBar({
                 </DropdownMenuItem>
                 <DropdownMenuRadioGroup
                   value={mergeMethod}
-                  onValueChange={value => setMergeMethod(value as MergeMethod)}
+                  onValueChange={setMergeMethod}
                 >
-                  {(Object.keys(MERGE_LABELS) as MergeMethod[]).map(method => (
+                  {Object.entries(MERGE_LABELS).map(([method, label]) => (
                     <DropdownMenuRadioItem key={method} value={method}>
-                      {MERGE_LABELS[method]}
+                      {label}
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>
@@ -196,11 +195,7 @@ function BranchPill({ name }: { name: string }) {
     <Button
       variant="secondary"
       size="xs"
-      onClick={() =>
-        void navigator.clipboard
-          .writeText(name)
-          .then(() => toast.success('Branch name copied'))
-      }
+      onClick={() => void copyText(name, 'Branch name copied')}
       className="max-w-full gap-1.5 font-mono font-normal"
       title={`Copy ${name}`}
     >
@@ -255,9 +250,8 @@ export const PrOverview = memo(function PrOverview({
   onSelectFile: (path: string) => void;
   indexByPath: ReadonlyMap<string, number>;
 }) {
-  const [tab, setTab] = useState<OverviewTab>('description');
-  const [editingDescription, setEditingDescription] = useState(false);
-  const [descriptionDraft, setDescriptionDraft] = useState(summary.body);
+  const [showDiscussion, setShowDiscussion] = useState(false);
+  const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
   const [expandedDescription, setExpandedDescription] = useState(false);
   const [commentText, setCommentText] = useState('');
 
@@ -266,26 +260,29 @@ export const PrOverview = memo(function PrOverview({
     summary.body.length > 900 || summary.body.split('\n').length > 14;
   const canUpdate = activity?.viewerCanUpdate ?? false;
 
-  const feed =
-    tab === 'discussion' && activity
-      ? [
-          ...activity.comments.map(c => ({
-            kind: 'comment' as const,
-            at: c.createdAt,
-            item: c,
-          })),
-          ...activity.reviews.map(r => ({
-            kind: 'review' as const,
-            at: r.submittedAt,
-            item: r,
-          })),
-          ...activity.threads.map(t => ({
-            kind: 'thread' as const,
-            at: t.comments[0]?.createdAt ?? summary.createdAt,
-            item: t,
-          })),
-        ].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime())
-      : [];
+  const feed = useMemo(
+    () =>
+      showDiscussion && activity
+        ? [
+            ...activity.comments.map(c => ({
+              kind: 'comment' as const,
+              at: c.createdAt,
+              item: c,
+            })),
+            ...activity.reviews.map(r => ({
+              kind: 'review' as const,
+              at: r.submittedAt,
+              item: r,
+            })),
+            ...activity.threads.map(t => ({
+              kind: 'thread' as const,
+              at: t.comments[0]?.createdAt ?? summary.createdAt,
+              item: t,
+            })),
+          ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+        : [],
+    [showDiscussion, activity, summary.createdAt],
+  );
 
   return (
     <div className="flex flex-col gap-5">
@@ -329,8 +326,8 @@ export const PrOverview = memo(function PrOverview({
       />
 
       <Tabs
-        value={tab}
-        onValueChange={value => setTab(value as OverviewTab)}
+        defaultValue="description"
+        onValueChange={value => setShowDiscussion(value === 'discussion')}
         className="gap-3"
       >
         <TabsList variant="line">
@@ -355,30 +352,27 @@ export const PrOverview = memo(function PrOverview({
               <span className="text-xs font-medium text-muted-foreground">
                 Description
               </span>
-              {canUpdate && !editingDescription && (
+              {canUpdate && descriptionDraft === null && (
                 <Button
                   type="button"
                   size="xs"
                   variant="ghost"
                   className="text-muted-foreground"
-                  onClick={() => {
-                    setDescriptionDraft(summary.body);
-                    setEditingDescription(true);
-                  }}
+                  onClick={() => setDescriptionDraft(summary.body)}
                 >
                   <PencilIcon />
                   Edit description
                 </Button>
               )}
             </div>
-            {editingDescription ? (
+            {descriptionDraft !== null ? (
               <form
                 className="flex flex-col gap-2.5"
                 onSubmit={event => {
                   event.preventDefault();
                   if (!updating) {
                     onSaveDescription(descriptionDraft, () =>
-                      setEditingDescription(false),
+                      setDescriptionDraft(null),
                     );
                   }
                 }}
@@ -397,7 +391,7 @@ export const PrOverview = memo(function PrOverview({
                     size="sm"
                     variant="ghost"
                     disabled={updating}
-                    onClick={() => setEditingDescription(false)}
+                    onClick={() => setDescriptionDraft(null)}
                   >
                     Cancel
                   </Button>

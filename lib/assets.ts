@@ -1,11 +1,7 @@
-import type { FileUIPart } from 'ai';
+import { z } from 'zod';
 
-const ASSET_ID_PATTERN =
-  '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
-const ASSET_URL_PATTERN = new RegExp(
-  `^/api/assets/(${ASSET_ID_PATTERN})$`,
-  'i',
-);
+const ASSET_URL_PATTERN =
+  /^\/api\/assets\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
 
 export function getAssetUrl(assetId: string) {
   return `/api/assets/${assetId}`;
@@ -15,7 +11,13 @@ export function getAssetIdFromUrl(url: string) {
   return ASSET_URL_PATTERN.exec(url)?.[1] ?? null;
 }
 
-export type ChatFilePart = FileUIPart & { size?: number };
+export const filePartSchema = z.object({
+  type: z.literal('file'),
+  url: z.string().max(2_000),
+  mediaType: z.string().max(200),
+  filename: z.string().max(500).optional(),
+});
+export type ChatFilePart = z.infer<typeof filePartSchema> & { size?: number };
 
 const BYTES_PER_MB = 1024 * 1024;
 export const MAX_CHAT_ATTACHMENTS = 8;

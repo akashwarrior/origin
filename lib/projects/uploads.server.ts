@@ -1,11 +1,11 @@
 import 'server-only';
 
-import { randomUUID } from 'node:crypto';
-
 import { AssetStatus } from '@/generated/prisma/enums';
 import type { Asset } from '@/generated/prisma/client';
 import {
   getAssetUrl,
+  isSupportedChatAttachmentType,
+  type ChatFilePart,
   MAX_CHAT_ATTACHMENT_SIZE,
   MAX_CHAT_ATTACHMENTS_SIZE,
   type SupportedChatAttachmentType,
@@ -20,7 +20,8 @@ import {
   UPLOAD_RECHECK_MS,
 } from '@/lib/storage';
 
-const staleAfterMs = 24 * 60 * 60 * 1_000;
+const STALE_AFTER_MS = 24 * 60 * 60 * 1_000;
+const CLEANUP_BATCH_SIZE = 8;
 
 export async function discardProjectUpload(
   asset: Pick<Asset, 'id' | 'projectId' | 'objectKey' | 'status' | 'updatedAt'>,
@@ -48,6 +49,7 @@ export async function discardProjectUpload(
 }
 
 export async function expireProjectUploads(projectId?: string) {
+  const now = Date.now();
   const assets = await prisma.asset.findMany({
     where: {
       projectId,
@@ -55,13 +57,13 @@ export async function expireProjectUploads(projectId?: string) {
       OR: [
         {
           status: AssetStatus.DELETING,
-          updatedAt: { lt: new Date(Date.now() - UPLOAD_RECHECK_MS) },
+          updatedAt: { lt: new Date(now - UPLOAD_RECHECK_MS) },
         },
-        { updatedAt: { lt: new Date(Date.now() - staleAfterMs) } },
+        { updatedAt: { lt: new Date(now - STALE_AFTER_MS) } },
       ],
     },
     orderBy: { updatedAt: 'asc' },
-    take: projectId ? 8 : 64,
+    take: projectId ? CLEANUP_BATCH_SIZE : 64,
     select: {
       id: true,
       projectId: true,
@@ -70,99 +72,99 @@ export async function expireProjectUploads(projectId?: string) {
       updatedAt: true,
     },
   });
-  for (let i = 0; i < assets.length; i += 8) {
-    const results = await Promise.allSettled(
-      assets.slice(i, i + 8).map(discardProjectUpload),
+  for (let i = 0; i < assets.length; i += CLEANUP_BATCH_SIZE) {
+    const batch = assets.slice(i, i + CLEANUP_BATCH_SIZE);
+    await Promise.all(
+      batch.map(asset =>
+        discardProjectUpload(asset).catch(error =>
+          console.error('Upload cleanup failed', error),
+        ),
+      ),
     );
-    for (const result of results) {
-      if (result.status === 'rejected') {
-        console.error('Upload cleanup failed', result.reason);
-      }
-    }
   }
 }
 
-/** Stores a server-produced session asset (browser screenshot or shared machine image) as already claimed. */
+interface UploadRequest {
+  filename: string;
+  mediaType: SupportedChatAttachmentType;
+  size: number;
+}
+
+export interface SignedUpload {
+  id: string;
+  uploadUrl: string;
+  headers: Record<string, string>;
+}
+
+function newAsset(
+  projectId: string,
+  { filename, mediaType, size }: UploadRequest,
+) {
+  const id = crypto.randomUUID();
+  return {
+    id,
+    projectId,
+    filename,
+    mediaType,
+    size,
+    objectKey: createAssetObjectKey(projectId, id, mediaType),
+  };
+}
+
 export async function saveProjectAsset(
   projectId: string,
-  file: {
+  {
+    filename,
+    mediaType,
+    bytes,
+  }: {
     filename: string;
     mediaType: SupportedChatAttachmentType;
     bytes: Uint8Array;
   },
-): Promise<{ id: string; url: string }> {
-  const id = randomUUID();
-  const objectKey = createAssetObjectKey(projectId, id, file.mediaType);
-  await prisma.asset.create({
-    data: {
-      id,
-      projectId,
-      filename: file.filename,
-      mediaType: file.mediaType,
-      size: file.bytes.byteLength,
-      objectKey,
-    },
+) {
+  const asset = newAsset(projectId, {
+    filename,
+    mediaType,
+    size: bytes.byteLength,
   });
-  // A failed put or interrupted finalization leaves an expiring, unclaimed row.
-  await putAssetObject(objectKey, file.mediaType, file.bytes);
+  // Reserve first so an interrupted write can be cleaned up.
+  await prisma.asset.create({ data: asset, select: { id: true } });
+  await putAssetObject(asset.objectKey, mediaType, bytes);
   await prisma.asset.update({
-    where: { id, status: AssetStatus.PENDING },
+    where: { id: asset.id, status: AssetStatus.PENDING },
     data: { status: AssetStatus.READY, claimedAt: new Date() },
+    select: { id: true },
   });
-  return { id, url: getAssetUrl(id) };
+  return { id: asset.id, url: getAssetUrl(asset.id) };
 }
 
-type UploadRequest = {
-  filename: string;
-  mediaType: SupportedChatAttachmentType;
-  size: number;
-};
-
-/** Reserves pending assets and returns a signed upload URL for each. */
 export async function createProjectUploads(
   projectId: string,
   files: UploadRequest[],
-) {
-  const assets = files.map(file => {
-    const id = randomUUID();
-    return {
-      ...file,
+): Promise<SignedUpload[]> {
+  const assets = files.map(file => newAsset(projectId, file));
+  const uploads = await Promise.all(
+    assets.map(async ({ id, objectKey, mediaType, size }) => ({
       id,
-      objectKey: createAssetObjectKey(projectId, id, file.mediaType),
-    };
-  });
-  const uploadUrls = await Promise.all(
-    assets.map(asset =>
-      createAssetUploadUrl(asset.objectKey, asset.mediaType, asset.size),
-    ),
-  );
-  await prisma.asset.createMany({
-    data: assets.map(({ id, objectKey, filename, mediaType, size }) => ({
-      id,
-      projectId,
-      objectKey,
-      filename,
-      mediaType,
-      size,
+      uploadUrl: await createAssetUploadUrl(objectKey, mediaType, size),
+      headers: { 'Content-Type': mediaType },
     })),
-  });
-  return assets.map((asset, index) => ({
-    id: asset.id,
-    uploadUrl: uploadUrls[index],
-    headers: { 'Content-Type': asset.mediaType },
-  }));
+  );
+  await prisma.asset.createMany({ data: assets });
+  return uploads;
 }
 
-/**
- * Checks each uploaded object against what was reserved (type signature, size, total size) and marks
- * the assets ready. Returns null, marking bad uploads failed, when any of them does not match.
- */
 export async function finalizeProjectUploads(
   projectId: string,
   assetIds: string[],
-) {
+): Promise<ChatFilePart[] | null> {
   const assets = await prisma.asset.findMany({
-    where: { id: { in: assetIds }, projectId },
+    where: {
+      id: { in: assetIds },
+      projectId,
+      status: { in: [AssetStatus.PENDING, AssetStatus.READY] },
+    },
     select: {
       id: true,
       objectKey: true,
@@ -174,62 +176,39 @@ export async function finalizeProjectUploads(
   });
   if (
     assets.length !== assetIds.length ||
-    assets.some(
-      asset =>
-        asset.status !== AssetStatus.PENDING &&
-        asset.status !== AssetStatus.READY,
-    )
+    assets.reduce((total, asset) => total + asset.size, 0) >
+      MAX_CHAT_ATTACHMENTS_SIZE
   ) {
     return null;
   }
 
-  const pending = await Promise.all(
-    assets
-      .filter(asset => asset.status === AssetStatus.PENDING)
-      .map(async asset => ({
-        asset,
-        stored: await validateStoredAttachment(
-          asset.objectKey,
-          asset.mediaType as SupportedChatAttachmentType,
-        ),
-      })),
-  );
-  const failedIds = pending
-    .filter(
-      ({ asset, stored }) =>
-        !stored ||
-        stored.size > MAX_CHAT_ATTACHMENT_SIZE ||
-        stored.size !== asset.size,
-    )
-    .map(({ asset }) => asset.id);
-  const totalSize = assets.reduce((total, asset) => total + asset.size, 0);
-
-  if (failedIds.length || totalSize > MAX_CHAT_ATTACHMENTS_SIZE) {
-    if (failedIds.length) {
-      await prisma.asset.updateMany({
-        where: {
-          id: { in: failedIds },
-          projectId,
-          status: AssetStatus.PENDING,
-          claimedAt: null,
-        },
-        data: { status: AssetStatus.FAILED },
-      });
-    }
-    return null;
-  }
-
+  const pending = assets.filter(asset => asset.status === AssetStatus.PENDING);
   if (pending.length) {
+    const results = await Promise.all(
+      pending.map(async ({ id, objectKey, mediaType, size }) => {
+        if (
+          size > MAX_CHAT_ATTACHMENT_SIZE ||
+          !isSupportedChatAttachmentType(mediaType)
+        ) {
+          return id;
+        }
+        const stored = await validateStoredAttachment(objectKey, mediaType);
+        return stored?.size === size ? null : id;
+      }),
+    );
+    const failed = results.filter(id => id !== null);
+    // Leave valid files pending if another file in the batch failed.
+    const ids = failed.length ? failed : pending.map(asset => asset.id);
     const { count } = await prisma.asset.updateMany({
       where: {
-        id: { in: pending.map(({ asset }) => asset.id) },
+        id: { in: ids },
         projectId,
         status: AssetStatus.PENDING,
         claimedAt: null,
       },
-      data: { status: AssetStatus.READY },
+      data: { status: failed.length ? AssetStatus.FAILED : AssetStatus.READY },
     });
-    if (count !== pending.length) {
+    if (failed.length || count !== ids.length) {
       return null;
     }
   }
@@ -237,12 +216,6 @@ export async function finalizeProjectUploads(
   const byId = new Map(assets.map(asset => [asset.id, asset]));
   return assetIds.map(id => {
     const { filename, mediaType, size } = byId.get(id)!;
-    return {
-      type: 'file' as const,
-      filename,
-      mediaType,
-      url: getAssetUrl(id),
-      size,
-    };
+    return { type: 'file', filename, mediaType, url: getAssetUrl(id), size };
   });
 }

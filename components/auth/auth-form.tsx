@@ -1,15 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useState, type SubmitEvent } from 'react';
+import { useState } from 'react';
 
-import {
-  AuthHeading,
-  AuthSubmit,
-  EmailField,
-  PasswordField,
-  authLink,
-} from '@/components/auth/auth-fields';
 import { GitHubMark } from '@/components/common/github-mark';
 import { Button } from '@/components/ui/button';
 import {
@@ -24,6 +17,14 @@ import type { SocialProvider } from '@/lib/auth';
 import { authClient } from '@/lib/auth-client';
 import { BRAND } from '@/lib/brand';
 import { errorMessage } from '@/lib/utils';
+
+import {
+  AuthHeading,
+  AuthSubmit,
+  EmailField,
+  PasswordField,
+  authLink,
+} from './auth-fields';
 
 const socialButtons = {
   github: { label: 'GitHub', Icon: GitHubMark },
@@ -46,57 +47,46 @@ export function AuthForm({
   const [pending, setPending] = useState<'email' | SocialProvider | null>(null);
   const [error, setError] = useState(initialError);
 
-  async function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function submitEmail(fields: FormData) {
+    const email = String(fields.get('email')).trim();
+    const password = String(fields.get('password'));
+    if (isLogin) {
+      return authClient.signIn.email({ email, password, rememberMe: true });
+    }
+    const name = String(fields.get('name')).trim();
+    return authClient.signUp.email({ email, password, name });
+  }
+
+  async function authenticate(input: FormData | SocialProvider) {
     if (pending) {
       return;
     }
-    const fields = new FormData(event.currentTarget);
-    const email = String(fields.get('email')).trim();
-    const password = String(fields.get('password'));
-    setPending('email');
+    const byEmail = input instanceof FormData;
+    setPending(byEmail ? 'email' : input);
     setError(null);
     try {
-      const { error } = isLogin
-        ? await authClient.signIn.email({ email, password, rememberMe: true })
-        : await authClient.signUp.email({
-            email,
-            password,
-            name: String(fields.get('name')).trim(),
+      const { error } = byEmail
+        ? await submitEmail(input)
+        : await authClient.signIn.social({
+            provider: input,
+            callbackURL: callback,
+            errorCallbackURL: preview
+              ? `/login?preview=${preview}`
+              : `/${type}`,
           });
       if (error) {
         throw new Error(error.message);
       }
-      window.location.replace(callback);
-    } catch (cause) {
-      setError(
-        errorMessage(
-          cause,
-          isLogin ? "Couldn't sign you in" : "Couldn't create your account",
-        ),
-      );
-      setPending(null);
-    }
-  }
-
-  async function social(provider: SocialProvider) {
-    if (pending) {
-      return;
-    }
-    setPending(provider);
-    setError(null);
-    try {
-      // On success the browser leaves for the provider; failures come back as `?error=`.
-      const { error } = await authClient.signIn.social({
-        provider,
-        callbackURL: callback,
-        errorCallbackURL: preview ? `/login?preview=${preview}` : `/${type}`,
-      });
-      if (error) {
-        throw new Error(error.message);
+      if (byEmail) {
+        window.location.replace(callback);
       }
     } catch (cause) {
-      setError(errorMessage(cause, "Couldn't reach the sign-in provider"));
+      const fallback = !byEmail
+        ? "Couldn't reach the sign-in provider"
+        : isLogin
+          ? "Couldn't sign you in"
+          : "Couldn't create your account";
+      setError(errorMessage(cause, fallback));
       setPending(null);
     }
   }
@@ -130,7 +120,7 @@ export function AuthForm({
                     variant="outline"
                     disabled={pending !== null}
                     aria-label={`Continue with ${label}`}
-                    onClick={() => void social(provider)}
+                    onClick={() => void authenticate(provider)}
                     className="only:col-span-2"
                   >
                     {pending === provider ? <Spinner /> : <Icon />}
@@ -143,7 +133,14 @@ export function AuthForm({
           </>
         )}
 
-        <form method="post" onSubmit={submit} className="flex flex-col gap-4">
+        <form
+          method="post"
+          onSubmit={event => {
+            event.preventDefault();
+            void authenticate(new FormData(event.currentTarget));
+          }}
+          className="flex flex-col gap-4"
+        >
           {!isLogin && (
             <Field>
               <FieldLabel htmlFor="name">Name</FieldLabel>

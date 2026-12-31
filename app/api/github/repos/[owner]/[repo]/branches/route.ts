@@ -1,16 +1,18 @@
 import { z } from 'zod';
 
-import { isRepositorySegment } from '@/lib/github/repository-name';
+import { listBranches } from '@/lib/github/repositories.server';
+import { isRepositoryName } from '@/lib/github/repository-name';
 import {
+  decimalParam,
   HttpError,
   parseSearchParams,
+  privateJson,
   requireUserId,
   route,
 } from '@/lib/http.server';
-import { listBranches } from '@/lib/github/repositories.server';
 
 const querySchema = z.object({
-  page: z.coerce.number().int().positive().default(1),
+  page: decimalParam.pipe(z.int().positive()).default(1),
 });
 
 /** A repository's branches, its default branch first, for choosing where a session starts. */
@@ -26,11 +28,12 @@ export const GET = route(
       'Invalid branch page',
     );
     const { owner, repo } = await params;
-    if (!isRepositorySegment(owner) || !isRepositorySegment(repo)) {
+    const repository = `${owner}/${repo}`;
+    if (!isRepositoryName(repository)) {
       throw new HttpError(400, 'Invalid repository');
     }
-    return Response.json(await listBranches(userId, `${owner}/${repo}`, page), {
-      headers: { 'Cache-Control': 'private, no-store' },
-    });
+    return privateJson(
+      await listBranches(userId, repository, page, request.signal),
+    );
   },
 );

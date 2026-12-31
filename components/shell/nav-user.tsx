@@ -1,14 +1,11 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import {
-  confirmLeave,
-  redirectAfterLogout,
-} from '@/components/session/unsaved-changes';
 import Link from 'next/link';
 import { useTheme } from 'next-themes';
 import { useState } from 'react';
 import { toast } from 'sonner';
+
 import {
   ChevronsUpDownIcon,
   ContrastIcon,
@@ -18,9 +15,12 @@ import {
   SettingsIcon,
   SunIcon,
 } from '@/components/common/contour';
-
+import {
+  confirmLeave,
+  redirectAfterLogout,
+} from '@/components/session/unsaved-changes';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
   Popover,
   PopoverContent,
@@ -60,7 +60,7 @@ function useSignOut() {
     try {
       const { error } = await authClient.signOut();
       if (error) {
-        throw new Error(error.message || 'Could not log out');
+        throw new Error(error.message);
       }
       queryClient.clear();
       // A full navigation also drops the router's cached authenticated pages.
@@ -76,11 +76,11 @@ function useSignOut() {
 
 function initials(name: string) {
   return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map(part => part[0]!.toUpperCase())
-    .join('');
+    .trim()
+    .split(/\s+/, 2)
+    .map(part => part.charAt(0))
+    .join('')
+    .toUpperCase();
 }
 
 export type AvatarUser = Pick<SignedInUser, 'name' | 'image'>;
@@ -102,12 +102,50 @@ export function UserAvatar({
   );
 }
 
+function ThemePicker() {
+  const { theme, setTheme } = useTheme();
+  return (
+    <div className="flex items-center gap-2.5 py-1 pr-1.5 pl-2.5">
+      <ContrastIcon className="size-4 text-muted-foreground" />
+      Theme
+      <ToggleGroup
+        aria-label="Theme"
+        value={[theme ?? 'system']}
+        onValueChange={([value]) => {
+          if (value) {
+            setTheme(value);
+          }
+        }}
+        spacing={0.5}
+        className="ml-auto rounded-lg bg-muted p-0.5 dark:bg-background/70"
+      >
+        {THEMES.map(({ value, label, icon: Icon }) => (
+          <Tooltip key={value}>
+            <TooltipTrigger
+              render={
+                <ToggleGroupItem
+                  value={value}
+                  aria-label={label}
+                  className="h-7 min-w-8 rounded-md px-2 text-muted-foreground hover:bg-transparent aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs aria-pressed:ring-1 aria-pressed:ring-foreground/7 dark:aria-pressed:bg-accent"
+                />
+              }
+            >
+              <Icon />
+            </TooltipTrigger>
+            <TooltipContent>{label}</TooltipContent>
+          </Tooltip>
+        ))}
+      </ToggleGroup>
+    </div>
+  );
+}
+
+const accountRow =
+  'w-full justify-start gap-2.5 px-2.5 font-normal hover:bg-accent dark:hover:bg-accent [&_svg]:text-muted-foreground';
+
 export function NavUser({ user }: { user: AvatarUser }) {
   const { signOut, pending } = useSignOut();
-  const { theme, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
-  const row =
-    'w-full justify-start gap-2.5 px-2.5 font-normal hover:bg-accent dark:hover:bg-accent [&_svg]:text-muted-foreground';
 
   return (
     <SidebarMenu>
@@ -132,52 +170,22 @@ export function NavUser({ user }: { user: AvatarUser }) {
             sideOffset={8}
             className="max-h-(--available-height) w-(--anchor-width) gap-0.5 overflow-y-auto rounded-xl p-1.5 shadow-lg"
           >
-            <Button
-              variant="ghost"
-              className={row}
-              nativeButton={false}
-              render={<Link href="/settings/general" />}
-              onClick={() => setOpen(false)}
+            <Link
+              href="/settings/general"
+              className={buttonVariants({
+                variant: 'ghost',
+                className: accountRow,
+              })}
+              onNavigate={() => setOpen(false)}
             >
               <SettingsIcon />
               Settings
-            </Button>
-            <div className="flex items-center gap-2.5 py-1 pr-1.5 pl-2.5">
-              <ContrastIcon className="size-4 text-muted-foreground" />
-              Theme
-              <ToggleGroup
-                aria-label="Theme"
-                value={[theme ?? 'system']}
-                onValueChange={([value]) => {
-                  if (value) {
-                    setTheme(value);
-                  }
-                }}
-                spacing={0.5}
-                className="ml-auto rounded-lg bg-muted p-0.5 dark:bg-background/70"
-              >
-                {THEMES.map(({ value, label, icon: Icon }) => (
-                  <Tooltip key={value}>
-                    <TooltipTrigger
-                      render={
-                        <ToggleGroupItem
-                          value={value}
-                          aria-label={label}
-                          className="h-7 min-w-8 rounded-md px-2 text-muted-foreground hover:bg-transparent aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs aria-pressed:ring-1 aria-pressed:ring-foreground/7 dark:aria-pressed:bg-accent"
-                        />
-                      }
-                    >
-                      <Icon />
-                    </TooltipTrigger>
-                    <TooltipContent>{label}</TooltipContent>
-                  </Tooltip>
-                ))}
-              </ToggleGroup>
-            </div>
+            </Link>
+            <ThemePicker />
             <Separator className="my-1" />
             <Button
               variant="ghost"
-              className={row}
+              className={accountRow}
               disabled={pending}
               onClick={() => confirmLeave(signOut)}
             >

@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
 import Link from 'next/link';
+import { useState } from 'react';
 
 import {
   ChevronDownIcon,
@@ -14,7 +14,6 @@ import { CommandPopoverContent } from '@/components/common/command-popover';
 import { RepositoryCommand } from '@/components/common/repository-command';
 import { Placeholder } from '@/components/common/states';
 import { TooltipButton } from '@/components/common/tooltip-button';
-import { SettingsQueryState } from '@/components/settings/settings-section';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -41,7 +40,9 @@ import {
   type MemoryNoteView,
 } from '@/lib/sessions/session-types';
 
-const date = new Intl.DateTimeFormat('en-US', {
+import { SettingsQueryState } from './settings-section';
+
+const noteDate = new Intl.DateTimeFormat('en-US', {
   timeZone: 'UTC',
   dateStyle: 'medium',
 });
@@ -59,7 +60,6 @@ function NoteScope({
 }) {
   const [open, setOpen] = useState(false);
   const repositories = useRepositories(open);
-  const scopes = new Set([null, ...notes.map(note => note.repository)]);
 
   function choose(repository: string | null) {
     onChange(repository);
@@ -99,11 +99,15 @@ function NoteScope({
             }
             onSelect={repo => choose(repo.fullName)}
           >
-            {repos =>
-              Array.from(scopes, name => {
-                if (name && repos.has(name)) {
-                  return null;
+            {repos => {
+              // Keep notes for repositories outside the current GitHub results selectable.
+              const scopes = new Set<string | null>([null]);
+              for (const { repository } of notes) {
+                if (repository && !repos.has(repository)) {
+                  scopes.add(repository);
                 }
+              }
+              return Array.from(scopes, name => {
                 const label = name ?? 'All sessions';
                 return (
                   <CommandItem
@@ -115,8 +119,8 @@ function NoteScope({
                     <span className="truncate">{label}</span>
                   </CommandItem>
                 );
-              })
-            }
+              });
+            }}
           </RepositoryCommand>
         </CommandPopoverContent>
       </Popover>
@@ -137,14 +141,17 @@ function NoteForm({
   const [content, setContent] = useState(note?.content ?? '');
   const [repository, setRepository] = useState(note?.repository ?? null);
   const text = content.trim();
-  const unchanged =
-    note && text === note.content && repository === note.repository;
-  const canSave = !saving && !!text && !unchanged;
+  const changed = text !== note?.content || repository !== note?.repository;
+  const canSave = !saving && text.length > 0 && changed;
 
   return (
     <form
       className="flex flex-col gap-3 rounded-xl bg-muted p-4"
-      onKeyDown={event => !saving && event.key === 'Escape' && onDone()}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !event.defaultPrevented && !saving) {
+          onDone();
+        }
+      }}
       onSubmit={event => {
         event.preventDefault();
         if (!canSave) {
@@ -206,7 +213,7 @@ function NoteDetails({ note }: { note: MemoryNoteView }) {
       <p className="whitespace-pre-wrap">{note.content}</p>
       <p className="text-xs text-muted-foreground">
         <time dateTime={note.updatedAt}>
-          {date.format(new Date(note.updatedAt))}
+          {noteDate.format(new Date(note.updatedAt))}
         </time>
         {note.source && (
           <>
@@ -231,6 +238,12 @@ export function MemorySettings() {
   const [deleting, setDeleting] = useState<MemoryNoteView | null>(null);
   const closeEditor = () => setEditing(null);
 
+  function deleteNote() {
+    if (deleting) {
+      remove.mutate(deleting.id, { onSuccess: () => setDeleting(null) });
+    }
+  }
+
   if (!notes.data) {
     return (
       <SettingsQueryState title="Couldn’t load memory notes" query={notes} />
@@ -238,6 +251,7 @@ export function MemorySettings() {
   }
 
   const items = notes.data;
+  const editorOpen = editing !== null;
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -247,7 +261,7 @@ export function MemorySettings() {
         </p>
         <Button
           variant="outline"
-          disabled={editing !== null}
+          disabled={editorOpen}
           onClick={() => setEditing('new')}
         >
           <PlusIcon />
@@ -256,7 +270,7 @@ export function MemorySettings() {
       </div>
 
       {editing === 'new' && <NoteForm notes={items} onDone={closeEditor} />}
-      {!items.length && !editing && (
+      {items.length === 0 && !editorOpen && (
         <Placeholder
           title="No saved notes yet"
           description="Ask the agent to remember something in a session, or add a note."
@@ -274,14 +288,14 @@ export function MemorySettings() {
                 <div className="flex">
                   <TooltipButton
                     label="Edit note"
-                    disabled={!!editing}
+                    disabled={editorOpen}
                     onClick={() => setEditing(note.id)}
                   >
                     <PencilIcon />
                   </TooltipButton>
                   <TooltipButton
                     label="Delete note"
-                    disabled={!!editing}
+                    disabled={editorOpen}
                     onClick={() => setDeleting(note)}
                   >
                     <Trash2Icon />
@@ -294,7 +308,7 @@ export function MemorySettings() {
       </ul>
 
       <AlertDialog
-        open={!!deleting}
+        open={deleting !== null}
         onOpenChange={open => {
           if (!open && !remove.isPending) {
             setDeleting(null);
@@ -315,13 +329,7 @@ export function MemorySettings() {
             <AlertDialogAction
               variant="destructive"
               disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) {
-                  remove.mutate(deleting.id, {
-                    onSuccess: () => setDeleting(null),
-                  });
-                }
-              }}
+              onClick={deleteNote}
             >
               Delete note
             </AlertDialogAction>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 
 import { LockIcon } from '@/components/common/contour';
@@ -22,7 +22,6 @@ function useRepositoryPages(
   page: RepositoryPage | undefined,
   searching: boolean,
 ) {
-  const first = page?.repositories ?? [];
   const {
     data,
     fetchNextPage,
@@ -32,7 +31,11 @@ function useRepositoryPages(
     isRefetchError,
     refetch,
   } = useInfiniteQuery({
-    queryKey: [...keys.repositories, 'more', first.at(-1)?.fullName],
+    queryKey: [
+      ...keys.repositories,
+      'more',
+      page?.repositories.at(-1)?.fullName,
+    ],
     initialPageParam: page?.nextPage ?? 2,
     queryFn: ({ pageParam, signal }) => repositoryPage(pageParam, signal),
     getNextPageParam: last => last.nextPage,
@@ -49,14 +52,20 @@ function useRepositoryPages(
     }
   }, [searching, hasNextPage, isFetching, isError, fetchNextPage]);
 
-  // A push can move the same repository across page boundaries.
-  const repos = new Map(first.map(repo => [repo.fullName, repo]));
-  const pages = page?.nextPage ? data?.pages : undefined;
-  for (const next of pages ?? []) {
-    for (const repo of next.repositories) {
-      repos.set(repo.fullName, repo);
+  // A push can move a repository across page boundaries while paging.
+  const repos = useMemo(() => {
+    const result = new Map<string, GitHubRepository>();
+    if (!page) {
+      return result;
     }
-  }
+    const pages = page.nextPage && data ? [page, ...data.pages] : [page];
+    for (const { repositories } of pages) {
+      for (const repo of repositories) {
+        result.set(repo.fullName, repo);
+      }
+    }
+    return result;
+  }, [page, data]);
 
   const loadMore = () =>
     void (data && !isRefetchError ? fetchNextPage() : refetch());
@@ -89,35 +98,35 @@ export function RepositoryCommand({
     ReactNode | ((repos: ReadonlyMap<string, GitHubRepository>) => ReactNode);
   footer?: ReactNode;
 }) {
-  const [search, setSearch] = useState('');
-  const searching = !!page?.nextPage && !!search.trim();
+  const [hasSearch, setHasSearch] = useState(false);
+  const searching = !!page?.nextPage && hasSearch;
   const { repos, more, isFetching, isError, loadMore } = useRepositoryPages(
     page,
     searching,
   );
+  const failed = !!failure || isError;
+  const busy = loading || isFetching || (searching && more);
+  const canLoadMore = more && !failed && !busy;
 
   return (
     <Command loop label="Repositories">
       <CommandInput
         autoFocus
         placeholder="Search repositories"
-        value={search}
-        onValueChange={setSearch}
+        onValueChange={value => setHasSearch(!!value.trim())}
       />
       <CommandList
         onScroll={event => {
           const list = event.currentTarget;
           if (
-            more &&
-            !isFetching &&
-            !isError &&
+            canLoadMore &&
             list.scrollTop + list.clientHeight >= list.scrollHeight - 96
           ) {
             loadMore();
           }
         }}
       >
-        {!loading && !failure && !isError && !(searching && more) && (
+        {!busy && !failed && (
           <CommandEmpty>No repositories found.</CommandEmpty>
         )}
         <CommandGroup heading={heading}>
@@ -135,13 +144,13 @@ export function RepositoryCommand({
               )}
             </CommandItem>
           ))}
-          {more && !searching && !isError && !isFetching && (
+          {canLoadMore && (
             <CommandItem value="more" onSelect={loadMore}>
               Show more repositories
             </CommandItem>
           )}
         </CommandGroup>
-        {failure || isError ? (
+        {failed ? (
           <CommandItem
             forceMount
             value="retry"
@@ -150,7 +159,7 @@ export function RepositoryCommand({
           >
             {failure?.label ?? 'Couldn’t load repositories.'} Retry
           </CommandItem>
-        ) : loading || isFetching || (searching && more) ? (
+        ) : busy ? (
           <div
             role="status"
             className="flex items-center justify-center gap-2 p-3 text-xs text-muted-foreground"

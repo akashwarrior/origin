@@ -2,8 +2,8 @@
 
 import { useState } from 'react';
 
-import { ChevronDownIcon } from '@/components/common/contour';
 import { CommandPopoverContent } from '@/components/common/command-popover';
+import { ChevronDownIcon } from '@/components/common/contour';
 import { GitHubMark } from '@/components/common/github-mark';
 import {
   RepositoryCommand,

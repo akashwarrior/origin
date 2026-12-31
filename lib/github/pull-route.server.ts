@@ -2,7 +2,9 @@ import 'server-only';
 
 import type { NextRequest } from 'next/server';
 import { z } from 'zod';
+
 import { HttpError, requireUserId, route } from '@/lib/http.server';
+
 import {
   parsePullRequestRef,
   type PullRequestRef,
@@ -10,11 +12,11 @@ import {
 
 export const commitSha = z.string().regex(/^[0-9a-f]{40}$/i);
 
-type PullRequestContext = {
+interface PullRequestContext {
   request: NextRequest;
   userId: string;
   ref: PullRequestRef;
-};
+}
 
 export function pullRoute(
   handler: (context: PullRequestContext) => Promise<Response>,

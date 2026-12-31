@@ -2,7 +2,6 @@ import { useId } from 'react';
 
 import { cn } from '@/lib/utils';
 
-/** Monochrome spot illustrations for the three workspace concepts on the landing page. */
 export function WorkspaceSketch({
   subject,
   className,

@@ -1,10 +1,15 @@
 import 'server-only';
 
-import { linkedSession } from '@/lib/sessions/pr-body';
 import { BRAND } from '@/lib/brand';
+import { linkedSession } from '@/lib/sessions/pr-body';
 import type { GitHubRepository } from '@/lib/sessions/session-types';
 
-import { appSlug, repoInstallationToken, userToken } from './app.server';
+import {
+  appSlug,
+  optionalUserToken,
+  publishingToken,
+  userToken,
+} from './app.server';
 import { github } from './client.server';
 import { restPullState } from './pull-state';
 
@@ -12,28 +17,31 @@ function nextPage(headers: Headers, page: number) {
   return headers.get('link')?.includes('rel="next"') ? page + 1 : null;
 }
 
-type RawRepo = {
+interface RawRepo {
   full_name: string;
   default_branch: string;
   private: boolean;
-  description: string | null;
   permissions?: { push?: boolean };
-};
+}
 
-/**
- * The repositories the person can use: theirs (owned, collaborator, organization) that the app is
- * installed on, most recently pushed first. A user token only reaches those.
- */
-export async function listRepositories(userId: string, page = 1) {
+export async function listRepositories(
+  userId: string,
+  page: number,
+  signal: AbortSignal,
+) {
+  const token = await optionalUserToken(userId);
+  if (!token) {
+    return { repositories: [], nextPage: null };
+  }
   const { data, headers } = await github<RawRepo[]>(
-    await userToken(userId),
+    token,
     `/user/repos?per_page=100&page=${page}&sort=pushed&affiliation=owner,collaborator,organization_member`,
+    { signal },
   );
   const repositories: GitHubRepository[] = data.map(repo => ({
     fullName: repo.full_name,
     defaultBranch: repo.default_branch,
     private: repo.private,
-    description: repo.description,
   }));
   return { repositories, nextPage: nextPage(headers, page) };
 }
@@ -43,13 +51,17 @@ export async function listBranches(
   userId: string,
   fullName: string,
   page: number,
+  signal: AbortSignal,
 ) {
   const token = await userToken(userId);
   const [repo, { data, headers }] = await Promise.all([
-    page === 1 ? github<RawRepo>(token, `/repos/${fullName}`) : undefined,
+    page === 1
+      ? github<RawRepo>(token, `/repos/${fullName}`, { signal })
+      : undefined,
     github<Array<{ name: string }>>(
       token,
       `/repos/${fullName}/branches?per_page=100&page=${page}`,
+      { signal },
     ),
   ]);
   const names = data.map(branch => branch.name);
@@ -62,7 +74,6 @@ export async function listBranches(
   return { branches, nextPage: nextPage(headers, page) };
 }
 
-/** Throws unless the person can push to `fullName` through the app (so the app may open a pull request there for them). */
 export async function requirePushAccess(userId: string, fullName: string) {
   const token = await userToken(userId);
   const { data } = await github<RawRepo>(token, `/repos/${fullName}`);
@@ -119,15 +130,14 @@ export async function existingSessionPull(
   return { number: pulls[0].number, base: pulls[0].base.ref };
 }
 
-type PublishedPull = {
+interface PublishedPull {
   number: number;
   html_url: string;
   state: string;
   merged_at: string | null;
   draft: boolean;
-};
+}
 
-/** Use the GitHub App identity for both opening a PR and updating its description. */
 export async function publishPullRequest(
   fullName: string,
   input: { title: string; body: string } & (
@@ -137,13 +147,11 @@ export async function publishPullRequest(
   const path = `/repos/${fullName}/pulls`;
   const update = 'number' in input;
   const { data } = await github<PublishedPull>(
-    await repoInstallationToken(fullName),
+    await publishingToken(fullName),
     update ? `${path}/${input.number}` : path,
     {
       method: update ? 'PATCH' : 'POST',
-      body: JSON.stringify(
-        update ? { title: input.title, body: input.body } : input,
-      ),
+      body: update ? { title: input.title, body: input.body } : input,
     },
   );
   return {

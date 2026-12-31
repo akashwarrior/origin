@@ -1,9 +1,9 @@
 import { userToken } from '@/lib/github/app.server';
 import { checkNodes, parseCheck, type CheckContext } from '@/lib/github/checks';
 import { githubGraphql } from '@/lib/github/client.server';
-import { graphPullState } from '@/lib/github/pull-state';
 import { pullRoute } from '@/lib/github/pull-route.server';
-import { HttpError } from '@/lib/http.server';
+import { graphPullState } from '@/lib/github/pull-state';
+import { HttpError, privateJson } from '@/lib/http.server';
 
 const query = `query PullChecks($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
@@ -16,7 +16,7 @@ const query = `query PullChecks($owner: String!, $repo: String!, $number: Int!) 
   }
 }`;
 
-type Pull = {
+interface Pull {
   title: string;
   state: 'OPEN' | 'CLOSED' | 'MERGED';
   isDraft: boolean;
@@ -33,7 +33,7 @@ type Pull = {
       };
     }[];
   };
-};
+}
 
 export const GET = pullRoute(async ({ userId, ref, request }) => {
   const result = await githubGraphql<{
@@ -49,7 +49,7 @@ export const GET = pullRoute(async ({ userId, ref, request }) => {
     throw new HttpError(404, 'Pull request unavailable');
   }
   const rollup = pr.commits.nodes[0]?.commit.statusCheckRollup;
-  return Response.json({
+  return privateJson({
     title: pr.title,
     state: graphPullState(pr),
     headSha: pr.headRefOid,

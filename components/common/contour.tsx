@@ -40,10 +40,12 @@ function contour(name: string, drawing: ReactNode) {
   return Icon;
 }
 
+const panel = <rect x="1.8" y="3" width="16.4" height="14" rx="3.5" />;
+
 export const PanelLeftIcon = contour(
   'PanelLeft',
   <>
-    <rect x="1.8" y="3" width="16.4" height="14" rx="3.5" />
+    {panel}
     <path d="M7.3 3v14M4.6 7v2.5" />
   </>,
 );
@@ -271,7 +273,6 @@ export const PowerIcon = contour(
 );
 
 // Panels and tools
-const panel = <rect x="1.8" y="3" width="16.4" height="14" rx="3.5" />;
 export const PanelRightIcon = contour(
   'PanelRight',
   <>

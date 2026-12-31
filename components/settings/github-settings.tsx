@@ -9,12 +9,6 @@ import {
   PlusIcon,
 } from '@/components/common/contour';
 import { GitHubMark } from '@/components/common/github-mark';
-import {
-  SettingsGroup,
-  SettingsProfile,
-  SettingsQueryState,
-  SettingsRow,
-} from '@/components/settings/settings-section';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -25,14 +19,22 @@ import { useConnectGitHub } from '@/lib/github/connect.client';
 import { keys } from '@/lib/queries';
 import type { GitHubAccount } from '@/lib/sessions/session-types';
 
+import {
+  SettingsGroup,
+  SettingsProfile,
+  SettingsQueryState,
+  SettingsRow,
+} from './settings-section';
+
 async function disconnectGitHub() {
-  const accounts = await authClient.listAccounts();
-  if (accounts.error) {
+  const { data: accounts, error: lookupError } =
+    await authClient.listAccounts();
+  if (lookupError) {
     throw new Error(
-      accounts.error.message || 'Couldn’t verify your linked accounts',
+      lookupError.message || 'Couldn’t verify your linked accounts',
     );
   }
-  const github = accounts.data.find(account => account.providerId === 'github');
+  const github = accounts.find(account => account.providerId === 'github');
   if (!github) {
     return;
   }
@@ -81,12 +83,19 @@ function ConnectedAccount({ account }: { account: GitHubAccount }) {
   );
 }
 
-function RepositoryAccess({ installations, installUrl }: GitHubAccount) {
+function RepositoryAccess({ account }: { account: GitHubAccount }) {
+  const { installations, installUrl } = account;
+  const installed = installations.length > 0;
   return (
     <SettingsGroup title="Repository access">
       {installations.map(
         ({ id, accountLogin, accountType, repositorySelection }) => {
           const organization = accountType === 'Organization';
+          const owner = organization ? 'Organization' : 'Personal account';
+          const access =
+            repositorySelection === 'all'
+              ? 'all repositories'
+              : 'selected repositories';
           const url = organization
             ? `https://github.com/organizations/${accountLogin}/settings/installations/${id}`
             : `https://github.com/settings/installations/${id}`;
@@ -99,7 +108,7 @@ function RepositoryAccess({ installations, installUrl }: GitHubAccount) {
                   <span className="truncate">{accountLogin}</span>
                 </>
               }
-              description={`${organization ? 'Organization' : 'Personal account'} · ${repositorySelection === 'all' ? 'all repositories' : 'selected repositories'}`}
+              description={`${owner} · ${access}`}
             >
               <Button
                 variant="outline"
@@ -118,14 +127,14 @@ function RepositoryAccess({ installations, installUrl }: GitHubAccount) {
       )}
       <SettingsRow
         title={
-          installations.length
+          installed
             ? 'Another account or organization'
             : 'Install the GitHub app'
         }
         description={`Choose which repositories ${BRAND.name} can access.`}
       >
         <Button
-          variant={installations.length ? 'outline' : 'default'}
+          variant={installed ? 'outline' : 'default'}
           size="sm"
           nativeButton={false}
           render={<a href={installUrl} />}
@@ -166,7 +175,7 @@ function GitHubConnection() {
   return (
     <>
       <ConnectedAccount account={account.data} />
-      <RepositoryAccess {...account.data} />
+      <RepositoryAccess account={account.data} />
     </>
   );
 }

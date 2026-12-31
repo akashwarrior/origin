@@ -2,40 +2,58 @@ import 'server-only';
 
 import { HttpError } from '@/lib/http.server';
 
-import { graphPullState, restPullState } from './pull-state';
-import { checkNodes, parseCheck, type CheckContext } from './checks';
 import { userToken } from './app.server';
+import { checkNodes, parseCheck, type CheckContext } from './checks';
 import { github, githubGraphql } from './client.server';
 import {
   MAX_GITHUB_FILE_PAGES,
   PR_FILES_PER_PAGE,
+  type ConversationComment,
+  type ConversationReview,
+  type ConversationVerdict,
+  type GitHubActor,
+  type InlineCommentInput,
+  type MergeMethod,
+  type PendingReview,
+  type PullRequestActivity,
+  type PullRequestCommit,
+  type PullRequestFile,
+  type PullRequestFilesPayload,
+  type PullRequestListItem,
+  type PullRequestListPage,
+  type PullRequestRef,
+  type PullRequestSummary,
+  type ReviewEvent,
+  type ReviewThread,
 } from './pull-request-review';
-import type {
-  ConversationComment,
-  ConversationReview,
-  ConversationVerdict,
-  GitHubActor,
-  InlineCommentInput,
-  MergeMethod,
-  PendingReview,
-  PullRequestActivity,
-  PullRequestCommit,
-  PullRequestFile,
-  PullRequestFilesPayload,
-  PullRequestListItem,
-  PullRequestListPage,
-  PullRequestRef,
-  PullRequestSummary,
-  ReviewEvent,
-  ReviewThread,
-} from './pull-request-review';
+import { graphPullState, restPullState } from './pull-state';
 
 function pullPath(ref: PullRequestRef, suffix = '') {
   return `/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/pulls/${ref.number}${suffix}`;
 }
 
-function encodeFilePath(path: string) {
-  return path.split('/').map(encodeURIComponent).join('/');
+async function queryPull<T>(
+  token: string,
+  ref: PullRequestRef,
+  fields: string,
+  signal?: AbortSignal,
+) {
+  const { repository } = await githubGraphql<{
+    repository: { pullRequest: T | null } | null;
+  }>(
+    token,
+    `query($owner: String!, $repo: String!, $number: Int!) {
+      repository(owner: $owner, name: $repo) {
+        pullRequest(number: $number) { ${fields} }
+      }
+    }`,
+    { owner: ref.owner, repo: ref.repo, number: ref.number },
+    signal,
+  );
+  if (!repository?.pullRequest) {
+    throw new HttpError(404, 'Pull request not found');
+  }
+  return repository.pullRequest;
 }
 
 const SEARCH_PULLS_QUERY = `
@@ -69,18 +87,14 @@ query($q: String!, $after: String) {
   }
 }`;
 
-type RawSearchNode = {
-  __typename?: string;
-  number: number;
-  title: string;
+interface RawSearchNode extends Omit<
+  PullRequestListItem,
+  'owner' | 'repo' | 'state' | 'headRef' | 'checkState'
+> {
+  __typename: 'PullRequest';
   state: 'OPEN' | 'CLOSED' | 'MERGED';
   isDraft: boolean;
-  updatedAt: string;
-  additions: number;
-  deletions: number;
   headRefName: string;
-  reviewDecision: PullRequestListItem['reviewDecision'];
-  author: PullRequestListItem['author'];
   repository: { name: string; owner: { login: string } };
   commits: {
     nodes: Array<{
@@ -89,9 +103,8 @@ type RawSearchNode = {
       };
     }>;
   };
-};
+}
 
-/** Lists pull requests across the user's connected repositories (or one chosen repository). */
 export async function listPullRequests(
   userId: string,
   repos: string[],
@@ -100,9 +113,9 @@ export async function listPullRequests(
   signal: AbortSignal,
 ): Promise<PullRequestListPage> {
   const terms = ['is:pr', `is:${state}`, ...repos.map(repo => `repo:${repo}`)];
-  const data = await githubGraphql<{
+  const { search } = await githubGraphql<{
     search: {
-      nodes: Array<RawSearchNode | Record<string, never>>;
+      nodes: Array<RawSearchNode | { __typename: string } | null>;
       issueCount: number;
       pageInfo: PageInfo;
     };
@@ -113,8 +126,8 @@ export async function listPullRequests(
     signal,
   );
 
-  const pulls = data.search.nodes
-    .filter((node): node is RawSearchNode => node.__typename === 'PullRequest')
+  const pulls = search.nodes
+    .filter((node): node is RawSearchNode => node?.__typename === 'PullRequest')
     .map(node => ({
       owner: node.repository.owner.login,
       repo: node.repository.name,
@@ -130,7 +143,7 @@ export async function listPullRequests(
         node.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null,
       updatedAt: node.updatedAt,
     }));
-  const { issueCount, pageInfo } = data.search;
+  const { issueCount, pageInfo } = search;
   return {
     pulls,
     total: issueCount,
@@ -138,7 +151,7 @@ export async function listPullRequests(
   };
 }
 
-type RawRestPull = {
+interface RawRestPull {
   number: number;
   title: string;
   body: string | null;
@@ -166,19 +179,26 @@ type RawRestPull = {
     sha: string;
     repo: { full_name: string } | null;
   };
-};
+}
 
-/** Fast single REST call for PR header, title, branches, description, labels and stats. */
 export async function getPullRequestSummary(
   userId: string,
   ref: PullRequestRef,
+  signal?: AbortSignal,
+) {
+  return fetchSummary(await userToken(userId), ref, signal);
+}
+
+async function fetchSummary(
+  token: string,
+  ref: PullRequestRef,
+  signal?: AbortSignal,
 ): Promise<PullRequestSummary> {
-  const token = await userToken(userId);
-  const { data: pr } = await github<RawRestPull>(token, pullPath(ref));
+  const { data: pr } = await github<RawRestPull>(token, pullPath(ref), {
+    signal,
+  });
   return {
-    repository: {
-      fullName: pr.base.repo.full_name,
-    },
+    repository: { fullName: pr.base.repo.full_name },
     number: pr.number,
     title: pr.title,
     body: pr.body ?? '',
@@ -226,86 +246,84 @@ const VIEWED_FIELDS =
 const CHECK_FIELDS = `pageInfo { hasNextPage endCursor }
   ${checkNodes}`;
 
-const PR_ACTIVITY_QUERY = `
-query($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) {
-      id
-      mergeable
-      viewerCanUpdate
-      reviewRequests(first: 20) {
-        nodes {
-          requestedReviewer {
-            ... on User { login avatarUrl }
-          }
-        }
+const ACTIVITY_FIELDS = `
+  id
+  mergeable
+  viewerCanUpdate
+  reviewRequests(first: 20) {
+    nodes {
+      requestedReviewer {
+        ... on User { login avatarUrl }
       }
-      latestReviews(first: 30) {
-        nodes {
-          state
-          author { login avatarUrl }
-        }
-      }
-      commits(last: 50) {
-        nodes {
-          url
-          commit {
-            oid
-            abbreviatedOid
-            messageHeadline
-            committedDate
-            author { name user { login avatarUrl } }
-          }
-        }
-      }
-      head: commits(last: 1) {
-        nodes { commit { statusCheckRollup { id contexts(first: 100) { ${CHECK_FIELDS} } } } }
-      }
-      pending: reviews(first: 100, states: [PENDING]) {
-        nodes { id viewerDidAuthor comments(first: 1) { totalCount } }
-      }
-      comments(last: 50) {
-        pageInfo { hasPreviousPage }
-        nodes {
-          id
-          fullDatabaseId
-          body
-          createdAt
-          author { login avatarUrl }
-        }
-      }
-      reviews(last: 50) {
-        pageInfo { hasPreviousPage }
-        nodes {
-          id
-          fullDatabaseId
-          state
-          body
-          submittedAt
-          author { login avatarUrl }
-          comments(first: 1) { totalCount }
-        }
-      }
-      reviewThreads(first: 50) { ${THREAD_FIELDS} }
-      files(first: 100) { ${VIEWED_FIELDS} }
     }
   }
-}`;
+  latestReviews(first: 30) {
+    nodes {
+      state
+      author { login avatarUrl }
+    }
+  }
+  commits(last: 50) {
+    nodes {
+      url
+      commit {
+        oid
+        abbreviatedOid
+        messageHeadline
+        committedDate
+        author { name user { login avatarUrl } }
+      }
+    }
+  }
+  head: commits(last: 1) {
+    nodes { commit { statusCheckRollup { id contexts(first: 100) { ${CHECK_FIELDS} } } } }
+  }
+  pending: reviews(first: 100, states: [PENDING]) {
+    nodes { id viewerDidAuthor comments(first: 1) { totalCount } }
+  }
+  comments(last: 50) {
+    pageInfo { hasPreviousPage }
+    nodes {
+      id
+      fullDatabaseId
+      body
+      createdAt
+      author { login avatarUrl }
+    }
+  }
+  reviews(last: 50) {
+    pageInfo { hasPreviousPage }
+    nodes {
+      id
+      fullDatabaseId
+      state
+      body
+      submittedAt
+      author { login avatarUrl }
+      comments(first: 1) { totalCount }
+    }
+  }
+  reviewThreads(first: 50) { ${THREAD_FIELDS} }
+  files(first: 100) { ${VIEWED_FIELDS} }
+`;
 
-type PageInfo = { hasNextPage: boolean; endCursor: string | null };
+interface PageInfo {
+  hasNextPage: boolean;
+  endCursor: string | null;
+}
 
 async function collectPages<T>(
   token: string,
   id: string,
-  type: 'PullRequest' | 'PullRequestReviewThread' | 'StatusCheckRollup',
   field: 'reviewThreads' | 'files' | 'comments' | 'contexts',
-  first: { pageInfo: PageInfo; nodes: T[] },
+  first: Page<T>,
+  signal?: AbortSignal,
 ) {
-  const fields = {
-    reviewThreads: THREAD_FIELDS,
-    files: VIEWED_FIELDS,
-    comments: COMMENT_FIELDS,
-    contexts: CHECK_FIELDS,
+  const [type, fields] = {
+    reviewThreads: ['PullRequest', THREAD_FIELDS],
+    files: ['PullRequest', VIEWED_FIELDS],
+    comments: ['PullRequestReviewThread', COMMENT_FIELDS],
+    contexts: ['StatusCheckRollup', CHECK_FIELDS],
   }[field];
   const query = `query($id: ID!, $after: String!) {
     node(id: $id) {
@@ -322,10 +340,7 @@ async function collectPages<T>(
     }
     const { node } = await githubGraphql<{
       node: { page: typeof first } | null;
-    }>(token, query, {
-      id,
-      after,
-    });
+    }>(token, query, { id, after }, signal);
     if (!node?.page || node.page.pageInfo.endCursor === after) {
       throw new HttpError(
         502,
@@ -337,102 +352,65 @@ async function collectPages<T>(
   }
 }
 
-type RawPrActivityData = {
-  repository: {
-    pullRequest: {
-      id: string;
-      mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
-      viewerCanUpdate: boolean;
-      reviewRequests: {
-        nodes: Array<{ requestedReviewer: GitHubActor | null }>;
-      };
-      latestReviews: {
-        nodes: Array<{ state: string; author: GitHubActor | null }>;
-      };
-      commits: {
-        nodes: Array<{
-          url: string;
-          commit: {
-            oid: string;
-            abbreviatedOid: string;
-            messageHeadline: string;
-            committedDate: string;
-            author: { name: string | null; user: GitHubActor | null } | null;
-          };
-        }>;
-      };
-      head: {
-        nodes: Array<{
-          commit: {
-            statusCheckRollup: {
-              id: string;
-              contexts: { pageInfo: PageInfo; nodes: CheckContext[] };
-            } | null;
-          };
-        }>;
-      };
-      pending: {
-        nodes: Array<{
-          id: string;
-          viewerDidAuthor: boolean;
-          comments: { totalCount: number };
-        }>;
-      };
-      comments: {
-        pageInfo: { hasPreviousPage: boolean };
-        nodes: Array<{
-          id: string;
-          fullDatabaseId: string | number | null;
-          body: string;
-          createdAt: string;
-          author: GitHubActor | null;
-        }>;
-      };
-      reviews: {
-        pageInfo: { hasPreviousPage: boolean };
-        nodes: Array<{
-          id: string;
-          fullDatabaseId: string | number | null;
-          state: string;
-          body: string;
-          submittedAt: string | null;
-          author: GitHubActor | null;
-          comments: { totalCount: number };
-        }>;
-      };
-      reviewThreads: {
-        pageInfo: PageInfo;
-        nodes: Array<{
-          id: string;
-          isResolved: boolean;
-          isOutdated: boolean;
-          viewerCanResolve: boolean;
-          viewerCanUnresolve: boolean;
-          viewerCanReply: boolean;
-          path: string;
-          line: number | null;
-          startLine: number | null;
-          diffSide: string | null;
-          comments: {
-            pageInfo: PageInfo;
-            nodes: Array<{
-              fullDatabaseId: string | number | null;
-              body: string;
-              state: string | null;
-              createdAt: string;
-              url: string;
-              author: GitHubActor | null;
-            }>;
-          };
-        }>;
-      };
-      files: {
-        pageInfo: PageInfo;
-        nodes: Array<{ path: string; viewerViewedState: string }>;
-      };
-    } | null;
-  } | null;
+interface Page<T> {
+  pageInfo: PageInfo;
+  nodes: T[];
+}
+interface Discussion<T> {
+  pageInfo: { hasPreviousPage: boolean };
+  nodes: T[];
+}
+type RawComment = ConversationComment & {
+  fullDatabaseId: string | number | null;
 };
+type RawReview = Omit<RawComment, 'createdAt'> & {
+  state: string;
+  submittedAt: string | null;
+  comments: { totalCount: number };
+};
+type RawThread = Omit<ReviewThread, 'side' | 'comments'> & {
+  diffSide: 'LEFT' | 'RIGHT';
+  comments: Page<Omit<RawComment, 'id'> & { state: string; url: string }>;
+};
+interface RawActivity {
+  id: string;
+  mergeable: PullRequestActivity['mergeable'];
+  viewerCanUpdate: boolean;
+  reviewRequests: { nodes: Array<{ requestedReviewer: GitHubActor | null }> };
+  latestReviews: {
+    nodes: Array<{ state: string; author: GitHubActor | null }>;
+  };
+  commits: {
+    nodes: Array<{
+      url: string;
+      commit: {
+        oid: string;
+        abbreviatedOid: string;
+        messageHeadline: string;
+        committedDate: string;
+        author: { name: string | null; user: GitHubActor | null } | null;
+      };
+    }>;
+  };
+  head: {
+    nodes: Array<{
+      commit: {
+        statusCheckRollup: { id: string; contexts: Page<CheckContext> } | null;
+      };
+    }>;
+  };
+  pending: {
+    nodes: Array<{
+      id: string;
+      viewerDidAuthor: boolean;
+      comments: { totalCount: number };
+    }>;
+  };
+  comments: Discussion<RawComment>;
+  reviews: Discussion<RawReview>;
+  reviewThreads: Page<RawThread>;
+  files: Page<{ path: string; viewerViewedState: string }>;
+}
 
 const VERDICTS: Record<string, ConversationVerdict> = {
   APPROVED: 'approved',
@@ -441,69 +419,38 @@ const VERDICTS: Record<string, ConversationVerdict> = {
   DISMISSED: 'dismissed',
 };
 
-/** Reads reviewers, CI checks, commits, discussion comments, reviews, inline threads, pending review & viewed files. */
 export async function getPullRequestActivity(
   userId: string,
   ref: PullRequestRef,
+  signal?: AbortSignal,
 ): Promise<PullRequestActivity> {
   const token = await userToken(userId);
-  const data = await githubGraphql<RawPrActivityData>(
-    token,
-    PR_ACTIVITY_QUERY,
-    {
-      owner: ref.owner,
-      name: ref.repo,
-      number: ref.number,
-    },
-  );
-  const pr = data.repository?.pullRequest;
-  if (!pr) {
-    throw new HttpError(404, 'Pull request not found');
-  }
-
+  const pr = await queryPull<RawActivity>(token, ref, ACTIVITY_FIELDS, signal);
   const rollup = pr.head.nodes[0]?.commit.statusCheckRollup;
   await Promise.all([
     rollup &&
-      collectPages(
-        token,
-        rollup.id,
-        'StatusCheckRollup',
-        'contexts',
-        rollup.contexts,
-      ),
-    collectPages(
-      token,
-      pr.id,
-      'PullRequest',
-      'reviewThreads',
-      pr.reviewThreads,
-    ),
-    collectPages(token, pr.id, 'PullRequest', 'files', pr.files),
+      collectPages(token, rollup.id, 'contexts', rollup.contexts, signal),
+    collectPages(token, pr.id, 'reviewThreads', pr.reviewThreads, signal),
+    collectPages(token, pr.id, 'files', pr.files, signal),
   ]);
-  for (const thread of pr.reviewThreads.nodes) {
-    await collectPages(
-      token,
-      thread.id,
-      'PullRequestReviewThread',
-      'comments',
-      thread.comments,
-    );
+  for (const { id, comments } of pr.reviewThreads.nodes) {
+    if (comments.pageInfo.hasNextPage) {
+      await collectPages(token, id, 'comments', comments, signal);
+    }
   }
 
   const reviewersMap = new Map<
     string,
-    GitHubActor & { state: PullRequestActivity['reviewers'][number]['state'] }
+    PullRequestActivity['reviewers'][number]
   >();
   for (const rev of pr.latestReviews.nodes) {
     if (!rev.author) {
       continue;
     }
     const state =
-      rev.state === 'APPROVED'
-        ? 'APPROVED'
-        : rev.state === 'CHANGES_REQUESTED'
-          ? 'CHANGES_REQUESTED'
-          : 'COMMENTED';
+      rev.state === 'APPROVED' || rev.state === 'CHANGES_REQUESTED'
+        ? rev.state
+        : 'COMMENTED';
     reviewersMap.set(rev.author.login, { ...rev.author, state });
   }
   for (const req of pr.reviewRequests.nodes) {
@@ -525,11 +472,9 @@ export async function getPullRequestActivity(
     url: node.url,
   }));
 
-  const comments: ConversationComment[] = pr.comments.nodes.map(c => ({
-    id: c.fullDatabaseId != null ? String(c.fullDatabaseId) : c.id,
-    author: c.author,
-    body: c.body,
-    createdAt: c.createdAt,
+  const comments = pr.comments.nodes.map(({ fullDatabaseId, ...comment }) => ({
+    ...comment,
+    id: String(fullDatabaseId ?? comment.id),
   }));
 
   const pending = pr.pending.nodes.find(review => review.viewerDidAuthor);
@@ -551,7 +496,7 @@ export async function getPullRequestActivity(
       continue;
     }
     reviews.push({
-      id: r.fullDatabaseId != null ? String(r.fullDatabaseId) : r.id,
+      id: String(r.fullDatabaseId ?? r.id),
       author: r.author,
       verdict,
       body: r.body,
@@ -559,26 +504,20 @@ export async function getPullRequestActivity(
     });
   }
 
-  const threads: ReviewThread[] = pr.reviewThreads.nodes.map(t => ({
-    id: t.id,
-    path: t.path,
-    line: t.line,
-    side: t.diffSide === 'LEFT' ? 'deletions' : 'additions',
-    startLine: t.startLine ?? null,
-    isResolved: t.isResolved,
-    isOutdated: t.isOutdated,
-    viewerCanResolve: t.viewerCanResolve,
-    viewerCanUnresolve: t.viewerCanUnresolve,
-    viewerCanReply: t.viewerCanReply,
-    comments: t.comments.nodes.map(c => ({
-      id: c.fullDatabaseId != null ? String(c.fullDatabaseId) : '',
-      body: c.body,
-      author: c.author,
-      createdAt: c.createdAt,
-      githubUrl: c.url,
-      pending: c.state === 'PENDING',
-    })),
-  }));
+  const threads: ReviewThread[] = pr.reviewThreads.nodes.map(
+    ({ diffSide, comments, ...thread }) => ({
+      ...thread,
+      side: diffSide === 'LEFT' ? 'deletions' : 'additions',
+      comments: comments.nodes.map(
+        ({ fullDatabaseId, state, url, ...comment }) => ({
+          ...comment,
+          id: String(fullDatabaseId ?? ''),
+          githubUrl: url,
+          pending: state === 'PENDING',
+        }),
+      ),
+    }),
+  );
 
   return {
     hasEarlierDiscussion:
@@ -599,7 +538,7 @@ export async function getPullRequestActivity(
   };
 }
 
-type RawFile = {
+interface RawFile {
   filename: string;
   previous_filename?: string;
   status: string;
@@ -608,13 +547,6 @@ type RawFile = {
   changes: number;
   patch?: string;
   blob_url?: string | null;
-};
-
-function parseLinkPage(linkHeader: string | null, rel: 'next' | 'last') {
-  const match = linkHeader?.match(
-    new RegExp(`[?&]page=(\\d+)(?:&[^>]*)?>;\\s*rel="${rel}"`),
-  );
-  return match ? Number(match[1]) : null;
 }
 
 function normalizeFileStatus(status: string): PullRequestFile['status'] {
@@ -634,100 +566,169 @@ function normalizeFileStatus(status: string): PullRequestFile['status'] {
 
 const MAX_INLINE_PATCH_CHARS = 80_000;
 
-/** Fetches a contiguous range of PR file pages (100 files/page) concurrently so all files load fast. */
+interface Revision {
+  baseRefOid: string;
+  headRefOid: string;
+}
+
+function verifyRevision(pull: Revision, base: string, head: string) {
+  if (pull.baseRefOid !== base || pull.headRefOid !== head) {
+    throw new HttpError(409, 'The pull request changed while loading files.');
+  }
+}
+
+async function fetchFilePage(
+  token: string,
+  ref: PullRequestRef,
+  page: number,
+  signal?: AbortSignal,
+) {
+  const { data } = await github<RawFile[]>(
+    token,
+    pullPath(ref, `/files?per_page=${PR_FILES_PER_PAGE}&page=${page}`),
+    { signal },
+  );
+  return data;
+}
+
 export async function getPullRequestFiles(
   userId: string,
   ref: PullRequestRef,
-  revision: { base: string; head: string },
-  start = 1,
-  toPage = start,
+  { base, head, page = 1 }: { base: string; head: string; page?: number },
+  signal?: AbortSignal,
 ): Promise<PullRequestFilesPayload> {
   const token = await userToken(userId);
-  const end = Math.max(start, Math.min(toPage, MAX_GITHUB_FILE_PAGES));
-
-  const responses = await Promise.all(
-    Array.from({ length: end - start + 1 }, (_, i) =>
-      github<RawFile[]>(
-        token,
-        pullPath(ref, `/files?per_page=${PR_FILES_PER_PAGE}&page=${start + i}`),
-      ),
-    ),
-  );
-
-  // GitHub's REST file pages are mutable. Verify both refs after the reads,
-  // before a page can enter a cache keyed by an earlier revision.
-  const { repository } = await githubGraphql<{
-    repository: {
-      pullRequest: { baseRefOid: string; headRefOid: string } | null;
-    } | null;
-  }>(
+  const data = await fetchFilePage(token, ref, page, signal);
+  // GitHub file pages can change while loading. Check both refs before caching a page.
+  const pull = await queryPull<Revision>(
     token,
-    `query($owner: String!, $repo: String!, $number: Int!) {
-    repository(owner: $owner, name: $repo) {
-      pullRequest(number: $number) { baseRefOid headRefOid }
-    }
-  }`,
     ref,
+    'baseRefOid headRefOid',
+    signal,
   );
-  const pull = repository?.pullRequest;
-  if (!pull) {
-    throw new HttpError(404, 'Pull request not found');
-  }
-  if (pull.baseRefOid !== revision.base || pull.headRefOid !== revision.head) {
-    throw new HttpError(409, 'The pull request changed while loading files.');
-  }
-
-  const lastResponse = responses.at(-1);
-  const firstLink = responses[0]?.headers.get('link') ?? null;
-  const lastLink = lastResponse?.headers.get('link') ?? null;
-  const lastPage =
-    parseLinkPage(lastLink, 'last') ?? parseLinkPage(firstLink, 'last');
-  const next = parseLinkPage(lastLink, 'next');
-  const nextPage =
-    next && next > end && next <= MAX_GITHUB_FILE_PAGES ? next : null;
+  verifyRevision(pull, base, head);
 
   const files: PullRequestFile[] = [];
   const patches: Record<string, string> = Object.create(null);
-  for (const response of responses) {
-    for (const file of response.data) {
-      const inlinePatch =
-        file.patch && file.patch.length <= MAX_INLINE_PATCH_CHARS
-          ? file.patch
-          : undefined;
-      if (inlinePatch) {
-        patches[file.filename] = inlinePatch;
-      }
-      files.push({
-        path: file.filename,
-        previousPath: file.previous_filename ?? null,
-        status: normalizeFileStatus(file.status),
-        additions: file.additions,
-        deletions: file.deletions,
-        changes: file.changes,
-        renderability: inlinePatch ? 'patch' : 'binary-or-large',
-        githubUrl:
-          file.blob_url ??
-          `https://github.com/${ref.owner}/${ref.repo}/pull/${ref.number}/files`,
-      });
+  for (const file of data) {
+    const inlinePatch =
+      file.patch && file.patch.length <= MAX_INLINE_PATCH_CHARS
+        ? file.patch
+        : undefined;
+    if (inlinePatch) {
+      patches[file.filename] = inlinePatch;
     }
+    files.push({
+      path: file.filename,
+      previousPath: file.previous_filename ?? null,
+      status: normalizeFileStatus(file.status),
+      additions: file.additions,
+      deletions: file.deletions,
+      changes: file.changes,
+      renderability: inlinePatch ? 'patch' : 'binary-or-large',
+      githubUrl:
+        file.blob_url ??
+        `https://github.com/${ref.owner}/${ref.repo}/pull/${ref.number}/files`,
+    });
   }
-  return { files, patches, nextPage, lastPage };
+  return { files, patches };
 }
 
-/** Reads a file's UTF-8 content at a specific commit SHA from GitHub (for expanding diff context & PR chat). */
+const CHAT_DIFF_LIMIT = 60_000;
+const CHAT_PAGE_BATCH = 5;
+
+type ChatThread = Pick<ReviewThread, 'path' | 'line' | 'isResolved'> & {
+  comments: {
+    nodes: Array<{ author: { login: string } | null; body: string }>;
+  };
+};
+
+export async function getPullRequestChatContext(
+  userId: string,
+  ref: PullRequestRef,
+  signal: AbortSignal,
+) {
+  const token = await userToken(userId);
+  const summary = await fetchSummary(token, ref, signal);
+  const pages = Math.min(
+    MAX_GITHUB_FILE_PAGES,
+    Math.ceil(summary.stats.changedFiles / PR_FILES_PER_PAGE),
+  );
+  const files: Array<
+    Pick<PullRequestFile, 'path' | 'status' | 'additions' | 'deletions'>
+  > = [];
+  const patches: Array<{ path: string; patch: string }> = [];
+  let remaining = CHAT_DIFF_LIMIT;
+  let truncated = false;
+  for (let page = 1; page <= pages; page += CHAT_PAGE_BATCH) {
+    const batch = await Promise.all(
+      Array.from(
+        { length: Math.min(CHAT_PAGE_BATCH, pages - page + 1) },
+        (_, i) => fetchFilePage(token, ref, page + i, signal),
+      ),
+    );
+    for (const file of batch.flat()) {
+      const { filename: path, patch, status, additions, deletions } = file;
+      files.push({
+        path,
+        status: normalizeFileStatus(status),
+        additions,
+        deletions,
+      });
+      if (!patch) {
+        continue;
+      }
+      if (patch.length > remaining) {
+        truncated = true;
+        continue;
+      }
+      patches.push({ path, patch });
+      remaining -= patch.length;
+    }
+  }
+  const pull = await queryPull<
+    Revision & { reviewThreads: { nodes: ChatThread[] } }
+  >(
+    token,
+    ref,
+    `baseRefOid headRefOid
+      reviewThreads(first: 25) {
+        nodes { path line isResolved comments(first: 1) { nodes { author { login } body } } }
+      }`,
+    signal,
+  );
+  verifyRevision(pull, summary.base.sha, summary.head.sha);
+  return {
+    summary,
+    files,
+    patches,
+    truncated,
+    threads: pull.reviewThreads.nodes,
+  };
+}
+
 export async function getPullRequestFileContent(
   userId: string,
   ref: PullRequestRef,
   filePath: string,
   sha: string,
+  signal?: AbortSignal,
 ): Promise<string | null> {
+  const segments = filePath.split('/');
+  if (
+    segments.some(segment => !segment || segment === '.' || segment === '..')
+  ) {
+    throw new HttpError(400, 'Invalid repository file path');
+  }
+  const path = segments.map(encodeURIComponent).join('/');
   const token = await userToken(userId);
   try {
     const { data } = await github<
       { content?: string; encoding?: string } | unknown[]
     >(
       token,
-      `/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/contents/${encodeFilePath(filePath)}?ref=${encodeURIComponent(sha)}`,
+      `/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/contents/${path}?ref=${encodeURIComponent(sha)}`,
+      { signal },
     );
     if (
       Array.isArray(data) ||
@@ -745,57 +746,23 @@ export async function getPullRequestFileContent(
   }
 }
 
-/* ---- Mutations ---- */
-
-async function getPullRequestNodeId(
-  token: string,
-  ref: PullRequestRef,
-): Promise<string> {
-  const data = await githubGraphql<{
-    repository: { pullRequest: { id: string } | null } | null;
-  }>(
-    token,
-    `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } } }`,
-    { owner: ref.owner, name: ref.repo, number: ref.number },
-  );
-  const id = data.repository?.pullRequest?.id;
-  if (!id) {
-    throw new HttpError(404, 'Pull request not found');
-  }
-  return id;
-}
-
 async function getReviewState(token: string, ref: PullRequestRef) {
-  const data = await githubGraphql<{
-    repository: {
-      pullRequest: {
+  const pr = await queryPull<{
+    id: string;
+    headRefOid: string;
+    reviews: {
+      nodes: Array<{
         id: string;
-        headRefOid: string;
-        reviews: {
-          nodes: Array<{
-            id: string;
-            viewerDidAuthor: boolean;
-            commit: { oid: string } | null;
-          }>;
-        };
-      } | null;
-    } | null;
+        viewerDidAuthor: boolean;
+        commit: { oid: string } | null;
+      }>;
+    };
   }>(
     token,
-    `query($owner: String!, $name: String!, $number: Int!) {
-      repository(owner: $owner, name: $name) {
-        pullRequest(number: $number) {
-          id headRefOid
-          reviews(first: 100, states: [PENDING]) { nodes { id viewerDidAuthor commit { oid } } }
-        }
-      }
-    }`,
-    { owner: ref.owner, name: ref.repo, number: ref.number },
+    ref,
+    `id headRefOid
+    reviews(first: 100, states: [PENDING]) { nodes { id viewerDidAuthor commit { oid } } }`,
   );
-  const pr = data.repository?.pullRequest;
-  if (!pr) {
-    throw new HttpError(404, 'Pull request not found');
-  }
   return {
     id: pr.id,
     head: pr.headRefOid,
@@ -864,6 +831,9 @@ export async function createInlineComment(
 ) {
   const token = await userToken(userId);
   const side = payload.side === 'deletions' ? 'LEFT' : 'RIGHT';
+  const { path, line, body, startLine } = payload;
+  const comment = { path, line, body, side };
+  const multiline = startLine !== null && startLine !== line;
   if (payload.pending) {
     const reviewId = await ensurePendingReviewId(token, ref, payload.commitSha);
     await githubGraphql(
@@ -872,13 +842,8 @@ export async function createInlineComment(
       {
         input: {
           pullRequestReviewId: reviewId,
-          path: payload.path,
-          line: payload.line,
-          side,
-          body: payload.body,
-          ...(payload.startLine !== null && payload.startLine !== payload.line
-            ? { startLine: payload.startLine, startSide: side }
-            : {}),
+          ...comment,
+          ...(multiline ? { startLine, startSide: side } : {}),
         },
       },
     );
@@ -886,16 +851,11 @@ export async function createInlineComment(
   }
   await github(token, pullPath(ref, '/comments'), {
     method: 'POST',
-    body: JSON.stringify({
-      body: payload.body,
+    body: {
+      ...comment,
       commit_id: payload.commitSha,
-      path: payload.path,
-      line: payload.line,
-      side,
-      ...(payload.startLine !== null && payload.startLine !== payload.line
-        ? { start_line: payload.startLine, start_side: side }
-        : {}),
-    }),
+      ...(multiline ? { start_line: startLine, start_side: side } : {}),
+    },
   });
 }
 
@@ -911,7 +871,7 @@ export async function replyToInlineComment(
     pullPath(ref, `/comments/${encodeURIComponent(commentId)}/replies`),
     {
       method: 'POST',
-      body: JSON.stringify({ body }),
+      body: { body },
     },
   );
 }
@@ -927,7 +887,7 @@ export async function addConversationComment(
     `/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/issues/${ref.number}/comments`,
     {
       method: 'POST',
-      body: JSON.stringify({ body }),
+      body: { body },
     },
   );
 }
@@ -1005,7 +965,7 @@ export async function setFilesViewed(
   viewed: boolean,
 ) {
   const token = await userToken(userId);
-  const prId = await getPullRequestNodeId(token, ref);
+  const { id } = await queryPull<{ id: string }>(token, ref, 'id');
   const field = viewed ? 'markFileAsViewed' : 'unmarkFileAsViewed';
   for (let i = 0; i < paths.length; i += 25) {
     const chunk = paths.slice(i, i + 25);
@@ -1015,9 +975,7 @@ export async function setFilesViewed(
           `m${index}: ${field}(input: { pullRequestId: $id, path: ${JSON.stringify(path)} }) { clientMutationId }`,
       )
       .join('\n');
-    await githubGraphql(token, `mutation($id: ID!) {\n${aliased}\n}`, {
-      id: prId,
-    });
+    await githubGraphql(token, `mutation($id: ID!) {\n${aliased}\n}`, { id });
   }
 }
 
@@ -1027,21 +985,19 @@ export async function updatePullRequestFields(
   patch: { title?: string; body?: string; draft?: boolean },
 ) {
   const token = await userToken(userId);
-  if (patch.title !== undefined || patch.body !== undefined) {
+  const { title, body, draft } = patch;
+  if (title !== undefined || body !== undefined) {
     await github(token, pullPath(ref), {
       method: 'PATCH',
-      body: JSON.stringify({
-        ...(patch.title !== undefined && { title: patch.title }),
-        ...(patch.body !== undefined && { body: patch.body }),
-      }),
+      body: { title, body },
     });
   }
-  if (patch.draft !== undefined) {
-    const prId = await getPullRequestNodeId(token, ref);
-    const mutation = patch.draft
+  if (draft !== undefined) {
+    const { id } = await queryPull<{ id: string }>(token, ref, 'id');
+    const mutation = draft
       ? `mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { id } } }`
       : `mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { id } } }`;
-    await githubGraphql(token, mutation, { id: prId });
+    await githubGraphql(token, mutation, { id });
   }
 }
 
@@ -1058,7 +1014,7 @@ export async function mergePullRequest(
       pullPath(ref, '/merge'),
       {
         method: 'PUT',
-        body: JSON.stringify({ merge_method: method, sha }),
+        body: { merge_method: method, sha },
       },
     );
     if (!data.merged) {

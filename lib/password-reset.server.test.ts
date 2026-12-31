@@ -47,6 +47,12 @@ function setup() {
   return { auth, send };
 }
 
+function resetEmail(send: ReturnType<typeof setup>['send']) {
+  const message = JSON.parse(String(send.mock.calls[0][1]?.body));
+  const link = new URL(message.text.split('\n\n')[1]);
+  return { message, link };
+}
+
 it('defers delivery, returns the same response for unknown emails, and revokes old logins on reset', async () => {
   const { auth, send } = setup();
   const signup = await auth.api.signUpEmail({
@@ -76,10 +82,9 @@ it('defers delivery, returns the same response for unknown emails, and revokes o
       headers: expect.objectContaining({ Authorization: 'Bearer test-key' }),
     }),
   );
-  const message = JSON.parse(String(send.mock.calls[0][1]?.body));
+  const { message, link } = resetEmail(send);
   expect(message.to).toEqual([email]);
   expect(message.from).toBe('Origin <support@origin.example>');
-  const link = new URL(message.text.split('\n\n')[1]);
   expect(message.html).toContain(link.href);
   expect(link.origin).toBe(origin);
   const response = await auth.handler(new Request(link));
@@ -100,8 +105,7 @@ it('rejects expired links before showing the reset form and on submission', asyn
   await auth.api.signUpEmail({ body: { email, password, name: 'Test' } });
   await auth.api.requestPasswordReset({ body: { email } });
   await deferred[0]();
-  const message = JSON.parse(String(send.mock.calls[0][1]?.body));
-  const link = new URL(message.text.split('\n\n')[1]);
+  const { link } = resetEmail(send);
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.now() + 31 * 60_000);
   const response = await auth.handler(new Request(link));

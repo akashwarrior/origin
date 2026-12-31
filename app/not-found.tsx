@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { ArrowLeftIcon } from '@/components/common/contour';
@@ -5,7 +6,7 @@ import { BrandMark } from '@/components/common/logo';
 import { Button } from '@/components/ui/button';
 import { BRAND } from '@/lib/brand';
 
-export const metadata = { title: `Page not found · ${BRAND.name}` };
+export const metadata: Metadata = { title: 'Page not found' };
 
 export default function NotFound() {
   return (

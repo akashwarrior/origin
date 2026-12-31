@@ -1,9 +1,9 @@
 import { z } from 'zod';
 
-import { pullRoute } from '@/lib/github/pull-route.server';
-import { PR_CHAT_MESSAGE_LIMIT } from '@/lib/github/pull-request-review';
 import { streamPrChat } from '@/lib/github/pr-chat.server';
-import { parseJson } from '@/lib/http.server';
+import { PR_CHAT_MESSAGE_LIMIT } from '@/lib/github/pull-request-review';
+import { pullRoute } from '@/lib/github/pull-route.server';
+import { HttpError, parseJson } from '@/lib/http.server';
 
 export const maxDuration = 120;
 
@@ -25,9 +25,9 @@ export const POST = pullRoute(async ({ request, userId, ref }) => {
     chatSchema,
     'Invalid chat request',
   );
-  const history = messages.filter(m => m.text);
-  if (!history.length) {
-    return Response.json({ error: 'Message is empty' }, { status: 400 });
+  const history = messages.filter(message => message.text);
+  if (history.at(-1)?.role !== 'user') {
+    throw new HttpError(400, 'End the conversation with a question.');
   }
   return streamPrChat(userId, ref, history, request.signal);
 });

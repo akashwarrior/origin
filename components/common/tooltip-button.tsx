@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Kbd, KbdGroup } from '@/components/ui/kbd';
@@ -9,11 +9,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import { useIsApple } from '@/hooks/use-hotkeys';
-import { hotkeyLabels } from '@/lib/hotkey';
+import { useHydrated } from '@/hooks/use-hydrated';
+import { hotkeyLabels, isApplePlatform } from '@/lib/hotkey';
 
 export function Keys({ hotkey }: { hotkey: string }) {
-  const apple = useIsApple();
+  const apple = useHydrated() && isApplePlatform();
   return (
     <KbdGroup>
       {hotkeyLabels(hotkey, apple).map((part, index) => (
@@ -31,9 +31,6 @@ export function Shortcut({ label, hotkey }: { label: string; hotkey: string }) {
   );
 }
 
-/**
- * An icon button whose label is its accessible name and its tooltip (which may add a shortcut).
- */
 export function TooltipButton({
   label,
   tooltip,
@@ -42,11 +39,10 @@ export function TooltipButton({
   variant = 'ghost',
   children,
   ...props
-}: Omit<React.ComponentProps<typeof Button>, 'aria-label'> & {
+}: Omit<ComponentProps<typeof Button>, 'aria-label'> & {
   label: string;
-  /** Shown instead of the label, e.g. with a keyboard shortcut. */
   tooltip?: ReactNode;
-  side?: React.ComponentProps<typeof TooltipContent>['side'];
+  side?: ComponentProps<typeof TooltipContent>['side'];
 }) {
   return (
     <Tooltip>

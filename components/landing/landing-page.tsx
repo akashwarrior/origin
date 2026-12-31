@@ -9,8 +9,6 @@ import {
   MenuIcon,
 } from '@/components/common/contour';
 import { BrandMark } from '@/components/common/logo';
-import { SessionDemo } from '@/components/landing/session-demo';
-import { WorkspaceSketch } from '@/components/landing/sketches';
 import {
   Accordion,
   AccordionContent,
@@ -26,6 +24,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { BRAND } from '@/lib/brand';
 import { cn } from '@/lib/utils';
+
+import { SessionDemo } from './session-demo';
+import { WorkspaceSketch } from './sketches';
 
 const SECTIONS = [
   { label: 'Demo', href: '#demo', footerLabel: 'Interactive demo' },
@@ -122,58 +123,109 @@ const footerLink =
 const sectionTitle =
   'text-(length:--scale) leading-[1.07] font-normal tracking-[-0.058em] text-balance';
 
+function Header() {
+  return (
+    <header className="relative z-10 grid h-[clamp(78px,7vw,102px)] grid-cols-[1fr_auto_1fr] items-center gap-6 px-(--edge) text-[15px] max-[970px]:text-[14px] max-md:flex max-md:h-[66px] max-md:gap-4">
+      <Wordmark />
+      <nav
+        aria-label="Main"
+        className="flex gap-[clamp(20px,2.3vw,42px)] max-[970px]:gap-[17px] max-md:hidden"
+      >
+        {SECTIONS.map(({ href, label }) => (
+          <a key={href} href={href} className={linkClassName}>
+            {label}
+          </a>
+        ))}
+      </nav>
+      <div className="flex items-center justify-self-end max-md:ml-auto">
+        <Link
+          href="/login"
+          className={cn('flex items-center gap-1', linkClassName)}
+        >
+          Sign in
+          <ArrowUpRightIcon className="size-3.5" />
+        </Link>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Open menu"
+                className="-mr-2.5 ml-4 size-11 md:hidden"
+              />
+            }
+          >
+            <MenuIcon />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {SECTIONS.map(({ href, label }) => (
+              <DropdownMenuItem key={href} render={<a href={href} />}>
+                {label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </header>
+  );
+}
+
+function Footer() {
+  return (
+    <footer className="border-t bg-muted/60 px-(--edge) pt-[clamp(46px,5vw,88px)] pb-[50px] text-[15px]">
+      <div className="grid grid-cols-[3fr_1fr_0.75fr] gap-8 pb-[clamp(44px,4.5vw,74px)] max-md:grid-cols-2 max-md:gap-x-4 max-md:gap-y-7 max-md:text-sm">
+        <div className="max-md:col-span-full max-md:flex max-md:flex-wrap max-md:items-center max-md:justify-between max-md:gap-4">
+          <Wordmark large />
+          <StartButton className="mt-7 min-h-11 gap-3 px-[19px] text-[15px] max-md:mt-0 max-md:gap-2 max-md:px-3 max-md:text-sm" />
+        </div>
+        <nav aria-label="Product" className="flex flex-col items-start gap-3">
+          <strong className="mb-[5px] font-[560]">Product</strong>
+          {SECTIONS.map(({ href, label, footerLabel }) => (
+            <a key={href} href={href} className={footerLink}>
+              {footerLabel ?? label}
+            </a>
+          ))}
+        </nav>
+        <nav
+          aria-label={BRAND.name}
+          className="flex flex-col items-start gap-3"
+        >
+          <strong className="mb-[5px] font-[560]">{BRAND.name}</strong>
+          <a href="#pricing" className={footerLink}>
+            Pricing
+          </a>
+          <Link href="/login" className={footerLink}>
+            Sign in
+          </Link>
+        </nav>
+      </div>
+      <div className="flex items-center justify-between border-t pt-[19px] pb-[25px] text-muted-foreground">
+        <small className="text-[14px]">
+          © {new Date().getFullYear()} {BRAND.name}
+        </small>
+        <a
+          href="#top"
+          className={cn(
+            footerLink,
+            'flex min-h-9 items-center gap-1.5 text-sm',
+          )}
+        >
+          Back to top
+          <ArrowUpIcon className="size-[15px]" />
+        </a>
+      </div>
+    </footer>
+  );
+}
+
 export function LandingPage() {
   return (
     <div
       id="top"
       className="isolate min-h-svh overflow-x-clip tracking-[-0.022em] [--body:clamp(16px,1.2vw,19px)] [--edge:max(6.8vw,calc((100vw-1260px)/2))] [--scale:clamp(40px,4.15vw,69px)] [--space:clamp(84px,8.7vw,148px)] max-md:[--edge:5.4vw] max-md:[--scale:clamp(36px,8.5vw,49px)] max-md:[--space:64px]"
     >
-      <header className="relative z-10 grid h-[clamp(78px,7vw,102px)] grid-cols-[1fr_auto_1fr] items-center gap-6 px-(--edge) text-[15px] max-[970px]:text-[14px] max-md:flex max-md:h-[66px] max-md:gap-4">
-        <Wordmark />
-        <nav
-          aria-label="Main"
-          className="flex gap-[clamp(20px,2.3vw,42px)] max-[970px]:gap-[17px] max-md:hidden"
-        >
-          {SECTIONS.map(section => (
-            <a key={section.href} href={section.href} className={linkClassName}>
-              {section.label}
-            </a>
-          ))}
-        </nav>
-        <div className="flex items-center justify-self-end max-md:ml-auto">
-          <Link
-            href="/login"
-            className={cn('flex items-center gap-1', linkClassName)}
-          >
-            Sign in
-            <ArrowUpRightIcon className="size-3.5" />
-          </Link>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Open menu"
-                  className="-mr-2.5 ml-4 size-11 md:hidden"
-                />
-              }
-            >
-              <MenuIcon />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {SECTIONS.map(section => (
-                <DropdownMenuItem
-                  key={section.href}
-                  render={<a href={section.href} />}
-                >
-                  {section.label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </header>
+      <Header />
 
       <main>
         <section
@@ -222,20 +274,20 @@ export function LandingPage() {
             A workspace for every task.
           </h2>
           <div className="mt-[clamp(48px,5vw,84px)] grid grid-cols-3 gap-[6%] max-[1000px]:gap-[3%] max-md:grid-cols-1 max-md:gap-[38px]">
-            {FEATURES.map(feature => (
+            {FEATURES.map(({ id, title, copy }) => (
               <article
-                key={feature.id}
+                key={id}
                 className="flex flex-col items-start min-[491px]:max-md:grid min-[491px]:max-md:grid-cols-[26%_1fr] min-[491px]:max-md:gap-x-6"
               >
                 <WorkspaceSketch
-                  subject={feature.id}
+                  subject={id}
                   className="mb-[26px] -ml-[11px] w-[clamp(130px,12vw,190px)] min-[491px]:max-md:row-span-2 min-[491px]:max-md:m-0 min-[491px]:max-md:w-full max-[490px]:mb-[19px] max-[490px]:-ml-2.5 max-[490px]:w-[125px]"
                 />
                 <h3 className="text-[clamp(23px,1.9vw,31px)] leading-[1.07] font-[480] tracking-[-0.043em] text-balance">
-                  {feature.title}
+                  {title}
                 </h3>
                 <p className="mt-3.5 text-(length:--body) leading-[1.55] text-pretty text-muted-foreground">
-                  {feature.copy}
+                  {copy}
                 </p>
               </article>
             ))}
@@ -254,18 +306,18 @@ export function LandingPage() {
             Frequently asked questions
           </h2>
           <Accordion defaultValue={['pricing']} hiddenUntilFound>
-            {QUESTIONS.map(item => (
+            {QUESTIONS.map(({ id, question, answer }) => (
               <AccordionItem
-                key={item.id}
-                value={item.id}
+                key={id}
+                value={id}
                 className="first:**:data-[slot=accordion-trigger]:pt-[9px]"
               >
                 <AccordionTrigger className="items-center gap-3.5 rounded-none border-0 py-[21px] text-[clamp(17px,1.32vw,21px)] font-[510] tracking-[-0.032em] hover:text-primary hover:no-underline **:data-[slot=accordion-trigger-icon]:size-[18px] aria-expanded:**:data-[slot=accordion-trigger-icon]:text-primary">
-                  {item.question}
+                  {question}
                 </AccordionTrigger>
                 <AccordionContent className="pb-6 text-(length:--body) leading-[1.55] text-muted-foreground">
-                  <p id={item.id} className="scroll-mt-40">
-                    {item.answer}
+                  <p id={id} className="scroll-mt-40">
+                    {answer}
                   </p>
                 </AccordionContent>
               </AccordionItem>
@@ -274,49 +326,7 @@ export function LandingPage() {
         </section>
       </main>
 
-      <footer className="border-t bg-muted/60 px-(--edge) pt-[clamp(46px,5vw,88px)] pb-[50px] text-[15px]">
-        <div className="grid grid-cols-[3fr_1fr_0.75fr] gap-8 pb-[clamp(44px,4.5vw,74px)] max-md:grid-cols-2 max-md:gap-x-4 max-md:gap-y-7 max-md:text-sm">
-          <div className="max-md:col-span-full max-md:flex max-md:flex-wrap max-md:items-center max-md:justify-between max-md:gap-4">
-            <Wordmark large />
-            <StartButton className="mt-7 min-h-11 gap-3 px-[19px] text-[15px] max-md:mt-0 max-md:gap-2 max-md:px-3 max-md:text-sm" />
-          </div>
-          <nav aria-label="Product" className="flex flex-col items-start gap-3">
-            <strong className="mb-[5px] font-[560]">Product</strong>
-            {SECTIONS.map(({ href, label, footerLabel }) => (
-              <a key={href} href={href} className={footerLink}>
-                {footerLabel ?? label}
-              </a>
-            ))}
-          </nav>
-          <nav
-            aria-label={BRAND.name}
-            className="flex flex-col items-start gap-3"
-          >
-            <strong className="mb-[5px] font-[560]">{BRAND.name}</strong>
-            <a href="#pricing" className={footerLink}>
-              Pricing
-            </a>
-            <Link href="/login" className={footerLink}>
-              Sign in
-            </Link>
-          </nav>
-        </div>
-        <div className="flex items-center justify-between border-t pt-[19px] pb-[25px] text-muted-foreground">
-          <small className="text-[14px]">
-            © {new Date().getFullYear()} {BRAND.name}
-          </small>
-          <a
-            href="#top"
-            className={cn(
-              footerLink,
-              'flex min-h-9 items-center gap-1.5 text-sm',
-            )}
-          >
-            Back to top
-            <ArrowUpIcon className="size-[15px]" />
-          </a>
-        </div>
-      </footer>
+      <Footer />
     </div>
   );
 }

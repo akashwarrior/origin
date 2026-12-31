@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-import { commitSha, pullRoute } from '@/lib/github/pull-route.server';
 import { mergePullRequest } from '@/lib/github/pull-request-review.server';
+import { commitSha, pullRoute } from '@/lib/github/pull-route.server';
 import { parseJson } from '@/lib/http.server';
 
 const mergeSchema = z.strictObject({

@@ -1,17 +1,20 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
+
 import { isRepositoryName } from '@/lib/github/repository-name';
+import { HttpError, parseJson, route } from '@/lib/http.server';
 import prisma from '@/lib/prisma';
 import { lastPublishedPull, type ChatPart } from '@/lib/project-chat/activity';
 import { latestRunOrder } from '@/lib/project-chat/runs.server';
 import { linkedSession } from '@/lib/sessions/pr-body';
-import { HttpError, parseJson, route } from '@/lib/http.server';
+
+import { readDelivery } from '../delivery';
 
 const delivery = z.object({
   action: z.string(),
   repository: z.object({ full_name: z.string().refine(isRepositoryName) }),
   pull_request: z.object({
-    number: z.number().int().positive(),
+    number: z.int().positive(),
     body: z.string().nullable(),
     merged: z.boolean().optional(),
   }),
@@ -72,34 +75,16 @@ export const POST = route(async request => {
     throw new HttpError(401, 'Invalid signature.');
   }
 
-  const limit = 25 * 1024 * 1024;
-
-  if (Number(request.headers.get('content-length')) > limit) {
-    throw new HttpError(413, 'Delivery too large.');
-  }
-  const mac = createHmac('sha256', secret);
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of request.body ?? []) {
-    size += chunk.byteLength;
-    if (size > limit) {
-      throw new HttpError(413, 'Delivery too large.');
-    }
-    mac.update(chunk);
-    chunks.push(Buffer.from(chunk));
-  }
-
+  const payload = await readDelivery(request, 25 * 1024 * 1024);
+  const mac = createHmac('sha256', secret).update(payload);
   if (!timingSafeEqual(mac.digest(), Buffer.from(signature.slice(7), 'hex'))) {
     throw new HttpError(401, 'Invalid signature.');
   }
 
-  const event = request.headers.get('x-github-event') ?? '';
-  if (event === 'pull_request') {
-    const payload = await parseJson(
-      new Request(request.url, { method: 'POST', body: Buffer.concat(chunks) }),
-      delivery,
+  if (request.headers.get('x-github-event') === 'pull_request') {
+    await markMerged(
+      await parseJson(payload, delivery, 'Invalid GitHub delivery.'),
     );
-    await markMerged(payload);
   }
   return new Response(null, { status: 204 });
 });

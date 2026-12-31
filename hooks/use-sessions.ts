@@ -8,6 +8,7 @@ import {
   useQuery,
   useQueryClient,
   useSuspenseInfiniteQuery,
+  useSuspenseQuery,
 } from '@tanstack/react-query';
 
 import {
@@ -32,22 +33,20 @@ import type {
   TerminalSummary,
 } from '@/lib/sessions/session-types';
 
-/* Sessions */
-
 export const useAgentSessions = () =>
   useSuspenseInfiniteQuery(agentSessionsQuery());
 
 export const useAgentSessionSearch = (query: string, enabled: boolean) =>
   useInfiniteQuery({ ...agentSessionsQuery(query), enabled });
 
-export const useAgentSession = (id: string) => useQuery(agentSessionQuery(id));
+export const useAgentSession = (id: string) =>
+  useSuspenseQuery(agentSessionQuery(id));
 
 /** A prefetch or a hidden tab does not count as reading the session. */
-export function useReadReceipt(session: SessionDetails | undefined) {
+export function useReadReceipt({ id, unreadRunId }: SessionDetails) {
   const client = useQueryClient();
-  const { id, unreadRunId } = session ?? {};
   useEffect(() => {
-    if (!id || !unreadRunId) {
+    if (!unreadRunId) {
       return;
     }
     let timer: ReturnType<typeof setTimeout>;
@@ -105,8 +104,10 @@ export function useUpdateAgentSession(id: string) {
         input,
         'Failed to update the session',
       ),
-    onSuccess: data => {
-      client.setQueryData(agentSessionQuery(id).queryKey, data);
+    onSuccess: async data => {
+      const queryKey = agentSessionQuery(id).queryKey;
+      await client.cancelQueries({ queryKey });
+      client.setQueryData(queryKey, data);
       void client.invalidateQueries({ queryKey: keys.agentSessions() });
     },
   });
@@ -143,9 +144,7 @@ export function useMachineAction(id: string) {
         { action },
         action === 'restore'
           ? 'Could not restore the backup'
-          : action === 'resume'
-            ? 'Could not resume the session'
-            : 'Could not stop the session',
+          : `Could not ${action} the session`,
       ),
     onSettled: () =>
       Promise.all([
@@ -154,8 +153,6 @@ export function useMachineAction(id: string) {
       ]),
   });
 }
-
-/* What the session has open besides its chat: side chats and terminals */
 
 export const useSideChats = (id: string, enabled: boolean) =>
   useQuery({
@@ -187,8 +184,6 @@ export const useTerminals = (id: string, enabled: boolean) =>
     enabled,
     staleTime: 0,
   });
-
-/* The session's machine: changes and files (refreshed by SSE tool events in use-thread-chat.ts) */
 
 export function useSessionDiff(id: string, enabled: boolean) {
   return useQuery({
@@ -234,7 +229,11 @@ export function useSessionFiles(id: string, enabled: boolean) {
   });
 }
 
-export type SessionFile = { path: string; content: string; revision: string };
+export interface SessionFile {
+  path: string;
+  content: string;
+  revision: string;
+}
 
 export function useSessionFile(id: string, path: string, enabled: boolean) {
   return useQuery({
@@ -269,15 +268,11 @@ export function useSaveFile(id: string) {
       const queryKey = keys.agentSession(id, 'file', file.path);
       await client.cancelQueries({ queryKey });
       client.setQueryData(queryKey, file);
-      void client.invalidateQueries({
-        queryKey: keys.agentSession(id, 'files'),
-      });
-      void client.invalidateQueries({
-        queryKey: keys.agentSession(id, 'diff'),
-      });
-      void client.invalidateQueries({
-        queryKey: keys.agentSession(id, 'search'),
-      });
+      for (const scope of ['files', 'diff', 'search']) {
+        void client.invalidateQueries({
+          queryKey: keys.agentSession(id, scope),
+        });
+      }
     },
   });
 }
@@ -299,25 +294,38 @@ export function useFileSearch(id: string, query: string, enabled: boolean) {
   });
 }
 
-/* GitHub and repositories */
-
 export const useGitHubAccount = () => useQuery(githubQuery());
 export const useRepositories = (enabled = true) =>
   useQuery({ ...repositoriesQuery(), enabled });
 
-/** A repository's branches, default first; loaded when `enabled` (the branch picker is open). */
+export function useGitHubRepositories() {
+  const account = useGitHubAccount();
+  const installed = Boolean(account.data?.installations.length);
+  const repositories = useRepositories(installed);
+  return { account, installed, repositories };
+}
+
+interface BranchPage {
+  branches: string[];
+  nextPage: number | null;
+}
+
+function selectBranches({ pages }: { pages: BranchPage[] }) {
+  return [...new Set(pages.flatMap(page => page.branches))];
+}
+
 export function useBranches(fullName: string, enabled: boolean) {
   return useInfiniteQuery({
     queryKey: ['github', 'branches', fullName],
     initialPageParam: 1,
     queryFn: ({ pageParam, signal }) =>
-      fetchJson<{ branches: string[]; nextPage: number | null }>(
+      fetchJson<BranchPage>(
         `/api/github/repos/${fullName}/branches?page=${pageParam}`,
         'Failed to load branches',
         signal,
       ),
     getNextPageParam: page => page.nextPage,
-    select: ({ pages }) => [...new Set(pages.flatMap(page => page.branches))],
+    select: selectBranches,
     enabled,
     staleTime: 60_000,
   });
@@ -377,10 +385,18 @@ export function useUpdateAgentSettings() {
         input,
         'Could not save the setting',
       ),
-    onSuccess: data => {
+    onSuccess: (data, input) => {
       client.setQueryData(keys.agentSettings, data);
-      // Open sessions show the default next to their own setting.
-      void client.invalidateQueries({ queryKey: ['session'] });
+      if (input.compactAt !== undefined) {
+        client.setQueriesData<SessionDetails>(
+          {
+            queryKey: ['session'],
+            predicate: ({ queryKey }) => queryKey[2] === 'details',
+          },
+          session =>
+            session && { ...session, defaultCompactAt: data.compactAt },
+        );
+      }
     },
   });
 }

@@ -1,32 +1,30 @@
-import type { PullState } from '@/lib/github/pull-state';
 import type { FileDiffMetadata, Hunk } from '@pierre/diffs';
-import { isRepositorySegment } from './repository-name';
 
-export type PullRequestRef = {
+import type { PullState } from './pull-state';
+import { isRepositorySegment } from './repository-name.ts';
+
+export interface PullRequestRef {
   owner: string;
   repo: string;
   number: number;
-};
+}
 
-export type GitHubActor = {
+export interface GitHubActor {
   login: string;
   avatarUrl: string;
-};
+}
 
 export const REVIEW_REPO_LIMIT = 25;
 export const VIEWED_PATH_LIMIT = 500;
 export const PR_CHAT_MESSAGE_LIMIT = 60;
 
-export type PullRequestListPage = {
+export interface PullRequestListPage {
   pulls: PullRequestListItem[];
   total: number;
   nextCursor: string | null;
-};
+}
 
-export type PullRequestListItem = {
-  owner: string;
-  repo: string;
-  number: number;
+export interface PullRequestListItem extends PullRequestRef {
   title: string;
   state: PullState;
   author: Pick<GitHubActor, 'login'> | null;
@@ -36,16 +34,16 @@ export type PullRequestListItem = {
   reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   checkState: 'SUCCESS' | 'FAILURE' | 'PENDING' | 'ERROR' | 'EXPECTED' | null;
   updatedAt: string;
-};
+}
 
-export type PullRequestCheck = {
+export interface PullRequestCheck {
   name: string;
   status: string;
   conclusion: string | null;
   url: string | null;
-};
+}
 
-export type PullRequestChecks = {
+export interface PullRequestChecks {
   title: string;
   state: PullState;
   headSha: string;
@@ -54,9 +52,9 @@ export type PullRequestChecks = {
   ci: string | null;
   checks: PullRequestCheck[];
   checkCount: number;
-};
+}
 
-export type PullRequestCommit = {
+export interface PullRequestCommit {
   sha: string;
   shortSha: string;
   messageHeadline: string;
@@ -64,36 +62,32 @@ export type PullRequestCommit = {
   author: GitHubActor | null;
   authorName: string | null;
   url: string;
-};
+}
 
-export type ConversationComment = {
+export interface ConversationComment {
   id: string;
   author: GitHubActor | null;
   body: string;
   createdAt: string;
-};
+}
 
 export type ConversationVerdict =
   'approved' | 'changes-requested' | 'commented' | 'dismissed';
 
-export type ConversationReview = {
+export interface ConversationReview {
   id: string;
   author: GitHubActor | null;
   verdict: ConversationVerdict;
   body: string;
   submittedAt: string;
-};
+}
 
-type ReviewComment = {
-  id: string;
-  body: string;
-  author: GitHubActor | null;
-  createdAt: string;
+interface ReviewComment extends ConversationComment {
   githubUrl: string;
   pending: boolean;
-};
+}
 
-export type InlineCommentInput = {
+export interface InlineCommentInput {
   body: string;
   commitSha: string;
   path: string;
@@ -101,10 +95,10 @@ export type InlineCommentInput = {
   side: 'additions' | 'deletions';
   startLine: number | null;
   pending: boolean;
-};
+}
 
-export type ReviewThread = {
-  id: string | null;
+export interface ReviewThread {
+  id: string;
   path: string;
   line: number | null;
   side: 'additions' | 'deletions';
@@ -115,17 +109,17 @@ export type ReviewThread = {
   viewerCanUnresolve: boolean;
   viewerCanReply: boolean;
   comments: ReviewComment[];
-};
+}
 
-export type PendingReview = {
+export interface PendingReview {
   pendingId: string | null;
   commentCount: number;
-};
+}
 
 export type ReviewEvent = 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT';
 export type MergeMethod = 'squash' | 'merge' | 'rebase';
 
-export type PullRequestSummary = {
+export interface PullRequestSummary {
   repository: { fullName: string };
   number: number;
   title: string;
@@ -147,9 +141,9 @@ export type PullRequestSummary = {
   createdAt: string;
   mergedAt: string | null;
   githubUrl: string;
-};
+}
 
-export type PullRequestActivity = {
+export interface PullRequestActivity {
   mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
   viewerCanUpdate: boolean;
   reviewers: Array<
@@ -165,11 +159,9 @@ export type PullRequestActivity = {
   threads: ReviewThread[];
   pendingReview: PendingReview;
   viewedFiles: string[];
-};
+}
 
-export type PullRequestDetails = PullRequestSummary & PullRequestActivity;
-
-export type PullRequestFile = {
+export interface PullRequestFile {
   path: string;
   previousPath: string | null;
   status: 'added' | 'modified' | 'deleted' | 'renamed' | 'copied' | 'unknown';
@@ -178,17 +170,15 @@ export type PullRequestFile = {
   changes: number;
   renderability: 'patch' | 'binary-or-large';
   githubUrl: string;
-};
+}
 
 export const PR_FILES_PER_PAGE = 100;
 export const MAX_GITHUB_FILE_PAGES = 30;
 
-export type PullRequestFilesPayload = {
+export interface PullRequestFilesPayload {
   files: PullRequestFile[];
   patches: Record<string, string>;
-  nextPage: number | null;
-  lastPage: number | null;
-};
+}
 
 const GENERATED_FILE =
   /(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|Gemfile\.lock|poetry\.lock|composer\.lock|go\.sum)$|\.(?:min\.(?:js|css)|map|snap|generated\.[^/]+)$/i;
@@ -198,16 +188,11 @@ export function isLargeOrGeneratedFile(
   file: PullRequestFile,
   patch: string | null,
 ) {
-  if (GENERATED_FILE.test(file.path)) {
-    return true;
-  }
-  if (file.changes > 350) {
-    return true;
-  }
-  if (patch && patch.length > 25_000) {
-    return true;
-  }
-  return false;
+  return (
+    GENERATED_FILE.test(file.path) ||
+    file.changes > 350 ||
+    (patch?.length ?? 0) > 25_000
+  );
 }
 
 const PR_URL_PATTERN =
@@ -284,9 +269,6 @@ export function patchLineText(
   end: number,
 ): string[] {
   const rows = patch.split('\n');
-  if (rows.at(-1) === '') {
-    rows.pop();
-  }
   const lines: string[] = [];
   let newLine: number | null = null;
   for (const row of rows) {
@@ -295,10 +277,13 @@ export function patchLineText(
       newLine = Number(hunk[1]);
       continue;
     }
-    if (newLine === null || row.startsWith('-') || row.startsWith('\\')) {
+    if (newLine === null || (!row.startsWith('+') && !row.startsWith(' '))) {
       continue;
     }
-    if (newLine >= start && newLine <= end) {
+    if (newLine > end) {
+      break;
+    }
+    if (newLine >= start) {
       lines.push(row.slice(1));
     }
     newLine += 1;
@@ -389,19 +374,13 @@ export function enrichWithContents(
   return enriched;
 }
 
-/** Splits a comment body into alternating markdown text and GitHub `suggestion` fenced blocks. */
-export function parseCommentSegments(
-  body: string,
-): Array<
-  { type: 'markdown'; text: string } | { type: 'suggestion'; lines: string[] }
-> {
-  const segments: Array<
-    { type: 'markdown'; text: string } | { type: 'suggestion'; lines: string[] }
-  > = [];
-  const regex = /```suggestion\r?\n([\s\S]*?)```/g;
+type CommentSegment =
+  { type: 'markdown'; text: string } | { type: 'suggestion'; lines: string[] };
+
+export function parseCommentSegments(body: string) {
+  const segments: CommentSegment[] = [];
   let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(body)) !== null) {
+  for (const match of body.matchAll(/```suggestion\r?\n([\s\S]*?)```/g)) {
     const before = body.slice(lastIndex, match.index).trim();
     if (before) {
       segments.push({ type: 'markdown', text: before });
@@ -420,38 +399,35 @@ export function parseCommentSegments(
   return segments;
 }
 
-type FileTreeDirectory = {
+interface FileTreeDirectory {
   type: 'directory';
   key: string;
   label: string;
   depth: number;
   fileCount: number;
   children: FileTreeNode[];
-};
+}
 
-type FileTreeLeaf = {
+interface FileTreeLeaf {
   type: 'file';
   depth: number;
   name: string;
   file: PullRequestFile;
-};
+}
 
 export type FileTreeNode = FileTreeDirectory | FileTreeLeaf;
 
-type TrieDir = {
+interface TrieDir {
   name: string;
   dirs: Map<string, TrieDir>;
   files: PullRequestFile[];
-};
+}
 
 function compressTrieDir(dir: TrieDir) {
   let label = dir.name;
   let current = dir;
   while (current.files.length === 0 && current.dirs.size === 1) {
-    const only = current.dirs.values().next().value;
-    if (!only) {
-      break;
-    }
+    const [only] = current.dirs.values();
     label = `${label}/${only.name}`;
     current = only;
   }
@@ -484,9 +460,7 @@ function buildNodes(
     });
   }
 
-  const sortedFiles = [...parent.files].sort((a, b) =>
-    a.path.localeCompare(b.path),
-  );
+  const sortedFiles = parent.files.sort((a, b) => a.path.localeCompare(b.path));
   for (const file of sortedFiles) {
     total += 1;
     nodes.push({
@@ -523,23 +497,9 @@ export function buildFileTree(
 }
 
 type FlatFileTreeRow =
-  | {
-      type: 'directory';
-      key: string;
-      label: string;
-      depth: number;
-      fileCount: number;
-      open: boolean;
-    }
-  | {
-      type: 'file';
-      key: string;
-      depth: number;
-      name: string;
-      file: PullRequestFile;
-    };
+  | (Omit<FileTreeDirectory, 'children'> & { open: boolean })
+  | (FileTreeLeaf & { key: string });
 
-/** Flattens visible (non-collapsed) tree nodes into a single array for O(1)-DOM virtualization. */
 export function flattenVisibleFileTree(
   nodes: readonly FileTreeNode[],
   collapsedDirs: ReadonlySet<string>,
@@ -548,27 +508,15 @@ export function flattenVisibleFileTree(
   const rows: FlatFileTreeRow[] = [];
   const walk = (list: readonly FileTreeNode[]) => {
     for (const node of list) {
-      if (node.type === 'directory') {
-        const open = forceExpand || !collapsedDirs.has(node.key);
-        rows.push({
-          type: 'directory',
-          key: `dir:${node.key}`,
-          label: node.label,
-          depth: node.depth,
-          fileCount: node.fileCount,
-          open,
-        });
-        if (open) {
-          walk(node.children);
-        }
-      } else {
-        rows.push({
-          type: 'file',
-          key: node.file.path,
-          depth: node.depth,
-          name: node.name,
-          file: node.file,
-        });
+      if (node.type === 'file') {
+        rows.push({ ...node, key: node.file.path });
+        continue;
+      }
+      const { children, ...directory } = node;
+      const open = forceExpand || !collapsedDirs.has(node.key);
+      rows.push({ ...directory, key: `dir:${node.key}`, open });
+      if (open) {
+        walk(children);
       }
     }
   };
