@@ -1,5 +1,3 @@
-import { execFileSync } from "node:child_process";
-
 import { describe, expect, it } from "vitest";
 
 import { fakeEnv } from "@/ai/test/fakes";
@@ -25,43 +23,18 @@ describe("command output", () => {
 });
 
 describe("shell", () => {
-  it("keeps the command's exit code through the log, without failing pipes that close early", async () => {
-    const env = fakeEnv();
-    const commands: string[] = [];
-    env.run = async (command) => {
-      commands.push(command);
-      return { exitCode: 0, output: "", timedOut: false };
-    };
-    const exitOf = async (command: string) => {
-      await shell(env, signal).execute!({ command, timeoutSeconds: 60 }, options);
-      try {
-        execFileSync(
-          "bash",
-          ["-c", commands.at(-1)!.replaceAll("/tmp/agent/output", "/tmp/agent-test-output")],
-          { stdio: "ignore" },
-        );
-        return 0;
-      } catch (error) {
-        return (error as { status: number }).status;
-      }
-    };
-    expect(await exitOf("yes | head -n 1")).toBe(0);
-    expect(await exitOf("echo hi; exit 3")).toBe(3);
-  });
-
   it("logs the whole output on the machine and shows its start and end", async () => {
     const env = fakeEnv();
-    const calls: Array<{ command: string }> = [];
-    env.run = async (command) => {
-      calls.push({ command });
+    let logFile: string | undefined;
+    env.run = async (_, options) => {
+      logFile = options.logFile;
       return { exitCode: 1, output: `${"x\n".repeat(20_000)}Error: boom`, timedOut: false };
     };
     const result = (await shell(env, signal).execute!(
       { command: "npm test", timeoutSeconds: 60 },
       options,
     )) as { status: string; output: string };
-    expect(calls[0].command).toContain("tee /tmp/agent/output/call_1.log");
-    expect(calls[0].command).toContain("set -o pipefail");
+    expect(logFile).toBe("/tmp/agent/output/call_1.log");
     expect(result.status).toBe("error");
     expect(result.output.endsWith("Error: boom")).toBe(true);
     expect(result.output).toContain("/tmp/agent/output/call_1.log");

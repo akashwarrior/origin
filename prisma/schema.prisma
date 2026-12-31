@@ -103,9 +103,9 @@ model Project {
   userId           String
   title            String
   /// The machine asked for (see lib/sessions/machines.ts): its system, vCPUs and memory in GB.
-  machineSystem    String        @default("ubuntu-24.04")
+  machineSystem    String        @default("debian-13")
   cpus             Int           @default(2)
-  memoryGb         Int           @default(2)
+  memoryGb         Int           @default(4)
   machineState     MachineState  @default(NONE)
   machineError     String?
   bootStartedAt    DateTime?
@@ -145,8 +145,6 @@ enum MachineState {
   STOPPING
   /// The container is stopped; its disk is kept and the next message wakes it.
   SLEEPING
-  ARCHIVING
-  ARCHIVED
   MISSING
   FAILED
 }

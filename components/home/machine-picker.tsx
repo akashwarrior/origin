@@ -3,7 +3,7 @@
 import { useAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 
-import { BoxIcon, CloudIcon } from "@/components/common/contour";
+import { CloudIcon, DatabaseIcon } from "@/components/common/contour";
 import { buttonVariants } from "@/components/ui/button";
 import {
   Select,
@@ -12,23 +12,15 @@ import {
   SelectItem,
   SelectLabel,
   SelectTrigger,
+  SelectValue,
 } from "@/components/ui/select";
-import {
-  DEFAULT_MACHINE,
-  MACHINE_PRESETS,
-  machinePreset,
-  systemLabel,
-  type MachineConfig,
-} from "@/lib/sessions/machines";
+import { DEFAULT_MACHINE, MACHINE_PRESETS, machinePreset, type MachineConfig } from "@/lib/sessions/machines";
 
+const sizes = Object.entries(MACHINE_PRESETS).map(([label, value]) => ({ label, value }));
 const machineAtom = atomWithStorage("machine", DEFAULT_MACHINE);
 
-function machineKey(machine: MachineConfig) {
-  return `${machine.system}-${machine.cpus}-${machine.memoryGb}`;
-}
-
 function sizeLabel(machine: MachineConfig) {
-  return `${machine.cpus} vCPU / ${machine.memoryGb} GB`;
+  return `${machine.cpus} CPU / ${machine.memoryGb} GB`;
 }
 
 /** Only use saved sizes that are offered in the picker. */
@@ -50,10 +42,9 @@ export function CloudMachinePicker({
 }) {
   return (
     <Select
-      value={machine}
-      onValueChange={(next) => next && onMachineChange(next)}
-      itemToStringValue={machineKey}
-      itemToStringLabel={sizeLabel}
+      value={sizes.find((size) => size.value === machine)}
+      onValueChange={(next) => next && onMachineChange(next.value)}
+      itemToStringValue={(size) => size.label}
     >
       <SelectTrigger
         size="sm"
@@ -69,21 +60,27 @@ export function CloudMachinePicker({
         }
       >
         <CloudIcon />
-        {showSize ? sizeLabel(machine) : "Cloud"}
+        {showSize ? sizeLabel(machine) : <SelectValue />}
       </SelectTrigger>
-      <SelectContent align={align} alignItemWithTrigger={false} className="w-64 max-w-(--available-width)">
+      <SelectContent
+        align={align}
+        alignItemWithTrigger={false}
+        className="w-54 max-w-(--available-width) rounded-xl"
+      >
         <SelectGroup>
-          <SelectLabel className="flex justify-between">
-            Machine size
-            <span className="font-normal">{systemLabel(machine.system)}</span>
-          </SelectLabel>
-          {MACHINE_PRESETS.map((preset) => (
-            <SelectItem key={machineKey(preset)} value={preset} className="py-2 tabular-nums">
-              <BoxIcon className="text-muted-foreground" />
-              {sizeLabel(preset)}
-              {preset === DEFAULT_MACHINE && (
-                <span className="ml-auto text-xs text-muted-foreground">Default</span>
-              )}
+          <SelectLabel>Cloud machine</SelectLabel>
+          {sizes.map((size) => (
+            <SelectItem
+              key={size.label}
+              value={size}
+              showIndicator={false}
+              className="group rounded-md py-1.75"
+            >
+              <span className="flex items-center gap-1.25 group-aria-selected:font-medium group-aria-selected:text-primary!">
+                <DatabaseIcon className="size-3.5 opacity-60 group-aria-selected:opacity-100 group-aria-selected:**:text-primary!" />
+                {size.label}
+              </span>
+              <span className="ml-auto tabular-nums opacity-65">{sizeLabel(size.value)}</span>
             </SelectItem>
           ))}
         </SelectGroup>

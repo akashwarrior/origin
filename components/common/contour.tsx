@@ -97,6 +97,13 @@ export const CloudIcon = contour(
   "Cloud",
   <path d="M6.4 15.5H6a4.6 4.6 0 0 1-.7-9.15 5.7 5.7 0 0 1 10.5 1.79 3.73 3.73 0 0 1-.85 7.36H6.4Zm9.4-7.36a4.2 4.2 0 0 0-3.5 1.04" />,
 );
+export const DatabaseIcon = contour(
+  "Database",
+  <>
+    <ellipse cx="10" cy="5" rx="6.5" ry="2.7" />
+    <path d="M3.5 5v10a6.5 2.7 0 0 0 13 0V5M3.5 10a6.5 2.7 0 0 0 13 0" />
+  </>,
+);
 export const PaperclipIcon = contour(
   "Paperclip",
   <path
@@ -501,7 +508,3 @@ export const CircleDashedIcon = contour(
 export const Loader2Icon = contour("Loader2", <path d="M10 2a8 8 0 1 1-8 8" />);
 
 export const CodeXmlIcon = contour("CodeXml", <path d="M5.3 6 1.6 10l3.7 4m9.4-8 3.7 4-3.7 4M12 3 8 17" />);
-export const BoxIcon = contour(
-  "Box",
-  <path d="M8.5 2.3q1.5-.8 3 0l5 2.7Q18 5.8 18 7.5v5Q18 14.2 16.5 15l-5 2.7q-1.5.8-3 0l-5-2.7Q2 14.2 2 12.5v-5Q2 5.8 3.5 5ZM2.7 5.9l7.3 4 7.3-4M10 10v8" />,
-);

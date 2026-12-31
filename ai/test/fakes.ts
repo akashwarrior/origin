@@ -199,6 +199,9 @@ export function fakeEnv(
     async startBackground(name) {
       return { logFile: `/tmp/${name}.log`, output: "" };
     },
+    async stopBackground(name) {
+      log.push(`stop:${name}`);
+    },
     async inspect(script) {
       return {
         exitCode: 0,

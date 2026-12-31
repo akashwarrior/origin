@@ -198,6 +198,10 @@ async function connectSessionBrowser(signal?: AbortSignal): Promise<SessionBrows
       [
         "-ec",
         `
+      if ! command -v chromium >/dev/null; then
+        apt-get update -qq
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji
+      fi
       marker="$HOME/.local/.origin-playwright"
       if [ "$(cat "$marker" 2>/dev/null || true)" != "$ORIGIN_PLAYWRIGHT" ] || [ ! -f "$NODE_PATH/playwright-core/package.json" ]; then
         npm install -g --prefix "$HOME/.local" --no-audit --no-fund --ignore-scripts --fetch-retries=1 "$ORIGIN_PLAYWRIGHT"
@@ -205,7 +209,7 @@ async function connectSessionBrowser(signal?: AbortSignal): Promise<SessionBrows
       fi
     `,
       ],
-      { signal, timeoutMs: 45_000 },
+      { signal, timeoutMs: 120_000 },
     );
     if (setup.exitCode !== 0) {
       throw new Error("Could not install Playwright in the workspace.");

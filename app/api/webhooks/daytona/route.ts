@@ -3,12 +3,14 @@ import { z } from "zod";
 import { HttpError, parseJson, route } from "@/lib/http.server";
 import prisma from "@/lib/prisma";
 import { syncFields, syncSandbox } from "@/lib/sessions/sandbox-sync.server";
+import { daytonaAccount } from "@/lib/sessions/daytona";
 import { usesDaytona } from "@/lib/sessions/machine-runtime";
 
 const delivery = z.object({
-  event: z.enum(["sandbox.created", "sandbox.state.updated"]),
-  id: z.string().min(1),
-  organizationId: z.string().min(1),
+  type: z.string(),
+  sandbox: z.object({ id: z.string().min(1) }),
+  organization_id: z.string().min(1),
+  project_id: z.string().min(1),
 });
 
 export const POST = route(async (request) => {
@@ -31,11 +33,23 @@ export const POST = route(async (request) => {
   } catch {
     throw new HttpError(401, "Invalid Daytona signature.");
   }
-  const { id, organizationId } = await parseJson(
+  const {
+    type,
+    sandbox: { id },
+    organization_id: organizationId,
+    project_id: projectId,
+  } = await parseJson(
     new Request(request.url, { method: "POST", body: payload }),
     delivery,
     "Invalid Daytona delivery.",
   );
+  if (type !== "v2.sandbox.status_changed") {
+    return new Response(null, { status: 204 });
+  }
+  const account = await daytonaAccount();
+  if (organizationId !== account.organizationId || projectId !== account.projectId) {
+    return new Response(null, { status: 204 });
+  }
   const owner = await prisma.daytonaSandbox.findUnique({
     where: { id, organizationId },
     select: { userId: true },

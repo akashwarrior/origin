@@ -1,10 +1,11 @@
 import "server-only";
 
+import type { Sandbox } from "@daytona/sdk/v2";
 import type { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { chatStreams } from "@/lib/project-chat/streams.server";
 import { forgetController } from "./controller";
-import { configureArchive, findSandbox, keepDaytonaActive, sandboxState } from "./daytona";
+import { daytonaToolbox, findSandbox, forgetToolbox, sandboxState } from "./daytona";
 import { IDLE_SLEEP_MS, machineName, readyKey, usesDaytona } from "./machine-runtime";
 
 export const syncFields = {
@@ -46,13 +47,12 @@ export async function syncSandbox(project: Observation) {
     return;
   }
   const name = machineName(project.id);
-  const sandbox = await findSandbox(name);
-  const matching = sandbox?.id === project.sandboxId ? sandbox : null;
-  const state = sandboxState(matching?.state);
+  const sandbox = await findSandbox(name, project.sandboxId);
+  const state = sandboxState(sandbox?.state);
   if (!state) {
     return;
   }
-  // Leave a stop claim in place during the provider request (30s timeout).
+  // Leave a stop claim in place while the SDK waits for shutdown.
   if (
     project.machineState === "STOPPING" &&
     state === "RUNNING" &&
@@ -94,39 +94,37 @@ export async function syncSandbox(project: Observation) {
     const { redis } = await chatStreams();
     await redis.del(readyKey(name));
   }
-  if (matching && (state === "RUNNING" || state === "SLEEPING")) {
-    await configureArchive(matching);
-  }
   return machineState;
 }
 
-// Worker activity must keep the sandbox awake even when nobody has Origin open.
+// The first worker already has a toolbox. A resumed worker may need to open it once.
 export function keepRunAwake(projectId: string, signal: AbortSignal) {
-  if (!usesDaytona) {
+  if (!usesDaytona || signal.aborted) {
     return;
   }
+  const name = machineName(projectId);
+  let sandbox: Sandbox | undefined;
+  let stopped = false;
   const ping = async () => {
+    if (stopped || signal.aborted) {
+      return;
+    }
     try {
-      const project = await prisma.project.findUnique({
-        where: { id: projectId },
-        select: { sandboxId: true, machineState: true },
-      });
-      if (!signal.aborted && project?.sandboxId && project.machineState === "RUNNING") {
-        await keepDaytonaActive(project.sandboxId);
+      sandbox ??= (await daytonaToolbox(name)).sandbox;
+      if (!stopped && !signal.aborted) {
+        await sandbox.resetIdleTimer();
       }
     } catch (error) {
+      sandbox = undefined;
+      forgetToolbox(name);
       console.error("Could not refresh active sandbox", projectId, error);
     }
   };
   void ping();
-  const timer = setInterval(
-    () => {
-      if (!signal.aborted) {
-        void ping();
-      }
-    },
-    Math.min(60_000, Math.max(15_000, IDLE_SLEEP_MS / 3)),
-  );
+  const timer = setInterval(ping, Math.min(60_000, Math.max(15_000, IDLE_SLEEP_MS / 3)));
   timer.unref();
-  return () => clearInterval(timer);
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
 }

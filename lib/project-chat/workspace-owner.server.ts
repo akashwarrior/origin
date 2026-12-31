@@ -5,7 +5,7 @@ import type { MachineState } from "@/generated/prisma/enums";
 import prisma from "@/lib/prisma";
 import { deleteBackups } from "@/lib/sessions/backup.server";
 import { usesDaytona } from "@/lib/sessions/machine-runtime";
-import { removeMachine } from "@/lib/sessions/machine.server";
+import { removeMachine, sleepMachine } from "@/lib/sessions/machine.server";
 import { deleteStoredObjects, UPLOAD_RECHECK_MS } from "@/lib/storage";
 import { liveRun } from "./runs.server";
 import { errorResponse, HttpError } from "@/lib/http.server";
@@ -23,6 +23,37 @@ export async function lockWorkspace(tx: Prisma.TransactionClient, projectId: str
 
 export function workspaceBusy() {
   return errorResponse(409, "The session is busy. Try again when the current operation finishes.");
+}
+
+export async function sleepOverBudgetMachines(userId: string) {
+  const idle = () => ({
+    userId,
+    machineState: "RUNNING" as const,
+    threads: { none: { runs: { some: liveRun() } } },
+  });
+  const projects = await prisma.project.findMany({
+    where: idle(),
+    select: { id: true, sandboxId: true, bootStartedAt: true },
+  });
+  await Promise.all(
+    projects.map(async (project) => {
+      try {
+        // A new run can start during backup. Claim the same boot under the run admission lock.
+        await sleepMachine(project.id, () =>
+          prisma.$transaction(async (tx) => {
+            await lockWorkspace(tx, project.id);
+            const claim = await tx.project.updateMany({
+              where: { ...project, ...idle() },
+              data: { machineState: "STOPPING", machineCheckedAt: new Date() },
+            });
+            return claim.count > 0;
+          }),
+        );
+      } catch (error) {
+        console.error("Could not stop over-budget workspace", project.id, error);
+      }
+    }),
+  );
 }
 
 export async function deleteWorkspace(projectId: string) {

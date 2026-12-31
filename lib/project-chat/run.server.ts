@@ -591,7 +591,6 @@ async function produce({ run, write, close }: Producer, params: Execution, lease
     trigger.kind === "user" && !trigger.continuation && !params.checkpoint
       ? nameFromFirstMessage(thread, getMessageText(trigger.message)).catch(() => undefined)
       : undefined;
-  const stopKeepAlive = keepRunAwake(thread.projectId, run.controller.signal);
   let end;
   try {
     end = await execute({ ...params, run, write });
@@ -601,7 +600,6 @@ async function produce({ run, write, close }: Producer, params: Execution, lease
     await settleFailedRun(runId, "The run was interrupted. You can retry it.");
     end = { status: "failed" as const, text: errorMessage(error, "The run was interrupted."), startedAt };
   } finally {
-    stopKeepAlive?.();
     close();
   }
   let handedOff = false;
@@ -946,12 +944,14 @@ async function execute({
   let aborted = false;
   let failure = "The run ended before completion. You can retry it.";
   let saved: Awaited<ReturnType<typeof saveTurn>> | null = null;
+  let stopKeepAlive: (() => void) | undefined;
   try {
     const [prepared, subagents] = await Promise.all([
       checkpoint?.prepared ?? prepareContext(thread, trigger, env, signal, logger, target, scorecard),
       subagentHost(thread, runId),
     ]);
     signal.throwIfAborted();
+    stopKeepAlive = keepRunAwake(thread.projectId, signal);
     if (scorecard.startup) {
       scorecard.startup.agentStartedMs ??= elapsed();
     }
@@ -1040,6 +1040,7 @@ async function execute({
       .catch(console.error);
     await settleFailedRun(runId, aborted ? "You stopped this run." : failure).catch(console.error);
   } finally {
+    stopKeepAlive?.();
     // What the run cost, however it ended: failed and stopped runs spend tokens too.
     if (outcome || scorecard.steps) {
       await recordUsage(userId, thread.projectId, runId, startedAt, scorecard).catch(console.error);

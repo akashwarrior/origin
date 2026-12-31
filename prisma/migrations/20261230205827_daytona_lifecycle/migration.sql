@@ -1,0 +1,10 @@
+BEGIN;
+UPDATE "Project" SET "machineState" = 'MISSING' WHERE "machineState" IN ('ARCHIVING', 'ARCHIVED');
+CREATE TYPE "MachineState_new" AS ENUM ('NONE', 'BOOTING', 'RUNNING', 'STOPPING', 'SLEEPING', 'MISSING', 'FAILED');
+ALTER TABLE "public"."Project" ALTER COLUMN "machineState" DROP DEFAULT;
+ALTER TABLE "Project" ALTER COLUMN "machineState" TYPE "MachineState_new" USING ("machineState"::text::"MachineState_new");
+ALTER TYPE "MachineState" RENAME TO "MachineState_old";
+ALTER TYPE "MachineState_new" RENAME TO "MachineState";
+DROP TYPE "public"."MachineState_old";
+ALTER TABLE "Project" ALTER COLUMN "machineState" SET DEFAULT 'NONE';
+COMMIT;

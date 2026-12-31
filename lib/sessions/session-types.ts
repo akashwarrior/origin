@@ -107,9 +107,10 @@ export type SubagentSummary = {
 
 /** What the session has open besides its chat, for the new tab page. */
 export type SideChatSummary = { id: string; title: string; createdAt: string };
-export type TerminalSummary = { id: string; createdAt: number; follow?: string };
-/** One of the agent's background processes (a server, a watcher), by its name. */
-export type BackgroundProcess = { name: string; running: boolean };
+export type TerminalSummary = {
+  id: string;
+  createdAt: number;
+};
 
 export type { ActivePort } from "@/ai/environment";
 

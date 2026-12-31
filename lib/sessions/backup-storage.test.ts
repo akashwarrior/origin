@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,10 +26,6 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({
   default: { project: { findUnique: async () => ({ ...project }), updateMany: publish } },
 }));
-vi.mock("./controller", () => ({
-  workspaceRequest: async (_name: string, _route: string, { command }: { command: string }) =>
-    new Response(execFileSync("bash", ["-c", command], { maxBuffer: 4 * 1024 * 1024 })),
-}));
 vi.mock("@/lib/storage", () => ({
   getAssetObjectBytes: vi.fn(async (key: string) => store.get(key)),
   putAssetObject: async (key: string, _mime: string, bytes: Uint8Array) => store.set(key, bytes),
@@ -37,12 +33,54 @@ vi.mock("@/lib/storage", () => ({
   deleteStoredObjects: async (keys: string[]) => keys.forEach((key) => store.delete(key)),
 }));
 
+const findByName = vi.hoisted(() => vi.fn());
+vi.mock("@daytona/sdk", () => ({
+  Daytona: class {
+    v2 = { findByName };
+  },
+}));
+function mockToolbox(name: string) {
+  const uploads: string[] = [];
+  const removed: string[] = [];
+  vi.stubEnv("DAYTONA_API_KEY", "test-key");
+  findByName.mockResolvedValue([
+    {
+      id: "box",
+      name,
+      labels: { origin: name },
+      persistent: true,
+      state: "started",
+      fs: {
+        async writeBytes(file: string, bytes: Uint8Array) {
+          uploads.push(file);
+          writeFileSync(file, bytes, { flag: "wx" });
+        },
+        async readBytes(file: string) {
+          return readFileSync(file);
+        },
+        async remove(file: string) {
+          removed.push(file);
+          rmSync(file, { force: true });
+        },
+      },
+      process: {
+        async run({ argv }: { argv: string[] }, { cwd }: { cwd: string }) {
+          return { exitCode: uploads.length > 1 ? 1 : spawnSync(argv[0], argv.slice(1), { cwd }).status };
+        },
+      },
+    },
+  ]);
+  return { uploads, removed };
+}
+
 afterEach(() => {
+  vi.unstubAllEnvs();
   store.clear();
 });
 
 it("retains the last snapshot across a corrupt upload and a failed database write, then cleans up on retry", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "origin-storage-"));
+  mockToolbox("machine");
   const save = () => saveBackup("session", { name: "machine", workspace }, AbortSignal.timeout(5000));
   const previous = project.backupAt;
   const key = "workspace-backups/session/" + previous.getTime() + ".zip";
@@ -62,6 +100,7 @@ it("retains the last snapshot across a corrupt upload and a failed database writ
     expect(project.backupAt.getTime()).toBeGreaterThan(previous.getTime());
     expect([...store.keys()]).toEqual(["workspace-backups/session/" + project.backupAt.getTime() + ".zip"]);
   } finally {
+    forgetToolbox("machine");
     rmSync(workspace, { recursive: true, force: true });
   }
 });
@@ -72,41 +111,7 @@ it("restores a multi-megabyte archive in one upload and cleans up when verificat
   const signal = AbortSignal.timeout(10000);
   const name = "restore-test";
   const bytes = randomBytes(2 * 1024 * 1024);
-  const uploads: string[] = [];
-  const removed: string[] = [];
-  vi.stubEnv("DAYTONA_API_KEY", "test-key");
-  vi.stubGlobal("fetch", async (input: string, options: RequestInit) => {
-    const url = new URL(input);
-    if (url.pathname === "/api/sandbox/" + name) {
-      return Response.json({
-        id: "box",
-        name,
-        labels: { origin: name },
-        public: false,
-        organizationId: "org",
-        state: "started",
-        toolboxProxyUrl: "https://proxy.app.daytona.io/toolbox",
-      });
-    }
-    const file = url.searchParams.get("path")!;
-    if (url.pathname === "/toolbox/box/files/upload-v2") {
-      const blob = (options.body as FormData).get("file") as Blob;
-      uploads.push(file);
-      writeFileSync(file, Buffer.from(await blob.arrayBuffer()), { flag: "wx" });
-    } else if (url.pathname === "/toolbox/box/process/execute") {
-      if (uploads.length > 1) {
-        return Response.json({ exitCode: 1 });
-      }
-      execFileSync("bash", ["-c", JSON.parse(String(options.body)).command]);
-      return Response.json({ exitCode: 0 });
-    } else if (url.pathname === "/toolbox/box/files" && options.method === "DELETE") {
-      removed.push(file);
-      rmSync(file);
-    } else {
-      throw new Error("Unexpected request");
-    }
-    return new Response(null, { status: 204 });
-  });
+  const { uploads, removed } = mockToolbox(name);
   try {
     writeFileSync(join(source, "data"), bytes);
     await saveBackup("restore", { name, workspace: source }, signal);
@@ -115,11 +120,10 @@ it("restores a multi-megabyte archive in one upload and cleans up when verificat
     expect(readFileSync(join(workspace, "data")).equals(bytes)).toBe(true);
     expect(uploads).toHaveLength(1);
     await expect(restore()).rejects.toThrow("Could not verify");
-    expect(removed).toEqual(uploads);
+    expect(removed.slice(1)).toEqual(uploads);
   } finally {
     forgetToolbox(name);
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
+
     for (const file of uploads) {
       rmSync(file, { force: true });
     }

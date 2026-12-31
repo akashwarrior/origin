@@ -1,5 +1,6 @@
 import { route, HttpError } from "@/lib/http.server";
-import { maintain } from "@/lib/startup.server";
+import { retryWorkspaceCleanup } from "@/lib/project-chat/workspace-owner.server";
+import { expireProjectUploads } from "@/lib/projects/uploads.server";
 
 export const maxDuration = 300;
 export const GET = route(async (request) => {
@@ -7,6 +8,6 @@ export const GET = route(async (request) => {
   if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
     throw new HttpError(401, "Unauthorized");
   }
-  await maintain();
+  await Promise.all([expireProjectUploads(), retryWorkspaceCleanup()]);
   return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
 });

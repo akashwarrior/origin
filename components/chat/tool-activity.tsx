@@ -20,6 +20,7 @@ import type { ChatPart } from "@/lib/project-chat/activity";
 
 /** The agent's tools as a run's steps show them: an icon, and what the status line says while one runs. */
 export const TOOLS = {
+  "tool-stopProcess": { icon: SquareIcon, doing: "Stopping a process" },
   "tool-shell": { icon: SquareTerminalIcon, doing: "Running a command" },
   "tool-readFile": { icon: FileTextIcon, doing: "Reading files" },
   "tool-editFile": { icon: FilePenIcon, doing: "Editing files" },
@@ -114,6 +115,8 @@ export function getToolActivityLabel(part: ToolActivityPart, state: StepState) {
     }
   }
   switch (part.type) {
+    case "tool-stopProcess":
+      return `${verb(state, "Stopping", "Stopped", "Could not stop")} ${text(input?.name, "a process")}`;
     case "tool-shell": {
       const command = text(input?.command, "a command").split("\n")[0];
       return (

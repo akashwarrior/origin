@@ -1,4 +1,9 @@
+import type { MachineSize } from "./machines";
 import { runProcess, type ProcessOptions, type ProcessResult } from "./workspace/process";
+
+export function dockerLimits({ cpus, memoryGb }: MachineSize) {
+  return ["--cpus", String(cpus), "--memory", `${memoryGb}g`, "--pids-limit", "4096", "--shm-size", "512m"];
+}
 
 export function docker(args: string[], options: ProcessOptions = {}): Promise<ProcessResult> {
   return runProcess("docker", args, options);

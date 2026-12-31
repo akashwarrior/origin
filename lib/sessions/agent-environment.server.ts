@@ -8,18 +8,11 @@ import prisma from "@/lib/prisma";
 import { saveProjectAsset } from "@/lib/projects/uploads.server";
 import { getAssetObjectBytes } from "@/lib/storage";
 import { deleteMemoryNote, notesFor, saveMemoryNote } from "./memory.server";
-import { readFile, readFileBytes } from "./container";
+import { readFile, readFileBytes, startBackground, stopBackground } from "./container";
 import { sessionBrowserHost } from "./browser.server";
 import { publishBranch, repositoryUrl } from "./git.server";
 import { withSessionLink } from "./pr-body";
-import {
-  ensureMachine,
-  inspectMachine,
-  runOnMachine,
-  startBackground,
-  WORKSPACE,
-  writeMachineFile,
-} from "./machine.server";
+import { ensureMachine, inspectMachine, runOnMachine, WORKSPACE, writeMachineFile } from "./machine.server";
 
 export function sessionEnvironment(
   projectId: string,
@@ -34,7 +27,9 @@ export function sessionEnvironment(
     workspace: WORKSPACE,
     shellTimeoutSeconds: deadline ? 120 : undefined,
     run: (command, options) => runOnMachine(projectId, command, options, deadline),
-    startBackground: (name, command, options) => startBackground(projectId, name, command, options),
+    startBackground: async (name, command, options) =>
+      startBackground(await ensureMachine(projectId), name, command, options),
+    stopBackground: async (name) => stopBackground(await ensureMachine(projectId), name),
     inspect: (script, options) => inspectMachine(projectId, script, options),
     readFile: async (path, signal) => readFile(await ensureMachine(projectId, signal), path, signal),
     readFileBytes: async (path, limit, signal) =>

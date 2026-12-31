@@ -13,15 +13,17 @@ import { checkUsageLimit } from "./usage.server";
 import { sessionBusy } from "@/lib/project-chat/runs.server";
 import prisma from "@/lib/prisma";
 import * as container from "./container";
-import { docker, dockerFailure } from "./docker";
+import { docker, dockerFailure, dockerLimits } from "./docker";
 import { daytonaSetup, ensureImage, IMAGE, WORKSPACE } from "./machine-image";
-import { IDLE_SLEEP_MS, machineName, readyKey, usesDaytona } from "./machine-runtime";
+import { IDLE_SLEEP_MS, machineName, readyKey, usesDaytona, waitWithSignal } from "./machine-runtime";
 import { capMachineSize, DEFAULT_MACHINE, type MachineSize } from "./machines";
 import { prepareRepositoryReader } from "@/lib/github/app.server";
 import {
   SandboxCreationError,
   sandboxState,
+  attachRepositorySecret,
   createDaytona,
+  daytonaAccount,
   daytonaToolbox,
   findSandbox,
   setRepositorySecret,
@@ -29,7 +31,7 @@ import {
   stopDaytona,
 } from "./daytona";
 import { repositoryUrl } from "./git.server";
-import { CONTROL_PORT, forgetController, workspaceController } from "./controller";
+import { CONTROL_PORT, forgetController } from "./controller";
 import type { ActivePort } from "./session-types";
 
 /** Lifecycle for private Daytona machines and local Docker workspaces. */
@@ -43,6 +45,11 @@ export type WorkspaceStartup = {
   lookupMs: number;
   checksMs: number;
   credentialMs: number;
+  attachMs: number;
+  createMs: number;
+  providerStartMs?: number;
+  readyMs: number;
+  persistMs: number;
   waitForDaytonaMs: number;
   setupMs: number;
 };
@@ -112,12 +119,28 @@ async function withMachineLease<T>(
   name: string,
   work: (redis: MachineStore) => Promise<T>,
   signal?: AbortSignal,
+  ready?: T,
 ) {
   const { redis } = await chatStreams();
   const key = "origin:machine:lock:" + name;
   const owner = crypto.randomUUID();
-  while (!(await redis.set(key, owner, { NX: true, EX: 60 }))) {
-    await delay(500, undefined, { signal });
+  while (true) {
+    signal?.throwIfAborted();
+    const acquired =
+      ready === undefined
+        ? await redis.set(key, owner, { NX: true, EX: 60 })
+        : await redis.eval(
+            `if redis.call('EXISTS', KEYS[2]) == 1 then return 'ready' end
+           return redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', 60)`,
+            { keys: [key, readyKey(name)], arguments: [owner] },
+          );
+    if (acquired === "ready" && ready !== undefined) {
+      return ready;
+    }
+    if (acquired) {
+      break;
+    }
+    await delay(250, undefined, { signal });
   }
   const expire = (seconds: number) =>
     redis.eval(
@@ -156,29 +179,35 @@ async function reserveRemote(projectId: string, userId: string) {
   await reserveMachine(projectId, inspectForQuota);
 }
 
+function valueOrThrow<T>(result: PromiseSettledResult<T>): T {
+  if (result.status === "rejected") {
+    throw result.reason;
+  }
+  return result.value;
+}
+
 async function bootRemote(projectId: string, machine: SessionMachine, restore = false) {
   const bootStarted = Date.now();
   const signal = AbortSignal.timeout(200_000);
   const { name } = machine;
-  const { redis } = await chatStreams();
-  if (!restore && (await redis.get(readyKey(name)))) {
-    return machine;
-  }
   return withMachineLease(
     name,
     async (store) => {
-      if (!restore && (await store.get(readyKey(name)))) {
-        return machine;
-      }
-      const [project, existing] = await Promise.all([machineProject(projectId), findSandbox(name, signal)]);
+      const project = await machineProject(projectId);
       if (project.machineState === "STOPPING") {
         throw new HttpError(409, "The workspace is stopping. Try again shortly.");
       }
+      // reserveMachine writes BOOTING before touching Daytona. A retry must still look up the sandbox by name.
+      const fresh =
+        !restore && project.machineState === "NONE" && !project.sandboxId && !project.restorePending;
+      const existing = fresh
+        ? null
+        : await waitWithSignal(findSandbox(name, restore ? null : project.sandboxId), signal);
       // Creation can finish at Daytona before we record the replacement ID.
-      const replacement = restore && project.sandboxId && existing?.labels.replaces === project.sandboxId;
+      const replacement = restore && project.sandboxId && existing?.labels?.replaces === project.sandboxId;
       const missing =
         (!existing || replacement) &&
-        (project.sandboxId || ["RUNNING", "ARCHIVED", "SLEEPING", "MISSING"].includes(project.machineState));
+        (project.sandboxId || ["RUNNING", "SLEEPING", "MISSING"].includes(project.machineState));
       if (existing && project.sandboxId && existing.id !== project.sandboxId && !replacement) {
         await setState(projectId, "MISSING", "The sandbox identity changed. Please contact support.");
         throw new HttpError(409, "The sandbox identity changed. Refusing to open a different workspace.");
@@ -199,10 +228,7 @@ async function bootRemote(projectId: string, machine: SessionMachine, restore = 
         await store.del(readyKey(name));
         forgetController(name);
       }
-      if (
-        existing &&
-        ["stopping", "destroying", "destroyed", "archiving", "pausing"].includes(existing.state)
-      ) {
+      if (existing && ["stopping", "destroying", "destroyed", "pausing"].includes(existing.state)) {
         throw new HttpError(409, "The workspace is changing state. Try again shortly.");
       }
       const starting = existing?.state !== "started";
@@ -217,34 +243,35 @@ async function bootRemote(projectId: string, machine: SessionMachine, restore = 
       }
       const checksStarted = Date.now();
       // A failed reservation leaves the machine untouched. If only GitHub fails, release the slot below.
-      const [reservation, access] = await Promise.allSettled([
+      const [reservation, access, account] = await Promise.allSettled([
         starting ? reserveRemote(projectId, project.userId) : undefined,
         repository ? prepareRepositoryReader(project.userId, repository) : undefined,
+        daytonaAccount(),
       ]);
-      if (reservation.status === "rejected") {
-        throw reservation.reason;
-      }
+      valueOrThrow(reservation);
       const checked = Date.now();
       try {
-        if (access.status === "rejected") {
-          throw access.reason;
-        }
-        if (access.value) {
-          await setRepositorySecret(name, access.value(), signal);
-          await store.set(reader, "1", { EX: 45 * 60 });
-        }
+        const { organizationId } = valueOrThrow(account);
+        const issueToken = valueOrThrow(access);
+        const setupRequired = starting || project.machineState !== "RUNNING" || !project.sandboxId || restore;
         const start = Date.now();
-        const sandbox =
-          existing ??
-          (await createDaytona(
-            name,
-            project,
-            !!project.repository,
-            signal,
-            restore ? (project.sandboxId ?? undefined) : undefined,
-          ));
-        if (starting || project.machineState !== "RUNNING" || !project.sandboxId || restore) {
-          const owner = { id: sandbox.id, organizationId: sandbox.organizationId, userId: project.userId };
+        const provision = (
+          existing
+            ? Promise.resolve(existing)
+            : createDaytona(name, project, signal, restore ? (project.sandboxId ?? undefined) : undefined)
+        ).then((sandbox) => ({ sandbox, created: Date.now() }));
+        const credentials = issueToken?.()
+          .then((token) => setRepositorySecret(name, token))
+          .then(() => Date.now() - start);
+        const persist = provision.then(async ({ sandbox, created }) => {
+          if (!setupRequired) {
+            return 0;
+          }
+          const owner = {
+            id: sandbox.id,
+            organizationId,
+            userId: project.userId,
+          };
           await prisma.$transaction([
             prisma.daytonaSandbox.upsert({ where: owner, create: owner, update: {} }),
             prisma.project.update({
@@ -254,20 +281,37 @@ async function bootRemote(projectId: string, machine: SessionMachine, restore = 
                 restorePending: restore,
                 ...((!existing || replacement || !project.sandboxId) && {
                   machineSystem: DEFAULT_MACHINE.system,
-                  cpus: sandbox.cpu,
-                  memoryGb: sandbox.memory,
+                  cpus: project.cpus,
+                  memoryGb: project.memoryGb,
                 }),
               },
             }),
           ]);
-          const running = await startDaytona(sandbox, signal);
+          return Date.now() - created;
+        });
+        const boot = provision.then(async ({ sandbox, created }) => {
+          await startDaytona(sandbox, signal);
+          return { sandbox, createMs: created - start, readyMs: Date.now() - created };
+        });
+        // Neither a late ownership write nor a pending start should race failure cleanup.
+        const [saved, started, rotated] = await Promise.allSettled([persist, boot, credentials]);
+        const persistMs = valueOrThrow(saved);
+        const { sandbox, createMs, readyMs } = valueOrThrow(started);
+        const credentialMs = valueOrThrow(rotated) ?? 0;
+        const toolbox = await daytonaToolbox(name, sandbox);
+        if (setupRequired) {
           const ready = Date.now();
-          const toolbox = await daytonaToolbox(name, running);
-          const [code] = await Promise.all([
-            toolbox.execute(daytonaSetup(), 60, signal),
-            workspaceController(name),
+          const [setup, attached] = await Promise.allSettled([
+            toolbox
+              .execute(daytonaSetup(!!project.repository), 60, signal)
+              .then((result) => ({ exitCode: result.exitCode, elapsed: Date.now() - ready })),
+            project.repository
+              ? attachRepositorySecret(sandbox, name, signal).then(() => Date.now() - ready)
+              : 0,
           ]);
-          if (code !== 0) {
+          const { exitCode, elapsed: setupMs } = valueOrThrow(setup);
+          const attachMs = valueOrThrow(attached);
+          if (exitCode !== 0) {
             throw new Error("Daytona workspace setup failed.");
           }
           if (restore && project.backupAt) {
@@ -277,9 +321,18 @@ async function bootRemote(projectId: string, machine: SessionMachine, restore = 
             action: restore ? "restore" : existing ? "wake" : "create",
             lookupMs: checksStarted - bootStarted,
             checksMs: checked - checksStarted,
-            credentialMs: start - checked,
-            waitForDaytonaMs: ready - start,
-            setupMs: Date.now() - ready,
+            credentialMs,
+            attachMs,
+            createMs,
+            ...(!existing &&
+              sandbox.startedAt &&
+              sandbox.createdAt && {
+                providerStartMs: Date.parse(sandbox.startedAt) - Date.parse(sandbox.createdAt),
+              }),
+            persistMs,
+            readyMs,
+            waitForDaytonaMs: createMs + readyMs,
+            setupMs,
           };
           console.info("Workspace startup", { projectId, ...machine.startup });
           await prisma.project.update({
@@ -291,8 +344,6 @@ async function bootRemote(projectId: string, machine: SessionMachine, restore = 
               machineCheckedAt: new Date(),
             },
           });
-        } else if (sandbox.toolboxProxyUrl) {
-          await daytonaToolbox(name, sandbox);
         }
       } catch (error) {
         forgetController(name);
@@ -314,10 +365,14 @@ async function bootRemote(projectId: string, machine: SessionMachine, restore = 
         }
         throw failure;
       }
-      await store.set(readyKey(name), "1", { EX: 15 });
+      await Promise.all([
+        store.set(readyKey(name), "1", { EX: 15 }),
+        repository && store.set(reader, "1", { EX: 45 * 60 }),
+      ]);
       return machine;
     },
     signal,
+    restore ? undefined : machine,
   );
 }
 
@@ -415,14 +470,7 @@ async function boot(projectId: string) {
       BRAND.slug,
       "--label",
       `${MACHINE_LABEL}=${projectId}`,
-      "--memory",
-      `${size.memoryGb}g`,
-      "--cpus",
-      String(size.cpus),
-      "--pids-limit",
-      "4096",
-      "--shm-size",
-      "512m",
+      ...dockerLimits(size),
       "--mount",
       `type=volume,source=${machine.name},target=${WORKSPACE}`,
       "--mount",
@@ -438,7 +486,10 @@ async function boot(projectId: string) {
   if (created.exitCode !== 0) {
     throw dockerFailure("Creating the session machine", created);
   }
-  await setState(projectId, "RUNNING");
+  await prisma.project.update({
+    where: { id: projectId },
+    data: { machineState: "RUNNING", machineError: null, machineSystem: DEFAULT_MACHINE.system, ...size },
+  });
   return machine;
 }
 
@@ -470,29 +521,6 @@ export async function machineSize(requested: MachineSize) {
     cpus: Math.min(size.cpus, host.cpus),
     memoryGb: Math.max(1, Math.min(size.memoryGb, host.memoryGb)),
   };
-}
-
-function waitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) {
-    return promise;
-  }
-  if (signal.aborted) {
-    return Promise.reject(signal.reason ?? new Error("Cancelled"));
-  }
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason ?? new Error("Cancelled"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      },
-    );
-  });
 }
 
 /** Creates, wakes or returns the session's machine. Concurrent callers share one boot. */
@@ -579,15 +607,25 @@ export async function sleepMachine(projectId: string, claimIdleStop?: () => Prom
           });
         }
         forgetController(name);
+        const stopping = { id: projectId, sandboxId: sandbox.id, machineState: "STOPPING" as const };
         try {
           await stopDaytona(name, false, sandbox);
         } catch (error) {
           await prisma.project.updateMany({
-            where: { id: projectId, sandboxId: sandbox.id, machineState: "STOPPING" },
+            where: stopping,
             data: { machineState: project.machineState },
           });
           throw error;
         }
+        await prisma.project.updateMany({
+          where: stopping,
+          data: {
+            machineState: "SLEEPING",
+            bootStartedAt: null,
+            machineCheckedAt: new Date(),
+            machineError: null,
+          },
+        });
       } else if (state && state !== "BOOTING") {
         await setState(projectId, state);
       }
@@ -629,61 +667,38 @@ export function getPreviewUrl(projectId: string, port: number) {
   return previewOrigin({ projectId, port });
 }
 
-/** Candidate preview ports from TCP listeners in /proc, with process names when available. */
+async function listeningPorts(projectId: string, signal?: AbortSignal) {
+  const name = machineName(projectId);
+  if (usesDaytona) {
+    const { sandbox } = await daytonaToolbox(name);
+    const { items } = await waitWithSignal(sandbox.ports.list(), signal);
+    return new Map(items.map((port) => [port, ""] as const));
+  }
+  // lsof emits a command (c) followed by its listening addresses (n).
+  const result = await docker(["exec", name, "lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fcn"], {
+    timeoutMs: 4000,
+    signal,
+  });
+  const ports = new Map<number, string>();
+  let command = "";
+  for (const line of result.stdout.split("\n")) {
+    if (line.startsWith("c")) {
+      command = line.slice(1);
+    } else if (line.startsWith("n")) {
+      ports.set(Number(line.slice(line.lastIndexOf(":") + 1)), command);
+    }
+  }
+  return ports;
+}
+
 export async function listActivePorts(projectId: string, signal?: AbortSignal): Promise<ActivePort[]> {
-  const proc = await container
-    .exec(
-      sessionContainer(projectId),
-      `python3 -c '
-import glob, json, os
-inodes = {}
-for path in ("/proc/net/tcp", "/proc/net/tcp6"):
-    try:
-        for line in open(path).read().splitlines()[1:]:
-            cols = line.split()
-            if len(cols) > 9 and cols[3] == "0A":
-                port = int(cols[1].split(":")[1], 16)
-                inodes[cols[9]] = port
-    except OSError:
-        pass
-ports = {}
-for port in inodes.values():
-    ports.setdefault(port, "")
-for fd in glob.glob("/proc/[0-9]*/fd/*"):
-    try:
-        target = os.readlink(fd)
-    except OSError:
-        continue
-    if not target.startswith("socket:["):
-        continue
-    inode = target[8:-1]
-    port = inodes.get(inode)
-    if port is None or ports.get(port):
-        continue
-    pid = fd.split("/")[2]
-    try:
-        ports[port] = open(f"/proc/{pid}/comm").read().strip()
-    except OSError:
-        pass
-print(json.dumps([{"port": p, "process": ports[p]} for p in sorted(ports)]))
-'`,
-      { timeoutMs: 4_000, signal },
-    )
-    .catch(() => null);
-  if (!proc || proc.exitCode !== 0) {
-    return [];
-  }
-  let parsed: Array<{ port: number; process?: string }> = [];
-  try {
-    parsed = JSON.parse(proc.stdout.trim() || "[]");
-  } catch {
-    return [];
-  }
-  return parsed
-    .filter(({ port }) => previewablePort(port))
-    .map(({ port, process }) => ({
+  const ports = await listeningPorts(projectId, signal).catch(() => new Map<number, string>());
+  return [...ports.keys()]
+    .filter(previewablePort)
+    .sort((a, b) => a - b)
+    .map((port) => ({
       port,
-      ...(process ? { process } : {}),
+      process: ports.get(port) || undefined,
       url: `http://localhost:${port}`,
       previewUrl: getPreviewUrl(projectId, port),
     }));
@@ -696,45 +711,17 @@ export async function runOnMachine(
   deadline?: number,
 ) {
   const machine = await ensureMachine(projectId, options.signal);
-  if (!deadline) {
-    return runCommand(projectId, machine, command, options);
-  }
-  // Startup and the model call count against this invocation too. Reserve time to kill the process group.
-  const remaining = deadline - Date.now() - 15_000;
+  // Reserve time to stop the command before the worker invocation ends.
+  const remaining = deadline ? deadline - Date.now() - 15_000 : options.timeoutMs;
   if (remaining < 1_000) {
     throw new Error("Too little time left for a command. Retry on the next step.");
   }
-  return runCommand(projectId, machine, command, {
+  const result = await container.runCommand(machine, command, {
     ...options,
     timeoutMs: Math.min(options.timeoutMs, remaining),
   });
-}
-
-async function runCommand(
-  projectId: string,
-  machine: container.Container,
-  command: string,
-  options: ShellOptions,
-) {
-  const result = await container.runCommand(machine, command, {
-    ...options,
-    env: { GIT_TERMINAL_PROMPT: "0" },
-  });
   touchMachine(projectId);
   return result;
-}
-
-/** Starts a detached process for the agent (a server, a watcher) that logs to a file. */
-export async function startBackground(
-  projectId: string,
-  name: string,
-  command: string,
-  options: { cwd?: string },
-) {
-  const machine = await ensureMachine(projectId);
-  return container.startBackground(machine, name, command, {
-    run: (script) => runCommand(projectId, machine, script, { cwd: options.cwd, timeoutMs: 30_000 }),
-  });
 }
 
 export async function writeMachineFile(
@@ -753,23 +740,6 @@ export async function writeMachineFile(
   );
   touchMachine(projectId);
   return written;
-}
-
-/** The agent's background processes (servers, watchers), without waking a sleeping machine. */
-export async function listBackgroundProcesses(projectId: string, signal?: AbortSignal) {
-  const machine = sessionContainer(projectId);
-  if ((await containerState(machine.name)) !== "RUNNING") {
-    return [];
-  }
-  return container.listBackground(machine, signal);
-}
-
-/** Stops one of the agent's background processes; nothing to do while the machine sleeps. */
-export async function stopBackgroundProcess(projectId: string, name: string) {
-  const machine = sessionContainer(projectId);
-  if ((await containerState(machine.name)) === "RUNNING") {
-    await container.stopBackground(machine, name);
-  }
 }
 
 /** A read-only helper command on the machine (search, git checks). */

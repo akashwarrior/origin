@@ -3,16 +3,10 @@ import path from "node:path/posix";
 
 import { BACKGROUND_NAME, type ShellOptions } from "@/ai/environment";
 import { daytonaToolbox } from "./daytona";
-import { workspaceJson } from "./controller";
 import type { ProcessOptions, ProcessResult } from "./workspace/process";
 import { docker } from "./docker";
 
-/**
- * Work inside a running Docker container: commands, files and long-running processes. Nothing here
- * knows about sessions or the database; `machine.server.ts` adds the session's lifecycle and records.
- */
-
-/** A running container and the directory its code lives in. */
+/** A Docker or Daytona workspace. Session lifecycle is managed in machine.server.ts. */
 export type Container = { name: string; workspace: string; remote?: boolean };
 
 type CommandOutcome = { exitCode: number; output: string; timedOut: boolean; truncated: boolean };
@@ -21,7 +15,7 @@ const OUTPUT_LIMIT = 64 * 1024;
 export const MAX_READ_BYTES = 2 * 1024 * 1024;
 
 /** An absolute path inside the container; relative paths are taken from the workspace. */
-export function resolvePath(container: Container, target = ".") {
+function resolvePath(container: Container, target = ".") {
   return path.resolve(container.workspace, target);
 }
 
@@ -29,72 +23,98 @@ export function shellQuote(value: string) {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-/** Runs `script` with bash. Env values reach Docker through its client environment, not its argv. */
+async function execDaytona(name: string, script: string, options: ProcessOptions) {
+  const toolbox = await daytonaToolbox(name);
+  const { cwd, env, signal, stdin, timeoutMs = 30_000, outputLimit = 256 * 1024 } = options;
+  const seconds = Math.ceil(timeoutMs / 1000);
+  const limit = outputLimit + 1;
+
+  async function run(input = "/dev/null"): Promise<ProcessResult> {
+    // Limit each stream before the SDK buffers it. Git and file lists can contain NULs.
+    const command = `set -o pipefail
+export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+bash -c ${shellQuote(script)} < ${input} 2> >(tail -c ${limit} >&2) | tail -c ${limit}`;
+    const result = await toolbox.execute(command, seconds, signal, cwd, env);
+    const stdout = Buffer.from(result.stdout);
+    const stderr = Buffer.from(result.stderr);
+    const timedOut = result.reason === "timed_out";
+    return {
+      exitCode: result.exitCode ?? (timedOut ? 124 : 1),
+      stdout: stdout.subarray(-outputLimit).toString(),
+      stderr: stderr.subarray(-outputLimit).toString(),
+      truncated: stdout.length > outputLimit || stderr.length > outputLimit,
+      timedOut,
+    };
+  }
+
+  if (stdin === undefined) {
+    return run();
+  }
+  return toolbox.withTempFile(async (file) => {
+    await toolbox.upload(file, Buffer.from(stdin), signal);
+    return run(file);
+  });
+}
+
 export function exec(container: Container, script: string, options: ProcessOptions = {}) {
-  const { cwd, env = {}, ...rest } = options;
+  const cwd = resolvePath(container, options.cwd);
   if (container.remote) {
-    const { stdin, signal, ...options } = rest;
-    return workspaceJson<ProcessResult>(
-      container.name,
-      "exec",
-      {
-        script,
-        options: { ...options, env, cwd: resolvePath(container, cwd) },
-        stdin: stdin === undefined ? undefined : Buffer.from(stdin).toString("base64"),
-      },
-      signal,
-    );
+    return execDaytona(container.name, script, { ...options, cwd });
   }
   return docker(
     [
       "exec",
-      ...(rest.stdin === undefined ? [] : ["-i"]),
+      ...(options.stdin === undefined ? [] : ["-i"]),
       "--workdir",
-      resolvePath(container, cwd),
-      ...Object.keys(env).flatMap((name) => ["-e", name]),
+      cwd,
+      ...Object.keys(options.env ?? {}).flatMap((name) => ["-e", name]),
       container.name,
       "bash",
       "-c",
       script,
     ],
-    { ...rest, env },
+    { ...options, cwd: undefined },
   );
 }
 
-/**
- * Runs a command in a login shell, in its own process group, so a timeout or a stop kills everything
- * it started, not only the `docker exec` client.
- */
+// A cancelled Docker or Toolbox request can leave its children running in the workspace.
+function stopGroup(pidFile: string) {
+  return `p=$(cat ${pidFile} 2>/dev/null)
+if [[ "$p" =~ ^[1-9][0-9]*$ ]] && kill -TERM -- -"$p" 2>/dev/null; then
+  for i in {1..5}; do
+    kill -0 -- -"$p" 2>/dev/null || break
+    sleep 0.05
+  done
+  kill -KILL -- -"$p" 2>/dev/null || true
+fi
+rm -f ${pidFile}`;
+}
+
 export async function runCommand(
   container: Container,
   command: string,
-  options: ShellOptions & { env?: Record<string, string> },
+  options: ShellOptions,
 ): Promise<CommandOutcome> {
   const pidFile = `/tmp/agent/cmd-${randomUUID()}.pid`;
-  const kill = () =>
-    exec(
-      container,
-      `p=$(cat ${pidFile} 2>/dev/null); [ -n "$p" ] && { kill -TERM -- -"$p" 2>/dev/null; sleep 1; kill -KILL -- -"$p" 2>/dev/null; }; rm -f ${pidFile}; true`,
-      { timeoutMs: 15_000 },
-    ).catch(() => undefined);
-
+  const log = options.logFile ? ` | tee -- ${shellQuote(options.logFile)}` : "";
+  const kill = () => exec(container, stopGroup(pidFile), { timeoutMs: 10_000 }).catch(() => undefined);
   try {
     const result = await exec(
       container,
-      `mkdir -p /tmp/agent
-setsid -w bash -c 'echo $$ > ${pidFile}; exec bash -lc "$AGENT_CMD" 2>&1'
+      `mkdir -p /tmp/agent/output
+set -o pipefail
+setsid -w bash -c 'echo $$ > ${pidFile}; exec bash -lc "$AGENT_CMD" 2>&1'${log}
 status=$?
 rm -f ${pidFile}
 exit "$status"`,
       {
         cwd: options.cwd,
-        env: { ...options.env, AGENT_CMD: command },
+        env: { AGENT_CMD: command, GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat", PAGER: "cat" },
         timeoutMs: options.timeoutMs,
         signal: options.signal,
         outputLimit: OUTPUT_LIMIT,
       },
     );
-    // Killing the docker client (a timeout or a stop) leaves the command running in the container.
     if (result.timedOut || options.signal?.aborted) {
       await kill();
     }
@@ -106,67 +126,48 @@ exit "$status"`,
   }
 }
 
-/** Starts a long-running process (a dev server, a watcher) detached, logging to a file. */
+function backgroundPid(name: string) {
+  if (!BACKGROUND_NAME.test(name)) {
+    throw new Error("Invalid background process name.");
+  }
+  return `/tmp/agent/bg-${name}.pid`;
+}
+
+export async function stopBackground(container: Container, name: string) {
+  const result = await exec(container, stopGroup(backgroundPid(name)), { timeoutMs: 10_000 });
+  if (result.exitCode || result.timedOut) {
+    throw new Error(`Could not stop background process '${name}'.`);
+  }
+}
+
 export async function startBackground(
   container: Container,
   name: string,
   command: string,
-  options: {
-    cwd?: string;
-    env?: Record<string, string>;
-    run?: (script: string) => Promise<CommandOutcome>;
-  },
+  options: { cwd?: string },
 ) {
-  if (!BACKGROUND_NAME.test(name)) {
-    throw new Error("Invalid background process name.");
-  }
+  const pidFile = backgroundPid(name);
   const logFile = `/tmp/agent/bg-${name}.log`;
-  const pidFile = `/tmp/agent/bg-${name}.pid`;
-  const script = [
-    "mkdir -p /tmp/agent",
-    `p=$(cat ${pidFile} 2>/dev/null); [ -n "$p" ] && kill -0 -- -"$p" 2>/dev/null && { kill -TERM -- -"$p"; sleep 1; }`,
-    `rm -f ${pidFile}; : > ${logFile}`,
-    `AGENT_CMD=${shellQuote(command)} setsid bash -c 'echo $$ > ${pidFile}; exec bash -lc "$AGENT_CMD"' > ${logFile} 2>&1 < /dev/null &`,
-    "sleep 4",
-    `p=$(cat ${pidFile} 2>/dev/null); [ -n "$p" ] && kill -0 -- -"$p" 2>/dev/null || { tail -c 4000 ${logFile}; exit 1; }`,
-    `echo "[started '${name}', logging to ${logFile}]"`,
-    `tail -c 4000 ${logFile}`,
-  ].join("\n");
-  const result = await (options.run?.(script) ??
-    runCommand(container, script, { cwd: options.cwd, env: options.env, timeoutMs: 30_000 }));
-  if (result.exitCode !== 0 || result.timedOut) {
-    throw new Error(
-      `Background process '${name}' failed to start. ${result.output.trim() || "See " + logFile}`,
-    );
-  }
-  return { logFile, output: result.output };
-}
-
-/** The background processes started with `startBackground`, and whether each is still running. */
-export async function listBackground(container: Container, signal?: AbortSignal) {
   const result = await exec(
     container,
-    `for f in /tmp/agent/bg-*.pid; do [ -e "$f" ] || continue; id=\${f#/tmp/agent/bg-}; id=\${id%.pid}; p=$(cat "$f"); ` +
-      `if [ -n "$p" ] && kill -0 -- -"$p" 2>/dev/null; then echo "$id running"; else echo "$id exited"; fi; done`,
-    { timeoutMs: 10_000, signal },
+    `mkdir -p /tmp/agent
+${stopGroup(pidFile)}
+setsid bash -c 'echo $$ > ${pidFile}; exec bash -lc "$AGENT_CMD"' > ${logFile} 2>&1 < /dev/null &
+sleep 0.4
+tail -c 4000 ${logFile}
+p=$(cat ${pidFile} 2>/dev/null)
+[ -n "$p" ] && kill -0 -- -"$p" 2>/dev/null`,
+    {
+      cwd: options.cwd,
+      env: { AGENT_CMD: command, GIT_TERMINAL_PROMPT: "0" },
+      timeoutMs: 15_000,
+    },
   );
-  return result.stdout
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [name, state] = line.split(" ");
-      return { name, running: state === "running" };
-    });
-}
-
-/** Stops a background process started with `startBackground`, with everything it started. */
-export async function stopBackground(container: Container, name: string) {
-  const pidFile = `/tmp/agent/bg-${name}.pid`;
-  await exec(
-    container,
-    `p=$(cat ${pidFile} 2>/dev/null); [ -n "$p" ] && kill -TERM -- -"$p" 2>/dev/null; true`,
-    { timeoutMs: 10_000 },
-  );
+  const output = result.stdout + result.stderr;
+  if (result.exitCode !== 0 || result.timedOut) {
+    throw new Error(`Background process '${name}' failed to start. ${output.trim() || "See " + logFile}`);
+  }
+  return { logFile, output };
 }
 
 export async function readFileBytes(

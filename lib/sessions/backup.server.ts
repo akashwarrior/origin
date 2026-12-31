@@ -7,7 +7,6 @@ import prisma from "@/lib/prisma";
 import { deleteStoredObjects, getAssetObjectBytes, listStoredObjects, putAssetObject } from "@/lib/storage";
 import { shellQuote, type Container } from "./container";
 import { daytonaToolbox } from "./daytona";
-import { workspaceRequest } from "./controller";
 import { repositoryUrl } from "./git.server";
 
 const prefix = (projectId: string) => `workspace-backups/${projectId}/`;
@@ -61,30 +60,26 @@ export async function saveBackup(projectId: string, machine: Container, signal: 
     return;
   }
   const backupAt = new Date(Math.max(Date.now(), (project.backupAt?.getTime() ?? 0) + 1));
-  const response = await workspaceRequest(
-    machine.name,
-    "bundle",
-    {
-      command: `cd ${shellQuote(machine.workspace)} && ${command("save", project.repository)} || { [ "$?" = 42 ] && printf too-large; }`,
-    },
-    signal,
-  );
-  if (!response.ok || !response.body) {
-    throw new Error("Workspace backup unavailable.");
-  }
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    size += chunk.length;
-    if (size > maxSize) {
+  const toolbox = await daytonaToolbox(machine.name);
+  const archive = await toolbox.withTempFile(async (file) => {
+    const { exitCode } = await toolbox.execute(
+      `${command("save", project.repository)} > ${file}`,
+      180,
+      signal,
+      machine.workspace,
+    );
+    if (exitCode === 42) {
       throw new BackupTooLarge();
     }
-    chunks.push(Buffer.from(chunk));
-  }
-  const archive = Buffer.concat(chunks);
-  if (archive.equals(Buffer.from("too-large"))) {
-    throw new BackupTooLarge();
-  }
+    if (exitCode !== 0) {
+      throw new Error("Workspace backup unavailable.");
+    }
+    const bytes = await toolbox.download(file, maxSize, signal);
+    if (!bytes) {
+      throw new BackupTooLarge();
+    }
+    return bytes;
+  });
   const digest = verifyArchive(archive);
   const key = backupKey(projectId, backupAt);
   await putAssetObject(key, "application/zip", archive, signal);
@@ -123,16 +118,14 @@ export async function restoreBackup(
   }
   verifyArchive(bytes);
   const toolbox = await daytonaToolbox(machine.name);
-  const file = "/tmp/" + crypto.randomUUID() + ".zip";
-  try {
+  await toolbox.withTempFile(async (file) => {
     await toolbox.upload(file, bytes, signal);
-    const restore = `cd ${shellQuote(machine.workspace)} && ${command("restore", repository)} ${shellQuote(file)}`;
-    if ((await toolbox.execute(restore, 180, signal)) !== 0) {
+    const restore = `${command("restore", repository)} ${file}`;
+    const { exitCode } = await toolbox.execute(restore, 180, signal, machine.workspace);
+    if (exitCode !== 0) {
       throw new Error(
         "Could not verify the restored workspace. Your backup is still saved. Retry from the workspace panel.",
       );
     }
-  } finally {
-    await toolbox.remove(file).catch(() => undefined);
-  }
+  });
 }

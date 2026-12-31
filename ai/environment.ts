@@ -8,9 +8,15 @@ import type { ReasoningEffort } from "@/ai/config";
  */
 
 export const BACKGROUND_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
-export type ShellOptions = { cwd?: string; timeoutMs: number; signal?: AbortSignal };
+export type ShellOptions = {
+  cwd?: string;
+  timeoutMs: number;
+  signal?: AbortSignal;
+  /** Full output retained for later inspection when the result is truncated. */
+  logFile?: string;
+};
 
-type CommandResult = { exitCode: number; output: string; timedOut: boolean };
+export type CommandResult = { exitCode: number; output: string; timedOut: boolean };
 
 export type PlanItem = { title: string; status: "pending" | "in_progress" | "done" };
 
@@ -70,6 +76,7 @@ export type AgentEnvironment = {
     command: string,
     options: { cwd?: string },
   ): Promise<{ logFile: string; output: string }>;
+  stopBackground(name: string): Promise<void>;
   /** A quiet helper command for the tools themselves (search, git checks). */
   inspect(
     script: string,

@@ -16,7 +16,7 @@ import { HttpError } from "@/lib/http.server";
 import { BRAND } from "@/lib/brand";
 import { gitAuthHeader } from "@/lib/github/client.server";
 import { exec, shellQuote as quote, type Container } from "./container";
-import { workspaceRequest } from "./controller";
+import { daytonaToolbox } from "./daytona";
 
 export function repositoryUrl(repo: string) {
   if (!isRepositoryName(repo)) {
@@ -92,11 +92,14 @@ async function transfer(
     },
   });
   if (machine.remote) {
-    const response = await workspaceRequest(machine.name, "bundle", { command }, signal);
-    if (!response.ok || !response.body) {
-      throw new Error("Git transfer failed.");
-    }
-    await pipeline(response.body, limit, createWriteStream(file), { signal });
+    const toolbox = await daytonaToolbox(machine.name);
+    await toolbox.withTempFile(async (path) => {
+      const { exitCode } = await toolbox.execute(`${command} > ${path}`, timeout / 1000, signal);
+      if (exitCode !== 0) {
+        throw new Error("Git transfer failed.");
+      }
+      await pipeline(await toolbox.downloadStream(path, signal), limit, createWriteStream(file), { signal });
+    });
     return;
   }
   const child = spawn("docker", ["exec", "-i", machine.name, "bash", "-c", command], {

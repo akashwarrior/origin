@@ -15,9 +15,16 @@ const machines = vi.hoisted(() => ({
   hosted: false,
   findMany: vi.fn(),
   prices: vi.fn(),
+  after: vi.fn(),
+  idle: vi.fn(),
+  claim: vi.fn(),
+  sleep: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
+vi.mock("next/server", () => ({ after: machines.after }));
+vi.mock("./machine.server", () => ({ sleepMachine: machines.sleep }));
+vi.mock("@/lib/project-chat/streams.server", () => ({ chatStreams: async () => ({ redis: {} }) }));
 vi.mock("@/lib/auth", () => ({ auth: {} }));
 vi.mock("./machine-runtime", async (original) => ({
   ...(await original<typeof import("./machine-runtime")>()),
@@ -28,7 +35,9 @@ vi.mock("./machine-runtime", async (original) => ({
 vi.mock("./daytona", () => ({ daytonaPrices: machines.prices }));
 vi.mock("@/lib/prisma", () => ({
   default: {
-    project: { findUniqueOrThrow: async () => ({ userId: "user" }) },
+    project: { findUniqueOrThrow: async () => ({ userId: "user" }), findMany: machines.idle },
+    $transaction: (work: (tx: unknown) => unknown) =>
+      work({ $queryRaw: async () => [{ machineState: "RUNNING" }], project: { updateMany: machines.claim } }),
     usageRecord: ledger,
     daytonaSandbox: { findMany: machines.findMany },
   },
@@ -63,6 +72,26 @@ it("applies the same combined total to settings and spending checks, excluding o
   });
   expect(machines.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: "user" } }));
   await expect(usageLimitReached("user")).resolves.toContain("$50.00");
+});
+
+it("checks only the owner's idle machines when the final step crosses the cap and rechecks before stopping", async () => {
+  vi.stubEnv("MONTHLY_USAGE_LIMIT_USD", "5");
+  machines.hosted = true;
+  machines.findMany.mockResolvedValueOnce([]);
+  const project = { id: "one", sandboxId: "box", bootStartedAt: new Date() };
+  machines.idle.mockResolvedValueOnce([project]);
+  machines.claim.mockResolvedValueOnce({ count: 0 });
+  await recordUsage("owner", "one", "run", new Date(), { ...emptyScorecard(), steps: 1, costUsd: 5 });
+  await machines.after.mock.calls[0][0]();
+  const idle = {
+    userId: "owner",
+    machineState: "RUNNING",
+    threads: { none: { runs: { some: expect.objectContaining({ status: "RUNNING" }) } } },
+  };
+  expect(machines.idle).toHaveBeenCalledWith(expect.objectContaining({ where: idle }));
+  expect(machines.sleep).toHaveBeenCalledExactlyOnceWith("one", expect.any(Function));
+  await expect(machines.sleep.mock.calls[0][1]()).resolves.toBe(false);
+  expect(machines.claim).toHaveBeenCalledWith(expect.objectContaining({ where: { ...project, ...idle } }));
 });
 
 it("blocks spending when a sandbox bill cannot be verified, without blocking local Docker", async () => {

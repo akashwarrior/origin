@@ -116,7 +116,7 @@ for d in *; do
   fi
 done 2>/dev/null | head -n 30
 for f in /tmp/agent/bg-*.pid; do
-  n=$(basename "$f" .pid); p=$(cat "$f"); kill -0 -- -"$p" 2>/dev/null && echo "- background process '\${n#bg-}' is running (log /tmp/agent/$n.log)"
+  n=$(basename "$f" .pid); p=$(cat "$f"); kill -0 -- -"$p" 2>/dev/null && echo "- background process '\${n#bg-}' is running (log /tmp/agent/$n.log, stop by name with stopProcess)"
 done
 true`,
     { signal, timeoutMs: 20_000 },

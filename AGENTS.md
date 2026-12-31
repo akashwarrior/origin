@@ -11,7 +11,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 # Checking changes
 
 - Use `pnpm exec next typegen`, `pnpm exec tsc --noEmit` and `pnpm lint` to check route types, TypeScript, and lint.
-- A session's machine is a Docker container (`lib/sessions/machine.server.ts`); `docker ps --filter label=agent.session` lists them.
+- Sessions use Docker in development and Daytona in production. See `lib/sessions/machine.server.ts` for the lifecycle. Run `docker ps --filter label=agent.session` to list local machines.
 
 # Conventions
 

@@ -76,7 +76,7 @@ export async function reserveMachine(
         return;
       }
       const state = await inspect(machine.id).catch(() => null);
-      if (state !== "SLEEPING" && state !== "ARCHIVED" && state !== "MISSING") {
+      if (state !== "SLEEPING" && state !== "MISSING") {
         return;
       }
       const incomplete = machine.machineState === "BOOTING" && machine.bootStartedAt && machine.sandboxId;

@@ -262,7 +262,7 @@ export function refreshAfterTools(client: QueryClient, id: string, parts: ChatPa
       continue;
     }
     seen.add(part.toolCallId);
-    if (part.type === "tool-shell") {
+    if (part.type === "tool-shell" || part.type === "tool-stopProcess") {
       scopes.add("terminals");
     } else if (part.type === "tool-editFile" || part.type === "tool-writeFile") {
       if (part.output?.status !== "success" || !part.output.path.startsWith("/workspace/")) {

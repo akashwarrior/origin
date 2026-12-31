@@ -1,4 +1,3 @@
-import { after } from "next/server";
 import { z } from "zod";
 
 import { isRepositoryName } from "@/lib/github/repository-name";
@@ -9,7 +8,6 @@ import { DEFAULT_MACHINE, machineConfigSchema } from "@/lib/sessions/machines";
 import { createSession } from "@/lib/project-chat/run.server";
 import { listAgentSessions } from "@/lib/sessions/sessions.server";
 import { UNTITLED_SESSION } from "@/lib/sessions/session-title.server";
-import { maintainWhileActive } from "@/lib/startup.server";
 
 const listSchema = z.object({
   cursor: z.string().max(64).optional(),
@@ -38,9 +36,6 @@ const createSchema = z.strictObject({
 export const GET = route(async (request) => {
   const userId = await requireUserId(request);
   const options = parseSearchParams(request, listSchema, "Invalid query parameters");
-  if (process.env.VERCEL === "1" && !options.cursor) {
-    after(maintainWhileActive);
-  }
   return Response.json(await listAgentSessions(userId, options));
 });
 

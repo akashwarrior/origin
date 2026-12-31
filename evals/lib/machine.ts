@@ -4,12 +4,11 @@ import { promisify } from "node:util";
 
 import type { AgentEnvironment } from "@/ai/environment";
 import * as container from "@/lib/sessions/container";
+import { dockerLimits } from "@/lib/sessions/docker";
 import { ensureImage, IMAGE, WORKSPACE } from "@/lib/sessions/machine-image";
+import { DEFAULT_MACHINE } from "@/lib/sessions/machines";
 
 const run = promisify(execFile);
-
-/** Every trial gets the same machine: the session image, the same limits, no network. */
-const LIMITS = ["--cpus", "2", "--memory", "4g", "--network", "none"];
 
 type EvalMachine = {
   env: AgentEnvironment;
@@ -30,7 +29,9 @@ export async function startMachine(): Promise<EvalMachine> {
     "agent.eval=1",
     "--name",
     name,
-    ...LIMITS,
+    ...dockerLimits(DEFAULT_MACHINE),
+    "--network",
+    "none",
     IMAGE,
     "sleep",
     "infinity",
@@ -39,8 +40,8 @@ export async function startMachine(): Promise<EvalMachine> {
   const env: AgentEnvironment = {
     workspace: WORKSPACE,
     run: (command, options) => container.runCommand(c, command, options),
-    startBackground: (processName, command, options) =>
-      container.startBackground(c, processName, command, options),
+    startBackground: (name, command, options) => container.startBackground(c, name, command, options),
+    stopBackground: (name) => container.stopBackground(c, name),
     inspect: async (script, options) => {
       const result = await container.exec(c, script, {
         cwd: options?.cwd,

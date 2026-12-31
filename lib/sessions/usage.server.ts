@@ -1,9 +1,11 @@
 import "server-only";
+import { after } from "next/server";
 
 import type { Scorecard } from "@/ai/agent";
 import { Prisma } from "@/generated/prisma/client";
 import { HttpError } from "@/lib/http.server";
 import prisma from "@/lib/prisma";
+import { chatStreams } from "@/lib/project-chat/streams.server";
 import { daytonaPrices } from "./daytona";
 import { usesDaytona } from "./machine-runtime";
 import type { UsageSummary } from "./session-types";
@@ -31,7 +33,8 @@ async function daytonaCost(userId: string, since: Date) {
   const groups = Map.groupBy(sandboxes, (sandbox) => sandbox.organizationId);
   const costs = await Promise.all(
     Array.from(groups, async ([org, owned]) => {
-      const prices = await daytonaPrices(org, since).catch(() => {
+      const { redis } = await chatStreams();
+      const prices = await daytonaPrices(org, since, redis).catch(() => {
         throw new HttpError(503, "Could not verify Daytona usage. Try again shortly.");
       });
       return owned.reduce((total, { id }) => total + (prices.get(id) ?? 0), 0);
@@ -51,8 +54,11 @@ export async function checkpointUsage(
   if (!card.steps) {
     return;
   }
-  await recordUsage(userId, projectId, runId, startedAt, card);
-  await checkUsageLimit(userId);
+  await recordUsage(userId, projectId, runId, startedAt, card, { checkpoint: true });
+  const reached = await usageLimitReached(userId);
+  if (reached) {
+    throw new HttpError(429, reached);
+  }
 }
 
 /** Saves what a run cost to the user's ledger, which outlives the session. */
@@ -62,6 +68,7 @@ export async function recordUsage(
   runId: string,
   startedAt: Date,
   card: Scorecard,
+  { checkpoint = false } = {},
 ) {
   // The scorecard is cumulative across worker handoffs. Only subtract closed months,
   // so retrying a write replaces the same month's totals without counting them twice.
@@ -104,6 +111,23 @@ export async function recordUsage(
     where: { runId_createdAt: { runId, createdAt } },
     update: amounts,
     create: { userId, projectId, runId, createdAt, ...amounts },
+  });
+  if (!checkpoint) {
+    // The final model call can cross the cap without another step to check it.
+    enforceMachineBudget(userId);
+  }
+}
+
+function enforceMachineBudget(userId: string, limitReached = false) {
+  if (!usesDaytona) {
+    return;
+  }
+  // Let the run finish or the wake request release its machine lease first.
+  after(async () => {
+    if (limitReached || (await usageLimitReached(userId))) {
+      const { sleepOverBudgetMachines } = await import("@/lib/project-chat/workspace-owner.server");
+      await sleepOverBudgetMachines(userId);
+    }
   });
 }
 
@@ -155,6 +179,7 @@ export async function usageLimitReached(userId: string) {
 export async function checkUsageLimit(userId: string) {
   const reached = await usageLimitReached(userId);
   if (reached) {
+    enforceMachineBudget(userId, true);
     throw new HttpError(429, reached);
   }
 }

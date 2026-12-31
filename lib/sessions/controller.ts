@@ -1,7 +1,8 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
+import { exec } from "./container";
 import { forgetToolbox, openDaytonaController } from "./daytona";
 import { docker } from "./docker";
 import { playwrightPackage } from "./machine-image";
@@ -12,35 +13,44 @@ type Controller = { origin: string; headers: Record<string, string> };
 const connections = workspaceCache<Controller>(240_000);
 
 // Node runs these files inside the workspace. Only the source payload is shared across sessions.
-let workspaceSource: string | undefined;
-function bootstrap(key: string) {
-  workspaceSource ??= [
+function workspaceSource() {
+  const files = ["server.ts", "browser.ts", "process.ts"];
+  if (!usesDaytona) {
+    files.push("terminals.ts");
+  }
+  return [
     usesDaytona
       ? `export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
    export PATH="$HOME/.local/bin:$PATH"
    export NODE_PATH="$HOME/.local/lib/node_modules"
    export ORIGIN_PLAYWRIGHT="${playwrightPackage}"`
       : "",
-    ...["server.ts", "browser.ts", "terminals.ts", "process.ts"].map((name) => {
+    ...files.map((name) => {
       const data = gzipSync(readFileSync(join(process.cwd(), "lib/sessions/workspace", name))).toString(
         "base64",
       );
       return `echo '${data}' | base64 -d | gzip -d > "$dir/${name}"`;
     }),
   ].join("\n   ");
+}
+
+let cachedSource: string | undefined;
+function bootstrap(key: string) {
+  const source = usesDaytona ? (cachedSource ??= workspaceSource()) : workspaceSource();
+  const version = createHash("sha256").update(source).digest("hex");
   return `set -eu
 mkdir -p /tmp/agent
 (
  flock -w ${usesDaytona ? 55 : 12} 9
  ready() {
-   curl -fsS --max-time 1 -H 'x-origin-control: ${key}' -d '{}' http://127.0.0.1:${CONTROL_PORT}/status >/dev/null 2>&1
+   curl -fsS --max-time 1 -H 'x-origin-control: ${key}' -d '{"version":"${version}"}' http://127.0.0.1:${CONTROL_PORT}/ready >/dev/null 2>&1
  }
  if ! ready; then
    dir=$(mktemp -d)
    cd "$dir"
-   ${workspaceSource}
+   ${source}
    ln -s "$NODE_PATH" "$dir/node_modules"
-   ORIGIN_CONTROL=${key} setsid node "$dir/server.ts" ${CONTROL_PORT} 9>&- >/tmp/agent/controller.log 2>&1 </dev/null &
+   ORIGIN_CONTROL=${key} setsid node "$dir/server.ts" ${CONTROL_PORT} ${version} ${usesDaytona ? "" : "--docker"} 9>&- >/tmp/agent/controller.log 2>&1 </dev/null &
    for i in $(seq 1 80); do
      ready && exit 0
      sleep 0.1
@@ -50,14 +60,18 @@ mkdir -p /tmp/agent
 ) 9>/tmp/agent/controller.lock`;
 }
 
-async function connect(name: string): Promise<Controller> {
+function controlKey(name: string) {
   const secret = process.env.BETTER_AUTH_SECRET;
   if (!secret) {
     throw new Error("BETTER_AUTH_SECRET is required.");
   }
-  const key = createHmac("sha256", secret)
+  return createHmac("sha256", secret)
     .update("origin:workspace:" + name)
     .digest("hex");
+}
+
+async function connect(name: string): Promise<Controller> {
+  const key = controlKey(name);
   const headers = { "x-origin-control": key, "x-daytona-skip-preview-warning": "true" };
   const command = bootstrap(key);
   if (usesDaytona) {
@@ -115,6 +129,21 @@ export async function workspaceJson<T>(
   body: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
+  // Listing shells or reading browser state must not launch the controller.
+  if (path === "status" || path === "terminals") {
+    const { exitCode, stdout } = await exec(
+      { name, workspace: "/", remote: usesDaytona },
+      `curl -fsS --max-time 2 -H 'x-origin-control: ${controlKey(name)}' -d '{}' http://127.0.0.1:${CONTROL_PORT}/${path}`,
+      { timeoutMs: 3000, signal },
+    );
+    if (exitCode === 7) {
+      return (path === "status" ? null : []) as T;
+    }
+    if (exitCode !== 0) {
+      throw new Error("Could not read workspace status.");
+    }
+    return JSON.parse(stdout);
+  }
   const response = await workspaceRequest(name, path, body, signal);
   if (!response.ok) {
     throw new Error(

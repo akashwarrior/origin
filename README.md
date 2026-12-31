@@ -10,9 +10,11 @@ You can open a terminal in the workspace, test the running app in a browser or a
 flowchart LR
     UI(Web app) <--> API(Next.js API)
     API <--> Data[(PostgreSQL · Redis · S3)]
-    API --> Queue(Vercel Queues) --> Agent(Agent loop)
+    API --> Queue(Vercel Queues) --> Agent(Agent worker)
     API <--> VM(Docker or Daytona)
     API <--> GitHub(GitHub App)
+    Agent <--> GitHub
+    Agent <--> Data
     Agent <--> Model(Muse API)
     Agent <-->|Tools| VM
     classDef core fill:#1739ce,color:#fff,stroke:#1739ce
@@ -21,9 +23,13 @@ flowchart LR
     class UI,Data,GitHub,Model,VM,Queue service
 ```
 
-The [agent loop](ai/agent.ts) runs in a queue worker on Vercel and directly in Next.js during development. Each [workspace](lib/sessions/workspace/server.ts) owns its shells and browser. PostgreSQL stores session history, Redis holds live streams and short-lived checkpoints, and S3 stores attachments and workspace backups.
+On Vercel, the [queue consumer](app/jobs/agent/route.ts) runs the [agent loop](ai/agent.ts). Development runs it directly in Next.js. The agent runs commands and background servers through the [Daytona Process API](lib/sessions/daytona.ts) in production and `docker exec` locally.
 
-When the agent publishes a change, the server checks your access and pushes a separate branch. [GitHub webhooks](app/github/webhook/route.ts) trigger a refresh of the pull request, so reviews, merge status and CI results appear in chat.
+The terminal list contains only shells you open. Closing a tab detaches the shell. The trash button stops it. Next.js checks ownership and signs a short-lived connection to a Daytona PTY. The terminal sends keystrokes directly to Daytona. Docker terminals and browser automation use the [workspace server](lib/sessions/workspace/server.ts).
+
+PostgreSQL stores session history, Redis holds live streams and short-lived checkpoints, and S3 stores attachments and workspace backups.
+
+Daytona gets read-only access to the selected repository. When you explicitly ask for a pull request, the worker checks your permissions, [pushes the commits](lib/sessions/git.server.ts) to a separate branch and opens or updates the pull request. GitHub write credentials stay on the server. Expanding a PR in chat loads its current status and checks from GitHub. The [GitHub webhook](app/api/webhooks/github/route.ts) marks an open PR as merged in the sidebar only if it matches the latest main run’s published PR. Keep the Origin session link in the PR description so the webhook can find it.
 
 ## Local development
 
@@ -43,8 +49,8 @@ Set the following values in `.env.local`.
 | `DATABASE_URL`       | Use a development database.                                                                          |
 | `DIRECT_URL`         | Use the same local URL for Prisma migrations. The user needs permission to create a shadow database. |
 | `REDIS_URL`          | Defaults to `redis://localhost:6379` in the example.                                                 |
-| `BETTER_AUTH_SECRET` | Generate a secret with `openssl rand -hex 32`.                                                       |
-| `MUSE_API_KEY`       | Required for live agent runs. Leave it blank for the demo.                                           |
+| `BETTER_AUTH_SECRET` | Generate once with `openssl rand -hex 32`. This key encrypts OAuth access and refresh tokens.        |
+| `MUSE_API_KEY`       | Required for live agent runs.                                                                        |
 
 ```sh
 pnpm exec prisma migrate dev
@@ -54,13 +60,7 @@ pnpm dev
 
 Open [localhost:3000](http://localhost:3000) and sign up with email. Docker builds the workspace image on your first task.
 
-Development sessions use privileged Docker containers so the agent can run Docker Compose. Only run trusted code on your development host. Local sessions default to 2 vCPUs and 2 GB of RAM and support up to 4 vCPUs and 4 GB. Choose **Cloud** below the composer to change the size. Origin remembers your choice in this browser.
-
-### Try the demo
-
-Run `pnpm demo` in another terminal and refresh the page. The pinned session shows how a follow-up changes an open pull request. The examples use saved conversations and CI results. Sending a new message starts a live run.
-
-Run `pnpm demo --clear` to remove untouched samples. Once you start a machine, delete that session from the sidebar so Origin can remove its storage too. If you have multiple accounts, add `--email you@example.com` to either command.
+Development sessions use privileged Docker containers so the agent can run Docker Compose. Only run trusted code on your development host. Choose a [machine size](#workspace-sizes) under **Cloud** in the composer. Origin remembers your choice in this browser.
 
 ### Optional integrations
 
@@ -71,28 +71,34 @@ Run `pnpm demo --clear` to remove untouched samples. Once you start a machine, d
 
 Use Node.js 24, Fluid compute and `pnpm build`. The [Vercel configuration](vercel.json) fits the 300-second function limit and one daily cron job. [Vercel's terms](https://vercel.com/legal/terms) restrict Hobby to personal or non-commercial use.
 
+- Publishing branches requires Git with HTTPS support on the agent worker's runtime `PATH`.
 - Use a pooled `DATABASE_URL` with verified TLS for the app. Run `pnpm exec prisma migrate deploy` in a release environment with `DIRECT_URL` set explicitly. For Supabase, use the direct connection or the session pooler on port 5432 for migrations. The transaction pooler on port 6543 is for the app.
-- For Supabase poolers, paste the [database CA certificate](https://supabase.com/docs/guides/platform/ssl-enforcement) into `DATABASE_CA_CERT` as PEM. Omit SSL parameters from `DATABASE_URL` because they override the driver's CA settings. For migrations, save the certificate locally as `prisma/supabase-ca.crt` (ignored by Git) and use `sslmode=require&sslaccept=strict&sslcert=prisma/supabase-ca.crt` on `DIRECT_URL`.
 - Set `BETTER_AUTH_URL` to the public app URL. Set `PREVIEW_ORIGIN` to a separate HTTPS origin such as `https://preview.example.com` and attach `*.preview.example.com` to the same Vercel project. Keep the wildcard out of the variable. Use a separate registrable domain for untrusted previews when available.
 - Set `DAYTONA_API_KEY` and generate an independent `CRON_SECRET` with `openssl rand -hex 32`. Use a shared Redis instance with TCP and Pub/Sub support. See [`.env.example`](.env.example) for integration settings.
 - `MONTHLY_USAGE_LIMIT_USD` defaults to $50 per user per UTC calendar month. It covers model costs and Daytona sandbox charges. Delayed charges and work in progress can take the total over the limit.
-- The main agent checks out the selected repository before reading its instructions. Existing branches and local edits survive subsequent runs. Daytona provides read-only Git access. The worker pushes branches and opens pull requests with credentials held on the server.
 - Vercel workers stop starting new steps and tools after 250 seconds. The next worker picks up any remaining calls from the checkpoint. Foreground shell commands get up to two minutes, depending on the remaining invocation time. Use a background process for longer work. If a worker times out during a tool call, retry manually to avoid replaying writes.
-- GitHub webhooks trigger PR refreshes. While the session list is active, Origin checks for maintenance work at most once a minute. The daily cron also handles cleanup when nobody is online.
+- The daily cron removes abandoned uploads and retries failed workspace deletions.
+
+### Workspace sizes
+
+Docker and Daytona use Debian 13 and the same CPU and memory presets. Docker caps resources at the host’s capacity and uses local volumes. Daytona manages the disk size.
+
+| Size             | CPU |  RAM |
+| ---------------- | --: | ---: |
+| Small            |   2 | 2 GB |
+| Medium (default) |   2 | 4 GB |
+| Large            |   4 | 4 GB |
+| XL               |   4 | 8 GB |
+
+Both use `/workspace`. Docker includes Node.js, Chromium and Playwright Core. On Daytona's default image, Origin installs Node.js on first boot and Chromium and Playwright Core on first browser use.
 
 ### Hosted workspaces
 
-Production sessions use Daytona’s [prebuilt snapshots](https://www.daytona.io/docs/snapshots/). Choose a size under **Cloud** in the composer.
+Use a [Daytona v2 project API key](https://www.daytona.com/docs/quickstart) with sandbox read, write and delete access, secret management and spending read access. In [Daytona Webhooks](https://www.daytona.com/docs/webhooks), register `https://<your-host>/api/webhooks/daytona` for `v2.sandbox.status_changed`. Set `DAYTONA_WEBHOOK_SECRET` to the endpoint’s signing secret.
 
-| Size             | vCPUs |  RAM |  Disk |
-| ---------------- | ----: | ---: | ----: |
-| Small            |     1 | 1 GB |  3 GB |
-| Medium (default) |     2 | 4 GB |  8 GB |
-| Large            |     4 | 8 GB | 10 GB |
+New workspaces request the [Europe region](https://www.daytona.com/docs/regions). Daytona selects a city based on capacity.
 
-Origin uses the snapshot’s Chromium and Corepack. On first startup it creates `/workspace` and enables pnpm and Yarn. Playwright Core installs under the sandbox user’s home directory the first time someone opens the browser. Daytona handles file reads and backup uploads during recovery.
-
-In [Daytona Webhooks](https://www.daytona.io/docs/en/webhooks/), register `https://<your-host>/daytona/webhook` for `sandbox.created` and `sandbox.state.updated`. Set `DAYTONA_WEBHOOK_SECRET` to the endpoint’s signing secret. Workers keep active runs awake. By default Daytona stops an idle workspace after 10 minutes and archives it after an hour stopped.
+Workers reset the idle timer during active runs. Daytona stops a workspace after 10 idle minutes by default or after 24 hours of continuous uptime. Both stops preserve files and end running processes.
 
 ### Workspace recovery
 
@@ -104,4 +110,4 @@ Keep the S3 bucket private and grant the app list, read, write and delete access
 
 ## Testing
 
-Run `pnpm test`, `pnpm lint` and `pnpm format:check` to check your changes. The workspace tests run local shell commands and need Bash, GNU utilities, ripgrep and Python 3.11 or newer. Use `pnpm format` to apply Prettier. The [agent evals](evals/README.md) run separately in Docker and measure how well the agent completes coding tasks.
+Run `pnpm test`, `pnpm lint` and `pnpm format:check` to check your changes. The workspace tests run local shell commands and need Bash, util-linux (including `script`), GNU utilities, ripgrep and Python 3.11 or newer. Use `pnpm format` to apply Prettier. The [agent evals](evals/README.md) run separately in Docker and measure how well the agent completes coding tasks.

@@ -38,8 +38,6 @@ export const machineLabels = {
   FAILED: "failed",
   NONE: "not started",
   SLEEPING: "asleep",
-  ARCHIVED: "archived",
-  ARCHIVING: "archiving",
 } satisfies Record<SessionSummary["machineState"], string>;
 
 export function SessionStatusIcon({ status, unread }: { status: SessionStatus; unread?: boolean }) {

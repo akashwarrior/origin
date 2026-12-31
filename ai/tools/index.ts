@@ -8,6 +8,7 @@ import {
   readFile,
   searchCode,
   shell,
+  stopProcess,
   writeFile,
 } from "./machine";
 import { requestUserInput, type UserInputResponse } from "./request-user-input";
@@ -91,6 +92,7 @@ export function agentTools(
   };
   const write = {
     shell: inOrder(shell(env, signal), true),
+    stopProcess: inOrder(stopProcess(env), true),
     editFile: inOrder(editFile(env, signal), true),
     writeFile: inOrder(writeFile(env, signal), true),
   };
@@ -126,7 +128,7 @@ function mainTools(
   signal: AbortSignal,
   inOrder: ReturnType<typeof callOrder>,
   read: ReadTools,
-  { shell, editFile, writeFile }: WriteTools,
+  { shell, stopProcess, editFile, writeFile }: WriteTools,
   browserTool: { browser?: ReturnType<typeof browser> },
   subagents: {
     subagent?: ReturnType<typeof subagent>;
@@ -137,6 +139,7 @@ function mainTools(
   return {
     updatePlan: inOrder(updatePlan(env), true),
     shell,
+    stopProcess,
     ...read,
     editFile,
     writeFile,
@@ -158,6 +161,7 @@ type ReadTools = {
 
 type WriteTools = {
   shell: ReturnType<typeof shell>;
+  stopProcess: ReturnType<typeof stopProcess>;
   editFile: ReturnType<typeof editFile>;
   writeFile: ReturnType<typeof writeFile>;
 };

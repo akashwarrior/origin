@@ -144,6 +144,7 @@ afterEach(() => {
   mocks.queued = false;
   vi.resetAllMocks();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 it.each([
@@ -167,9 +168,9 @@ it("queues the first text turn at session creation with a saved, retryable messa
   expect(thread.project.create).toMatchObject({
     userId: "user",
     status: "QUEUED",
-    machineSystem: "ubuntu-24.04",
+    machineSystem: "debian-13",
     cpus: 2,
-    memoryGb: 2,
+    memoryGb: 4,
   });
   expect(thread.messages.create.parts).toEqual([{ type: "text", text: "Review the diff" }]);
   expect(run.threadId).toBe(thread.id);
@@ -213,7 +214,11 @@ it("searches the user's sessions by title or ID and shows unread results on the 
     project,
     { ...project, id: "other", status: "COMPLETED", unreadRunId: id },
   ]);
+  vi.stubEnv("VERCEL", "1");
   const response = await list(new NextRequest("https://example.test/api/projects?query=proj"), {});
+  expect(response.status).toBe(200);
+  expect(mocks.listProjects).toHaveBeenCalledOnce();
+  expect(mocks.chatStreams).not.toHaveBeenCalled();
   expect(mocks.listProjects.mock.calls[0][0].where).toEqual({
     userId: "user",
     OR: [
@@ -223,7 +228,7 @@ it("searches the user's sessions by title or ID and shows unread results on the 
   });
   expect(await response.json()).toMatchObject({
     sessions: [
-      { id: "project", status: "QUEUED", unreadRunId: null, machine: { cpus: 4, memoryGb: 4 } },
+      { id: "project", status: "QUEUED", unreadRunId: null, machine: { cpus: 4, memoryGb: 8 } },
       { id: "other", status: "COMPLETED", unreadRunId: id },
     ],
   });

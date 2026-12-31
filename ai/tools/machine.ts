@@ -1,6 +1,7 @@
 import { tool } from "@/ai/tools/tool";
 import { z } from "zod";
 
+import { imageMediaType, isSupportedChatAttachmentType } from "@/lib/assets";
 import { BACKGROUND_NAME, type AgentEnvironment } from "@/ai/environment";
 import { applyEdits } from "@/ai/tools/edit-match";
 import { cleanOutput, headTail } from "@/ai/tools/output";
@@ -21,13 +22,6 @@ const OUTPUT_TAIL = 12_000;
 const MAX_LINE = 2_000;
 /** readFile returns at most this much text at once (pi's limit); the rest is read with offset. */
 const MAX_READ_CHARACTERS = 50_000;
-const IMAGE_TYPES: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-};
 const MAX_IMAGE_BYTES = 5_000_000;
 
 /** The tools that read and change files by path (the shell can too, but its paths are unknown). */
@@ -45,20 +39,27 @@ export type AttachImage = (image: {
 /** searchCode returns at most this many lines (matches plus context). */
 const SEARCH_LINES = 200;
 
-/**
- * Runs `command` so its output also goes to a log file, keeping its exit code. pipefail carries the
- * command's exit code through `tee`; inside, the command's own pipes keep bash's default, so
- * `git log | head` isn't a failure when head closes the pipe early.
- */
-function logged(command: string, logFile: string) {
-  return `mkdir -p ${OUTPUT_DIR}; set -o pipefail; {\nset +o pipefail\n${command}\n} 2>&1 | tee ${logFile}`;
-}
+export const stopProcess = (env: AgentEnvironment) =>
+  tool({
+    description:
+      "Stop a named background process and its children. Leave existing servers running unless the user asks to stop them or a restart is necessary.",
+    inputSchema: z.strictObject({ name: z.string().regex(BACKGROUND_NAME) }),
+    execute: async ({ name }) => {
+      try {
+        await env.stopBackground(name);
+        return { status: "stopped" as const };
+      } catch (error) {
+        return toolFailure("STOP_FAILED", error, "Check the background process name.");
+      }
+    },
+  });
 
 export const shell = (env: AgentEnvironment, signal: AbortSignal) =>
   tool({
     description:
       "Run a bash command on your machine. Each call is a fresh login shell: `cd` does not persist, so pass `cwd`. " +
-      "Run servers, watchers and anything that doesn't exit with `background`, then read its log. " +
+      "For dev servers, watchers and other persistent commands, always set background to {name: 'dev'} or another short name. " +
+      "Commands run without a terminal or interactive input. Background processes log to a file. Do not use nohup or &. " +
       "Read and change files with readFile, editFile and writeFile, not cat, sed or heredocs.",
     inputSchema: z.strictObject({
       command: z
@@ -86,7 +87,7 @@ export const shell = (env: AgentEnvironment, signal: AbortSignal) =>
             .describe("Short name, e.g. 'dev-server'. Reusing a name restarts that process."),
         })
         .optional()
-        .describe("Run detached and return after a few seconds with the first output."),
+        .describe("Run a named process in the background. Check its log or port for readiness."),
     }),
     execute: async ({ command, cwd, timeoutSeconds, background }, { toolCallId }) => {
       try {
@@ -96,11 +97,12 @@ export const shell = (env: AgentEnvironment, signal: AbortSignal) =>
             status: "started" as const,
             logFile: started.logFile,
             output: headTail(cleanOutput(started.output), 1_000, 3_000, `Read the log for the rest`),
-            hint: `Read more output with: tail -n 100 ${started.logFile}`,
+            hint: `Check readiness with tail -n 100 ${started.logFile}. Use stopProcess with name "${background.name}" to stop it.`,
           };
         }
         const logFile = `${OUTPUT_DIR}/${toolCallId.replace(/[^\w-]/g, "_")}.log`;
-        const result = await env.run(logged(command, logFile), {
+        const result = await env.run(command, {
+          logFile,
           cwd,
           timeoutMs: timeoutSeconds * 1_000,
           signal,
@@ -139,8 +141,8 @@ export const readFile = (env: AgentEnvironment, signal: AbortSignal, attachImage
     }),
     execute: async ({ path, offset = 1, limit }) => {
       try {
-        const mediaType = IMAGE_TYPES[path.split(".").pop()?.toLowerCase() ?? ""];
-        if (mediaType && attachImage) {
+        const mediaType = imageMediaType(path);
+        if (mediaType && attachImage && isSupportedChatAttachmentType(mediaType)) {
           const bytes = await env.readFileBytes(path, MAX_IMAGE_BYTES, signal);
           if (!bytes.length) {
             return toolFailure("READ_FAILED", "Image is empty", "Check the image path.");

@@ -16,7 +16,15 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { machineDiff, machineFileDiff, machineGitStatus } from "./changes.server";
-import { FileConflict, readFile, readFileBytes, startBackground, writeFile } from "./container";
+import {
+  FileConflict,
+  readFile,
+  readFileBytes,
+  runCommand,
+  startBackground,
+  stopBackground,
+  writeFile,
+} from "./container";
 import { docker } from "./docker";
 import { reserveMachine } from "./limits.server";
 import { describeWorkspace } from "./session-context.server";
@@ -107,7 +115,7 @@ it("starts a size-limited local session with its own Docker storage", async () =
   await ensureMachine(project);
   const args = vi.mocked(docker).mock.calls.find(([args]) => args[0] === "run")![0];
   expect(args[args.indexOf("--cpus") + 1]).toBe("4");
-  expect(args[args.indexOf("--memory") + 1]).toBe("4g");
+  expect(args[args.indexOf("--memory") + 1]).toBe("8g");
   expect(args).toContain("--privileged");
   expect(args).toContain(`type=volume,source=agent-docker-${project},target=/var/lib/docker`);
   expect(args.join(" ")).not.toContain("docker.sock");
@@ -194,11 +202,13 @@ it("reports Docker failures and tolerates missing resources on a retry", async (
 
 it("preserves the exit status and cleans up the shell PID in one execution", async () => {
   const command = "echo failure >&2; exit 17";
-  const result = await runOnMachine(project, command, { timeoutMs: 5000 });
+  const logFile = join(workspace, "test output.log");
+  const result = await runCommand(machine, command, { logFile, timeoutMs: 5000 });
+  expect(readFileSync(logFile, "utf8")).toBe("failure\n");
   expect(result).toMatchObject({ exitCode: 17, output: "failure\n", timedOut: false });
   const commands = vi.mocked(docker).mock.calls.filter(([args]) => args[0] === "exec");
   expect(commands).toHaveLength(1);
-  expect(commands[0][1]?.env).toEqual({ GIT_TERMINAL_PROMPT: "0", AGENT_CMD: command });
+  expect(commands[0][1]?.env?.AGENT_CMD).toBe(command);
   const pidFile = commands[0][0].at(-1)?.match(/\/tmp\/agent\/cmd-[\w-]+\.pid/)?.[0];
   expect(pidFile).toBeDefined();
   expect(() => statSync(pidFile!)).toThrow(/ENOENT/);
@@ -225,14 +235,16 @@ it("checks the size of the symlink target before encoding a preview", async () =
 
 it("bounds shell work by the remaining worker time and refuses a late command", async () => {
   const options = { timeoutMs: 120_000 };
-  await runOnMachine(project, "echo ready", options, Date.now() + 45_000);
-  const call = vi.mocked(docker).mock.calls.find(([, opts]) => opts?.env?.AGENT_CMD === "echo ready");
-  expect(call?.[1]?.timeoutMs).toBeGreaterThan(0);
-  expect(call?.[1]?.timeoutMs).toBeLessThanOrEqual(30_000);
+  const result = await runOnMachine(project, "echo ready", options, Date.now() + 45_000);
+  expect(result.output).toBe("ready\n");
+  const commands = () => vi.mocked(docker).mock.calls.filter(([args]) => args[0] === "exec");
+  const timeoutMs = commands()[0][1]?.timeoutMs;
+  expect(timeoutMs).toBeGreaterThan(0);
+  expect(timeoutMs).toBeLessThanOrEqual(30_000);
   await expect(runOnMachine(project, "echo late", options, Date.now() + 1000)).rejects.toThrow(
     "Too little time",
   );
-  expect(vi.mocked(docker).mock.calls.some(([, opts]) => opts?.env?.AGENT_CMD === "echo late")).toBe(false);
+  expect(commands()).toHaveLength(1);
 });
 
 it("never wakes a stopped container for a read even if the session still says running", async () => {
@@ -242,13 +254,24 @@ it("never wakes a stopped container for a read even if the session still says ru
   expect(reserveMachine).not.toHaveBeenCalled();
 });
 
-it("uses distinct process files for valid names with trailing or consecutive hyphens", async () => {
-  for (const name of ["dev", "dev-", "dev--server"]) {
-    const { logFile, output } = await startBackground(machine, name, "serve", {
-      run: async (script) => ({ ...success, output: script }),
-    });
-    expect(logFile).toBe(`/tmp/agent/bg-${name}.log`);
-    expect(output).toContain(`/tmp/agent/bg-${name}.pid`);
+it("restarts and stops the named server independently of foreground commands", async () => {
+  const name = `dev--${process.pid}-`;
+  const pidFile = `/tmp/agent/bg-${name}.pid`;
+  const logFile = `/tmp/agent/bg-${name}.log`;
+  try {
+    const result = await startBackground(machine, name, "echo listening; exec sleep 30", {});
+    expect(result.output).toContain("listening");
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    expect((await runCommand(machine, "echo foreground", { timeoutMs: 5000 })).output).toBe("foreground\n");
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    await startBackground(machine, name, "echo restarted; exec sleep 30", {});
+    expect(readFileSync(logFile, "utf8")).toBe("restarted\n");
+    expect(Number(readFileSync(pidFile, "utf8"))).not.toBe(pid);
+    await stopBackground(machine, name);
+    expect(() => statSync(pidFile)).toThrow(/ENOENT/);
+  } finally {
+    await stopBackground(machine, name);
+    rmSync(logFile, { force: true });
   }
 });
 

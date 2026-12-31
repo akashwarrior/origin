@@ -1,4 +1,5 @@
 import "server-only";
+import { after } from "next/server";
 
 import { resolveCompactAt } from "@/ai/context/budget";
 import { subagentName } from "@/ai/subagents";
@@ -8,6 +9,8 @@ import { isSubagent } from "@/lib/project-chat/threads.server";
 import prisma from "@/lib/prisma";
 
 import { capMachineSize } from "./machines";
+import { usesDaytona } from "./machine-runtime";
+import { syncFields, syncSandbox } from "./sandbox-sync.server";
 import type { PlanItem, SessionDetails, SessionSummary, SubagentSummary } from "./session-types";
 
 /** Reads for sessions, shared by the API routes and by server components that prefetch them. */
@@ -88,11 +91,12 @@ export async function listAgentSessions(
   };
 }
 
-export async function getAgentSessionDetails(id: string): Promise<SessionDetails> {
+export async function getAgentSessionDetails(id: string, { opening = false } = {}): Promise<SessionDetails> {
   const rowQuery = prisma.project.findUniqueOrThrow({
     where: { id },
     select: {
       ...summarySelect,
+      ...syncFields,
       machineError: true,
       backupAt: true,
       backupFailed: true,
@@ -111,6 +115,18 @@ export async function getAgentSessionDetails(id: string): Promise<SessionDetails
     ORDER BY t."createdAt", t.id
   `;
   const [row, threads] = await Promise.all([rowQuery, threadsQuery]);
+  // Repair missed events on open. Regular detail refreshes only recover stuck transitions.
+  const { machineState, sandboxId, bootStartedAt, machineCheckedAt, restorePending } = row;
+  const transitioning = machineState === "BOOTING" || machineState === "STOPPING";
+  if (
+    usesDaytona &&
+    (transitioning || (opening && sandboxId)) &&
+    (!machineCheckedAt || Date.now() - machineCheckedAt.getTime() >= 60_000)
+  ) {
+    after(async () => {
+      await syncSandbox({ id, machineState, sandboxId, bootStartedAt, machineCheckedAt, restorePending });
+    });
+  }
   const latestRuns: Record<string, string> = {};
   for (const thread of threads) {
     if (thread.runId) {

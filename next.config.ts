@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   devIndicators: { position: "bottom-right" },
-  serverExternalPackages: ["ws"],
+  serverExternalPackages: ["@daytona/sdk", "ws"],
   images: {
     contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
   },

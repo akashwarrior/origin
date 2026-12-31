@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { workspaceJson } from "./controller";
+import { daytonaToolbox } from "./daytona";
 import { checkoutRepository, importCommits, repositoryUrl, withBareRepo } from "./git.server";
 
-vi.mock("./controller", () => ({ workspaceJson: vi.fn() }));
+vi.mock("./daytona", () => ({ daytonaToolbox: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ auth: {} }));
 
@@ -93,28 +93,37 @@ it("retries a failed agent checkout without resetting the working branch or loca
     const machine = { name: "test", remote: true, workspace };
     const checkout = (ref: string) =>
       checkoutRepository(machine, "acme/app", ref, "owner", AbortSignal.timeout(5000));
-    vi.mocked(workspaceJson).mockImplementation(async (_name, _route, body) => {
-      const { script, options } = body as { script: string; options: { cwd: string } };
-      const result = spawnSync("bash", ["-c", script], {
-        cwd: options.cwd,
-        encoding: "utf8",
-        timeout: 5000,
-        env: {
-          NODE_ENV: "test",
-          HOME: home,
-          PATH: process.env.PATH,
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_GLOBAL: "/dev/null",
-          GIT_ALLOW_PROTOCOL: "file",
-          GIT_CONFIG_COUNT: "1",
-          GIT_CONFIG_KEY_0: "url.file://" + remote + ".insteadOf",
-          GIT_CONFIG_VALUE_0: "https://github.com/acme/app.git",
-        },
-      });
-      if (result.error) {
-        throw result.error;
-      }
-      return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr };
+    vi.mocked(daytonaToolbox, { partial: true }).mockResolvedValue({
+      execute: async (script, _timeout, _signal, cwd) => {
+        const result = spawnSync("bash", ["-c", script], {
+          cwd,
+          encoding: "utf8",
+          timeout: 5000,
+          env: {
+            NODE_ENV: "test",
+            HOME: home,
+            PATH: process.env.PATH,
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: "/dev/null",
+            GIT_ALLOW_PROTOCOL: "file",
+            GIT_CONFIG_COUNT: "1",
+            GIT_CONFIG_KEY_0: "url.file://" + remote + ".insteadOf",
+            GIT_CONFIG_VALUE_0: "https://github.com/acme/app.git",
+          },
+        });
+        if (result.error) {
+          throw result.error;
+        }
+        return {
+          exitCode: result.status!,
+          stdout: result.stdout,
+          stderr: result.stderr,
+          reason: "exited" as const,
+          processId: "test",
+          output: result.stdout,
+          logs: [],
+        };
+      },
     });
     await expect(checkout("missing")).rejects.toThrow("Could not check out");
     expect(readdirSync(workspace)).toEqual([]);
@@ -126,7 +135,7 @@ it("retries a failed agent checkout without resetting the working branch or loca
     expect(git(repo, "branch", "--show-current")).toBe("agent/changes");
     expect(readFileSync(join(repo, "draft"), "utf8")).toBe("unsaved work");
   } finally {
-    vi.mocked(workspaceJson).mockReset();
+    vi.mocked(daytonaToolbox).mockReset();
     rmSync(home, { recursive: true, force: true });
   }
 });

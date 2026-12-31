@@ -17,60 +17,45 @@ function gitSetup(scope: "system" | "global") {
   ].map((setting) => `git config --${scope} ${setting}`);
 }
 
-// Stock snapshots run as the Daytona user. Only creating /workspace needs root.
-export function daytonaSetup() {
-  const install = `${gitSetup("global").join("\n     ")}
-     mkdir -p "$HOME/.local/bin"
-     corepack enable --install-directory "$HOME/.local/bin"
-     if [ -n "\${GH_TOKEN:-}" ]; then
-       git config --global --replace-all credential.https://github.com.helper '!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=$GH_TOKEN"; fi; }; f'
-     fi`;
-  const version = createHash("sha256").update(install).digest("hex");
+// Daytona's Debian base includes Git and Python. Install Node once on the persistent disk.
+export function daytonaSetup(withRepository: boolean) {
   return `set -eu
-   if [ ! -d ${WORKSPACE} ]; then
-     sudo -n install -d -o "$(id -u)" -g "$(id -g)" ${WORKSPACE}
-   fi
-   export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-   export PATH="$HOME/.local/bin:$PATH"
-   marker="$HOME/.local/.origin-setup"
-   if [ "$(cat "$marker" 2>/dev/null || true)" != "${version}" ]; then
-     ${install}
-     echo "${version}" > "$marker"
-   fi`;
+  if ! command -v node >/dev/null; then
+    archive=$(mktemp)
+    trap 'rm -f "$archive"' EXIT
+    curl -fsSL --retry 2 https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz -o "$archive"
+    echo "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17  $archive" | sha256sum -c -
+    tar -xJf "$archive" -C /usr/local --strip-components=1
+  fi
+  corepack enable
+  mkdir -p /workspace /tmp/agent "$HOME/.local"
+  ${gitSetup("global").join("\n  ")}
+  ${withRepository ? `git config --global --replace-all credential.https://github.com.helper '!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=$GH_TOKEN"; fi; }; f'` : ""}`;
 }
 
 // Local development and evals share this image, tagged by the hash of its Dockerfile.
 const DOCKERFILE = `
-FROM node:24-bookworm-slim AS node
-FROM ubuntu:24.04
+FROM node:24-trixie-slim
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \\
  && apt-get install -y --no-install-recommends \\
     ca-certificates curl wget git openssh-client build-essential pkg-config file \\
     python3 python3-pip python3-venv python-is-python3 \\
     ripgrep fd-find jq less procps psmisc lsof unzip zip tree sudo tzdata \\
+    chromium fonts-liberation fonts-noto-color-emoji \\
+    docker.io docker-cli docker-compose iptables \\
  && ln -s /usr/bin/fdfind /usr/local/bin/fd \\
  && rm -rf /var/lib/apt/lists/*
-COPY --from=node /usr/local/bin/node /usr/local/bin/node
-COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers NODE_PATH=/usr/local/lib/node_modules
-RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \\
- && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \\
- && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \\
- && corepack enable \\
- && npm install -g ${playwrightPackage} \\
- && playwright-core install --with-deps --no-shell chromium \\
- && rm -rf /var/lib/apt/lists/* /root/.npm \\
+ENV NODE_PATH=/usr/local/lib/node_modules
+RUN corepack enable \\
+ && npm install -g --no-audit --no-fund --ignore-scripts ${playwrightPackage} \\
+ && rm -rf /root/.npm \\
  && ${gitSetup("system").join(" \\\n && ")} \\
- && mkdir -p ${WORKSPACE} /tmp/agent
+ && mkdir -p ${WORKSPACE} /tmp/agent /etc/docker \\
+ && echo '{"storage-driver":"overlay2"}' > /etc/docker/daemon.json
 ENV LANG=C.UTF-8 TERM=xterm-256color PIP_BREAK_SYSTEM_PACKAGES=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 PNPM_HOME=/root/.local/share/pnpm PATH=/root/.local/share/pnpm:/root/.local/bin:$PATH
 WORKDIR ${WORKSPACE}
 
-RUN apt-get update \\
- && apt-get install -y --no-install-recommends docker.io docker-compose-v2 iptables \\
- && rm -rf /var/lib/apt/lists/* \\
- && mkdir -p /etc/docker \\
- && echo '{"storage-driver":"overlay2"}' > /etc/docker/daemon.json
 COPY --chmod=755 <<'SCRIPT' /usr/local/bin/docker
 #!/bin/sh
 set -eu
@@ -82,7 +67,7 @@ if ! ready; then
     flock -w 30 9
     if ! ready && ! pgrep -x dockerd >/dev/null; then
       rm -f /var/run/docker.pid /var/run/docker.sock /run/docker/containerd/containerd.pid
-      setsid /usr/bin/dockerd 9>&- >/tmp/agent/dockerd.log 2>&1 </dev/null &
+      setsid dockerd 9>&- >/tmp/agent/dockerd.log 2>&1 </dev/null &
     fi
     for i in $(seq 60); do
       ready && break

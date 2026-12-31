@@ -122,6 +122,6 @@ it("restricts side chats to local reads and keeps main-only actions out of worke
   const reads = ["findFiles", "readFile", "searchCode"];
   expect(Object.keys(agentTools(env, signal, "side")).sort()).toEqual(reads);
   expect(Object.keys(agentTools(env, signal, "worker")).sort()).toEqual(
-    [...reads, "browser", "editFile", "fetchUrl", "shell", "webSearch", "writeFile"].sort(),
+    [...reads, "browser", "editFile", "fetchUrl", "shell", "stopProcess", "webSearch", "writeFile"].sort(),
   );
 });

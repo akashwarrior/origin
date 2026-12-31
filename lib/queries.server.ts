@@ -35,7 +35,8 @@ export const prefetch = {
       shouldDehydrateQuery: (query) => defaultShouldDehydrateQuery(query) || query.state.status === "pending",
     });
   },
-  agentSession: (id: string) => queryState(agentSessionQuery(id).queryKey, () => getAgentSessionDetails(id)),
+  agentSession: (id: string) =>
+    queryState(agentSessionQuery(id).queryKey, () => getAgentSessionDetails(id, { opening: true })),
   agent: (userId: string) => queryState(keys.agentSettings, () => getAgentSettings(userId)),
   memory: (userId: string) => queryState(keys.memory, () => listMemoryNotes(userId)),
   usage: (userId: string) => queryState(keys.usage, () => monthlyUsage(userId)),
