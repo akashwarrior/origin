@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from 'zod';
 
 /**
  * Token and size budgets for what goes into a model call.
@@ -49,7 +49,10 @@ export const MIN_COMPACT_AT = 50_000;
 /** A "Compact at" a user can set: whole tokens, from MIN_COMPACT_AT to MAX_COMPACT_AT. */
 export function isValidCompactAt(value: unknown): value is number {
   return (
-    typeof value === "number" && Number.isInteger(value) && value >= MIN_COMPACT_AT && value <= MAX_COMPACT_AT
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= MIN_COMPACT_AT &&
+    value <= MAX_COMPACT_AT
   );
 }
 
@@ -61,11 +64,23 @@ export function budgetFor(compactAt: number): ContextBudget {
   return {
     ...CONTEXT_BUDGET,
     compactAt,
-    textAttachmentBytes: Math.min(CONTEXT_BUDGET.textAttachmentBytes, Math.floor(compactAt / 3)),
+    textAttachmentBytes: Math.min(
+      CONTEXT_BUDGET.textAttachmentBytes,
+      Math.floor(compactAt / 3),
+    ),
     pruneAt: Math.round(compactAt * 0.4),
-    keepToolOutputTokens: Math.min(CONTEXT_BUDGET.keepToolOutputTokens, Math.round(compactAt * 0.12)),
-    minPruneGain: Math.min(CONTEXT_BUDGET.minPruneGain, Math.round(compactAt * 0.08)),
-    keepRecentTokens: Math.min(CONTEXT_BUDGET.keepRecentTokens, Math.round(compactAt * 0.1)),
+    keepToolOutputTokens: Math.min(
+      CONTEXT_BUDGET.keepToolOutputTokens,
+      Math.round(compactAt * 0.12),
+    ),
+    minPruneGain: Math.min(
+      CONTEXT_BUDGET.minPruneGain,
+      Math.round(compactAt * 0.08),
+    ),
+    keepRecentTokens: Math.min(
+      CONTEXT_BUDGET.keepRecentTokens,
+      Math.round(compactAt * 0.1),
+    ),
   };
 }
 
@@ -74,10 +89,13 @@ export const compactAtSchema = z
   .number()
   .refine(
     isValidCompactAt,
-    `Use a whole number of tokens from ${MIN_COMPACT_AT.toLocaleString("en-US")} to ${MAX_COMPACT_AT.toLocaleString("en-US")}`,
+    `Use a whole number of tokens from ${MIN_COMPACT_AT.toLocaleString('en-US')} to ${MAX_COMPACT_AT.toLocaleString('en-US')}`,
   );
 
 /** Where a session compacts: its own setting, else its owner's default, else the built-in one. */
-export function resolveCompactAt(session: number | null | undefined, user: number | null | undefined) {
+export function resolveCompactAt(
+  session: number | null | undefined,
+  user: number | null | undefined,
+) {
   return session ?? user ?? DEFAULT_COMPACT_AT;
 }

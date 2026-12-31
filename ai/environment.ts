@@ -1,4 +1,4 @@
-import type { ReasoningEffort } from "@/ai/config";
+import type { ReasoningEffort } from '@/ai/config';
 
 /**
  * Everything the agent can reach outside the model: a machine to work on, plus optional hooks into
@@ -16,9 +16,16 @@ export type ShellOptions = {
   logFile?: string;
 };
 
-export type CommandResult = { exitCode: number; output: string; timedOut: boolean };
+export type CommandResult = {
+  exitCode: number;
+  output: string;
+  timedOut: boolean;
+};
 
-export type PlanItem = { title: string; status: "pending" | "in_progress" | "done" };
+export type PlanItem = {
+  title: string;
+  status: 'pending' | 'in_progress' | 'done';
+};
 
 type PullRequestRequest = {
   repoPath: string;
@@ -33,15 +40,17 @@ type PullRequestRequest = {
 };
 
 export type PullRequestResult = {
-  status: "opened" | "updated";
-  state: "OPEN" | "DRAFT" | "CLOSED" | "MERGED";
+  status: 'opened' | 'updated';
+  state: 'OPEN' | 'DRAFT' | 'CLOSED' | 'MERGED';
   number: number;
   url: string;
 };
 
 /** Files attached to the conversation or saved by tools for sharing in chat. */
 export type AssetStore = {
-  describe(ids: string[]): Promise<Array<{ id: string; filename: string; mediaType: string }>>;
+  describe(
+    ids: string[],
+  ): Promise<Array<{ id: string; filename: string; mediaType: string }>>;
   read(id: string): Promise<Uint8Array>;
   save?(file: {
     filename: string;
@@ -51,14 +60,23 @@ export type AssetStore = {
 };
 
 /** A note saved for later sessions: about the user (`repository` null) or about one repository. */
-export type MemoryNote = { id: string; repository: string | null; content: string; updatedAt: Date };
+export type MemoryNote = {
+  id: string;
+  repository: string | null;
+  content: string;
+  updatedAt: Date;
+};
 
 /** The user's memory, kept by whatever runs the agent. */
 export type MemoryStore = {
   /** Notes about the user, and about any of these repositories ("owner/name"), newest first. */
   list(repositories: string[]): Promise<MemoryNote[]>;
   /** Saves a new note, or replaces the content of the note with this id. */
-  save(note: { id?: string; repository: string | null; content: string }): Promise<MemoryNote>;
+  save(note: {
+    id?: string;
+    repository: string | null;
+    content: string;
+  }): Promise<MemoryNote>;
   /** Whether a note with this id existed. */
   delete(id: string): Promise<boolean>;
 };
@@ -80,10 +98,22 @@ export type AgentEnvironment = {
   /** A quiet helper command for the tools themselves (search, git checks). */
   inspect(
     script: string,
-    options?: { cwd?: string; signal?: AbortSignal; env?: Record<string, string>; outputLimit?: number },
+    options?: {
+      cwd?: string;
+      signal?: AbortSignal;
+      env?: Record<string, string>;
+      outputLimit?: number;
+    },
   ): Promise<{ exitCode: number; stdout: string; stderr: string }>;
-  readFileBytes(path: string, limit: number, signal?: AbortSignal): Promise<Buffer>;
-  readFile(path: string, signal?: AbortSignal): Promise<{ path: string; content: string; revision?: string }>;
+  readFileBytes(
+    path: string,
+    limit: number,
+    signal?: AbortSignal,
+  ): Promise<Buffer>;
+  readFile(
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<{ path: string; content: string; revision?: string }>;
   writeFile(
     path: string,
     content: string,
@@ -106,7 +136,7 @@ export type AgentEnvironment = {
 };
 
 export type BrowserLogEntry = {
-  level: "log" | "info" | "warn" | "error" | "pageerror" | "network";
+  level: 'log' | 'info' | 'warn' | 'error' | 'pageerror' | 'network';
   text: string;
   at: number;
 };
@@ -123,7 +153,7 @@ export type BrowserPageState = {
 export type BrowserScreenshot = {
   url: string;
   title: string;
-  mediaType: "image/jpeg";
+  mediaType: 'image/jpeg';
   base64: string;
   width: number;
   height: number;
@@ -171,14 +201,22 @@ export type BrowserHost = {
   /** Executes an async Playwright script with `(page, context, browser)` inside the sandboxed container. */
   run(
     script: string,
-    options?: { screenshot?: boolean; fullPage?: boolean; signal?: AbortSignal },
+    options?: {
+      screenshot?: boolean;
+      fullPage?: boolean;
+      signal?: AbortSignal;
+    },
   ): Promise<BrowserRunResult>;
-  console(signal?: AbortSignal): Promise<{ url: string; title: string; entries: BrowserLogEntry[] }>;
-  ports(signal?: AbortSignal): Promise<{ ports: ActivePort[]; currentUrl: string; title: string }>;
+  console(
+    signal?: AbortSignal,
+  ): Promise<{ url: string; title: string; entries: BrowserLogEntry[] }>;
+  ports(
+    signal?: AbortSignal,
+  ): Promise<{ ports: ActivePort[]; currentUrl: string; title: string }>;
   close(): Promise<void>;
 };
 
-export type SubagentKind = "explore" | "worker";
+export type SubagentKind = 'explore' | 'worker';
 
 /** A subagent as its parent knows it: `id` is what the parent passes to send it a follow-up. */
 export type SubagentHandle = {
@@ -189,7 +227,7 @@ export type SubagentHandle = {
   /** Where its conversation is kept, for the user to open; absent where none is kept. */
   threadId?: string;
   /** "queued" when it waits for the machine (one worker runs at a time). */
-  status: "running" | "queued" | "stopped";
+  status: 'running' | 'queued' | 'stopped';
 };
 
 /**
@@ -197,10 +235,10 @@ export type SubagentHandle = {
  * `after-turn` once its current turn ends, `on-start` with its first turn (it waits for the machine),
  * or `resumed`: it had finished, and runs again with the message.
  */
-export type SubagentDelivery = "now" | "after-turn" | "on-start" | "resumed";
+export type SubagentDelivery = 'now' | 'after-turn' | 'on-start' | 'resumed';
 
 /** The inbox id of a parent's message steered into a subagent's running turn: this, then an id of its own. */
-export const BRIEF_PREFIX = "brief:";
+export const BRIEF_PREFIX = 'brief:';
 
 /**
  * Runs subagents in the background, each in its own thread. A subagent's report reaches the parent

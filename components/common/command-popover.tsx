@@ -1,10 +1,16 @@
-"use client";
+'use client';
 
-import type { ReactNode } from "react";
-import { PopoverContent } from "@/components/ui/popover";
+import type { ReactNode } from 'react';
+import { PopoverContent } from '@/components/ui/popover';
 
 /** Keep the search field slightly softer than the result rows. */
-export function CommandPopoverContent({ align, children }: { align: "start" | "end"; children: ReactNode }) {
+export function CommandPopoverContent({
+  align,
+  children,
+}: {
+  align: 'start' | 'end';
+  children: ReactNode;
+}) {
   return (
     <PopoverContent
       align={align}

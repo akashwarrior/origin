@@ -1,24 +1,35 @@
-import Image from "next/image";
-import type { ComponentPropsWithoutRef } from "react";
-import { defaultUrlTransform, Streamdown, type StreamdownProps } from "streamdown";
+import Image from 'next/image';
+import type { ComponentPropsWithoutRef } from 'react';
+import {
+  defaultUrlTransform,
+  Streamdown,
+  type StreamdownProps,
+} from 'streamdown';
 
-import { cn } from "@/lib/utils";
+import { cn } from '@/lib/utils';
 
 /** Models occasionally emit `//api/assets/...` (protocol-relative), which breaks image loading. */
 function normalizeAssetUrl(url: string) {
-  return url.replace(/^\/+(api\/assets\/)/i, "/$1");
+  return url.replace(/^\/+(api\/assets\/)/i, '/$1');
 }
 
-const transformUrl: NonNullable<StreamdownProps["urlTransform"]> = (url, key, node) =>
-  defaultUrlTransform(normalizeAssetUrl(url), key, node);
+const transformUrl: NonNullable<StreamdownProps['urlTransform']> = (
+  url,
+  key,
+  node,
+) => defaultUrlTransform(normalizeAssetUrl(url), key, node);
 
 /**
  * Renders Markdown images using phrasing elements only (`<a>` + `<img>`), avoiding Streamdown's
  * default `<div>` image wrapper which causes a React `<p> > <div>` hydration error whenever a
  * caption and image share a paragraph.
  */
-function MarkdownImage({ src, alt, className }: ComponentPropsWithoutRef<"img"> & { node?: unknown }) {
-  if (typeof src !== "string" || !src) {
+function MarkdownImage({
+  src,
+  alt,
+  className,
+}: ComponentPropsWithoutRef<'img'> & { node?: unknown }) {
+  if (typeof src !== 'string' || !src) {
     return null;
   }
   const normalized = normalizeAssetUrl(src);
@@ -31,17 +42,21 @@ function MarkdownImage({ src, alt, className }: ComponentPropsWithoutRef<"img"> 
     >
       <Image
         src={normalized}
-        alt={alt ?? ""}
+        alt={alt ?? ''}
         width={1280}
         height={800}
         unoptimized
-        className={cn("h-auto max-h-[460px] w-full object-contain", className)}
+        className={cn('h-auto max-h-[460px] w-full object-contain', className)}
       />
     </a>
   );
 }
 
-export function Markdown({ components, urlTransform, ...props }: StreamdownProps) {
+export function Markdown({
+  components,
+  urlTransform,
+  ...props
+}: StreamdownProps) {
   return (
     <Streamdown
       urlTransform={urlTransform ?? transformUrl}

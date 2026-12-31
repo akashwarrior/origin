@@ -1,17 +1,26 @@
-import { setTimeout as delay } from "node:timers/promises";
-import { Daytona } from "@daytona/sdk";
-import { DaytonaError, NotFoundError, PayloadTooLargeError, type Sandbox } from "@daytona/sdk/v2";
-import bs58 from "bs58";
-import { z } from "zod";
-import type { MachineSize } from "./machines.ts";
-import { IDLE_SLEEP_MS, waitWithSignal, workspaceCache } from "./machine-runtime.ts";
+import { setTimeout as delay } from 'node:timers/promises';
+import { Daytona } from '@daytona/sdk';
+import {
+  DaytonaError,
+  NotFoundError,
+  PayloadTooLargeError,
+  type Sandbox,
+} from '@daytona/sdk/v2';
+import bs58 from 'bs58';
+import { z } from 'zod';
+import type { MachineSize } from './machines.ts';
+import {
+  IDLE_SLEEP_MS,
+  waitWithSignal,
+  workspaceCache,
+} from './machine-runtime.ts';
 
 export class SandboxCreationError extends Error {}
 
 function apiKey() {
   const key = process.env.DAYTONA_API_KEY?.trim();
   if (!key) {
-    throw new Error("DAYTONA_API_KEY is required for Daytona machines.");
+    throw new Error('DAYTONA_API_KEY is required for Daytona machines.');
   }
   return key;
 }
@@ -22,9 +31,11 @@ function daytona() {
   return client.v2;
 }
 
-const account = workspaceCache<{ organizationId: string; projectId: string }>(300_000);
+const account = workspaceCache<{ organizationId: string; projectId: string }>(
+  300_000,
+);
 export function daytonaAccount() {
-  return account.get("account", async () => {
+  return account.get('account', async () => {
     const { context, projectId } = await daytona().currentApiKey();
     return { organizationId: context.orgId, projectId };
   });
@@ -33,11 +44,14 @@ export function daytonaAccount() {
 // The SDK does not expose per-sandbox spending or signed process attachments.
 async function request(url: string, body?: object) {
   const response = await fetch(url, {
-    headers: { Authorization: "Bearer " + apiKey(), "Content-Type": "application/json" },
-    method: body ? "POST" : "GET",
+    headers: {
+      Authorization: 'Bearer ' + apiKey(),
+      'Content-Type': 'application/json',
+    },
+    method: body ? 'POST' : 'GET',
     body: body && JSON.stringify(body),
-    redirect: "error",
-    cache: "no-store",
+    redirect: 'error',
+    cache: 'no-store',
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
@@ -74,30 +88,48 @@ export function daytonaPrices(
     if (cached) {
       return new Map(charges.parse(JSON.parse(cached)));
     }
-    const params = new URLSearchParams({ from, to: new Date().toISOString(), limit: "100" });
+    const params = new URLSearchParams({
+      from,
+      to: new Date().toISOString(),
+      limit: '100',
+    });
     const bill = new Map<string, number>();
     for (;;) {
       const page = billPage.parse(
-        await request("https://analytics.api.daytona.com/usage/spending/sandboxes?" + params),
+        await request(
+          'https://analytics.api.daytona.com/usage/spending/sandboxes?' +
+            params,
+        ),
       );
       for (const row of page.items) {
         // Analytics splits the SDK's sbx_<base58 UUID>-<region> identifier into two fields.
-        const uuid = Buffer.from(row.sandbox_id.replaceAll("-", ""), "hex");
-        bill.set(`sbx_${bs58.encode(uuid)}-${row.region}`, row.list_cents.total / 100);
+        const uuid = Buffer.from(row.sandbox_id.replaceAll('-', ''), 'hex');
+        bill.set(
+          `sbx_${bs58.encode(uuid)}-${row.region}`,
+          row.list_cents.total / 100,
+        );
       }
       if (!page.next_cursor) {
         break;
       }
-      params.set("cursor", page.next_cursor);
+      params.set('cursor', page.next_cursor);
     }
-    await redis.set(key, JSON.stringify([...bill]), { EX: 60 }).catch(() => undefined);
+    await redis
+      .set(key, JSON.stringify([...bill]), { EX: 60 })
+      .catch(() => undefined);
     return bill;
   });
 }
 
 function verifySandbox(name: string, sandbox: Sandbox) {
-  if (sandbox.name !== name || sandbox.labels?.origin !== name || !sandbox.persistent) {
-    throw new Error("Refusing to use an unrelated or temporary Daytona sandbox.");
+  if (
+    sandbox.name !== name ||
+    sandbox.labels?.origin !== name ||
+    !sandbox.persistent
+  ) {
+    throw new Error(
+      'Refusing to use an unrelated or temporary Daytona sandbox.',
+    );
   }
   return sandbox;
 }
@@ -106,7 +138,9 @@ export async function findSandbox(name: string, id?: string | null) {
   if (id) {
     try {
       const sandbox = await daytona().get(id);
-      return sandbox.state === "destroyed" ? null : verifySandbox(name, sandbox);
+      return sandbox.state === 'destroyed'
+        ? null
+        : verifySandbox(name, sandbox);
     } catch (error) {
       if (error instanceof NotFoundError) {
         return null;
@@ -116,32 +150,32 @@ export async function findSandbox(name: string, id?: string | null) {
   }
   const matches = await daytona().findByName(name);
   if (matches.length > 1) {
-    throw new Error("Multiple Daytona workspaces match this session.");
+    throw new Error('Multiple Daytona workspaces match this session.');
   }
   return matches.length ? verifySandbox(name, matches[0]) : null;
 }
 
-export function sandboxState(state: Sandbox["state"] | undefined) {
+export function sandboxState(state: Sandbox['state'] | undefined) {
   switch (state) {
     case undefined:
-    case "destroyed":
-      return "MISSING";
-    case "started":
-      return "RUNNING";
-    case "stopped":
-    case "paused":
-      return "SLEEPING";
-    case "stopping":
-    case "pausing":
-    case "destroying":
-      return "STOPPING";
-    case "error":
-      return "FAILED";
-    case "starting":
-    case "creating":
-    case "queued":
-      return "BOOTING";
-    case "unknown":
+    case 'destroyed':
+      return 'MISSING';
+    case 'started':
+      return 'RUNNING';
+    case 'stopped':
+    case 'paused':
+      return 'SLEEPING';
+    case 'stopping':
+    case 'pausing':
+    case 'destroying':
+      return 'STOPPING';
+    case 'error':
+      return 'FAILED';
+    case 'starting':
+    case 'creating':
+    case 'queued':
+      return 'BOOTING';
+    case 'unknown':
       return null;
   }
 }
@@ -149,34 +183,40 @@ export function sandboxState(state: Sandbox["state"] | undefined) {
 export async function setRepositorySecret(name: string, value: string) {
   try {
     await daytona().secrets.set(name, value, {
-      allowedDomains: ["github.com"],
-      description: "Origin repository reader",
+      allowedDomains: ['github.com'],
+      description: 'Origin repository reader',
     });
   } catch {
-    throw new Error("Could not configure read-only GitHub access in Daytona.");
+    throw new Error('Could not configure read-only GitHub access in Daytona.');
   }
 }
 
 // Binding is asynchronous. Checkout must run in a new process after the revision applies.
-export async function attachRepositorySecret(sandbox: Sandbox, name: string, signal: AbortSignal) {
+export async function attachRepositorySecret(
+  sandbox: Sandbox,
+  name: string,
+  signal: AbortSignal,
+) {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
   let state = await waitWithSignal(sandbox.getSecrets(), deadline);
   if (state.secrets.length === 0) {
     state = await waitWithSignal(
-      sandbox.replaceSecrets([{ name, env: "GH_TOKEN" }], { ifMatch: state.etag }),
+      sandbox.replaceSecrets([{ name, env: 'GH_TOKEN' }], {
+        ifMatch: state.etag,
+      }),
       deadline,
     );
   }
-  while (state.status === "pending") {
+  while (state.status === 'pending') {
     await delay(100, undefined, { signal: deadline });
     state = await waitWithSignal(sandbox.getSecrets(), deadline);
   }
   const [binding] = state.bindings;
   if (
-    state.status !== "applied" ||
+    state.status !== 'applied' ||
     state.bindings.length !== 1 ||
     binding.name !== name ||
-    binding.env !== "GH_TOKEN"
+    binding.env !== 'GH_TOKEN'
   ) {
     throw new Error("Daytona did not apply the workspace's GitHub secret.");
   }
@@ -196,16 +236,21 @@ export async function createDaytona(
     return await waitWithSignal(
       daytona().create({
         name,
-        region: "eu",
+        region: 'eu',
         persistent: true,
         labels: { origin: name, ...(replaces && { replaces }) },
-        resources: { cpu: cores, cpuMax: cores, memoryMib, memoryMaxMib: memoryMib },
+        resources: {
+          cpu: cores,
+          cpuMax: cores,
+          memoryMib,
+          memoryMaxMib: memoryMib,
+        },
         lifecyclePolicy: {
           // The default lifetime pauses even a busy machine after five minutes.
           timeoutSeconds: 86_400,
-          onTimeout: "stop",
+          onTimeout: 'stop',
           idleExpirySeconds: Math.max(60, Math.ceil(IDLE_SLEEP_MS / 1000)),
-          onIdleTimeout: "stop",
+          onIdleTimeout: 'stop',
           wakeOnRequest: false,
         },
         // Let the create response report a fast boot and retry brief capacity refusals.
@@ -216,7 +261,7 @@ export async function createDaytona(
     );
   } catch (error) {
     signal.throwIfAborted();
-    const code = error instanceof DaytonaError ? ` (${error.code})` : "";
+    const code = error instanceof DaytonaError ? ` (${error.code})` : '';
     throw new SandboxCreationError(
       `Daytona could not create the workspace${code}. Check the Daytona audit log.`,
     );
@@ -226,12 +271,15 @@ export async function createDaytona(
 export async function startDaytona(sandbox: Sandbox, signal: AbortSignal) {
   signal.throwIfAborted();
   const options = { timeoutSeconds: 180 };
-  if (sandbox.state === "stopped") {
+  if (sandbox.state === 'stopped') {
     await waitWithSignal(sandbox.start(options), signal);
-  } else if (sandbox.state === "paused") {
+  } else if (sandbox.state === 'paused') {
     await waitWithSignal(sandbox.resume(options), signal);
-  } else if (sandbox.state !== "started") {
-    await waitWithSignal(sandbox.wait({ ...options, until: "started" }), signal);
+  } else if (sandbox.state !== 'started') {
+    await waitWithSignal(
+      sandbox.wait({ ...options, until: 'started' }),
+      signal,
+    );
   }
   // Creation can return a partial handle before the provider has reported its labels.
   if (!sandbox.labels) {
@@ -239,7 +287,11 @@ export async function startDaytona(sandbox: Sandbox, signal: AbortSignal) {
   }
 }
 
-export async function stopDaytona(name: string, remove: boolean, current?: Sandbox) {
+export async function stopDaytona(
+  name: string,
+  remove: boolean,
+  current?: Sandbox,
+) {
   const sandbox = current ?? (await findSandbox(name));
   if (remove) {
     await sandbox?.delete();
@@ -250,7 +302,7 @@ export async function stopDaytona(name: string, remove: boolean, current?: Sandb
         throw error;
       }
     }
-  } else if (sandbox?.state === "started") {
+  } else if (sandbox?.state === 'started') {
     await sandbox.stop();
   }
 }
@@ -265,8 +317,8 @@ export async function daytonaToolbox(name: string, ready?: Sandbox) {
   }
   return toolboxes.get(name, async () => {
     const sandbox = ready ?? (await findSandbox(name));
-    if (sandbox?.state !== "started") {
-      throw new Error("The Daytona machine is not running.");
+    if (sandbox?.state !== 'started') {
+      throw new Error('The Daytona machine is not running.');
     }
     return new Toolbox(sandbox);
   });
@@ -275,9 +327,15 @@ export async function daytonaToolbox(name: string, ready?: Sandbox) {
 class Toolbox {
   constructor(readonly sandbox: Sandbox) {}
 
-  execute(command: string, seconds: number, signal?: AbortSignal, cwd = "/", env?: Record<string, string>) {
+  execute(
+    command: string,
+    seconds: number,
+    signal?: AbortSignal,
+    cwd = '/',
+    env?: Record<string, string>,
+  ) {
     return this.sandbox.process.run(
-      { argv: ["bash", "-c", command] },
+      { argv: ['bash', '-c', command] },
       {
         cwd,
         env,
@@ -289,7 +347,7 @@ class Toolbox {
   }
 
   async withTempFile<T>(work: (path: string) => Promise<T>) {
-    const file = "/tmp/origin-" + crypto.randomUUID();
+    const file = '/tmp/origin-' + crypto.randomUUID();
     try {
       return await work(file);
     } finally {
@@ -298,10 +356,16 @@ class Toolbox {
   }
 
   async downloadStream(path: string, signal?: AbortSignal) {
-    const url = await this.sandbox.fs.presignedDownloadUrl(path, { expiresInSeconds: 60 });
-    const response = await fetch(url, { signal, redirect: "error", cache: "no-store" });
+    const url = await this.sandbox.fs.presignedDownloadUrl(path, {
+      expiresInSeconds: 60,
+    });
+    const response = await fetch(url, {
+      signal,
+      redirect: 'error',
+      cache: 'no-store',
+    });
     if (!response.ok || !response.body) {
-      throw new Error("Daytona returned no file.");
+      throw new Error('Daytona returned no file.');
     }
     return response.body;
   }
@@ -309,7 +373,10 @@ class Toolbox {
   async download(path: string, limit: number, signal?: AbortSignal) {
     signal?.throwIfAborted();
     try {
-      const data = await waitWithSignal(this.sandbox.fs.readBytes(path, { maxResponseBytes: limit }), signal);
+      const data = await waitWithSignal(
+        this.sandbox.fs.readBytes(path, { maxResponseBytes: limit }),
+        signal,
+      );
       return Buffer.from(data);
     } catch (error) {
       if (error instanceof PayloadTooLargeError) {
@@ -325,23 +392,29 @@ class Toolbox {
   }
 }
 
-export async function openDaytonaController(name: string, port: number, command: string) {
+export async function openDaytonaController(
+  name: string,
+  port: number,
+  command: string,
+) {
   const toolbox = await daytonaToolbox(name);
   const [started, origin] = await Promise.all([
     toolbox.execute(command, 60),
     signedPort(toolbox.sandbox, port),
   ]);
   if (started.exitCode !== 0) {
-    throw new Error("Could not start the workspace controller.");
+    throw new Error('Could not start the workspace controller.');
   }
   return origin;
 }
 
 async function signedPort(sandbox: Sandbox, port: number) {
-  const link = await sandbox.ports.signedPreviewLink(port, { expiresInSeconds: 300 });
+  const link = await sandbox.ports.signedPreviewLink(port, {
+    expiresInSeconds: 300,
+  });
   const url = new URL(link.url);
-  if (url.protocol !== "https:" || url.href !== url.origin + "/") {
-    throw new Error("Invalid Daytona preview URL.");
+  if (url.protocol !== 'https:' || url.href !== url.origin + '/') {
+    throw new Error('Invalid Daytona preview URL.');
   }
   return url.origin;
 }
@@ -350,31 +423,41 @@ const previews = workspaceCache<URL>(240_000);
 
 export function daytonaPreview(sandboxId: string, port: number) {
   return previews.get(
-    sandboxId + ":" + port,
+    sandboxId + ':' + port,
     async () => new URL(await signedPort(await daytona().get(sandboxId), port)),
   );
 }
 
-const ticket = z.object({ signature: z.string().min(1), expires: z.number().int() });
+const ticket = z.object({
+  signature: z.string().min(1),
+  expires: z.number().int(),
+});
 const proxy = z.object({ toolbox_proxy_url: z.url() });
 
 export async function signedTerminalUrl(sandboxId: string, processId: string) {
-  const base = "https://api.daytona.com/sandboxes/" + encodeURIComponent(sandboxId);
+  const base =
+    'https://api.daytona.com/sandboxes/' + encodeURIComponent(sandboxId);
   const [sandbox, access] = await Promise.all([
     request(base).then(proxy.parse),
-    request(base + "/access/sign", { operation: "process_attach" }).then(ticket.parse),
+    request(base + '/access/sign', { operation: 'process_attach' }).then(
+      ticket.parse,
+    ),
   ]);
   const url = new URL(sandbox.toolbox_proxy_url);
-  if (url.protocol !== "https:" || url.username || url.password) {
-    throw new Error("Invalid Daytona toolbox URL.");
+  if (url.protocol !== 'https:' || url.username || url.password) {
+    throw new Error('Invalid Daytona toolbox URL.');
   }
-  url.protocol = "wss:";
+  url.protocol = 'wss:';
   url.pathname +=
-    "/" + encodeURIComponent(sandboxId) + "/processes/" + encodeURIComponent(processId) + "/attach";
+    '/' +
+    encodeURIComponent(sandboxId) +
+    '/processes/' +
+    encodeURIComponent(processId) +
+    '/attach';
   url.search = new URLSearchParams({
     signature: access.signature,
     expires: String(access.expires),
-    cursor: "",
+    cursor: '',
   }).toString();
   return url.href;
 }

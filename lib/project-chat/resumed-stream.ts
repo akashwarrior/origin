@@ -3,7 +3,9 @@ export async function observeResumedStream<T>(
   signal: AbortSignal,
   liveness?: { isActive: () => Promise<boolean>; intervalMs: number },
 ) {
-  const disconnectError = new Error("The chat stream disconnected. Reconnecting may recover it.");
+  const disconnectError = new Error(
+    'The chat stream disconnected. Reconnecting may recover it.',
+  );
   let reader: ReadableStreamDefaultReader<T> | undefined;
   let output: ReadableStreamDefaultController<T> | undefined;
   let rejectOpening: (error: Error) => void;
@@ -15,7 +17,7 @@ export async function observeResumedStream<T>(
   const detach = () => {
     detached = true;
     clearTimeout(timer);
-    signal.removeEventListener("abort", onDisconnect);
+    signal.removeEventListener('abort', onDisconnect);
   };
   const onDisconnect = () => {
     if (output) {
@@ -27,7 +29,7 @@ export async function observeResumedStream<T>(
     detach();
   };
 
-  signal.addEventListener("abort", onDisconnect, { once: true });
+  signal.addEventListener('abort', onDisconnect, { once: true });
   if (signal.aborted) {
     onDisconnect();
   }
@@ -97,7 +99,7 @@ export async function observeResumedStream<T>(
   } catch (error) {
     detach();
     if (signal.aborted) {
-      void opening.then((stream) => stream?.cancel()).catch(() => undefined);
+      void opening.then(stream => stream?.cancel()).catch(() => undefined);
     }
     throw error;
   }

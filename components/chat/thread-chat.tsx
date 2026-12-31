@@ -1,4 +1,4 @@
-"use client";
+'use client';
 
 import {
   use,
@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
   type RefObject,
-} from "react";
+} from 'react';
 import {
   ListChecksIcon,
   MessageCircleQuestionIcon,
@@ -19,25 +19,30 @@ import {
   SquareIcon,
   TriangleAlertIcon,
   XIcon,
-} from "lucide-react";
-import { useAtomValue } from "jotai";
-import { toast } from "sonner";
+} from 'lucide-react';
+import { useAtomValue } from 'jotai';
+import { toast } from 'sonner';
 
-import { chatPulls } from "@/lib/project-chat/activity";
-import type { PublishedPullRequest } from "@/ai/message/data-part";
-import type { ReplyTo } from "@/ai/message/metadata";
-import { GitHubMark } from "@/components/common/github-mark";
-import { Loading, Placeholder } from "@/components/common/states";
-import { TooltipButton } from "@/components/common/tooltip-button";
-import { isActive, SUBAGENT_STATUS_LABEL, SubagentChip, useSubagents } from "@/components/chat/subagents";
-import { ChatMessages } from "@/components/chat/chat-messages";
-import { ContextMeter } from "@/components/chat/context-meter";
+import { chatPulls } from '@/lib/project-chat/activity';
+import type { PublishedPullRequest } from '@/ai/message/data-part';
+import type { ReplyTo } from '@/ai/message/metadata';
+import { GitHubMark } from '@/components/common/github-mark';
+import { Loading, Placeholder } from '@/components/common/states';
+import { TooltipButton } from '@/components/common/tooltip-button';
+import {
+  isActive,
+  SUBAGENT_STATUS_LABEL,
+  SubagentChip,
+  useSubagents,
+} from '@/components/chat/subagents';
+import { ChatMessages } from '@/components/chat/chat-messages';
+import { ContextMeter } from '@/components/chat/context-meter';
 import {
   PromptInputAddMenu,
   PromptInputDictation,
   PromptInputMeta,
   PromptInputMeter,
-} from "@/components/prompt-input/prompt-controls";
+} from '@/components/prompt-input/prompt-controls';
 import {
   PromptInput,
   PromptInputActions,
@@ -49,37 +54,53 @@ import {
   PromptInputTools,
   type PromptCommand,
   type PromptMessage,
-} from "@/components/prompt-input/prompt-input";
-import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useAgentSession, useUpdateAgentSession, useUpdateAgentSettings } from "@/hooks/use-sessions";
-import { useThreadChat } from "@/hooks/use-thread-chat";
-import { MAX_CHAT_ATTACHMENTS, MAX_CHAT_ATTACHMENT_SIZE, type ChatFilePart } from "@/lib/assets";
-import { BRAND } from "@/lib/brand";
-import { preferencesAtom } from "@/lib/preferences";
-import { getMessageText } from "@/lib/project-chat/message";
-import { readFirstPrompt, type PendingMessage } from "@/lib/sessions/first-prompt";
-import type { ChatThread, ProjectChatMessage } from "@/lib/project-chat/protocol";
-import { uploadProjectAsset } from "@/lib/projects/uploads.client";
-import { errorMessage } from "@/lib/utils";
+} from '@/components/prompt-input/prompt-input';
+import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  useAgentSession,
+  useUpdateAgentSession,
+  useUpdateAgentSettings,
+} from '@/hooks/use-sessions';
+import { useThreadChat } from '@/hooks/use-thread-chat';
+import {
+  MAX_CHAT_ATTACHMENTS,
+  MAX_CHAT_ATTACHMENT_SIZE,
+  type ChatFilePart,
+} from '@/lib/assets';
+import { BRAND } from '@/lib/brand';
+import { preferencesAtom } from '@/lib/preferences';
+import { getMessageText } from '@/lib/project-chat/message';
+import {
+  readFirstPrompt,
+  type PendingMessage,
+} from '@/lib/sessions/first-prompt';
+import type {
+  ChatThread,
+  ProjectChatMessage,
+} from '@/lib/project-chat/protocol';
+import { uploadProjectAsset } from '@/lib/projects/uploads.client';
+import { errorMessage } from '@/lib/utils';
 
 function isFilePart(value: unknown): value is ChatFilePart {
   return (
-    typeof value === "object" &&
+    typeof value === 'object' &&
     value !== null &&
-    (value as { type?: unknown }).type === "file" &&
-    typeof (value as { url?: unknown }).url === "string" &&
-    typeof (value as { mediaType?: unknown }).mediaType === "string"
+    (value as { type?: unknown }).type === 'file' &&
+    typeof (value as { url?: unknown }).url === 'string' &&
+    typeof (value as { mediaType?: unknown }).mediaType === 'string'
   );
 }
 
 function latestContextUsage(messages: ProjectChatMessage[]) {
   for (let index = messages.length - 1; index >= 0; index--) {
-    if (messages[index].role !== "assistant") {
+    if (messages[index].role !== 'assistant') {
       continue;
     }
-    const part = messages[index].parts.findLast((part) => part.type === "data-context-usage");
+    const part = messages[index].parts.findLast(
+      part => part.type === 'data-context-usage',
+    );
     if (part) {
       return part.data;
     }
@@ -98,7 +119,7 @@ function playChime() {
     const oscillator = context.createOscillator();
     const gain = context.createGain();
     const at = start + index * 0.12;
-    oscillator.type = "sine";
+    oscillator.type = 'sine';
     oscillator.frequency.value = frequency;
     gain.gain.setValueAtTime(0.0001, at);
     gain.gain.exponentialRampToValueAtTime(0.12, at + 0.02);
@@ -112,7 +133,8 @@ function playChime() {
 
 /** Tells the user a generation finished: a chime, and a system notification while the tab is hidden. */
 function useCompletionAlert() {
-  const { completionSound, completionNotification } = useAtomValue(preferencesAtom);
+  const { completionSound, completionNotification } =
+    useAtomValue(preferencesAtom);
 
   return useCallback(
     (title: string, body: string) => {
@@ -126,10 +148,10 @@ function useCompletionAlert() {
       if (
         completionNotification &&
         document.hidden &&
-        "Notification" in window &&
-        Notification.permission === "granted"
+        'Notification' in window &&
+        Notification.permission === 'granted'
       ) {
-        new Notification(title, { body, icon: "/icon.svg" });
+        new Notification(title, { body, icon: '/icon.svg' });
       }
     },
     [completionNotification, completionSound],
@@ -138,11 +160,12 @@ function useCompletionAlert() {
 
 /** `/plan task`: asks for a plan to approve before any change is made. */
 const planCommand: PromptCommand = {
-  name: "plan",
-  argument: "task",
-  description: "Get a plan to approve before any change",
+  name: 'plan',
+  argument: 'task',
+  description: 'Get a plan to approve before any change',
   icon: ListChecksIcon,
-  expand: (task) => `Before changing anything, write a plan for this and wait for my go-ahead:\n\n${task}`,
+  expand: task =>
+    `Before changing anything, write a plan for this and wait for my go-ahead:\n\n${task}`,
 };
 
 export function ThreadChat({
@@ -187,7 +210,11 @@ export function ThreadChat({
     initialMessages,
     latestRuns: session.data?.latestRuns,
     onFinished: main
-      ? () => alertCompletion("Run finished", "Open your workspace to see the result.")
+      ? () =>
+          alertCompletion(
+            'Run finished',
+            'Open your workspace to see the result.',
+          )
       : undefined,
   });
   const { messages, busy, streaming, settling, run, thread } = chat;
@@ -222,10 +249,10 @@ export function ThreadChat({
     }
     setReplyTo({
       messageId: message.id,
-      role: message.role === "assistant" ? "assistant" : "user",
+      role: message.role === 'assistant' ? 'assistant' : 'user',
       text: text.length > 2_000 ? `${text.slice(0, 1_999)}…` : text,
     });
-    composer.current?.querySelector("textarea")?.focus();
+    composer.current?.querySelector('textarea')?.focus();
   }, []);
   const announce = useEffectEvent((next: ChatThread) => onThread?.(next));
   useEffect(() => {
@@ -239,13 +266,15 @@ export function ThreadChat({
     ...(onSideQuestion
       ? [
           {
-            name: "btw",
-            argument: "question",
-            description: "Ask on the side, without interrupting",
+            name: 'btw',
+            argument: 'question',
+            description: 'Ask on the side, without interrupting',
             icon: MessageCircleQuestionIcon,
             run: (question: string) => {
               const latest = messages.at(-1);
-              const label = latest ? getMessageText(latest).trim().split("\n")[0].slice(0, 200) : undefined;
+              const label = latest
+                ? getMessageText(latest).trim().split('\n')[0].slice(0, 200)
+                : undefined;
               onSideQuestion(question, label || undefined);
             },
           },
@@ -254,8 +283,8 @@ export function ThreadChat({
     ...(busy
       ? [
           {
-            name: "stop",
-            description: "Stop the current step",
+            name: 'stop',
+            description: 'Stop the current step',
             icon: SquareIcon,
             run: () => void chat.stop(),
           },
@@ -267,11 +296,11 @@ export function ThreadChat({
     try {
       await chat.send(
         text,
-        files.flatMap((file) => (isFilePart(file.result) ? [file.result] : [])),
+        files.flatMap(file => (isFilePart(file.result) ? [file.result] : [])),
         replyTo,
       );
     } catch (error) {
-      toast.error(errorMessage(error, "Could not send your message"));
+      toast.error(errorMessage(error, 'Could not send your message'));
       throw error;
     }
   };
@@ -290,10 +319,15 @@ export function ThreadChat({
     }
     const attempt = async () => {
       try {
-        await chat.send(pending.text, pending.files, undefined, pending.requestId);
+        await chat.send(
+          pending.text,
+          pending.files,
+          undefined,
+          pending.requestId,
+        );
       } catch (error) {
-        toast.error(errorMessage(error, "Could not send your message"), {
-          action: { label: "Retry", onClick: () => void attempt() },
+        toast.error(errorMessage(error, 'Could not send your message'), {
+          action: { label: 'Retry', onClick: () => void attempt() },
         });
       }
     };
@@ -311,7 +345,11 @@ export function ThreadChat({
   const subagents = useSubagents();
   const summary = threadId ? subagents?.byThread.get(threadId) : undefined;
   const idleLabel =
-    summary && !isActive(summary) ? SUBAGENT_STATUS_LABEL[summary.status] : summary ? "Waiting" : undefined;
+    summary && !isActive(summary)
+      ? SUBAGENT_STATUS_LABEL[summary.status]
+      : summary
+        ? 'Waiting'
+        : undefined;
 
   if (!chat.loaded && chat.loadError) {
     return (
@@ -349,7 +387,10 @@ export function ThreadChat({
         {!readOnly && (
           <>
             {settling && !streaming && (
-              <p role="status" className="mb-2 px-3 text-xs text-muted-foreground">
+              <p
+                role="status"
+                className="mb-2 px-3 text-xs text-muted-foreground"
+              >
                 Checking whether the run was saved…
               </p>
             )}
@@ -358,7 +399,12 @@ export function ThreadChat({
                 <TriangleAlertIcon />
                 <AlertDescription>{run.error}</AlertDescription>
                 <AlertAction>
-                  <Button type="button" size="xs" variant="outline" onClick={() => void chat.retry()}>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => void chat.retry()}
+                  >
                     <RotateCcwIcon />
                     Retry
                   </Button>
@@ -366,17 +412,24 @@ export function ThreadChat({
               </Alert>
             )}
             <div ref={composer}>
-              {replyTo && <ReplyChip replyTo={replyTo} onCancel={() => setReplyTo(null)} />}
+              {replyTo && (
+                <ReplyChip
+                  replyTo={replyTo}
+                  onCancel={() => setReplyTo(null)}
+                />
+              )}
               <Composer
                 projectId={projectId}
                 draftKey={threadId ?? projectId}
                 busy={busy}
-                status={busy && !streaming ? "submitted" : chat.status}
+                status={busy && !streaming ? 'submitted' : chat.status}
                 usage={latestContextUsage(messages)}
                 withCompaction={main}
                 placeholder={
                   placeholder?.(busy) ??
-                  (busy ? `Messages wait until ${BRAND.name} finishes this step` : `Message ${BRAND.name}`)
+                  (busy
+                    ? `Messages wait until ${BRAND.name} finishes this step`
+                    : `Message ${BRAND.name}`)
                 }
                 onSubmit={send}
                 onStop={() => void chat.stop()}
@@ -393,12 +446,18 @@ export function ThreadChat({
 }
 
 /** Above the message box: what the next message replies to, with a way to drop it. */
-function ReplyChip({ replyTo, onCancel }: { replyTo: ReplyTo; onCancel: () => void }) {
+function ReplyChip({
+  replyTo,
+  onCancel,
+}: {
+  replyTo: ReplyTo;
+  onCancel: () => void;
+}) {
   return (
     <div className="mb-2 flex items-center gap-2 rounded-lg border bg-muted/50 py-1 pr-1 pl-3 text-xs text-muted-foreground">
       <ReplyIcon className="size-3.5 shrink-0" />
       <span className="shrink-0 font-medium text-foreground">
-        Replying to {replyTo.role === "assistant" ? BRAND.name : "yourself"}
+        Replying to {replyTo.role === 'assistant' ? BRAND.name : 'yourself'}
       </span>
       <span className="min-w-0 flex-1 truncate">{replyTo.text}</span>
       <TooltipButton label="Cancel reply" size="icon-xs" onClick={onCancel}>
@@ -426,7 +485,7 @@ function Composer({
   projectId: string;
   draftKey: string;
   busy: boolean;
-  status: React.ComponentProps<typeof PromptInput>["status"];
+  status: React.ComponentProps<typeof PromptInput>['status'];
   usage: ReturnType<typeof latestContextUsage>;
   withCompaction: boolean;
   placeholder: string;
@@ -447,7 +506,8 @@ function Composer({
           value: session.data.compactAt,
           defaultValue: session.data.defaultCompactAt,
           // Applies from the agent's next run.
-          onChange: (compactAt: number | null) => updateSession.mutate({ compactAt }),
+          onChange: (compactAt: number | null) =>
+            updateSession.mutate({ compactAt }),
           // Becomes the default, and this session follows it.
           onSaveAsDefault: (compactAt: number) =>
             updateAgentSettings.mutate(
@@ -458,21 +518,23 @@ function Composer({
       : undefined;
 
   const upload = useCallback(
-    (file: File, options: { signal: AbortSignal; onProgress: (progress: number) => void }) =>
-      uploadProjectAsset(projectId, file, options),
+    (
+      file: File,
+      options: { signal: AbortSignal; onProgress: (progress: number) => void },
+    ) => uploadProjectAsset(projectId, file, options),
     [projectId],
   );
 
   return (
     <div
-      onKeyDown={(event) => {
+      onKeyDown={event => {
         // Escape stops the agent, unless it's dictation's or something else's to handle.
         if (
-          event.key !== "Escape" ||
+          event.key !== 'Escape' ||
           event.defaultPrevented ||
           event.repeat ||
           event.nativeEvent.isComposing ||
-          event.currentTarget.querySelector("[data-dictating]") ||
+          event.currentTarget.querySelector('[data-dictating]') ||
           !busy
         ) {
           return;
@@ -514,9 +576,13 @@ function Composer({
               <GitHubMark className="size-3.5 shrink-0 -translate-y-[0.5px]" />
               {workspace.repository ? (
                 <>
-                  <span className="truncate">{workspace.repository.fullName.split("/")[1]}</span>
+                  <span className="truncate">
+                    {workspace.repository.fullName.split('/')[1]}
+                  </span>
                   <span className="opacity-60">/</span>
-                  <span className="truncate">{workspace.repository.branch}</span>
+                  <span className="truncate">
+                    {workspace.repository.branch}
+                  </span>
                 </>
               ) : (
                 <span className="truncate">No repository</span>
@@ -553,7 +619,7 @@ export function SessionChat({
       onSideQuestion={onSideQuestion}
       onPulls={onPulls}
       chatRef={chatRef}
-      placeholder={(busy) =>
+      placeholder={busy =>
         busy
           ? `Messages wait until ${BRAND.name} finishes this step · /btw asks on the side`
           : `Message ${BRAND.name} · /btw for a side question`

@@ -1,30 +1,34 @@
-"use client";
+'use client';
 
-import * as React from "react";
-import { flushSync } from "react-dom";
-import { useReducedMotionConfig } from "motion/react";
-import { cn } from "@/lib/utils";
+import * as React from 'react';
+import { flushSync } from 'react-dom';
+import { useReducedMotionConfig } from 'motion/react';
+import { cn } from '@/lib/utils';
 
-import { Button } from "@/components/ui/button";
+import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+} from '@/components/ui/dropdown-menu';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 
-import { Keys } from "@/components/common/tooltip-button";
-import { useHotkeys } from "@/hooks/use-hotkeys";
+import { Keys } from '@/components/common/tooltip-button';
+import { useHotkeys } from '@/hooks/use-hotkeys';
 
-import { usePromptInput } from "./prompt-input";
-import { haptic } from "./haptics";
-import { insertText } from "./text";
+import { usePromptInput } from './prompt-input';
+import { haptic } from './haptics';
+import { insertText } from './text';
 
 function PromptInputAddMenu() {
-  const label = "Add files and more";
-  const fileLabel = "Add photos and files";
-  const context = usePromptInput("PromptInputAddMenu");
+  const label = 'Add files and more';
+  const fileLabel = 'Add photos and files';
+  const context = usePromptInput('PromptInputAddMenu');
 
   return (
     <DropdownMenu>
@@ -48,7 +52,12 @@ function PromptInputAddMenu() {
         </TooltipTrigger>
         <TooltipContent>{label}</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent side="top" align="start" sideOffset={8} finalFocus={context.textareaRef}>
+      <DropdownMenuContent
+        side="top"
+        align="start"
+        sideOffset={8}
+        finalFocus={context.textareaRef}
+      >
         <DropdownMenuItem onClick={context.openFileDialog}>
           <context.icons.PaperclipIcon />
           {fileLabel}
@@ -78,7 +87,7 @@ type Recognition = {
 type RecognitionConstructor = new () => Recognition;
 
 function getRecognition() {
-  if (typeof window === "undefined") {
+  if (typeof window === 'undefined') {
     return null;
   }
   const scope = window as unknown as {
@@ -93,7 +102,10 @@ function subscribeNothing() {
 }
 
 function canRecord() {
-  return typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function";
+  return (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.mediaDevices?.getUserMedia === 'function'
+  );
 }
 
 const sampleEvery = 50;
@@ -110,7 +122,7 @@ function Waveform({
 
   React.useEffect(() => {
     const canvas = canvasRef.current;
-    const context = canvas?.getContext("2d");
+    const context = canvas?.getContext('2d');
     if (!canvas || !context) {
       return;
     }
@@ -135,10 +147,13 @@ function Waveform({
       const start = Math.max(0, levels.length - slots);
       const filled = levels.length - start;
       const middle = height / 2;
-      const progress = still ? 0 : Math.min(1, (performance.now() - sampledRef.current) / sampleEvery);
+      const progress = still
+        ? 0
+        : Math.min(1, (performance.now() - sampledRef.current) / sampleEvery);
       const shift = levels.length > 0 ? progress * step : 0;
       for (let slot = 0; slot < slots; slot++) {
-        const x = width - (slots - slot) * step + (step - thickness) / 2 - shift + step;
+        const x =
+          width - (slots - slot) * step + (step - thickness) / 2 - shift + step;
         const index = slot - (slots - filled);
         if (index < 0) {
           context.fillStyle = dot;
@@ -175,7 +190,7 @@ function Waveform({
   );
 }
 
-type DictationStatus = "idle" | "recording" | "transcribing";
+type DictationStatus = 'idle' | 'recording' | 'transcribing';
 
 type DictationSession = {
   stream: MediaStream | null;
@@ -191,7 +206,7 @@ type DictationSession = {
 
 function releaseMeter(session: DictationSession) {
   clearInterval(session.timer);
-  session.stream?.getTracks().forEach((track) => track.stop());
+  session.stream?.getTracks().forEach(track => track.stop());
   session.stream = null;
   void session.audio?.close().catch(() => {});
   session.audio = null;
@@ -213,17 +228,17 @@ function discardSession(session: DictationSession) {
   }
 }
 
-const DICTATION_SHORTCUT = "ctrl+shift+d";
+const DICTATION_SHORTCUT = 'ctrl+shift+d';
 
 /** Dictation through the browser's speech recognition, shown only where it is available. */
 function PromptInputDictation() {
-  const context = usePromptInput("PromptInputDictation");
+  const context = usePromptInput('PromptInputDictation');
   const supported = React.useSyncExternalStore(
     subscribeNothing,
     () => canRecord() && getRecognition() !== null,
     () => false,
   );
-  const [status, setStatus] = React.useState<DictationStatus>("idle");
+  const [status, setStatus] = React.useState<DictationStatus>('idle');
   const sessionRef = React.useRef<DictationSession | null>(null);
   const levelsRef = React.useRef<number[]>([]);
   const sampledRef = React.useRef(0);
@@ -238,7 +253,7 @@ function PromptInputDictation() {
       return;
     }
     let finish: () => void = () => {};
-    const ended = new Promise<void>((resolve) => {
+    const ended = new Promise<void>(resolve => {
       finish = resolve;
     });
     const session: DictationSession = {
@@ -246,8 +261,8 @@ function PromptInputDictation() {
       audio: null,
       timer: undefined,
       recognition: null,
-      heard: "",
-      pending: "",
+      heard: '',
+      pending: '',
       ended,
       stopped: false,
       finish,
@@ -255,8 +270,8 @@ function PromptInputDictation() {
     sessionRef.current = session;
     levelsRef.current = [];
     sampledRef.current = performance.now();
-    setStatus("recording");
-    haptic("tap");
+    setStatus('recording');
+    haptic('tap');
 
     const fail = (message: string) => {
       if (sessionRef.current !== session) {
@@ -264,7 +279,7 @@ function PromptInputDictation() {
       }
       sessionRef.current = null;
       discardSession(session);
-      setStatus("idle");
+      setStatus('idle');
       announce(message);
       textareaRef.current?.focus();
     };
@@ -273,11 +288,11 @@ function PromptInputDictation() {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
-      fail("Microphone access is blocked");
+      fail('Microphone access is blocked');
       return;
     }
     if (session.stopped) {
-      stream.getTracks().forEach((track) => track.stop());
+      stream.getTracks().forEach(track => track.stop());
       return;
     }
     session.stream = stream;
@@ -306,16 +321,20 @@ function PromptInputDictation() {
 
       const Recognition = getRecognition();
       if (!Recognition) {
-        return fail("Speech recognition is unavailable");
+        return fail('Speech recognition is unavailable');
       }
       const recognition = new Recognition();
       session.recognition = recognition;
       recognition.continuous = true;
       recognition.interimResults = true;
       recognition.lang = document.documentElement.lang || navigator.language;
-      recognition.onresult = (event) => {
-        let pending = "";
-        for (let index = event.resultIndex; index < event.results.length; index++) {
+      recognition.onresult = event => {
+        let pending = '';
+        for (
+          let index = event.resultIndex;
+          index < event.results.length;
+          index++
+        ) {
           const result = event.results[index];
           if (result.isFinal) {
             session.heard += ` ${result[0].transcript}`;
@@ -325,14 +344,14 @@ function PromptInputDictation() {
         }
         session.pending = pending;
       };
-      recognition.onerror = (event) => {
-        if (event.error === "no-speech") {
+      recognition.onerror = event => {
+        if (event.error === 'no-speech') {
           return;
         }
         fail(
-          event.error === "not-allowed" || event.error === "service-not-allowed"
-            ? "Speech recognition is blocked"
-            : "Speech recognition stopped",
+          event.error === 'not-allowed' || event.error === 'service-not-allowed'
+            ? 'Speech recognition is blocked'
+            : 'Speech recognition stopped',
         );
       };
       recognition.onend = () => {
@@ -341,43 +360,43 @@ function PromptInputDictation() {
             recognition.start();
             return;
           } catch {
-            fail("Speech recognition stopped");
+            fail('Speech recognition stopped');
           }
         }
         finish();
       };
       recognition.start();
-      announce("Recording. Press Escape to cancel.");
+      announce('Recording. Press Escape to cancel.');
     } catch {
-      fail("Couldn’t start dictation");
+      fail('Couldn’t start dictation');
     }
   }, [announce, textareaRef]);
 
   const stop = React.useCallback(
-    async (action: "insert" | "send" | "cancel") => {
+    async (action: 'insert' | 'send' | 'cancel') => {
       const session = sessionRef.current;
       if (!session || session.stopped) {
         return;
       }
       session.stopped = true;
-      haptic("tick");
-      if (action === "cancel") {
+      haptic('tick');
+      if (action === 'cancel') {
         sessionRef.current = null;
         discardSession(session);
-        setStatus("idle");
-        announce("Recording discarded");
+        setStatus('idle');
+        announce('Recording discarded');
         textareaRef.current?.focus();
         return;
       }
       releaseMeter(session);
       if (session.recognition) {
-        setStatus("transcribing");
+        setStatus('transcribing');
         const timeout = window.setTimeout(session.finish, 1500);
         try {
           session.recognition.stop();
           await session.ended;
         } catch {
-          announce("Speech recognition stopped");
+          announce('Speech recognition stopped');
         } finally {
           window.clearTimeout(timeout);
         }
@@ -387,19 +406,22 @@ function PromptInputDictation() {
       }
       sessionRef.current = null;
       discardSession(session);
-      setStatus("idle");
+      setStatus('idle');
       const field = textareaRef.current;
-      const text = `${session.heard} ${session.pending}`.replace(/\s+/g, " ").trim();
+      const text = `${session.heard} ${session.pending}`
+        .replace(/\s+/g, ' ')
+        .trim();
       if (!field || !text) {
-        announce("Didn’t catch anything");
+        announce('Didn’t catch anything');
         textareaRef.current?.focus();
         return;
       }
       const before = field.value.slice(0, field.selectionStart);
       const transcript = before && !/\s$/.test(before) ? ` ${text}` : text;
-      if (action === "send") {
+      if (action === 'send') {
         // Commit the transcript and submit it in the same event, before the next edit.
-        const value = before + transcript + field.value.slice(field.selectionEnd);
+        const value =
+          before + transcript + field.value.slice(field.selectionEnd);
         flushSync(() => latest.current.setText(value));
         latest.current.submit();
       } else {
@@ -425,15 +447,15 @@ function PromptInputDictation() {
     {
       [DICTATION_SHORTCUT]: () => {
         if (sessionRef.current) {
-          void stop("insert");
+          void stop('insert');
           return;
         }
-        if (context.disabled || status !== "idle") {
+        if (context.disabled || status !== 'idle') {
           return false;
         }
         // With two composers on screen, the one dictating or focused takes the shortcut.
         const owner =
-          document.querySelector("[data-dictating]") ??
+          document.querySelector('[data-dictating]') ??
           document.activeElement?.closest("[data-slot='prompt-input']");
         if (owner && !owner.contains(context.groupRef.current)) {
           return false;
@@ -444,7 +466,7 @@ function PromptInputDictation() {
         if (!sessionRef.current) {
           return false;
         }
-        void stop("cancel");
+        void stop('cancel');
       },
     },
     { enabled: supported },
@@ -455,10 +477,10 @@ function PromptInputDictation() {
     if (!group) {
       return;
     }
-    if (status === "idle") {
-      group.removeAttribute("data-dictating");
+    if (status === 'idle') {
+      group.removeAttribute('data-dictating');
     } else {
-      group.setAttribute("data-dictating", "");
+      group.setAttribute('data-dictating', '');
     }
   }, [status, context.groupRef]);
 
@@ -476,7 +498,7 @@ function PromptInputDictation() {
               size="icon"
               variant="ghost"
               aria-label="Dictate"
-              disabled={context.disabled || status !== "idle"}
+              disabled={context.disabled || status !== 'idle'}
               onClick={() => void start()}
             />
           }
@@ -487,7 +509,7 @@ function PromptInputDictation() {
           Dictate <Keys hotkey={DICTATION_SHORTCUT} />
         </TooltipContent>
       </Tooltip>
-      {status !== "idle" ? (
+      {status !== 'idle' ? (
         <div
           role="group"
           aria-label="Dictation"
@@ -502,8 +524,8 @@ function PromptInputDictation() {
                   variant="outline"
                   className="rounded-full"
                   aria-label="Cancel dictation"
-                  disabled={status !== "recording"}
-                  onClick={() => void stop("cancel")}
+                  disabled={status !== 'recording'}
+                  onClick={() => void stop('cancel')}
                 />
               }
             >
@@ -514,7 +536,7 @@ function PromptInputDictation() {
             </TooltipContent>
           </Tooltip>
           <div className="relative flex min-w-0 flex-1 items-center px-2">
-            {status === "transcribing" ? (
+            {status === 'transcribing' ? (
               <span className="flex h-8 flex-1 items-center justify-center text-sm shimmer motion-safe:animate-in motion-safe:animation-duration-200 motion-safe:fade-in-0">
                 Transcribing…
               </span>
@@ -530,13 +552,13 @@ function PromptInputDictation() {
                   size="icon"
                   variant="secondary"
                   aria-label="Stop and insert text"
-                  disabled={status !== "recording"}
-                  onClick={() => void stop("insert")}
+                  disabled={status !== 'recording'}
+                  onClick={() => void stop('insert')}
                   className="relative rounded-full"
                 />
               }
             >
-              {status === "recording" ? (
+              {status === 'recording' ? (
                 <span
                   aria-hidden="true"
                   className="absolute -inset-1 rounded-full border border-foreground/15 motion-safe:animate-pulse"
@@ -556,8 +578,8 @@ function PromptInputDictation() {
                   size="icon"
                   className="rounded-full"
                   aria-label="Send now"
-                  disabled={status !== "recording"}
-                  onClick={() => void stop("send")}
+                  disabled={status !== 'recording'}
+                  onClick={() => void stop('send')}
                 />
               }
             >
@@ -572,7 +594,7 @@ function PromptInputDictation() {
 }
 
 function PromptInputMeter({ showAt = 0.8 }: { showAt?: number }) {
-  const context = usePromptInput("PromptInputMeter");
+  const context = usePromptInput('PromptInputMeter');
   const limit = context.maxLength;
   const used = context.text.length;
   const ratio = limit ? used / limit : 0;
@@ -608,8 +630,8 @@ function PromptInputMeter({ showAt = 0.8 }: { showAt?: number }) {
           : `${(-left).toLocaleString()} characters over the limit`
       }
       className={cn(
-        "px-1 text-xs tabular-nums motion-safe:animate-in motion-safe:animation-duration-150 motion-safe:fade-in-0",
-        ratio > 1 ? "text-destructive" : "text-muted-foreground",
+        'px-1 text-xs tabular-nums motion-safe:animate-in motion-safe:animation-duration-150 motion-safe:fade-in-0',
+        ratio > 1 ? 'text-destructive' : 'text-muted-foreground',
       )}
     >
       {left.toLocaleString()}
@@ -618,14 +640,22 @@ function PromptInputMeter({ showAt = 0.8 }: { showAt?: number }) {
 }
 
 /** A slim row under the composer for status that belongs to it, such as the context meter. */
-function PromptInputMeta({ className, ...props }: React.ComponentProps<"div">) {
+function PromptInputMeta({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="prompt-input-meta"
-      className={cn("-mt-1 flex min-h-6 items-center justify-end gap-3 px-3.5", className)}
+      className={cn(
+        '-mt-1 flex min-h-6 items-center justify-end gap-3 px-3.5',
+        className,
+      )}
       {...props}
     />
   );
 }
 
-export { PromptInputAddMenu, PromptInputDictation, PromptInputMeta, PromptInputMeter };
+export {
+  PromptInputAddMenu,
+  PromptInputDictation,
+  PromptInputMeta,
+  PromptInputMeter,
+};

@@ -1,9 +1,16 @@
-"use client";
+'use client';
 
-import { sendJson } from "@/lib/queries";
-import dynamic from "next/dynamic";
-import { useRouter } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { sendJson } from '@/lib/queries';
+import dynamic from 'next/dynamic';
+import { useRouter } from 'next/navigation';
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ChevronDownIcon,
   FolderOpenIcon,
@@ -11,39 +18,56 @@ import {
   PanelRightIcon,
   PencilIcon,
   Trash2Icon,
-} from "@/components/common/contour";
-import { toast } from "sonner";
+} from '@/components/common/contour';
+import { toast } from 'sonner';
 
-import { ChatWorkspaceProvider } from "@/components/chat/chat-messages";
-import ChatSessionErrorBoundary from "@/components/chat/error-boundary";
-import { PageHeader } from "@/components/shell/page-header";
-import { RightPane } from "@/components/session/right-pane";
-import { UnsavedChangesWarning } from "@/components/session/unsaved-changes";
-import { SubagentsProvider, useSubagentsValue } from "@/components/chat/subagents";
-import { TooltipButton } from "@/components/common/tooltip-button";
-import { SessionChat, SessionChatFallback, type ThreadChatHandle } from "@/components/chat/thread-chat";
+import { ChatWorkspaceProvider } from '@/components/chat/chat-messages';
+import ChatSessionErrorBoundary from '@/components/chat/error-boundary';
+import { PageHeader } from '@/components/shell/page-header';
+import { RightPane } from '@/components/session/right-pane';
+import { UnsavedChangesWarning } from '@/components/session/unsaved-changes';
+import {
+  SubagentsProvider,
+  useSubagentsValue,
+} from '@/components/chat/subagents';
+import { TooltipButton } from '@/components/common/tooltip-button';
+import {
+  SessionChat,
+  SessionChatFallback,
+  type ThreadChatHandle,
+} from '@/components/chat/thread-chat';
 import {
   DeleteSessionDialog,
   SessionTitleInput,
   useSessionPower,
-} from "@/components/session/session-actions";
-import { Button } from "@/components/ui/button";
+} from '@/components/session/session-actions';
+import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useHotkeys } from "@/hooks/use-hotkeys";
-import { useAgentSession, useReadReceipt } from "@/hooks/use-sessions";
-import { tabParam, useWorkspaceTabs, type TabKind } from "@/hooks/use-workspace-tabs";
-import { SIDE_CHAT_TITLE, type ProjectChatMessage } from "@/lib/project-chat/protocol";
-import type { PublishedPullRequest } from "@/ai/message/data-part";
-import type { SessionDetails, SubagentSummary } from "@/lib/sessions/session-types";
-import { cn, errorMessage } from "@/lib/utils";
-import { savePaneState, type PaneState } from "@/lib/workspace-pane";
+} from '@/components/ui/dropdown-menu';
+import { Skeleton } from '@/components/ui/skeleton';
+import { useHotkeys } from '@/hooks/use-hotkeys';
+import { useAgentSession, useReadReceipt } from '@/hooks/use-sessions';
+import {
+  tabParam,
+  useWorkspaceTabs,
+  type TabKind,
+} from '@/hooks/use-workspace-tabs';
+import {
+  SIDE_CHAT_TITLE,
+  type ProjectChatMessage,
+} from '@/lib/project-chat/protocol';
+import type { PublishedPullRequest } from '@/ai/message/data-part';
+import type {
+  SessionDetails,
+  SubagentSummary,
+} from '@/lib/sessions/session-types';
+import { cn, errorMessage } from '@/lib/utils';
+import { savePaneState, type PaneState } from '@/lib/workspace-pane';
 
 function SessionTitle({
   session,
@@ -58,7 +82,9 @@ function SessionTitle({
   const power = useSessionPower(session);
 
   if (renaming) {
-    return <SessionTitleInput session={session} onDone={() => setRenaming(false)} />;
+    return (
+      <SessionTitleInput session={session} onDone={() => setRenaming(false)} />
+    );
   }
 
   return (
@@ -67,7 +93,10 @@ function SessionTitle({
         <h1 className="flex min-w-0">
           <DropdownMenuTrigger
             render={
-              <Button variant="ghost" className="h-auto min-w-0 justify-start gap-3 py-1.5 text-left" />
+              <Button
+                variant="ghost"
+                className="h-auto min-w-0 justify-start gap-3 py-1.5 text-left"
+              />
             }
           >
             <span className="truncate font-semibold">{session.title}</span>
@@ -80,7 +109,7 @@ function SessionTitle({
             Rename
           </DropdownMenuItem>
           {session.repository && (
-            <DropdownMenuItem onClick={() => onOpenTool("files")}>
+            <DropdownMenuItem onClick={() => onOpenTool('files')}>
               <FolderOpenIcon />
               Browse files
             </DropdownMenuItem>
@@ -92,7 +121,10 @@ function SessionTitle({
               {power.label}
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
+          <DropdownMenuItem
+            variant="destructive"
+            onClick={() => setConfirmDelete(true)}
+          >
             <Trash2Icon />
             Delete session
           </DropdownMenuItem>
@@ -103,7 +135,7 @@ function SessionTitle({
         sessionId={session.id}
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
-        onDeleted={() => router.replace("/")}
+        onDeleted={() => router.replace('/')}
       />
     </>
   );
@@ -127,13 +159,17 @@ function SessionHeader({
         <TooltipButton
           label="Progress"
           className="text-muted-foreground"
-          onClick={() => onOpenTool("progress")}
+          onClick={() => onOpenTool('progress')}
         >
           <ListChecksIcon />
         </TooltipButton>
         {/* While the pane is open, its own header has the close button. */}
         {!panelOpen && (
-          <TooltipButton label="Open workspace" className="text-muted-foreground" onClick={onOpenPanel}>
+          <TooltipButton
+            label="Open workspace"
+            className="text-muted-foreground"
+            onClick={onOpenPanel}
+          >
             <PanelRightIcon />
           </TooltipButton>
         )}
@@ -143,7 +179,8 @@ function SessionHeader({
 }
 
 const WorkspacePane = dynamic(
-  () => import("@/components/session/workspace-tabs").then((m) => m.WorkspacePane),
+  () =>
+    import('@/components/session/workspace-tabs').then(m => m.WorkspacePane),
   {
     loading: PaneSkeleton,
   },
@@ -197,22 +234,25 @@ export function SessionView({
 
   /** Opens a tool in the pane, creating the side chat first when that is what was asked for. */
   const openTool = useCallback(
-    async (kind: TabKind, options: { question?: string; branchLabel?: string } = {}) => {
+    async (
+      kind: TabKind,
+      options: { question?: string; branchLabel?: string } = {},
+    ) => {
       showPanel();
-      if (kind !== "side-chat") {
+      if (kind !== 'side-chat') {
         openTab(kind);
         return;
       }
-      const tabId = openTab("side-chat", { title: SIDE_CHAT_TITLE });
+      const tabId = openTab('side-chat', { title: SIDE_CHAT_TITLE });
       try {
         const created = await sendJson<{ id: string; title: string }>(
           `/api/projects/${sessionId}/side-chats`,
-          "POST",
+          'POST',
           {
             ...(options.question && { title: options.question.slice(0, 60) }),
             branchLabel: options.branchLabel?.slice(0, 300),
           },
-          "Could not start a side chat",
+          'Could not start a side chat',
         );
         updateTab(tabId, {
           sideChatId: created.id,
@@ -222,7 +262,7 @@ export function SessionView({
       } catch (error) {
         // The tab would wait for a chat that never comes.
         closeTab(tabId);
-        toast.error(errorMessage(error, "Could not start a side chat"));
+        toast.error(errorMessage(error, 'Could not start a side chat'));
       }
     },
     [closeTab, openTab, sessionId, showPanel, updateTab],
@@ -232,11 +272,15 @@ export function SessionView({
   const openSubagent = useCallback(
     ({ threadId, name }: { threadId: string; name: string }) => {
       showPanel();
-      openTab("subagent", { threadId, title: name });
+      openTab('subagent', { threadId, title: name });
     },
     [openTab, showPanel],
   );
-  const subagents = useSubagentsValue(sessionId, session.data?.subagents ?? NO_SUBAGENTS, openSubagent);
+  const subagents = useSubagentsValue(
+    sessionId,
+    session.data?.subagents ?? NO_SUBAGENTS,
+    openSubagent,
+  );
 
   // The pane is never empty while open: closing its last tab closes it, and opening it with no tabs
   // shows a new tab page.
@@ -245,15 +289,15 @@ export function SessionView({
     if (tabs.length === 0 && hadTabs.current) {
       closePanel();
     } else if (panelOpen && tabs.length === 0) {
-      openTab("launcher");
+      openTab('launcher');
     }
     hadTabs.current = tabs.length > 0;
   }, [panelOpen, tabs.length, openTab, closePanel]);
 
   const lastShell = useRef<string | undefined>(undefined);
   useEffect(() => {
-    const active = tabs.find((tab) => tab.id === activeId);
-    if (active?.kind === "terminal" && active.terminalId) {
+    const active = tabs.find(tab => tab.id === activeId);
+    if (active?.kind === 'terminal' && active.terminalId) {
       lastShell.current = active.terminalId;
     }
   }, [tabs, activeId]);
@@ -261,19 +305,19 @@ export function SessionView({
   // Captured, so they work while the terminal or the editor has focus.
   useHotkeys(
     {
-      "mod+p": () => void openTool("files"),
-      "ctrl+j": () => {
-        const terminal = tabs.find((tab) => tab.kind === "terminal");
+      'mod+p': () => void openTool('files'),
+      'ctrl+j': () => {
+        const terminal = tabs.find(tab => tab.kind === 'terminal');
         showPanel();
         if (terminal) {
           workspace.activate(terminal.id);
         } else {
-          openTab("terminal", { terminalId: lastShell.current });
+          openTab('terminal', { terminalId: lastShell.current });
         }
       },
-      "alt+t": () => {
+      'alt+t': () => {
         showPanel();
-        openTab("launcher");
+        openTab('launcher');
       },
     },
     { capture: true },
@@ -282,7 +326,7 @@ export function SessionView({
   const chatRef = useRef<ThreadChatHandle | null>(null);
   const sendChatMessage = useCallback(async (text: string) => {
     if (!chatRef.current) {
-      throw new Error("Chat is unavailable. Try again once it loads.");
+      throw new Error('Chat is unavailable. Try again once it loads.');
     }
     await chatRef.current.send(text);
   }, []);
@@ -290,24 +334,24 @@ export function SessionView({
   const openPreview = useCallback(
     (url: string, title?: string) => {
       showPanel();
-      openTab("browser", { preview: { url }, ...(title && { title }) });
+      openTab('browser', { preview: { url }, ...(title && { title }) });
     },
     [openTab, showPanel],
   );
   const chatWorkspace = useMemo(
-    () => ({ openPreview, openProgress: () => void openTool("progress") }),
+    () => ({ openPreview, openProgress: () => void openTool('progress') }),
     [openPreview, openTool],
   );
 
   return (
     <SubagentsProvider value={subagents}>
       <ChatWorkspaceProvider value={chatWorkspace}>
-        {tabs.some((tab) => tab.dirty) && <UnsavedChangesWarning />}
+        {tabs.some(tab => tab.dirty) && <UnsavedChangesWarning />}
         <div className="@container/split relative flex h-full min-h-0">
           <div
             className={cn(
-              "flex min-w-0 flex-1 flex-col",
-              panelOpen && (expanded ? "hidden" : "@max-[780px]/split:hidden"),
+              'flex min-w-0 flex-1 flex-col',
+              panelOpen && (expanded ? 'hidden' : '@max-[780px]/split:hidden'),
             )}
           >
             {session.data ? (
@@ -315,7 +359,7 @@ export function SessionView({
                 session={session.data}
                 panelOpen={panelOpen}
                 onOpenPanel={showPanel}
-                onOpenTool={(kind) => void openTool(kind)}
+                onOpenTool={kind => void openTool(kind)}
               />
             ) : (
               <PageHeader />
@@ -330,7 +374,7 @@ export function SessionView({
                     onPulls={setPullRequests}
                     chatRef={chatRef}
                     onSideQuestion={(question, branchLabel) =>
-                      void openTool("side-chat", { question, branchLabel })
+                      void openTool('side-chat', { question, branchLabel })
                     }
                   />
                 </Suspense>
@@ -338,16 +382,20 @@ export function SessionView({
             </div>
           </div>
 
-          <RightPane open={panelOpen} expanded={expanded} initialWidth={paneWidth}>
+          <RightPane
+            open={panelOpen}
+            expanded={expanded}
+            initialWidth={paneWidth}
+          >
             {!panelOpen && !tabs.length ? null : session.data ? (
               <WorkspacePane
                 session={{ ...session.data, pullRequests }}
                 workspace={workspace}
                 visible={panelOpen}
                 expanded={expanded}
-                onToggleExpand={() => setExpanded((value) => !value)}
+                onToggleExpand={() => setExpanded(value => !value)}
                 onClose={closePanel}
-                onOpenTool={(kind) => void openTool(kind)}
+                onOpenTool={kind => void openTool(kind)}
                 onSendChat={sendChatMessage}
               />
             ) : (

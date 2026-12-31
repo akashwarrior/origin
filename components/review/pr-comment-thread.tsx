@@ -1,17 +1,25 @@
-"use client";
+'use client';
 
-import { createContext, useContext, useState, type ReactNode } from "react";
-import { MessageSquareIcon } from "lucide-react";
-import { CircleCheckIcon, ChevronRightIcon, DiffIcon, RotateCcwIcon } from "@/components/common/contour";
+import { createContext, useContext, useState, type ReactNode } from 'react';
+import { MessageSquareIcon } from 'lucide-react';
+import {
+  CircleCheckIcon,
+  ChevronRightIcon,
+  DiffIcon,
+  RotateCcwIcon,
+} from '@/components/common/contour';
 
-import { Markdown } from "@/components/chat/markdown";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { parseCommentSegments, type ReviewThread } from "@/lib/github/pull-request-review";
-import { timeAgo } from "@/lib/sessions/time";
-import { cn } from "@/lib/utils";
+import { Markdown } from '@/components/chat/markdown';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import {
+  parseCommentSegments,
+  type ReviewThread,
+} from '@/lib/github/pull-request-review';
+import { timeAgo } from '@/lib/sessions/time';
+import { cn } from '@/lib/utils';
 
 function SuggestionBlock({
   originalLines,
@@ -47,7 +55,13 @@ function SuggestionBlock({
   );
 }
 
-function CommentBody({ body, originalLines = [] }: { body: string; originalLines?: readonly string[] }) {
+function CommentBody({
+  body,
+  originalLines = [],
+}: {
+  body: string;
+  originalLines?: readonly string[];
+}) {
   const segments = parseCommentSegments(body);
   if (!segments.length) {
     return null;
@@ -55,8 +69,12 @@ function CommentBody({ body, originalLines = [] }: { body: string; originalLines
   return (
     <div className="flex flex-col gap-1.5 text-sm">
       {segments.map((segment, index) =>
-        segment.type === "suggestion" ? (
-          <SuggestionBlock key={index} originalLines={originalLines} suggestedLines={segment.lines} />
+        segment.type === 'suggestion' ? (
+          <SuggestionBlock
+            key={index}
+            originalLines={originalLines}
+            suggestedLines={segment.lines}
+          />
         ) : (
           <Markdown key={index} mode="static">
             {segment.text}
@@ -78,7 +96,7 @@ const Drafts = createContext<DraftStore | null>(null);
 export function CommentDrafts({ children }: { children: ReactNode }) {
   const [bodies, setBodies] = useState(() => new Map<string, string>());
   const write = (key: string, body: string) =>
-    setBodies((current) => {
+    setBodies(current => {
       const next = new Map(current);
       if (body) {
         next.set(key, body);
@@ -95,7 +113,7 @@ export function PrCommentComposer({
   busy,
   hasPendingReview,
   mode,
-  suggestionSeed = "",
+  suggestionSeed = '',
   onCancel,
   onSubmit,
   className,
@@ -103,41 +121,41 @@ export function PrCommentComposer({
   draftKey: string;
   busy: boolean;
   hasPendingReview: boolean;
-  mode: "thread" | "reply";
+  mode: 'thread' | 'reply';
   suggestionSeed?: string;
   onCancel: () => void;
   onSubmit: (body: string, pending: boolean, onSuccess: () => void) => void;
   className?: string;
 }) {
   const { bodies, write } = useContext(Drafts)!;
-  const body = bodies.get(draftKey) ?? "";
+  const body = bodies.get(draftKey) ?? '';
   const setBody = (value: string) => write(draftKey, value);
   const cancel = () => {
-    setBody("");
+    setBody('');
     onCancel();
   };
-  const primaryPending = mode === "thread";
+  const primaryPending = mode === 'thread';
 
   const submit = (pending: boolean) => {
     const trimmed = body.trim();
     if (!trimmed || busy) {
       return;
     }
-    onSubmit(trimmed, pending, () => setBody(""));
+    onSubmit(trimmed, pending, () => setBody(''));
   };
 
   const insertSuggestion = () => {
     const block = `\`\`\`suggestion\n${suggestionSeed}\n\`\`\`\n`;
-    setBody(!body ? block : `${body.replace(/\n?$/, "\n")}${block}`);
+    setBody(!body ? block : `${body.replace(/\n?$/, '\n')}${block}`);
   };
 
   return (
     <form
       className={cn(
-        "flex flex-col gap-2.5 rounded-lg border bg-background p-3 font-sans shadow-xs",
+        'flex flex-col gap-2.5 rounded-lg border bg-background p-3 font-sans shadow-xs',
         className,
       )}
-      onSubmit={(event) => {
+      onSubmit={event => {
         event.preventDefault();
         submit(primaryPending);
       }}
@@ -146,16 +164,18 @@ export function PrCommentComposer({
         autoFocus={!body}
         readOnly={busy}
         value={body}
-        onChange={(event) => setBody(event.target.value)}
-        placeholder={mode === "reply" ? "Write a reply…" : "Leave a review comment…"}
+        onChange={event => setBody(event.target.value)}
+        placeholder={
+          mode === 'reply' ? 'Write a reply…' : 'Leave a review comment…'
+        }
         rows={3}
         className="min-h-18 text-sm"
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && !busy) {
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !busy) {
             event.stopPropagation();
             cancel();
           }
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
             submit(primaryPending);
           }
@@ -176,10 +196,16 @@ export function PrCommentComposer({
           </Button>
         )}
         <div className="ml-auto flex items-center gap-1.5">
-          <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={cancel}>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            disabled={busy}
+            onClick={cancel}
+          >
             Cancel
           </Button>
-          {mode === "thread" && !hasPendingReview && (
+          {mode === 'thread' && !hasPendingReview && (
             <Button
               type="button"
               size="xs"
@@ -191,7 +217,11 @@ export function PrCommentComposer({
             </Button>
           )}
           <Button type="submit" size="xs" disabled={busy || !body.trim()}>
-            {mode === "reply" ? "Reply" : hasPendingReview ? "Add review comment" : "Start a review"}
+            {mode === 'reply'
+              ? 'Reply'
+              : hasPendingReview
+                ? 'Add review comment'
+                : 'Start a review'}
           </Button>
         </div>
       </div>
@@ -226,7 +256,10 @@ export function PrCommentThread({
   if (collapsed) {
     return (
       <div
-        className={cn("flex min-w-0 items-center gap-2 rounded-lg border bg-muted/30 px-2 py-1", className)}
+        className={cn(
+          'flex min-w-0 items-center gap-2 rounded-lg border bg-muted/30 px-2 py-1',
+          className,
+        )}
       >
         <Button
           variant="ghost"
@@ -240,8 +273,9 @@ export function PrCommentThread({
             Resolved
           </Badge>
           <span className="truncate">
-            {thread.comments[0]?.author?.login ?? "unknown"} · {thread.comments.length}{" "}
-            {thread.comments.length === 1 ? "comment" : "comments"}
+            {thread.comments[0]?.author?.login ?? 'unknown'} ·{' '}
+            {thread.comments.length}{' '}
+            {thread.comments.length === 1 ? 'comment' : 'comments'}
           </span>
         </Button>
         {anchor}
@@ -251,7 +285,10 @@ export function PrCommentThread({
 
   return (
     <div
-      className={cn("flex min-w-0 flex-col gap-3 rounded-lg border bg-background p-3.5 font-sans", className)}
+      className={cn(
+        'flex min-w-0 flex-col gap-3 rounded-lg border bg-background p-3.5 font-sans',
+        className,
+      )}
     >
       {(anchor || thread.isResolved || thread.isOutdated) && (
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
@@ -264,15 +301,22 @@ export function PrCommentThread({
         {thread.comments.map((comment, idx) => (
           <div key={comment.id || idx} className="flex min-w-0 gap-2.5">
             <Avatar className="mt-0.5 size-6 shrink-0">
-              <AvatarImage src={comment.author?.avatarUrl} alt={comment.author?.login ?? ""} />
+              <AvatarImage
+                src={comment.author?.avatarUrl}
+                alt={comment.author?.login ?? ''}
+              />
               <AvatarFallback className="text-[10px]">
-                {(comment.author?.login ?? "?").charAt(0).toUpperCase()}
+                {(comment.author?.login ?? '?').charAt(0).toUpperCase()}
               </AvatarFallback>
             </Avatar>
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-medium text-foreground">{comment.author?.login ?? "ghost"}</span>
-                <span className="text-muted-foreground">{timeAgo(comment.createdAt)}</span>
+                <span className="font-medium text-foreground">
+                  {comment.author?.login ?? 'ghost'}
+                </span>
+                <span className="text-muted-foreground">
+                  {timeAgo(comment.createdAt)}
+                </span>
                 {comment.pending && <Badge variant="secondary">Pending</Badge>}
               </div>
               <CommentBody body={comment.body} originalLines={originalLines} />
@@ -286,7 +330,7 @@ export function PrCommentThread({
           busy={replying}
           hasPendingReview={false}
           mode="reply"
-          suggestionSeed={originalLines.join("\n")}
+          suggestionSeed={originalLines.join('\n')}
           onCancel={() => setReplyOpen(false)}
           onSubmit={(body, _, clear) =>
             onReply(rootCommentId, body, () => {
@@ -298,23 +342,31 @@ export function PrCommentThread({
       ) : (
         <div className="flex items-center gap-1.5 border-t pt-2">
           {rootCommentId && thread.viewerCanReply && (
-            <Button type="button" size="xs" variant="ghost" onClick={() => setReplyOpen(true)}>
-              <MessageSquareIcon />
-              Reply
-            </Button>
-          )}
-          {thread.id && (thread.isResolved ? thread.viewerCanUnresolve : thread.viewerCanResolve) && (
             <Button
               type="button"
               size="xs"
               variant="ghost"
-              disabled={resolving}
-              onClick={() => onResolve(thread.id!, !thread.isResolved)}
+              onClick={() => setReplyOpen(true)}
             >
-              {thread.isResolved ? <RotateCcwIcon /> : <CircleCheckIcon />}
-              {thread.isResolved ? "Unresolve" : "Resolve"}
+              <MessageSquareIcon />
+              Reply
             </Button>
           )}
+          {thread.id &&
+            (thread.isResolved
+              ? thread.viewerCanUnresolve
+              : thread.viewerCanResolve) && (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={resolving}
+                onClick={() => onResolve(thread.id!, !thread.isResolved)}
+              >
+                {thread.isResolved ? <RotateCcwIcon /> : <CircleCheckIcon />}
+                {thread.isResolved ? 'Unresolve' : 'Resolve'}
+              </Button>
+            )}
         </div>
       )}
     </div>

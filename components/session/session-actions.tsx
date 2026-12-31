@@ -1,10 +1,15 @@
-"use client";
+'use client';
 
-import { useRef, useState } from "react";
+import { useRef, useState } from 'react';
 
-import { toast } from "sonner";
+import { toast } from 'sonner';
 
-import { CheckIcon, PlayIcon, PowerIcon, XIcon } from "@/components/common/contour";
+import {
+  CheckIcon,
+  PlayIcon,
+  PowerIcon,
+  XIcon,
+} from '@/components/common/contour';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -14,37 +19,56 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
-import { useDeleteAgentSession, useMachineAction, useUpdateAgentSession } from "@/hooks/use-sessions";
-import type { SessionSummary } from "@/lib/sessions/session-types";
-import { cn } from "@/lib/utils";
+} from '@/components/ui/alert-dialog';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from '@/components/ui/input-group';
+import {
+  useDeleteAgentSession,
+  useMachineAction,
+  useUpdateAgentSession,
+} from '@/hooks/use-sessions';
+import type { SessionSummary } from '@/lib/sessions/session-types';
+import { cn } from '@/lib/utils';
 
 /**
  * Stop or resume, by the session's state: stopping ends what its agents are doing and shuts its
  * machine down; resuming starts the machine again. Null while neither applies (no machine yet).
  */
-export function useSessionPower(session: Pick<SessionSummary, "id" | "status" | "machineState">) {
+export function useSessionPower(
+  session: Pick<SessionSummary, 'id' | 'status' | 'machineState'>,
+) {
   const machine = useMachineAction(session.id);
-  const run = async (action: "stop" | "resume") => {
-    const id = toast.loading(action === "stop" ? "Stopping the session…" : "Starting the machine…");
+  const run = async (action: 'stop' | 'resume') => {
+    const id = toast.loading(
+      action === 'stop' ? 'Stopping the session…' : 'Starting the machine…',
+    );
     try {
       await machine.mutateAsync(action);
-      toast.success(action === "stop" ? "Session stopped" : "Session resumed", { id });
+      toast.success(action === 'stop' ? 'Session stopped' : 'Session resumed', {
+        id,
+      });
     } catch {
       toast.dismiss(id);
     }
   };
   if (
-    session.status === "RUNNING" ||
-    session.status === "QUEUED" ||
-    session.machineState === "RUNNING" ||
-    session.machineState === "BOOTING"
+    session.status === 'RUNNING' ||
+    session.status === 'QUEUED' ||
+    session.machineState === 'RUNNING' ||
+    session.machineState === 'BOOTING'
   ) {
-    return { label: "Stop session", Icon: PowerIcon, run: () => run("stop") };
+    return { label: 'Stop session', Icon: PowerIcon, run: () => run('stop') };
   }
-  if (["SLEEPING", "FAILED"].includes(session.machineState)) {
-    return { label: "Resume session", Icon: PlayIcon, run: () => run("resume") };
+  if (['SLEEPING', 'FAILED'].includes(session.machineState)) {
+    return {
+      label: 'Resume session',
+      Icon: PlayIcon,
+      run: () => run('resume'),
+    };
   }
   return null;
 }
@@ -77,20 +101,20 @@ export function SessionTitleInput({
   // The buttons act on click; keeping focus in the field stops its blur from saving first.
   const keepFocus = (event: React.MouseEvent) => event.preventDefault();
   return (
-    <InputGroup className={cn("max-w-80", className)}>
+    <InputGroup className={cn('max-w-80', className)}>
       <InputGroupInput
         autoFocus
         value={draft}
         aria-label="Session title"
         maxLength={120}
-        onChange={(event) => setDraft(event.target.value)}
-        onFocus={(event) => event.currentTarget.select()}
+        onChange={event => setDraft(event.target.value)}
+        onFocus={event => event.currentTarget.select()}
         onBlur={() => finish(true)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
+        onKeyDown={event => {
+          if (event.key === 'Enter') {
             finish(true);
           }
-          if (event.key === "Escape") {
+          if (event.key === 'Escape') {
             finish(false);
           }
         }}
@@ -130,13 +154,16 @@ export function DeleteSessionDialog({
 }) {
   const remove = useDeleteAgentSession();
   return (
-    <AlertDialog open={open} onOpenChange={(next) => !remove.isPending && onOpenChange(next)}>
+    <AlertDialog
+      open={open}
+      onOpenChange={next => !remove.isPending && onOpenChange(next)}
+    >
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Delete this session?</AlertDialogTitle>
           <AlertDialogDescription>
-            The conversation and the machine, including anything in /workspace that was not pushed, are
-            deleted. Pull requests on GitHub stay open.
+            The conversation and the machine, including anything in /workspace
+            that was not pushed, are deleted. Pull requests on GitHub stay open.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -157,7 +184,7 @@ export function DeleteSessionDialog({
               );
             }}
           >
-            {remove.isPending ? "Deleting…" : "Delete"}
+            {remove.isPending ? 'Deleting…' : 'Delete'}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

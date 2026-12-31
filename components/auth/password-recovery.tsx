@@ -1,75 +1,90 @@
-"use client";
+'use client';
 
-import Link from "next/link";
-import { useState, type SubmitEvent } from "react";
+import Link from 'next/link';
+import { useState, type SubmitEvent } from 'react';
 
-import { AuthHeading, AuthSubmit, EmailField, PasswordField, authLink } from "@/components/auth/auth-fields";
-import { ArrowRightIcon } from "@/components/common/contour";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { authClient } from "@/lib/auth-client";
-import { BRAND } from "@/lib/brand";
+import {
+  AuthHeading,
+  AuthSubmit,
+  EmailField,
+  PasswordField,
+  authLink,
+} from '@/components/auth/auth-fields';
+import { ArrowRightIcon } from '@/components/common/contour';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { authClient } from '@/lib/auth-client';
+import { BRAND } from '@/lib/brand';
 
-type RecoveryProps = { mode: "request" } | { mode: "reset"; token: string | null };
-type Status = "idle" | "pending" | "complete" | "invalid";
+type RecoveryProps =
+  { mode: 'request' } | { mode: 'reset'; token: string | null };
+type Status = 'idle' | 'pending' | 'complete' | 'invalid';
 
 export function PasswordRecovery(props: RecoveryProps) {
-  const request = props.mode === "request";
-  const [status, setStatus] = useState<Status>(!request && !props.token ? "invalid" : "idle");
+  const request = props.mode === 'request';
+  const [status, setStatus] = useState<Status>(
+    !request && !props.token ? 'invalid' : 'idle',
+  );
   const [error, setError] = useState<string | null>(null);
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (status !== "idle") {
+    if (status !== 'idle') {
       return;
     }
     const fields = new FormData(event.currentTarget);
-    const newPassword = fields.get("password");
-    if (!request && newPassword !== fields.get("confirm")) {
-      setError("The passwords don’t match. Please try again.");
+    const newPassword = fields.get('password');
+    if (!request && newPassword !== fields.get('confirm')) {
+      setError('The passwords don’t match. Please try again.');
       return;
     }
 
     setError(null);
-    setStatus("pending");
+    setStatus('pending');
     try {
       const { error } = request
-        ? await authClient.requestPasswordReset({ email: String(fields.get("email")).trim() })
+        ? await authClient.requestPasswordReset({
+            email: String(fields.get('email')).trim(),
+          })
         : await authClient.resetPassword({
             token: props.token ?? undefined,
             newPassword: String(newPassword),
           });
       if (!error) {
-        setStatus("complete");
+        setStatus('complete');
         return;
       }
-      if (error.code === "INVALID_TOKEN") {
-        setStatus("invalid");
+      if (error.code === 'INVALID_TOKEN') {
+        setStatus('invalid');
         return;
       }
       if (error.status === 429) {
-        setError("Too many attempts. Wait a minute and try again.");
-      } else if (error.code === "RESET_PASSWORD_DISABLED") {
-        setError("Password recovery is currently unavailable. Please contact support.");
+        setError('Too many attempts. Wait a minute and try again.');
+      } else if (error.code === 'RESET_PASSWORD_DISABLED') {
+        setError(
+          'Password recovery is currently unavailable. Please contact support.',
+        );
       } else {
         setError(
           request
-            ? "Couldn’t request a reset link. Check your email address and try again."
-            : "Couldn’t update your password. Please try again.",
+            ? 'Couldn’t request a reset link. Check your email address and try again.'
+            : 'Couldn’t update your password. Please try again.',
         );
       }
     } catch {
-      setError(`Couldn’t reach ${BRAND.name}. Check your connection and try again.`);
+      setError(
+        `Couldn’t reach ${BRAND.name}. Check your connection and try again.`,
+      );
     }
-    setStatus("idle");
+    setStatus('idle');
   }
 
-  if (status === "complete" && !request) {
+  if (status === 'complete' && !request) {
     return (
       <div className="flex flex-col" role="status">
         <AuthHeading title="Password updated">
           You’ve been signed out on all devices. Sign in with your new password.
         </AuthHeading>
-        <Link href="/login" replace className={buttonVariants({ size: "lg" })}>
+        <Link href="/login" replace className={buttonVariants({ size: 'lg' })}>
           Sign in <ArrowRightIcon data-icon="inline-end" />
         </Link>
       </div>
@@ -78,31 +93,42 @@ export function PasswordRecovery(props: RecoveryProps) {
 
   return (
     <>
-      {status === "invalid" ? (
+      {status === 'invalid' ? (
         <div role="alert" className="flex flex-col">
           <AuthHeading title="Link unavailable">
             This link has expired, has already been used, or is incomplete.
           </AuthHeading>
-          <Link href="/forgot-password" replace className={buttonVariants({ size: "lg" })}>
+          <Link
+            href="/forgot-password"
+            replace
+            className={buttonVariants({ size: 'lg' })}
+          >
             Request a new link <ArrowRightIcon data-icon="inline-end" />
           </Link>
         </div>
-      ) : status === "complete" ? (
+      ) : status === 'complete' ? (
         <div role="status">
           <AuthHeading title="Check your email">
-            If there’s an account with that email, you’ll receive a password reset link. It expires in 30
-            minutes.
+            If there’s an account with that email, you’ll receive a password
+            reset link. It expires in 30 minutes.
           </AuthHeading>
-          <Button type="button" variant="link" className="h-auto p-0" onClick={() => setStatus("idle")}>
+          <Button
+            type="button"
+            variant="link"
+            className="h-auto p-0"
+            onClick={() => setStatus('idle')}
+          >
             Try another email
           </Button>
         </div>
       ) : (
         <>
-          <AuthHeading title={request ? "Forgot your password?" : "Choose a new password"}>
+          <AuthHeading
+            title={request ? 'Forgot your password?' : 'Choose a new password'}
+          >
             {request
               ? `Enter the email you use for ${BRAND.name} and we’ll send you a reset link.`
-              : "Changing your password will sign you out on all devices."}
+              : 'Changing your password will sign you out on all devices.'}
           </AuthHeading>
           <form method="post" onSubmit={submit} className="flex flex-col gap-4">
             {request ? (
@@ -113,13 +139,17 @@ export function PasswordRecovery(props: RecoveryProps) {
                 <PasswordField kind="confirm" />
               </>
             )}
-            <AuthSubmit pending={status === "pending"} error={error}>
-              {request ? "Send reset link" : "Reset password"}
+            <AuthSubmit pending={status === 'pending'} error={error}>
+              {request ? 'Send reset link' : 'Reset password'}
             </AuthSubmit>
           </form>
         </>
       )}
-      <Link href="/login" replace className={`mt-5 self-center text-sm ${authLink}`}>
+      <Link
+        href="/login"
+        replace
+        className={`mt-5 self-center text-sm ${authLink}`}
+      >
         Back to sign in
       </Link>
     </>

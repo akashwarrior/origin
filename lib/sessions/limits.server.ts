@@ -1,13 +1,16 @@
-import "server-only";
+import 'server-only';
 
-import type { MachineState } from "@/generated/prisma/enums";
-import { HttpError } from "@/lib/http.server";
-import prisma from "@/lib/prisma";
-import { chatStreams } from "@/lib/project-chat/streams.server";
+import type { MachineState } from '@/generated/prisma/enums';
+import { HttpError } from '@/lib/http.server';
+import prisma from '@/lib/prisma';
+import { chatStreams } from '@/lib/project-chat/streams.server';
 
 const limits = { sessions: 10, runs: 30, reviews: 20 };
 
-export async function checkFrequency(userId: string, action: keyof typeof limits) {
+export async function checkFrequency(
+  userId: string,
+  action: keyof typeof limits,
+) {
   // One atomic increment and expiration across app processes. Never leave a counter without a TTL.
   const { redis } = await chatStreams();
   const count = await redis.eval(
@@ -19,32 +22,41 @@ export async function checkFrequency(userId: string, action: keyof typeof limits
     { keys: [`origin:rate:${action}:${userId}`] },
   );
   if (Number(count) > limits[action]) {
-    throw new HttpError(429, "Too many requests. Wait a minute and try again.");
+    throw new HttpError(429, 'Too many requests. Wait a minute and try again.');
   }
 }
 
 function tryReserve(projectId: string, max: number) {
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async tx => {
     const [owner] = await tx.$queryRaw<{ id: string }[]>`
       SELECT id FROM "user" WHERE id = (SELECT "userId" FROM "Project" WHERE id = ${projectId}) FOR UPDATE
     `;
     if (!owner) {
-      throw new HttpError(404, "Project not found.");
+      throw new HttpError(404, 'Project not found.');
     }
     const active = await tx.project.findMany({
       where: {
         userId: owner.id,
         id: { not: projectId },
-        machineState: { in: ["RUNNING", "BOOTING", "STOPPING"] },
+        machineState: { in: ['RUNNING', 'BOOTING', 'STOPPING'] },
       },
-      select: { id: true, machineState: true, bootStartedAt: true, sandboxId: true },
+      select: {
+        id: true,
+        machineState: true,
+        bootStartedAt: true,
+        sandboxId: true,
+      },
     });
     if (active.length >= max) {
       return active;
     }
     await tx.project.update({
       where: { id: projectId },
-      data: { machineState: "BOOTING", bootStartedAt: new Date(), machineError: null },
+      data: {
+        machineState: 'BOOTING',
+        bootStartedAt: new Date(),
+        machineError: null,
+      },
     });
   });
 }
@@ -58,7 +70,7 @@ export async function reserveMachine(
 ) {
   const max = Number(process.env.MAX_ACTIVE_MACHINES || 3);
   if (!Number.isSafeInteger(max) || max < 1) {
-    throw new Error("Invalid MAX_ACTIVE_MACHINES.");
+    throw new Error('Invalid MAX_ACTIVE_MACHINES.');
   }
   const active = await tryReserve(projectId, max);
   if (!active) {
@@ -67,27 +79,31 @@ export async function reserveMachine(
 
   // Probe outside the account lock. Match the original boot so a concurrent wake keeps its slot.
   await Promise.all(
-    active.map(async (machine) => {
+    active.map(async machine => {
       if (
-        machine.machineState === "BOOTING" &&
+        machine.machineState === 'BOOTING' &&
         machine.bootStartedAt &&
         Date.now() - machine.bootStartedAt.getTime() < BOOT_GRACE_MS
       ) {
         return;
       }
       const state = await inspect(machine.id).catch(() => null);
-      if (state !== "SLEEPING" && state !== "MISSING") {
+      if (state !== 'SLEEPING' && state !== 'MISSING') {
         return;
       }
-      const incomplete = machine.machineState === "BOOTING" && machine.bootStartedAt && machine.sandboxId;
+      const incomplete =
+        machine.machineState === 'BOOTING' &&
+        machine.bootStartedAt &&
+        machine.sandboxId;
       let machineState: MachineState = state;
       let machineError = null;
-      if (state === "MISSING") {
-        machineState = machine.sandboxId ? "MISSING" : "FAILED";
-        machineError = "The machine is missing.";
+      if (state === 'MISSING') {
+        machineState = machine.sandboxId ? 'MISSING' : 'FAILED';
+        machineError = 'The machine is missing.';
       } else if (incomplete) {
-        machineState = "FAILED";
-        machineError = "Workspace setup was interrupted. Try starting it again.";
+        machineState = 'FAILED';
+        machineError =
+          'Workspace setup was interrupted. Try starting it again.';
       }
       await prisma.project.updateMany({
         where: machine,
@@ -96,6 +112,9 @@ export async function reserveMachine(
     }),
   );
   if (await tryReserve(projectId, max)) {
-    throw new HttpError(429, `You can run ${max} machines at once. Put another session to sleep first.`);
+    throw new HttpError(
+      429,
+      `You can run ${max} machines at once. Put another session to sleep first.`,
+    );
   }
 }

@@ -1,8 +1,8 @@
-import type { NextConfig } from "next";
+import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
-  devIndicators: { position: "bottom-right" },
-  serverExternalPackages: ["@daytona/sdk", "ws"],
+  devIndicators: { position: 'bottom-right' },
+  serverExternalPackages: ['@daytona/sdk', 'ws'],
   images: {
     contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
   },
@@ -12,9 +12,9 @@ const nextConfig: NextConfig = {
     return {
       beforeFiles: [
         {
-          source: "/:path*",
-          has: [{ type: "header", key: "x-origin-path" }],
-          destination: "/hosted-preview",
+          source: '/:path*',
+          has: [{ type: 'header', key: 'x-origin-path' }],
+          destination: '/hosted-preview',
         },
       ],
     };

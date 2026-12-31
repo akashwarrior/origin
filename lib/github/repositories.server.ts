@@ -1,15 +1,15 @@
-import "server-only";
+import 'server-only';
 
-import { linkedSession } from "@/lib/sessions/pr-body";
-import { BRAND } from "@/lib/brand";
-import type { GitHubRepository } from "@/lib/sessions/session-types";
+import { linkedSession } from '@/lib/sessions/pr-body';
+import { BRAND } from '@/lib/brand';
+import type { GitHubRepository } from '@/lib/sessions/session-types';
 
-import { appSlug, repoInstallationToken, userToken } from "./app.server";
-import { github } from "./client.server";
-import { restPullState } from "./pull-state";
+import { appSlug, repoInstallationToken, userToken } from './app.server';
+import { github } from './client.server';
+import { restPullState } from './pull-state';
 
 function nextPage(headers: Headers, page: number) {
-  return headers.get("link")?.includes('rel="next"') ? page + 1 : null;
+  return headers.get('link')?.includes('rel="next"') ? page + 1 : null;
 }
 
 type RawRepo = {
@@ -29,7 +29,7 @@ export async function listRepositories(userId: string, page = 1) {
     await userToken(userId),
     `/user/repos?per_page=100&page=${page}&sort=pushed&affiliation=owner,collaborator,organization_member`,
   );
-  const repositories: GitHubRepository[] = data.map((repo) => ({
+  const repositories: GitHubRepository[] = data.map(repo => ({
     fullName: repo.full_name,
     defaultBranch: repo.default_branch,
     private: repo.private,
@@ -39,15 +39,25 @@ export async function listRepositories(userId: string, page = 1) {
 }
 
 /** Include the default branch on page one even if GitHub lists it on a later page. */
-export async function listBranches(userId: string, fullName: string, page: number) {
+export async function listBranches(
+  userId: string,
+  fullName: string,
+  page: number,
+) {
   const token = await userToken(userId);
   const [repo, { data, headers }] = await Promise.all([
     page === 1 ? github<RawRepo>(token, `/repos/${fullName}`) : undefined,
-    github<Array<{ name: string }>>(token, `/repos/${fullName}/branches?per_page=100&page=${page}`),
+    github<Array<{ name: string }>>(
+      token,
+      `/repos/${fullName}/branches?per_page=100&page=${page}`,
+    ),
   ]);
-  const names = data.map((branch) => branch.name);
+  const names = data.map(branch => branch.name);
   const branches = repo
-    ? [repo.data.default_branch, ...names.filter((name) => name !== repo.data.default_branch)]
+    ? [
+        repo.data.default_branch,
+        ...names.filter(name => name !== repo.data.default_branch),
+      ]
     : names;
   return { branches, nextPage: nextPage(headers, page) };
 }
@@ -56,8 +66,13 @@ export async function listBranches(userId: string, fullName: string, page: numbe
 export async function requirePushAccess(userId: string, fullName: string) {
   const token = await userToken(userId);
   const { data } = await github<RawRepo>(token, `/repos/${fullName}`);
-  if (data.full_name.toLowerCase() !== fullName.toLowerCase() || !data.permissions?.push) {
-    throw new Error(`The user can't push to ${fullName}, so ${BRAND.name} won't open a pull request there.`);
+  if (
+    data.full_name.toLowerCase() !== fullName.toLowerCase() ||
+    !data.permissions?.push
+  ) {
+    throw new Error(
+      `The user can't push to ${fullName}, so ${BRAND.name} won't open a pull request there.`,
+    );
   }
   return { token, defaultBranch: data.default_branch };
 }
@@ -69,8 +84,12 @@ export async function existingSessionPull(
   branch: string,
   projectId: string,
 ) {
-  const [owner] = fullName.split("/");
-  const params = new URLSearchParams({ state: "open", head: `${owner}:${branch}`, per_page: "100" });
+  const [owner] = fullName.split('/');
+  const params = new URLSearchParams({
+    state: 'open',
+    head: `${owner}:${branch}`,
+    per_page: '100',
+  });
   const { data } = await github<
     Array<{
       number: number;
@@ -81,7 +100,9 @@ export async function existingSessionPull(
     }>
   >(token, `/repos/${fullName}/pulls?${params}`);
   const pulls = data.filter(
-    (pr) => pr.head.ref === branch && pr.head.repo?.full_name.toLowerCase() === fullName.toLowerCase(),
+    pr =>
+      pr.head.ref === branch &&
+      pr.head.repo?.full_name.toLowerCase() === fullName.toLowerCase(),
   );
   if (!pulls.length) {
     return null;
@@ -92,7 +113,7 @@ export async function existingSessionPull(
     pulls[0].user?.login !== `${await appSlug()}[bot]`
   ) {
     throw new Error(
-      "This branch already has an open PR that cannot be matched to this session. Use a new agent branch.",
+      'This branch already has an open PR that cannot be matched to this session. Use a new agent branch.',
     );
   }
   return { number: pulls[0].number, base: pulls[0].base.ref };
@@ -114,14 +135,20 @@ export async function publishPullRequest(
   ),
 ) {
   const path = `/repos/${fullName}/pulls`;
-  const update = "number" in input;
+  const update = 'number' in input;
   const { data } = await github<PublishedPull>(
     await repoInstallationToken(fullName),
     update ? `${path}/${input.number}` : path,
     {
-      method: update ? "PATCH" : "POST",
-      body: JSON.stringify(update ? { title: input.title, body: input.body } : input),
+      method: update ? 'PATCH' : 'POST',
+      body: JSON.stringify(
+        update ? { title: input.title, body: input.body } : input,
+      ),
     },
   );
-  return { number: data.number, url: data.html_url, state: restPullState(data) };
+  return {
+    number: data.number,
+    url: data.html_url,
+    state: restPullState(data),
+  };
 }

@@ -1,5 +1,5 @@
-import { setTimeout as delay } from "node:timers/promises";
-import type { ResponseStreamEvent } from "openai/resources/responses/responses";
+import { setTimeout as delay } from 'node:timers/promises';
+import type { ResponseStreamEvent } from 'openai/resources/responses/responses';
 
 import {
   modelClient,
@@ -7,19 +7,23 @@ import {
   type ModelPurpose,
   type ModelRequest,
   type ReasoningEffort,
-} from "@/ai/config";
-import { BRIEF_PREFIX } from "@/ai/environment";
+} from '@/ai/config';
+import { BRIEF_PREFIX } from '@/ai/environment';
 import {
   messageText,
   type AssistantPart,
   type ModelMessage,
   type ToolCallPart,
   type ToolResultPart,
-} from "@/ai/model/messages";
-import { responsesInput, responsesTools, type ReadAsset } from "@/ai/model/responses";
-import { modelOutputOf, type ToolSet } from "@/ai/tools/tool";
-import type { UIChunk } from "@/ai/ui-stream";
-import { errorMessage } from "@/lib/utils";
+} from '@/ai/model/messages';
+import {
+  responsesInput,
+  responsesTools,
+  type ReadAsset,
+} from '@/ai/model/responses';
+import { modelOutputOf, type ToolSet } from '@/ai/tools/tool';
+import type { UIChunk } from '@/ai/ui-stream';
+import { errorMessage } from '@/lib/utils';
 
 /**
  * The agent loop: stream a step from the model, run the tools it calls as each call arrives, add
@@ -27,7 +31,7 @@ import { errorMessage } from "@/lib/utils";
  * review request, an image to look at) wait in the inbox for the next step.
  */
 
-export type FinishReason = "stop" | "length" | "tool-calls" | "other";
+export type FinishReason = 'stop' | 'length' | 'tool-calls' | 'other';
 
 export type StepUsage = {
   inputTokens: number;
@@ -86,10 +90,14 @@ export class Inbox {
   }
 
   snapshot() {
-    return { steered: this.steered, queued: this.queued, handedOver: [...this.handedOver] };
+    return {
+      steered: this.steered,
+      queued: this.queued,
+      handedOver: [...this.handedOver],
+    };
   }
 
-  restore(state: ReturnType<Inbox["snapshot"]>) {
+  restore(state: ReturnType<Inbox['snapshot']>) {
     this.steered.unshift(...state.steered);
     this.queued.unshift(...state.queued);
     for (const id of state.handedOver) {
@@ -132,7 +140,10 @@ export type LoopOptions = {
   prepareStep?: (context: {
     messages: ModelMessage[];
     steps: LoopStep[];
-  }) => Promise<{ messages?: ModelMessage[]; toolChoice?: "auto" | "none" } | void>;
+  }) => Promise<{
+    messages?: ModelMessage[];
+    toolChoice?: 'auto' | 'none';
+  } | void>;
   /** Account for a model response even if a tool is interrupted afterwards. */
   onUsage?: (usage: StepUsage) => void;
   onStepEnd?: (step: LoopStep) => Promise<void> | void;
@@ -151,15 +162,26 @@ type LoopResult = LoopProgress & {
   awaitingClient: boolean;
 };
 
-const EMPTY_USAGE: StepUsage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0 };
+const EMPTY_USAGE: StepUsage = {
+  inputTokens: 0,
+  cachedInputTokens: 0,
+  outputTokens: 0,
+  reasoningTokens: 0,
+};
 const STREAM_RETRIES = 2;
 
 function isRetryableStreamError(error: unknown) {
   const status =
-    typeof error === "object" && error !== null && "status" in error
+    typeof error === 'object' && error !== null && 'status' in error
       ? Number((error as { status?: unknown }).status)
       : NaN;
-  if (Number.isFinite(status) && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+  if (
+    Number.isFinite(status) &&
+    status >= 400 &&
+    status < 500 &&
+    status !== 408 &&
+    status !== 429
+  ) {
     return false;
   }
   return true;
@@ -179,33 +201,43 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   const deliver = (stopping: boolean) => {
     for (const { id, message } of inbox.take(stopping)) {
       const origin = id.startsWith(BRIEF_PREFIX)
-        ? "brief"
-        : id.startsWith("subagent:")
-          ? "report"
-          : "steering";
-      add(message.role === "user" ? { ...message, origin } : message);
-      write({ type: "steering-message", id, parts: [{ type: "text", text: messageText(message) }] });
+        ? 'brief'
+        : id.startsWith('subagent:')
+          ? 'report'
+          : 'steering';
+      add(message.role === 'user' ? { ...message, origin } : message);
+      write({
+        type: 'steering-message',
+        id,
+        parts: [{ type: 'text', text: messageText(message) }],
+      });
     }
   };
 
-  let finishReason: FinishReason = "other";
+  let finishReason: FinishReason = 'other';
   let awaitingClient = false;
   const firstStep = steps.length;
-  const timeToPause = () => options.pauseAt !== undefined && Date.now() >= options.pauseAt;
-  const pause = (pending?: LoopProgress["pending"]): LoopResult => ({
+  const timeToPause = () =>
+    options.pauseAt !== undefined && Date.now() >= options.pauseAt;
+  const pause = (pending?: LoopProgress['pending']): LoopResult => ({
     paused: true,
     messages,
     responseMessages,
     steps,
     pending,
     finishReason,
-    text: "",
+    text: '',
     awaitingClient: false,
   });
 
-  for (let stepNumber = firstStep; stepNumber < options.maxSteps; stepNumber++) {
+  for (
+    let stepNumber = firstStep;
+    stepNumber < options.maxSteps;
+    stepNumber++
+  ) {
     signal.throwIfAborted();
-    const pending = stepNumber === firstStep ? options.progress?.pending : undefined;
+    const pending =
+      stepNumber === firstStep ? options.progress?.pending : undefined;
     if (timeToPause()) {
       return pause(pending);
     }
@@ -225,7 +257,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     let step: LoopStep | undefined;
     if (pending) {
       step = pending.step;
-      const calls = step.content.filter((part) => part.type === "tool-call");
+      const calls = step.content.filter(part => part.type === 'tool-call');
       for (const call of calls.slice(pending.results.length)) {
         start(call);
       }
@@ -244,7 +276,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
           !executions.length &&
           stepNumber > firstStep &&
           timeToPause() &&
-          signal.reason?.name === "TimeoutError"
+          signal.reason?.name === 'TimeoutError'
         ) {
           return pause();
         }
@@ -255,18 +287,21 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       }
       options.onUsage?.(step.usage);
     }
-    const settled = [...(pending?.results ?? []), ...(await Promise.all(executions))];
+    const settled = [
+      ...(pending?.results ?? []),
+      ...(await Promise.all(executions)),
+    ];
     if (deferred) {
       return pause({ step, results: settled });
     }
-    const results = settled.filter((result) => result !== null);
-    write({ type: "finish-step" });
+    const results = settled.filter(result => result !== null);
+    write({ type: 'finish-step' });
 
     if (step.content.length) {
-      add({ role: "assistant", content: step.content });
+      add({ role: 'assistant', content: step.content });
     }
     if (results.length) {
-      add({ role: "tool", content: results });
+      add({ role: 'tool', content: results });
     }
     steps.push(step);
     finishReason = step.finishReason;
@@ -290,9 +325,19 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   }
 
   const last = steps.at(-1);
-  return { messages, responseMessages, steps, finishReason, text: last?.text ?? "", awaitingClient };
+  return {
+    messages,
+    responseMessages,
+    steps,
+    finishReason,
+    text: last?.text ?? '',
+    awaitingClient,
+  };
 
-  async function modelStep(stepNumber: number, start: (call: ToolCallPart) => void) {
+  async function modelStep(
+    stepNumber: number,
+    start: (call: ToolCallPart) => void,
+  ) {
     const prepared = (await options.prepareStep?.({ messages, steps })) ?? {};
     if (prepared.messages) {
       messages = prepared.messages;
@@ -312,38 +357,51 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
         reasoningEffort: options.reasoningEffort,
       }),
       input,
-      ...(definitions.length && { tools: definitions, tool_choice: prepared.toolChoice ?? "auto" }),
-      ...(options.maxOutputTokens && { max_output_tokens: options.maxOutputTokens }),
+      ...(definitions.length && {
+        tools: definitions,
+        tool_choice: prepared.toolChoice ?? 'auto',
+      }),
+      ...(options.maxOutputTokens && {
+        max_output_tokens: options.maxOutputTokens,
+      }),
     };
 
     if (timeToPause()) {
       return;
     }
-    write({ type: "start-step" });
+    write({ type: 'start-step' });
     for (let attempt = 0; ; attempt++) {
       let emittedOutput = false;
       let openReasoningId: string | null = null;
       const trackWrite = (chunk: UIChunk) => {
-        if (chunk.type === "text-delta") {
+        if (chunk.type === 'text-delta') {
           emittedOutput = true;
-        } else if (chunk.type === "reasoning-start") {
+        } else if (chunk.type === 'reasoning-start') {
           openReasoningId = chunk.id;
-        } else if (chunk.type === "reasoning-end" && openReasoningId === chunk.id) {
+        } else if (
+          chunk.type === 'reasoning-end' &&
+          openReasoningId === chunk.id
+        ) {
           openReasoningId = null;
         }
         write(chunk);
       };
       try {
         const events = await modelClient().stream(request, signal);
-        return await readStep(events, stepNumber, trackWrite, (call) => {
+        return await readStep(events, stepNumber, trackWrite, call => {
           emittedOutput = true;
           start(call);
         });
       } catch (error) {
         if (openReasoningId) {
-          write({ type: "reasoning-end", id: openReasoningId });
+          write({ type: 'reasoning-end', id: openReasoningId });
         }
-        if (signal.aborted || attempt >= STREAM_RETRIES || emittedOutput || !isRetryableStreamError(error)) {
+        if (
+          signal.aborted ||
+          attempt >= STREAM_RETRIES ||
+          emittedOutput ||
+          !isRetryableStreamError(error)
+        ) {
           throw error;
         }
         try {
@@ -360,26 +418,35 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   }
 
   async function execute(call: ToolCallPart): Promise<ToolResultPart | null> {
-    const tool = Object.hasOwn(tools, call.toolName) ? tools[call.toolName] : undefined;
+    const tool = Object.hasOwn(tools, call.toolName)
+      ? tools[call.toolName]
+      : undefined;
     const startedAt = Date.now();
     const reject = async (errorText: string) => {
       write({
-        type: "tool-input-error",
+        type: 'tool-input-error',
         toolCallId: call.toolCallId,
         toolName: call.toolName,
         input: call.input,
         errorText,
       });
-      await options.onToolEnd?.({ toolCall: call, executed: false, error: errorText, durationMs: 0 });
+      await options.onToolEnd?.({
+        toolCall: call,
+        executed: false,
+        error: errorText,
+        durationMs: 0,
+      });
       return {
-        type: "tool-result" as const,
+        type: 'tool-result' as const,
         toolCallId: call.toolCallId,
         toolName: call.toolName,
-        output: { type: "text" as const, value: errorText },
+        output: { type: 'text' as const, value: errorText },
       };
     };
     if (!tool) {
-      return reject(`No tool named ${call.toolName}. Use one of: ${Object.keys(tools).join(", ")}.`);
+      return reject(
+        `No tool named ${call.toolName}. Use one of: ${Object.keys(tools).join(', ')}.`,
+      );
     }
     let parsed = tool.inputSchema.safeParse(call.input);
     if (!parsed.success && options.repairInput) {
@@ -395,12 +462,12 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     if (!parsed.success) {
       const issues = parsed.error.issues
         .slice(0, 5)
-        .map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`)
-        .join("; ");
+        .map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`)
+        .join('; ');
       return reject(`Invalid input for ${call.toolName}: ${issues}`);
     }
     write({
-      type: "tool-input-available",
+      type: 'tool-input-available',
       toolCallId: call.toolCallId,
       toolName: call.toolName,
       input: parsed.data,
@@ -411,8 +478,15 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
 
     options.onToolStart?.(call);
     try {
-      const output = await tool.execute(parsed.data as never, { toolCallId: call.toolCallId, signal });
-      write({ type: "tool-output-available", toolCallId: call.toolCallId, output });
+      const output = await tool.execute(parsed.data as never, {
+        toolCallId: call.toolCallId,
+        signal,
+      });
+      write({
+        type: 'tool-output-available',
+        toolCallId: call.toolCallId,
+        output,
+      });
       await options.onToolEnd?.({
         toolCall: call,
         executed: true,
@@ -420,7 +494,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
         durationMs: Date.now() - startedAt,
       });
       return {
-        type: "tool-result",
+        type: 'tool-result',
         toolCallId: call.toolCallId,
         toolName: call.toolName,
         output: modelOutputOf(tool, output, call.toolCallId),
@@ -430,7 +504,11 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
         throw error;
       }
       const errorText = errorMessage(error, String(error));
-      write({ type: "tool-output-error", toolCallId: call.toolCallId, errorText });
+      write({
+        type: 'tool-output-error',
+        toolCallId: call.toolCallId,
+        errorText,
+      });
       await options.onToolEnd?.({
         toolCall: call,
         executed: true,
@@ -438,10 +516,10 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
         durationMs: Date.now() - startedAt,
       });
       return {
-        type: "tool-result",
+        type: 'tool-result',
         toolCallId: call.toolCallId,
         toolName: call.toolName,
-        output: { type: "text", value: `The tool failed: ${errorText}` },
+        output: { type: 'text', value: `The tool failed: ${errorText}` },
       };
     }
   }
@@ -468,69 +546,83 @@ async function readStep(
 ): Promise<LoopStep> {
   const content: AssistantPart[] = [];
   const callIds = new Map<string, string>();
-  let modelId = "";
+  let modelId = '';
   let usage = EMPTY_USAGE;
   let incomplete: boolean | undefined;
-  let text = "";
+  let text = '';
 
   for await (const event of events) {
     switch (event.type) {
-      case "response.created":
+      case 'response.created':
         modelId = event.response.model;
         break;
-      case "response.output_item.added": {
+      case 'response.output_item.added': {
         const item = event.item;
-        if (item.type === "reasoning") {
-          write({ type: "reasoning-start", id: item.id });
-        } else if (item.type === "message") {
-          write({ type: "text-start", id: item.id });
-        } else if (item.type === "function_call") {
+        if (item.type === 'reasoning') {
+          write({ type: 'reasoning-start', id: item.id });
+        } else if (item.type === 'message') {
+          write({ type: 'text-start', id: item.id });
+        } else if (item.type === 'function_call') {
           callIds.set(item.id ?? item.call_id, item.call_id);
-          write({ type: "tool-input-start", toolCallId: item.call_id, toolName: item.name });
+          write({
+            type: 'tool-input-start',
+            toolCallId: item.call_id,
+            toolName: item.name,
+          });
         }
         break;
       }
-      case "response.reasoning_summary_part.added":
+      case 'response.reasoning_summary_part.added':
         if (event.summary_index > 0) {
-          write({ type: "reasoning-delta", id: event.item_id, delta: "\n\n" });
+          write({ type: 'reasoning-delta', id: event.item_id, delta: '\n\n' });
         }
         break;
-      case "response.reasoning_summary_text.delta":
-        write({ type: "reasoning-delta", id: event.item_id, delta: event.delta });
+      case 'response.reasoning_summary_text.delta':
+        write({
+          type: 'reasoning-delta',
+          id: event.item_id,
+          delta: event.delta,
+        });
         break;
-      case "response.output_text.delta":
-        write({ type: "text-delta", id: event.item_id, delta: event.delta });
+      case 'response.output_text.delta':
+        write({ type: 'text-delta', id: event.item_id, delta: event.delta });
         break;
-      case "response.function_call_arguments.delta": {
+      case 'response.function_call_arguments.delta': {
         const toolCallId = callIds.get(event.item_id);
         if (toolCallId) {
-          write({ type: "tool-input-delta", toolCallId, inputTextDelta: event.delta });
+          write({
+            type: 'tool-input-delta',
+            toolCallId,
+            inputTextDelta: event.delta,
+          });
         }
         break;
       }
-      case "response.output_item.done": {
+      case 'response.output_item.done': {
         const item = event.item;
-        if (item.type === "reasoning") {
-          const summary = item.summary.map((part) => part.text).join("\n\n");
+        if (item.type === 'reasoning') {
+          const summary = item.summary.map(part => part.text).join('\n\n');
           content.push({
-            type: "reasoning",
+            type: 'reasoning',
             id: item.id,
             text: summary,
-            ...(item.encrypted_content && { encrypted: item.encrypted_content }),
+            ...(item.encrypted_content && {
+              encrypted: item.encrypted_content,
+            }),
           });
-          write({ type: "reasoning-end", id: item.id });
-        } else if (item.type === "message") {
+          write({ type: 'reasoning-end', id: item.id });
+        } else if (item.type === 'message') {
           const itemText = item.content
-            .map((part) => (part.type === "output_text" ? part.text : ""))
-            .join("");
+            .map(part => (part.type === 'output_text' ? part.text : ''))
+            .join('');
           if (itemText) {
-            content.push({ type: "text", text: itemText });
+            content.push({ type: 'text', text: itemText });
           }
           text += itemText;
-          write({ type: "text-end", id: item.id });
-        } else if (item.type === "function_call") {
+          write({ type: 'text-end', id: item.id });
+        } else if (item.type === 'function_call') {
           const call: ToolCallPart = {
-            type: "tool-call",
+            type: 'tool-call',
             toolCallId: item.call_id,
             toolName: item.name,
             input: parseArguments(item.arguments),
@@ -540,8 +632,8 @@ async function readStep(
         }
         break;
       }
-      case "response.completed":
-      case "response.incomplete": {
+      case 'response.completed':
+      case 'response.incomplete': {
         const reported = event.response.usage;
         if (reported) {
           const cached = reported.input_tokens_details?.cached_tokens ?? 0;
@@ -549,29 +641,32 @@ async function readStep(
             inputTokens: Math.max(0, reported.input_tokens - cached),
             cachedInputTokens: cached,
             outputTokens: reported.output_tokens,
-            reasoningTokens: reported.output_tokens_details?.reasoning_tokens ?? 0,
+            reasoningTokens:
+              reported.output_tokens_details?.reasoning_tokens ?? 0,
           };
         }
         modelId = event.response.model || modelId;
-        incomplete = event.type === "response.incomplete";
+        incomplete = event.type === 'response.incomplete';
         break;
       }
-      case "response.failed":
-        throw new Error(event.response.error?.message ?? "The model failed to respond.");
-      case "error":
-        throw new Error(event.message || "The model stream failed.");
+      case 'response.failed':
+        throw new Error(
+          event.response.error?.message ?? 'The model failed to respond.',
+        );
+      case 'error':
+        throw new Error(event.message || 'The model stream failed.');
     }
   }
 
   if (incomplete === undefined) {
-    throw new Error("The model stream ended before completion.");
+    throw new Error('The model stream ended before completion.');
   }
-  const hasCalls = content.some((part) => part.type === "tool-call");
+  const hasCalls = content.some(part => part.type === 'tool-call');
   return {
     stepNumber,
     modelId,
     content,
-    finishReason: hasCalls ? "tool-calls" : incomplete ? "length" : "stop",
+    finishReason: hasCalls ? 'tool-calls' : incomplete ? 'length' : 'stop',
     usage,
     text,
   };
@@ -584,12 +679,12 @@ export async function generate(options: {
   prompt: string;
   maxOutputTokens?: number;
   signal?: AbortSignal;
-  onUsage?: LoopOptions["onUsage"];
+  onUsage?: LoopOptions['onUsage'];
 }) {
   const result = await runLoop({
     purpose: options.purpose,
     instructions: options.instructions,
-    messages: [{ role: "user", content: options.prompt }],
+    messages: [{ role: 'user', content: options.prompt }],
     tools: {},
     maxSteps: 1,
     maxOutputTokens: options.maxOutputTokens,

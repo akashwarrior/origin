@@ -1,12 +1,21 @@
-"use client";
+'use client';
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { confirmLeave } from "@/components/session/unsaved-changes";
-import { useTheme } from "next-themes";
-import { ReviewIcon, MoonIcon, SettingsIcon, SquarePenIcon, SunIcon } from "@/components/common/contour";
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { confirmLeave } from '@/components/session/unsaved-changes';
+import { useTheme } from 'next-themes';
+import {
+  ReviewIcon,
+  MoonIcon,
+  SettingsIcon,
+  SquarePenIcon,
+  SunIcon,
+} from '@/components/common/contour';
 
-import { SessionStatusIcon, sessionStatusLabel } from "@/components/common/session-status";
+import {
+  SessionStatusIcon,
+  sessionStatusLabel,
+} from '@/components/common/session-status';
 import {
   Command,
   CommandDialog,
@@ -17,9 +26,9 @@ import {
   CommandList,
   CommandSeparator,
   CommandShortcut,
-} from "@/components/ui/command";
-import { useAgentSessionSearch } from "@/hooks/use-sessions";
-import { timeAgo } from "@/lib/sessions/time";
+} from '@/components/ui/command';
+import { useAgentSessionSearch } from '@/hooks/use-sessions';
+import { timeAgo } from '@/lib/sessions/time';
 
 /** Jump to any session or action. Opens with Ctrl/⌘+K or the sidebar's search button. */
 export function CommandMenu({
@@ -31,8 +40,8 @@ export function CommandMenu({
 }) {
   const router = useRouter();
   const { resolvedTheme, setTheme } = useTheme();
-  const [search, setSearch] = useState("");
-  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 200);
@@ -69,29 +78,43 @@ export function CommandMenu({
           placeholder="Search sessions and actions…"
         />
         <CommandList className="min-h-0 max-h-[min(18rem,calc(100dvh-6rem))]">
-          {sessions.isError && !sessions.isFetchNextPageError && query === search.trim() ? (
-            <CommandItem forceMount disabled={sessions.isFetching} onSelect={() => void sessions.refetch()}>
-              {sessions.isFetching ? "Retrying…" : "Couldn’t load sessions. Retry"}
+          {sessions.isError &&
+          !sessions.isFetchNextPageError &&
+          query === search.trim() ? (
+            <CommandItem
+              forceMount
+              disabled={sessions.isFetching}
+              onSelect={() => void sessions.refetch()}
+            >
+              {sessions.isFetching
+                ? 'Retrying…'
+                : 'Couldn’t load sessions. Retry'}
             </CommandItem>
           ) : (
             <CommandEmpty>
-              {sessions.isLoading || query !== search.trim() ? "Searching…" : "Nothing found."}
+              {sessions.isLoading || query !== search.trim()
+                ? 'Searching…'
+                : 'Nothing found.'}
             </CommandEmpty>
           )}
           <CommandGroup heading="Actions">
-            <CommandItem onSelect={() => navigate("/")}>
+            <CommandItem onSelect={() => navigate('/')}>
               <SquarePenIcon />
               New session
             </CommandItem>
-            <CommandItem onSelect={() => navigate("/review")}>
+            <CommandItem onSelect={() => navigate('/review')}>
               <ReviewIcon />
               Review pull requests
             </CommandItem>
-            <CommandItem onSelect={() => navigate("/settings/general")}>
+            <CommandItem onSelect={() => navigate('/settings/general')}>
               <SettingsIcon />
               Settings
             </CommandItem>
-            <CommandItem onSelect={() => run(() => setTheme(resolvedTheme === "dark" ? "light" : "dark"))}>
+            <CommandItem
+              onSelect={() =>
+                run(() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark'))
+              }
+            >
               <SunIcon className="hidden dark:block" />
               <MoonIcon className="dark:hidden" />
               Toggle theme
@@ -103,16 +126,20 @@ export function CommandMenu({
               <CommandSeparator />
 
               <CommandGroup heading="Sessions">
-                {sessions.data!.map((session) => (
+                {sessions.data!.map(session => (
                   <CommandItem
                     key={session.id}
                     value={`${session.title} ${session.id}`}
                     onSelect={() => navigate(`/sessions/${session.id}`)}
                   >
-                    <SessionStatusIcon status={session.status} unread={!!session.unreadRunId} />
+                    <SessionStatusIcon
+                      status={session.status}
+                      unread={!!session.unreadRunId}
+                    />
                     <span className="truncate">{session.title}</span>
                     <CommandShortcut className="tracking-normal">
-                      {sessionStatusLabel(session.status)} · {timeAgo(session.updatedAt)}
+                      {sessionStatusLabel(session.status)} ·{' '}
+                      {timeAgo(session.updatedAt)}
                     </CommandShortcut>
                   </CommandItem>
                 ))}
@@ -123,10 +150,10 @@ export function CommandMenu({
                     onSelect={() => void sessions.fetchNextPage()}
                   >
                     {sessions.isFetchingNextPage
-                      ? "Loading…"
+                      ? 'Loading…'
                       : sessions.isFetchNextPageError
-                        ? "Couldn’t load more. Retry"
-                        : "Load more sessions"}
+                        ? 'Couldn’t load more. Retry'
+                        : 'Load more sessions'}
                   </CommandItem>
                 )}
               </CommandGroup>

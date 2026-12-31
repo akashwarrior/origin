@@ -1,18 +1,18 @@
-import path from "node:path";
+import path from 'node:path';
 
-import type { ModelMessage } from "@/ai/model/messages";
+import type { ModelMessage } from '@/ai/model/messages';
 
-import { runAgent, type HarnessFeatures, type Scorecard } from "@/ai/agent";
-import { Inbox } from "@/ai/loop";
-import { LocalSubagents } from "@/ai/subagents";
-import { agentInstructions, turnContext } from "@/ai/context/instructions";
-import { FILE_CHANGE_TOOLS } from "@/ai/tools/machine";
-import type { TraceLogger } from "@/ai/trace-logger";
-import { startMachine } from "./machine";
-import { parseChecks, type Task } from "./tasks";
-import { errorMessage } from "@/lib/utils";
+import { runAgent, type HarnessFeatures, type Scorecard } from '@/ai/agent';
+import { Inbox } from '@/ai/loop';
+import { LocalSubagents } from '@/ai/subagents';
+import { agentInstructions, turnContext } from '@/ai/context/instructions';
+import { FILE_CHANGE_TOOLS } from '@/ai/tools/machine';
+import type { TraceLogger } from '@/ai/trace-logger';
+import { startMachine } from './machine';
+import { parseChecks, type Task } from './tasks';
+import { errorMessage } from '@/lib/utils';
 
-export type Mode = "agent" | "oracle" | "none";
+export type Mode = 'agent' | 'oracle' | 'none';
 
 export type TrialResult = {
   task: string;
@@ -37,7 +37,13 @@ export type TrialResult = {
   /** Time spent running tools, summed (they can overlap). */
   toolMs: number;
   /** Each model call's input and how much of it the provider served from its cache. */
-  stepUsage: Array<{ input: number; cached: number; output: number; text: number; toolCalls: number }>;
+  stepUsage: Array<{
+    input: number;
+    cached: number;
+    output: number;
+    text: number;
+    toolCalls: number;
+  }>;
   /** Every failed or rejected tool call. */
   toolFailures: Array<{ tool: string; code: string }>;
   finishReason?: string;
@@ -50,7 +56,11 @@ const TRIAL_TIMEOUT_MS = 20 * 60_000;
 const SESSION = `# This session
 An evaluation machine without network access. Nobody will answer questions, so make reasonable choices yourself and finish the task.`;
 
-type Event = { afterCheck: boolean; event: string; data: Record<string, unknown> };
+type Event = {
+  afterCheck: boolean;
+  event: string;
+  data: Record<string, unknown>;
+};
 
 /** Reports from subagents can wake the agent this many times per turn, at most. */
 const MAX_WAKES = 8;
@@ -70,7 +80,11 @@ export async function runTrial(
     return {
       write: async (event: string, payload: unknown) => {
         const data = (payload ?? {}) as Record<string, unknown>;
-        if (mainRun && event === "generation.steered" && data.detail === "completion-check") {
+        if (
+          mainRun &&
+          event === 'generation.steered' &&
+          data.detail === 'completion-check'
+        ) {
           afterCheck = true;
         }
         events.push({ event, data, afterCheck });
@@ -98,19 +112,24 @@ export async function runTrial(
   };
   try {
     machine = await startMachine();
-    await machine.copyIn(path.join(task.dir, "setup.sh"), "/tmp/setup.sh");
-    const setup = await machine.sh("bash -e /tmp/setup.sh && rm /tmp/setup.sh");
+    await machine.copyIn(path.join(task.dir, 'setup.sh'), '/tmp/setup.sh');
+    const setup = await machine.sh('bash -e /tmp/setup.sh && rm /tmp/setup.sh');
     if (setup.exitCode !== 0) {
       throw new Error(`Setup failed: ${setup.output.slice(-500)}`);
     }
 
-    if (mode === "oracle") {
-      await machine.copyIn(path.join(task.dir, "reference.sh"), "/tmp/reference.sh");
-      const reference = await machine.sh("bash -e /tmp/reference.sh && rm /tmp/reference.sh");
+    if (mode === 'oracle') {
+      await machine.copyIn(
+        path.join(task.dir, 'reference.sh'),
+        '/tmp/reference.sh',
+      );
+      const reference = await machine.sh(
+        'bash -e /tmp/reference.sh && rm /tmp/reference.sh',
+      );
       if (reference.exitCode !== 0) {
         throw new Error(`Reference failed: ${reference.output.slice(-500)}`);
       }
-    } else if (mode === "agent") {
+    } else if (mode === 'agent') {
       // Each turn is a run, as in a session: the next starts from where the last one's context ended.
       const signal = AbortSignal.timeout(TRIAL_TIMEOUT_MS);
       let history: ModelMessage[] = [];
@@ -123,7 +142,8 @@ export async function runTrial(
             logger: trialLogger(false),
             signal,
             promptCacheKey,
-            onUsage: (card) => (result.scorecard = addScorecards(result.scorecard, card)),
+            onUsage: card =>
+              (result.scorecard = addScorecards(result.scorecard, card)),
           })
         : null;
       const instructions = await agentInstructions(machine.env);
@@ -137,9 +157,9 @@ export async function runTrial(
             env: { ...machine.env, subagents: subagents?.host },
             messages: [
               ...history,
-              ...next.map((content) => ({
-                role: "user" as const,
-                ...(wake > 0 && { origin: "report" as const }),
+              ...next.map(content => ({
+                role: 'user' as const,
+                ...(wake > 0 && { origin: 'report' as const }),
                 content,
               })),
             ],
@@ -156,7 +176,7 @@ export async function runTrial(
           result.scorecard = addScorecards(result.scorecard, outcome.scorecard);
           history = outcome.finalMessages;
           if (outcome.generationFailed) {
-            throw new Error("The model call failed during the trial.");
+            throw new Error('The model call failed during the trial.');
           }
           if (!subagents) {
             break;
@@ -170,11 +190,16 @@ export async function runTrial(
     }
 
     // The graders arrive only now, so the agent never saw them.
-    await machine.copyIn(path.join(task.dir, "grade"), "/grader");
-    await machine.copyIn(path.join(import.meta.dirname, "regression.sh"), "/grader/regression.sh");
-    const graded = await machine.sh("bash /grader/grade.sh");
+    await machine.copyIn(path.join(task.dir, 'grade'), '/grader');
+    await machine.copyIn(
+      path.join(import.meta.dirname, 'regression.sh'),
+      '/grader/regression.sh',
+    );
+    const graded = await machine.sh('bash /grader/grade.sh');
     if (graded.exitCode !== 0) {
-      throw new Error(`Grader exited ${graded.exitCode}: ${graded.output.slice(-500)}`);
+      throw new Error(
+        `Grader exited ${graded.exitCode}: ${graded.output.slice(-500)}`,
+      );
     }
     result.checks = parseChecks(graded.output, task.checks);
     result.checksPassed = Object.values(result.checks).filter(Boolean).length;
@@ -186,35 +211,46 @@ export async function runTrial(
   }
 
   result.stepUsage = events
-    .filter((e) => e.event === "generation.step")
-    .map((e) => ({
+    .filter(e => e.event === 'generation.step')
+    .map(e => ({
       input: Number(e.data.reportedInputTokens ?? 0),
       cached: Number(e.data.cachedInputTokens ?? 0),
       output: Number(e.data.outputTokens ?? 0),
       text: Number(e.data.textCharacters ?? 0),
       toolCalls: Number(e.data.toolCalls ?? 0),
     }));
-  result.toolFailures = events.flatMap((e) => {
-    if (e.event === "tool.call_rejected") {
-      return [{ tool: String(e.data.toolName), code: "INVALID_INPUT" }];
+  result.toolFailures = events.flatMap(e => {
+    if (e.event === 'tool.call_rejected') {
+      return [{ tool: String(e.data.toolName), code: 'INVALID_INPUT' }];
     }
-    if (e.event === "tool.execution_finished" && e.data.status === "error") {
-      return [{ tool: String(e.data.toolName), code: String(e.data.errorCode ?? "FAILED") }];
+    if (e.event === 'tool.execution_finished' && e.data.status === 'error') {
+      return [
+        {
+          tool: String(e.data.toolName),
+          code: String(e.data.errorCode ?? 'FAILED'),
+        },
+      ];
     }
     return [];
   });
-  const steps = result.stepUsage.map((s) => s.input);
+  const steps = result.stepUsage.map(s => s.input);
   result.firstStepInputTokens = steps[0];
   result.peakInputTokens = steps.length ? Math.max(...steps) : undefined;
-  result.compactions = events.filter((e) => e.event === "context.compacted").length;
-  result.prunes = events.filter((e) => e.event === "context.pruned").length;
+  result.compactions = events.filter(
+    e => e.event === 'context.compacted',
+  ).length;
+  result.prunes = events.filter(e => e.event === 'context.pruned').length;
   for (const e of events) {
-    if (e.event === "generation.steered") {
-      result.steered.push(String(e.data.detail).split(":")[0]);
+    if (e.event === 'generation.steered') {
+      result.steered.push(String(e.data.detail).split(':')[0]);
     }
-    if (e.event === "tool.execution_finished") {
+    if (e.event === 'tool.execution_finished') {
       result.toolMs += Number(e.data.durationMs ?? 0);
-      if (e.afterCheck && e.data.status === "success" && FILE_CHANGE_TOOLS.has(String(e.data.toolName))) {
+      if (
+        e.afterCheck &&
+        e.data.status === 'success' &&
+        FILE_CHANGE_TOOLS.has(String(e.data.toolName))
+      ) {
         result.changesAfterCheck += 1;
       }
     }
@@ -228,6 +264,9 @@ function addScorecards(a: Scorecard | undefined, b: Scorecard): Scorecard {
     return { ...b };
   }
   return Object.fromEntries(
-    Object.entries(b).map(([key, value]) => [key, a[key as keyof Scorecard] + value]),
+    Object.entries(b).map(([key, value]) => [
+      key,
+      a[key as keyof Scorecard] + value,
+    ]),
   ) as Scorecard;
 }

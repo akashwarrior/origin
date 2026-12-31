@@ -1,4 +1,4 @@
-import { BRAND } from "@/lib/brand";
+import { BRAND } from '@/lib/brand';
 
 /**
  * The agent's system prompt. Only what the model can't infer: the product, the machine, and

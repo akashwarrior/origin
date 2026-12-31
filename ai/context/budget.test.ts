@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from 'vitest';
 
 import {
   budgetFor,
@@ -7,13 +7,13 @@ import {
   isValidCompactAt,
   MAX_COMPACT_AT,
   MODEL_CONTEXT_WINDOW,
-} from "@/ai/context/budget";
+} from '@/ai/context/budget';
 
 it("keeps today's budget at the default threshold", () => {
   expect(budgetFor(DEFAULT_COMPACT_AT)).toEqual(CONTEXT_BUDGET);
 });
 
-it("scales the stages with the threshold", () => {
+it('scales the stages with the threshold', () => {
   const small = budgetFor(100_000);
   expect(small).toMatchObject({
     compactAt: 100_000,
@@ -26,10 +26,17 @@ it("scales the stages with the threshold", () => {
   expect(late.pruneAt).toBeGreaterThan(CONTEXT_BUDGET.pruneAt);
 });
 
-it("accepts whole numbers from the minimum up to the window less room for the reply", () => {
+it('accepts whole numbers from the minimum up to the window less room for the reply', () => {
   expect(MAX_COMPACT_AT).toBeLessThan(MODEL_CONTEXT_WINDOW - 60_000);
   expect([50_000, 400_000, MAX_COMPACT_AT].every(isValidCompactAt)).toBe(true);
   expect(
-    [49_999, MAX_COMPACT_AT + 1, MODEL_CONTEXT_WINDOW, 250_000.5, "250000", null].some(isValidCompactAt),
+    [
+      49_999,
+      MAX_COMPACT_AT + 1,
+      MODEL_CONTEXT_WINDOW,
+      250_000.5,
+      '250000',
+      null,
+    ].some(isValidCompactAt),
   ).toBe(false);
 });

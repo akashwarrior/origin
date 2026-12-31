@@ -1,11 +1,11 @@
-"use client";
+'use client';
 
-import { useReducedMotionConfig } from "motion/react";
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useReducedMotionConfig } from 'motion/react';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState, type ReactNode } from 'react';
 
-import { NumberFlow } from "@/components/ui/number-flow";
-import { Button } from "@/components/ui/button";
+import { NumberFlow } from '@/components/ui/number-flow';
+import { Button } from '@/components/ui/button';
 import {
   Trace,
   TraceCollapsible,
@@ -14,11 +14,15 @@ import {
   TraceDescription,
   TraceLine,
   TraceTitle,
-} from "@/components/ui/trace";
-import type { ActivityMarker, ChatPart, Segment } from "@/lib/project-chat/activity";
-import type { FailedChatRun } from "@/lib/project-chat/protocol";
-import { fetchJson, keys } from "@/lib/queries";
-import { cn } from "cn";
+} from '@/components/ui/trace';
+import type {
+  ActivityMarker,
+  ChatPart,
+  Segment,
+} from '@/lib/project-chat/activity';
+import type { FailedChatRun } from '@/lib/project-chat/protocol';
+import { fetchJson, keys } from '@/lib/queries';
+import { cn } from 'cn';
 
 /** "12s" or "3m 4s", with each number rolling as it changes. */
 function Elapsed({ milliseconds }: { milliseconds: number }) {
@@ -28,7 +32,14 @@ function Elapsed({ milliseconds }: { milliseconds: number }) {
 
   return (
     <span className="inline-flex tabular-nums">
-      {minutes > 0 && <NumberFlow animated={!reduceMotion} value={minutes} suffix="m" className="mr-1" />}
+      {minutes > 0 && (
+        <NumberFlow
+          animated={!reduceMotion}
+          value={minutes}
+          suffix="m"
+          className="mr-1"
+        />
+      )}
       <NumberFlow animated={!reduceMotion} value={total % 60} suffix="s" />
     </span>
   );
@@ -47,13 +58,13 @@ function LiveElapsed({ since }: { since: number }) {
 /** A finished run's steps, by group; loaded once, when one of its groups is first opened. */
 function useRunGroups(projectId: string, runId: string, enabled: boolean) {
   return useQuery({
-    queryKey: keys.agentSession(projectId, "run", runId),
+    queryKey: keys.agentSession(projectId, 'run', runId),
     enabled,
     staleTime: Infinity,
     queryFn: ({ signal }) =>
       fetchJson<{ groups: ChatPart[][] }>(
         `/api/projects/${projectId}/chat/runs/${runId}/activity`,
-        "Couldn’t load run activity",
+        'Couldn’t load run activity',
         signal,
       ),
   });
@@ -79,7 +90,7 @@ function StepsDisclosure({
   live: boolean;
   title: string;
   description?: ReactNode;
-  status?: "running" | "error";
+  status?: 'running' | 'error';
   parts?: ChatPart[];
   loading?: boolean;
   failedToLoad?: boolean;
@@ -93,7 +104,7 @@ function StepsDisclosure({
   return (
     <TraceCollapsible
       open={live || open}
-      onOpenChange={(next) => {
+      onOpenChange={next => {
         setOpen(next);
         onOpenChange?.(next);
       }}
@@ -107,8 +118,8 @@ function StepsDisclosure({
 
       <TraceCollapsibleContent
         className={cn(
-          "relative overflow-y-auto max-h-[40vh] flex scrollbar-thumb-accent",
-          live ? "flex-col-reverse" : "flex-col scroll-fade",
+          'relative overflow-y-auto max-h-[40vh] flex scrollbar-thumb-accent',
+          live ? 'flex-col-reverse' : 'flex-col scroll-fade',
         )}
       >
         <Trace className="py-1 pr-2">
@@ -116,15 +127,24 @@ function StepsDisclosure({
           {parts?.length ? (
             renderParts(parts)
           ) : failedToLoad ? (
-            <Button variant="ghost" size="xs" onClick={onRetry} className="w-fit">
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={onRetry}
+              className="w-fit"
+            >
               <TraceLine status="error">
                 <TraceTitle>Couldn’t load the steps. Retry</TraceTitle>
               </TraceLine>
             </Button>
           ) : leading && !live && !loading ? null : (
-            <TraceLine status={live || loading ? "running" : "pending"}>
+            <TraceLine status={live || loading ? 'running' : 'pending'}>
               <TraceTitle>
-                {live ? "Getting started" : loading ? "Loading the steps" : "No saved steps"}
+                {live
+                  ? 'Getting started'
+                  : loading
+                    ? 'Loading the steps'
+                    : 'No saved steps'}
               </TraceTitle>
             </TraceLine>
           )}
@@ -146,41 +166,47 @@ export function WorkGroup({
   leading,
 }: {
   projectId: string;
-  segment: Extract<Segment, { type: "work" }>;
+  segment: Extract<Segment, { type: 'work' }>;
   /** The run the group belongs to. */
-  run?: ActivityMarker["data"];
+  run?: ActivityMarker['data'];
   renderParts: (parts: ChatPart[]) => ReactNode;
   /** Shown before the group's own steps: the subagent reports that woke the run. */
   leading?: ReactNode;
 }) {
   const [opened, setOpened] = useState(false);
-  const history = useRunGroups(projectId, segment.runId, segment.lazy && opened);
+  const history = useRunGroups(
+    projectId,
+    segment.runId,
+    segment.lazy && opened,
+  );
   const live = run?.finishedAt === null;
   if (!segment.lazy && segment.parts.length === 1 && !leading && !live) {
     return renderParts(segment.parts);
   }
-  const parts = segment.lazy ? history.data?.groups[segment.group] : segment.parts;
+  const parts = segment.lazy
+    ? history.data?.groups[segment.group]
+    : segment.parts;
   const finished = run?.finishedAt ?? null;
   const timed = segment.group === 0 && run && finished !== null;
   return (
     <StepsDisclosure
       live={live}
-      title={live ? "Working for" : timed ? "Worked for" : "Worked"}
+      title={live ? 'Working for' : timed ? 'Worked for' : 'Worked'}
       description={
         live ? (
           <LiveElapsed since={run.startedAt} />
         ) : timed ? (
           <Elapsed milliseconds={finished - run.startedAt} />
         ) : (
-          `${segment.count} ${segment.count === 1 ? "step" : "steps"}`
+          `${segment.count} ${segment.count === 1 ? 'step' : 'steps'}`
         )
       }
-      status={live ? "running" : undefined}
+      status={live ? 'running' : undefined}
       parts={parts}
       loading={segment.lazy && history.isPending}
       failedToLoad={history.isError}
       onRetry={() => void history.refetch()}
-      onOpenChange={(open) => open && setOpened(true)}
+      onOpenChange={open => open && setOpened(true)}
       leading={leading}
       renderParts={renderParts}
     />
@@ -202,18 +228,18 @@ export function FailedRunActivity({
   if (!run.steps) {
     return null;
   }
-  const stopped = run.status === "STOPPED";
+  const stopped = run.status === 'STOPPED';
   return (
     <StepsDisclosure
       live={false}
-      title={stopped ? "Stopped after" : "Failed after"}
+      title={stopped ? 'Stopped after' : 'Failed after'}
       description={<Elapsed milliseconds={run.finishedAt - run.startedAt} />}
-      status={stopped ? undefined : "error"}
+      status={stopped ? undefined : 'error'}
       parts={history.data?.groups.flat()}
       loading={history.isPending && opened}
       failedToLoad={history.isError}
       onRetry={() => void history.refetch()}
-      onOpenChange={(open) => open && setOpened(true)}
+      onOpenChange={open => open && setOpened(true)}
       renderParts={renderParts}
     />
   );

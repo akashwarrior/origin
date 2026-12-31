@@ -1,7 +1,9 @@
-export const usesDaytona = process.env.NODE_ENV === "production";
+export const usesDaytona = process.env.NODE_ENV === 'production';
 export const machineName = (projectId: string) => `agent-session-${projectId}`;
-export const readyKey = (name: string) => "origin:machine:ready:" + name;
-export const IDLE_SLEEP_MS = Number(process.env.MACHINE_IDLE_SLEEP_MS || 10 * 60_000);
+export const readyKey = (name: string) => 'origin:machine:ready:' + name;
+export const IDLE_SLEEP_MS = Number(
+  process.env.MACHINE_IDLE_SLEEP_MS || 10 * 60_000,
+);
 
 // Check expiry on read too, since a serverless instance can freeze between requests.
 export function workspaceCache<T>(ttlMs: number) {
@@ -29,23 +31,26 @@ export function workspaceCache<T>(ttlMs: number) {
   };
 }
 
-export function waitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+export function waitWithSignal<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
   if (!signal) {
     return promise;
   }
   if (signal.aborted) {
-    return Promise.reject(signal.reason ?? new Error("Cancelled"));
+    return Promise.reject(signal.reason ?? new Error('Cancelled'));
   }
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason ?? new Error("Cancelled"));
-    signal.addEventListener("abort", onAbort, { once: true });
+    const onAbort = () => reject(signal.reason ?? new Error('Cancelled'));
+    signal.addEventListener('abort', onAbort, { once: true });
     promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
+      value => {
+        signal.removeEventListener('abort', onAbort);
         resolve(value);
       },
-      (error) => {
-        signal.removeEventListener("abort", onAbort);
+      error => {
+        signal.removeEventListener('abort', onAbort);
         reject(error);
       },
     );

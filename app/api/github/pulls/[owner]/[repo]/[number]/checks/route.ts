@@ -1,9 +1,9 @@
-import { userToken } from "@/lib/github/app.server";
-import { checkNodes, parseCheck, type CheckContext } from "@/lib/github/checks";
-import { githubGraphql } from "@/lib/github/client.server";
-import { graphPullState } from "@/lib/github/pull-state";
-import { pullRoute } from "@/lib/github/pull-route.server";
-import { HttpError } from "@/lib/http.server";
+import { userToken } from '@/lib/github/app.server';
+import { checkNodes, parseCheck, type CheckContext } from '@/lib/github/checks';
+import { githubGraphql } from '@/lib/github/client.server';
+import { graphPullState } from '@/lib/github/pull-state';
+import { pullRoute } from '@/lib/github/pull-route.server';
+import { HttpError } from '@/lib/http.server';
 
 const query = `query PullChecks($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
@@ -18,7 +18,7 @@ const query = `query PullChecks($owner: String!, $repo: String!, $number: Int!) 
 
 type Pull = {
   title: string;
-  state: "OPEN" | "CLOSED" | "MERGED";
+  state: 'OPEN' | 'CLOSED' | 'MERGED';
   isDraft: boolean;
   headRefOid: string;
   mergeable: string;
@@ -36,7 +36,9 @@ type Pull = {
 };
 
 export const GET = pullRoute(async ({ userId, ref, request }) => {
-  const result = await githubGraphql<{ repository: { pullRequest: Pull | null } | null }>(
+  const result = await githubGraphql<{
+    repository: { pullRequest: Pull | null } | null;
+  }>(
     await userToken(userId),
     query,
     { owner: ref.owner, repo: ref.repo, number: ref.number },
@@ -44,14 +46,14 @@ export const GET = pullRoute(async ({ userId, ref, request }) => {
   );
   const pr = result.repository?.pullRequest;
   if (!pr) {
-    throw new HttpError(404, "Pull request unavailable");
+    throw new HttpError(404, 'Pull request unavailable');
   }
   const rollup = pr.commits.nodes[0]?.commit.statusCheckRollup;
   return Response.json({
     title: pr.title,
     state: graphPullState(pr),
     headSha: pr.headRefOid,
-    conflict: pr.mergeable === "CONFLICTING",
+    conflict: pr.mergeable === 'CONFLICTING',
     review: pr.reviewDecision,
     ci: rollup?.state ?? null,
     checks: rollup?.contexts.nodes.map(parseCheck) ?? [],

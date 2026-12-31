@@ -1,5 +1,5 @@
-import type { AgentEnvironment } from "@/ai/environment";
-import { browser } from "./browser";
+import type { AgentEnvironment } from '@/ai/environment';
+import { browser } from './browser';
 import {
   type AttachImage,
   editFile,
@@ -10,12 +10,12 @@ import {
   shell,
   stopProcess,
   writeFile,
-} from "./machine";
-import { requestUserInput, type UserInputResponse } from "./request-user-input";
-import { openPullRequest, remember, updatePlan } from "./session";
-import { messageSubagent, stopSubagent, subagent } from "./subagent";
-import type { AgentTool, ToolSet as AgentToolSet } from "./tool";
-import { webSearch } from "./web";
+} from './machine';
+import { requestUserInput, type UserInputResponse } from './request-user-input';
+import { openPullRequest, remember, updatePlan } from './session';
+import { messageSubagent, stopSubagent, subagent } from './subagent';
+import type { AgentTool, ToolSet as AgentToolSet } from './tool';
+import { webSearch } from './web';
 
 /**
  * Orders the tool calls of a run. The model can ask for several tools in one step, and they may run
@@ -40,12 +40,15 @@ function callOrder() {
       ...tool,
       execute: (input, options) => {
         const turn = changes ? everything : lastChange;
-        const { promise: settled, resolve: finish } = Promise.withResolvers<void>();
+        const { promise: settled, resolve: finish } =
+          Promise.withResolvers<void>();
         everything = Promise.all([everything, settled]);
         if (changes) {
           lastChange = settled;
         }
-        const started = turn.then(() => execute(input, options) as Promise<Output> | Output);
+        const started = turn.then(
+          () => execute(input, options) as Promise<Output> | Output,
+        );
         started.then(
           () => finish(),
           () => finish(),
@@ -57,14 +60,14 @@ function callOrder() {
 }
 
 /** Who the agent is: the session's agent, a subagent of one kind, or a side chat (read-only questions). */
-export type AgentRole = "main" | "explore" | "worker" | "side";
+export type AgentRole = 'main' | 'explore' | 'worker' | 'side';
 
 type AgentToolOptions = { attachImage?: AttachImage };
 
 export function agentTools(
   env: AgentEnvironment,
   signal: AbortSignal,
-  role?: "main",
+  role?: 'main',
   options?: AgentToolOptions,
 ): MainTools;
 
@@ -78,7 +81,7 @@ export function agentTools(
 export function agentTools(
   env: AgentEnvironment,
   signal: AbortSignal,
-  role: AgentRole = "main",
+  role: AgentRole = 'main',
   { attachImage }: AgentToolOptions = {},
 ): AgentToolSet {
   const inOrder = callOrder();
@@ -107,20 +110,28 @@ export function agentTools(
         stopSubagent: stopSubagent(env.subagents),
       }
     : {};
-  if (role === "side") {
+  if (role === 'side') {
     return {
       readFile: read.readFile,
       searchCode: read.searchCode,
       findFiles: read.findFiles,
     } as AgentToolSet;
   }
-  if (role === "explore") {
+  if (role === 'explore') {
     return { ...read, ...subagents } as AgentToolSet;
   }
-  if (role === "worker") {
+  if (role === 'worker') {
     return { ...read, ...write, ...browserTool, ...subagents } as AgentToolSet;
   }
-  return mainTools(env, signal, inOrder, read, write, browserTool, subagents) as AgentToolSet;
+  return mainTools(
+    env,
+    signal,
+    inOrder,
+    read,
+    write,
+    browserTool,
+    subagents,
+  ) as AgentToolSet;
 }
 
 function mainTools(
@@ -144,7 +155,9 @@ function mainTools(
     editFile,
     writeFile,
     ...browserTool,
-    ...(env.openPullRequest && { openPullRequest: inOrder(openPullRequest(env, signal), true) }),
+    ...(env.openPullRequest && {
+      openPullRequest: inOrder(openPullRequest(env, signal), true),
+    }),
     remember: inOrder(remember(env), true),
     ...subagents,
     requestUserInput,
@@ -168,7 +181,11 @@ type WriteTools = {
 
 type MainTools = Omit<
   ReturnType<typeof mainTools>,
-  "browser" | "openPullRequest" | "subagent" | "messageSubagent" | "stopSubagent"
+  | 'browser'
+  | 'openPullRequest'
+  | 'subagent'
+  | 'messageSubagent'
+  | 'stopSubagent'
 > & {
   openPullRequest: ReturnType<typeof openPullRequest>;
   browser: ReturnType<typeof browser>;
@@ -177,11 +194,14 @@ type MainTools = Omit<
   stopSubagent: ReturnType<typeof stopSubagent>;
 };
 
-type ToolIO<T> = T extends AgentTool<infer Input, infer Output> ? { input: Input; output: Output } : never;
+type ToolIO<T> =
+  T extends AgentTool<infer Input, infer Output>
+    ? { input: Input; output: Output }
+    : never;
 
 /** The tools as the chat's messages type them: each tool's input and output. */
 export type ToolSet = {
-  [Name in keyof MainTools]: Name extends "requestUserInput"
-    ? { input: ToolIO<MainTools[Name]>["input"]; output: UserInputResponse }
+  [Name in keyof MainTools]: Name extends 'requestUserInput'
+    ? { input: ToolIO<MainTools[Name]>['input']; output: UserInputResponse }
     : ToolIO<MainTools[Name]>;
 };

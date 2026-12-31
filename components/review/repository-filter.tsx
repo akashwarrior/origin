@@ -1,15 +1,18 @@
-"use client";
+'use client';
 
-import { useState } from "react";
+import { useState } from 'react';
 
-import { ChevronDownIcon } from "@/components/common/contour";
-import { CommandPopoverContent } from "@/components/common/command-popover";
-import { GitHubMark } from "@/components/common/github-mark";
-import { RepositoryCommand, type RepositoryPage } from "@/components/common/repository-command";
-import { Button } from "@/components/ui/button";
-import { CommandItem } from "@/components/ui/command";
-import { Popover, PopoverTrigger } from "@/components/ui/popover";
-import { REVIEW_REPO_LIMIT } from "@/lib/github/pull-request-review";
+import { ChevronDownIcon } from '@/components/common/contour';
+import { CommandPopoverContent } from '@/components/common/command-popover';
+import { GitHubMark } from '@/components/common/github-mark';
+import {
+  RepositoryCommand,
+  type RepositoryPage,
+} from '@/components/common/repository-command';
+import { Button } from '@/components/ui/button';
+import { CommandItem } from '@/components/ui/command';
+import { Popover, PopoverTrigger } from '@/components/ui/popover';
+import { REVIEW_REPO_LIMIT } from '@/lib/github/pull-request-review';
 
 type FilterProps = {
   page?: RepositoryPage;
@@ -20,7 +23,7 @@ type FilterProps = {
 export function RepositoryFilter({ page, value, onChange }: FilterProps) {
   const [open, setOpen] = useState(false);
   const recent = (page?.repositories.length ?? 0) > REVIEW_REPO_LIMIT;
-  const label = recent ? "Recent repositories" : "All repositories";
+  const label = recent ? 'Recent repositories' : 'All repositories';
   const choose = (next: string | null) => {
     onChange(next);
     setOpen(false);
@@ -29,15 +32,34 @@ export function RepositoryFilter({ page, value, onChange }: FilterProps) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         disabled={!page}
-        render={<Button variant="ghost" size="sm" className="min-w-0 max-w-44 sm:max-w-72" />}
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            className="min-w-0 max-w-44 sm:max-w-72"
+          />
+        }
       >
         <GitHubMark className="text-muted-foreground" />
-        <span className="truncate">{value ?? (recent ? "Recent repos" : "All repos")}</span>
-        <ChevronDownIcon data-icon="inline-end" className="text-muted-foreground" />
+        <span className="truncate">
+          {value ?? (recent ? 'Recent repos' : 'All repos')}
+        </span>
+        <ChevronDownIcon
+          data-icon="inline-end"
+          className="text-muted-foreground"
+        />
       </PopoverTrigger>
       <CommandPopoverContent align="end">
-        <RepositoryCommand page={page} value={value} onSelect={(repo) => choose(repo.fullName)}>
-          <CommandItem value={label} data-checked={!value} onSelect={() => choose(null)}>
+        <RepositoryCommand
+          page={page}
+          value={value}
+          onSelect={repo => choose(repo.fullName)}
+        >
+          <CommandItem
+            value={label}
+            data-checked={!value}
+            onSelect={() => choose(null)}
+          >
             <span className="flex flex-col">
               {label}
               {recent && (

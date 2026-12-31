@@ -1,13 +1,13 @@
-import { afterEach, expect, it, vi } from "vitest";
-import { enqueue, claim, queueLease } from "./queue.server";
+import { afterEach, expect, it, vi } from 'vitest';
+import { enqueue, claim, queueLease } from './queue.server';
 
 const { entries, send } = vi.hoisted(() => ({
   entries: new Map<string, { data: string; expires: number }>(),
   send: vi.fn(),
 }));
-vi.mock("server-only", () => ({}));
-vi.mock("@vercel/queue", () => ({ send }));
-vi.mock("./streams.server", () => ({
+vi.mock('server-only', () => ({}));
+vi.mock('@vercel/queue', () => ({ send }));
+vi.mock('./streams.server', () => ({
   chatStreams: async () => ({
     redis: {
       set: async (key: string, data: string, { EX }: { EX: number }) =>
@@ -27,7 +27,7 @@ afterEach(() => {
   send.mockReset();
 });
 
-it("gives the run to exactly one worker on concurrent queue deliveries", async () => {
+it('gives the run to exactly one worker on concurrent queue deliveries', async () => {
   const job = { runId: crypto.randomUUID() };
   await enqueue(job);
   const { ticket } = send.mock.calls[0][1];
@@ -36,19 +36,19 @@ it("gives the run to exactly one worker on concurrent queue deliveries", async (
   expect(results).toEqual([job, null]);
 });
 
-it("discards undelivered work but recognizes a worker that received the job before a timeout", async () => {
-  send.mockRejectedValueOnce(new Error("offline"));
-  await expect(enqueue({ runId: "one" })).rejects.toThrow("offline");
+it('discards undelivered work but recognizes a worker that received the job before a timeout', async () => {
+  send.mockRejectedValueOnce(new Error('offline'));
+  await expect(enqueue({ runId: 'one' })).rejects.toThrow('offline');
   expect(entries.size).toBe(0);
   send.mockImplementationOnce(async (_topic, { ticket }) => {
     await claim(ticket);
-    throw new Error("timeout");
+    throw new Error('timeout');
   });
-  await expect(enqueue({ runId: "two" })).resolves.toBeUndefined();
+  await expect(enqueue({ runId: 'two' })).resolves.toBeUndefined();
 });
 
-it("can resume a delayed job through the end of the queue delivery window", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
+it('can resume a delayed job through the end of the queue delivery window', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
   const lease = queueLease();
   const job = { runId: crypto.randomUUID() };
   vi.setSystemTime(Date.now() + 5000);

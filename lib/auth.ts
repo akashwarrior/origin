@@ -1,13 +1,13 @@
-import "server-only";
+import 'server-only';
 
-import { betterAuth, type BetterAuthOptions } from "better-auth";
-import { nextCookies } from "better-auth/next-js";
-import { prismaAdapter } from "better-auth/adapters/prisma";
-import { headers } from "next/headers";
-import { redirect } from "next/navigation";
-import { cache } from "react";
-import { emailPasswordOptions } from "@/lib/password-reset.server";
-import prisma from "@/lib/prisma";
+import { betterAuth, type BetterAuthOptions } from 'better-auth';
+import { nextCookies } from 'better-auth/next-js';
+import { prismaAdapter } from 'better-auth/adapters/prisma';
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { cache } from 'react';
+import { emailPasswordOptions } from '@/lib/password-reset.server';
+import prisma from '@/lib/prisma';
 
 /**
  * Sign-in providers whose OAuth app is configured; the others are left out (and their buttons hidden).
@@ -26,24 +26,27 @@ const providers = {
 };
 
 export type SocialProvider = keyof typeof providers;
-export const socialProviders = (Object.keys(providers) as SocialProvider[]).filter(
-  (name) => providers[name].clientId && providers[name].clientSecret,
-);
+export const socialProviders = (
+  Object.keys(providers) as SocialProvider[]
+).filter(name => providers[name].clientId && providers[name].clientSecret);
 
-const baseurl = process.env.BETTER_AUTH_URL || "http://localhost:3000";
+const baseurl = process.env.BETTER_AUTH_URL || 'http://localhost:3000';
 
 export const auth = betterAuth<BetterAuthOptions>({
   secret: process.env.BETTER_AUTH_SECRET,
   baseURL: baseurl,
 
   database: prismaAdapter(prisma, {
-    provider: "postgresql",
+    provider: 'postgresql',
   }),
 
   emailAndPassword: emailPasswordOptions(),
 
   socialProviders: Object.fromEntries(
-    socialProviders.map((name) => [name, providers[name] as { clientId: string; clientSecret: string }]),
+    socialProviders.map(name => [
+      name,
+      providers[name] as { clientId: string; clientSecret: string },
+    ]),
   ),
 
   account: {
@@ -64,13 +67,15 @@ export const auth = betterAuth<BetterAuthOptions>({
 
 export type SignedInUser = typeof auth.$Infer.Session.user;
 
-export const getServerSession = cache(async () => auth.api.getSession({ headers: await headers() }));
+export const getServerSession = cache(async () =>
+  auth.api.getSession({ headers: await headers() }),
+);
 
 /** The signed-in user, for pages that need one; anyone else is sent to sign in. */
 export async function requireServerUser() {
   const session = await getServerSession();
   if (!session) {
-    redirect("/login");
+    redirect('/login');
   }
   return session.user;
 }

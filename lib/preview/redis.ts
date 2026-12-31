@@ -1,5 +1,5 @@
-import { createClient } from "redis";
-import type { PreviewStore } from "./access.ts";
+import { createClient } from 'redis';
+import type { PreviewStore } from './access.ts';
 
 let connecting: Promise<PreviewStore> | undefined;
 
@@ -9,7 +9,7 @@ export function previewStore(): Promise<PreviewStore> {
   }
   const url = process.env.REDIS_URL;
   if (!url) {
-    throw new Error("Set REDIS_URL to enable authenticated previews.");
+    throw new Error('Set REDIS_URL to enable authenticated previews.');
   }
   const client = createClient({
     url,
@@ -21,7 +21,7 @@ export function previewStore(): Promise<PreviewStore> {
       connecting = undefined;
     }
   };
-  client.on("error", reset).on("end", reset);
+  client.on('error', reset).on('end', reset);
   const pending = client.connect().then(() => client);
   connecting = pending;
   void pending.catch(reset);

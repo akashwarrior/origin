@@ -1,7 +1,7 @@
-import "server-only";
+import 'server-only';
 
-import prisma from "@/lib/prisma";
-import { HttpError, requireUserId } from "@/lib/http.server";
+import prisma from '@/lib/prisma';
+import { HttpError, requireUserId } from '@/lib/http.server';
 
 export function getOwnedProject(projectId: string, userId: string) {
   return prisma.project.findFirst({
@@ -11,9 +11,12 @@ export function getOwnedProject(projectId: string, userId: string) {
 }
 
 export async function requireProject(request: Request, projectId: string) {
-  const project = await getOwnedProject(projectId, await requireUserId(request));
+  const project = await getOwnedProject(
+    projectId,
+    await requireUserId(request),
+  );
   if (!project) {
-    throw new HttpError(404, "Project not found");
+    throw new HttpError(404, 'Project not found');
   }
   return project;
 }

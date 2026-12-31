@@ -1,5 +1,5 @@
-import { randomBytes } from "node:crypto";
-import { previewOrigin, type PreviewConfig, type Target } from "./target.ts";
+import { randomBytes } from 'node:crypto';
+import { previewOrigin, type PreviewConfig, type Target } from './target.ts';
 
 export type PreviewStore = {
   get(key: string): Promise<string | null>;
@@ -9,25 +9,34 @@ export type PreviewStore = {
 
 type Challenge = { verifier: string; target: Target; path: string };
 export type Grant = { sessionId: string; target: Target };
-const opaqueId = () => randomBytes(32).toString("hex");
+const opaqueId = () => randomBytes(32).toString('hex');
 export const isPreviewId = (id: string) => /^[a-f0-9]{64}$/.test(id);
-export const callbackPath = "/.origin/authorize";
+export const callbackPath = '/.origin/authorize';
 
 export function previewCookies(config: PreviewConfig) {
-  const secure = config.domain.protocol === "https:";
-  const prefix = secure ? "__Host-origin-preview" : "origin-preview";
+  const secure = config.domain.protocol === 'https:';
+  const prefix = secure ? '__Host-origin-preview' : 'origin-preview';
   const cookie = (key: string, value: string, seconds: number) =>
-    `${key}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${secure ? "; Secure" : ""}`;
-  return { verifier: prefix + "-verifier", grant: prefix, cookie };
+    `${key}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${secure ? '; Secure' : ''}`;
+  return { verifier: prefix + '-verifier', grant: prefix, cookie };
 }
 
-export async function beginPreview(store: PreviewStore, config: PreviewConfig, target: Target, path: string) {
+export async function beginPreview(
+  store: PreviewStore,
+  config: PreviewConfig,
+  target: Target,
+  path: string,
+) {
   const id = opaqueId();
   const verifier = opaqueId();
   const cookies = previewCookies(config);
-  await store.set("preview:request:" + id, JSON.stringify({ verifier, target, path }), { EX: 600 });
+  await store.set(
+    'preview:request:' + id,
+    JSON.stringify({ verifier, target, path }),
+    { EX: 600 },
+  );
   return {
-    location: new URL("/preview/" + id, config.app).href,
+    location: new URL('/preview/' + id, config.app).href,
     cookie: cookies.cookie(cookies.verifier, verifier, 600),
   };
 }
@@ -43,7 +52,7 @@ export async function authorizePreview(
   if (!isPreviewId(id)) {
     return null;
   }
-  const key = "preview:request:" + id;
+  const key = 'preview:request:' + id;
   const raw = await store.get(key);
   if (!raw) {
     return null;
@@ -54,9 +63,13 @@ export async function authorizePreview(
     return null;
   }
   const code = opaqueId();
-  await store.set(`preview:code:${origin}:${verifier}:${code}`, JSON.stringify({ sessionId, path }), {
-    EX: 60,
-  });
+  await store.set(
+    `preview:code:${origin}:${verifier}:${code}`,
+    JSON.stringify({ sessionId, path }),
+    {
+      EX: 60,
+    },
+  );
   return { location: `${origin}${callbackPath}?code=${code}`, target };
 }
 
@@ -81,7 +94,10 @@ export async function redeemPreview(
   await store.set(`preview:grant:${origin}:${grant}`, sessionId, { EX: 3600 });
   return {
     location: origin + path,
-    cookies: [cookies.cookie(cookies.grant, grant, 3600), cookies.cookie(cookies.verifier, "", 0)],
+    cookies: [
+      cookies.cookie(cookies.grant, grant, 3600),
+      cookies.cookie(cookies.verifier, '', 0),
+    ],
   };
 }
 
@@ -94,6 +110,8 @@ export async function readGrant(
   if (!isPreviewId(key)) {
     return null;
   }
-  const sessionId = await store.get(`preview:grant:${previewOrigin(target, config)}:${key}`);
+  const sessionId = await store.get(
+    `preview:grant:${previewOrigin(target, config)}:${key}`,
+  );
   return sessionId ? { sessionId, target } : null;
 }

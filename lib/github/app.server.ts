@@ -1,15 +1,15 @@
-import "server-only";
+import 'server-only';
 
-import { createSign } from "node:crypto";
-import { decryptOAuthToken } from "better-auth/oauth2";
+import { createSign } from 'node:crypto';
+import { decryptOAuthToken } from 'better-auth/oauth2';
 
-import { auth } from "@/lib/auth";
-import { HttpError } from "@/lib/http.server";
-import prisma from "@/lib/prisma";
+import { auth } from '@/lib/auth';
+import { HttpError } from '@/lib/http.server';
+import prisma from '@/lib/prisma';
 
-import type { GitHubAccount } from "@/lib/sessions/session-types";
+import type { GitHubAccount } from '@/lib/sessions/session-types';
 
-import { github } from "./client.server";
+import { github } from './client.server';
 
 /**
  * The Origin GitHub App, optional: people sign in any way and connect GitHub when they want to work on
@@ -25,20 +25,24 @@ import { github } from "./client.server";
  * line with none (some viewers join the lines). The base64 body is rewrapped at 64 characters.
  */
 function pem(value: string) {
-  const text = value.replace(/\\n/g, "\n").trim();
-  const match = text.match(/-----BEGIN ([A-Z ]+)-----([\s\S]*?)-----END \1-----/);
+  const text = value.replace(/\\n/g, '\n').trim();
+  const match = text.match(
+    /-----BEGIN ([A-Z ]+)-----([\s\S]*?)-----END \1-----/,
+  );
   if (!match) {
     return text;
   }
-  const body = match[2].replace(/\s+/g, "");
-  return `-----BEGIN ${match[1]}-----\n${body.match(/.{1,64}/g)?.join("\n") ?? ""}\n-----END ${match[1]}-----\n`;
+  const body = match[2].replace(/\s+/g, '');
+  return `-----BEGIN ${match[1]}-----\n${body.match(/.{1,64}/g)?.join('\n') ?? ''}\n-----END ${match[1]}-----\n`;
 }
 
 function appConfig() {
   const clientId = process.env.GITHUB_CLIENT_ID;
   const privateKey = process.env.GITHUB_APP_PRIVATE_KEY;
   if (!clientId || !privateKey) {
-    throw new Error("Set GITHUB_CLIENT_ID and GITHUB_APP_PRIVATE_KEY (see README).");
+    throw new Error(
+      'Set GITHUB_CLIENT_ID and GITHUB_APP_PRIVATE_KEY (see README).',
+    );
   }
   return { clientId, privateKey: pem(privateKey) };
 }
@@ -53,9 +57,9 @@ const local = globalThis as typeof globalThis & {
 
 /** The app's URL name (github.com/apps/<slug>), asked of GitHub once rather than configured. */
 export function appSlug() {
-  local.appSlug ??= github<{ slug: string }>(appJwt(), "/app")
+  local.appSlug ??= github<{ slug: string }>(appJwt(), '/app')
     .then(({ data }) => data.slug)
-    .catch((error) => {
+    .catch(error => {
       local.appSlug = undefined;
       throw error;
     });
@@ -71,14 +75,16 @@ export async function installUrl() {
 function appJwt() {
   const { clientId, privateKey } = appConfig();
   const now = Math.floor(Date.now() / 1000);
-  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const encode = (value: object) =>
+    Buffer.from(JSON.stringify(value)).toString('base64url');
   // Backdated a minute for clock skew; GitHub accepts at most ten minutes.
-  const body = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iat: now - 60, exp: now + 540, iss: clientId })}`;
-  return `${body}.${createSign("RSA-SHA256").update(body).sign(privateKey, "base64url")}`;
+  const body = `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode({ iat: now - 60, exp: now + 540, iss: clientId })}`;
+  return `${body}.${createSign('RSA-SHA256').update(body).sign(privateKey, 'base64url')}`;
 }
 
 const installationTokens = (local.installationTokens ??= new Map());
-const pendingInstallationTokens = (local.pendingInstallationTokens ??= new Map());
+const pendingInstallationTokens = (local.pendingInstallationTokens ??=
+  new Map());
 const repoInstallations = (local.repoInstallations ??= new Map());
 
 /** An installation token (it lasts an hour; a new one is made five minutes before that). */
@@ -94,7 +100,7 @@ function installationToken(installationId: number): Promise<string> {
   const next = github<{ token: string; expires_at: string }>(
     appJwt(),
     `/app/installations/${installationId}/access_tokens`,
-    { method: "POST" },
+    { method: 'POST' },
   )
     .then(({ data }) => {
       installationTokens.set(installationId, {
@@ -119,13 +125,17 @@ export async function repoInstallationToken(fullName: string) {
     }
     repoInstallations.delete(fullName);
   }
-  const { data } = await github<{ id: number }>(appJwt(), `/repos/${fullName}/installation`);
+  const { data } = await github<{ id: number }>(
+    appJwt(),
+    `/repos/${fullName}/installation`,
+  );
   repoInstallations.set(fullName, data.id);
   return installationToken(data.id);
 }
 
 const NOT_CONNECTED = "GitHub isn't connected. Connect it in Settings.";
-const RECONNECT = "GitHub needs to be connected again. Reconnect it in Settings.";
+const RECONNECT =
+  'GitHub needs to be connected again. Reconnect it in Settings.';
 
 /** Refreshed this long before it expires, so a token handed to a long command (a push, a clone) stays valid through it. */
 const USER_TOKEN_MARGIN_MS = 30 * 60_000;
@@ -142,8 +152,13 @@ export function userToken(userId: string): Promise<string> {
   }
   const next = (async () => {
     const account = await prisma.account.findFirst({
-      where: { userId, providerId: "github" },
-      select: { id: true, accessToken: true, accessTokenExpiresAt: true, refreshToken: true },
+      where: { userId, providerId: 'github' },
+      select: {
+        id: true,
+        accessToken: true,
+        accessTokenExpiresAt: true,
+        refreshToken: true,
+      },
     });
     if (!account?.accessToken) {
       throw new HttpError(409, NOT_CONNECTED);
@@ -155,11 +170,19 @@ export function userToken(userId: string): Promise<string> {
     if (!account.refreshToken) {
       throw new HttpError(409, RECONNECT);
     }
-    const result = await auth.api.refreshToken({ body: { accountId: account.id, userId } }).catch(() => {
-      throw new HttpError(502, "Could not refresh GitHub access. Retry or reconnect GitHub in Settings.");
-    });
+    const result = await auth.api
+      .refreshToken({ body: { accountId: account.id, userId } })
+      .catch(() => {
+        throw new HttpError(
+          502,
+          'Could not refresh GitHub access. Retry or reconnect GitHub in Settings.',
+        );
+      });
     if (!result?.accessToken) {
-      throw new HttpError(502, "GitHub did not return a refreshed access token.");
+      throw new HttpError(
+        502,
+        'GitHub did not return a refreshed access token.',
+      );
     }
     return result.accessToken;
   })().finally(() => userTokens.delete(userId));
@@ -176,19 +199,18 @@ type RawInstallation = {
 async function fetchInstallations(token: string) {
   const installations: RawInstallation[] = [];
   for (let page = 1; ; page++) {
-    const { data, headers } = await github<{ installations: RawInstallation[] }>(
-      token,
-      `/user/installations?per_page=100&page=${page}`,
-    );
+    const { data, headers } = await github<{
+      installations: RawInstallation[];
+    }>(token, `/user/installations?per_page=100&page=${page}`);
     installations.push(...data.installations);
-    if (!headers.get("link")?.includes('rel="next"')) {
+    if (!headers.get('link')?.includes('rel="next"')) {
       break;
     }
   }
-  return installations.map((installation) => ({
+  return installations.map(installation => ({
     id: installation.id,
-    accountLogin: installation.account?.login ?? "unknown",
-    accountType: installation.account?.type ?? "User",
+    accountLogin: installation.account?.login ?? 'unknown',
+    accountType: installation.account?.type ?? 'User',
     repositorySelection: installation.repository_selection,
   }));
 }
@@ -199,8 +221,10 @@ export async function listInstallations(userId: string) {
 }
 
 /** Only a missing connection or a rejected user token should prompt the user to connect. */
-export async function getGitHubAccount(userId: string): Promise<GitHubAccount | null> {
-  const token = await userToken(userId).catch((error) => {
+export async function getGitHubAccount(
+  userId: string,
+): Promise<GitHubAccount | null> {
+  const token = await userToken(userId).catch(error => {
     if (error instanceof HttpError && error.status === 409) {
       return null;
     }
@@ -210,51 +234,65 @@ export async function getGitHubAccount(userId: string): Promise<GitHubAccount | 
     return null;
   }
   const [user, installations, url] = await Promise.allSettled([
-    github<{ login: string; avatar_url: string }>(token, "/user"),
+    github<{ login: string; avatar_url: string }>(token, '/user'),
     fetchInstallations(token),
     installUrl(),
   ]);
-  if (user.status === "rejected") {
+  if (user.status === 'rejected') {
     if (user.reason instanceof HttpError && user.reason.status === 401) {
       return null;
     }
     throw user.reason;
   }
-  if (installations.status === "rejected") {
+  if (installations.status === 'rejected') {
     throw installations.reason;
   }
-  if (url.status === "rejected") {
+  if (url.status === 'rejected') {
     throw url.reason;
   }
-  installations.value.sort((a, b) => a.accountLogin.localeCompare(b.accountLogin));
+  installations.value.sort((a, b) =>
+    a.accountLogin.localeCompare(b.accountLogin),
+  );
   const { login, avatar_url } = user.value.data;
-  return { login, avatarUrl: avatar_url, installations: installations.value, installUrl: url.value };
+  return {
+    login,
+    avatarUrl: avatar_url,
+    installations: installations.value,
+    installUrl: url.value,
+  };
 }
 
 /** Verify access during quota checks. Only issue the credential after the machine is reserved. */
-export async function prepareRepositoryReader(userId: string, fullName: string) {
+export async function prepareRepositoryReader(
+  userId: string,
+  fullName: string,
+) {
   const jwt = appJwt();
   const [{ data: repo }, { data: installation }] = await Promise.all([
-    userToken(userId).then((token) =>
-      github<{ id: number; full_name: string; permissions?: { pull?: boolean } }>(
-        token,
-        "/repos/" + fullName,
-      ),
+    userToken(userId).then(token =>
+      github<{
+        id: number;
+        full_name: string;
+        permissions?: { pull?: boolean };
+      }>(token, '/repos/' + fullName),
     ),
     github<{ id: number }>(jwt, `/repos/${fullName}/installation`),
   ]);
-  if (repo.full_name.toLowerCase() !== fullName.toLowerCase() || !repo.permissions?.pull) {
-    throw new HttpError(403, "You do not have read access to this repository.");
+  if (
+    repo.full_name.toLowerCase() !== fullName.toLowerCase() ||
+    !repo.permissions?.pull
+  ) {
+    throw new HttpError(403, 'You do not have read access to this repository.');
   }
   return async function issueToken() {
     const { data } = await github<{ token: string }>(
       jwt,
       `/app/installations/${installation.id}/access_tokens`,
       {
-        method: "POST",
+        method: 'POST',
         body: JSON.stringify({
           repository_ids: [repo.id],
-          permissions: { contents: "read" },
+          permissions: { contents: 'read' },
         }),
       },
     );

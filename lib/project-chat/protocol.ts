@@ -1,8 +1,8 @@
-import type { UIMessage } from "ai";
-import type { DataPart } from "@/ai/message/data-part";
-import type { Metadata } from "@/ai/message/metadata";
-import type { ToolSet } from "@/ai/tools";
-import type { ChatRunStatus } from "@/generated/prisma/enums";
+import type { UIMessage } from 'ai';
+import type { DataPart } from '@/ai/message/data-part';
+import type { Metadata } from '@/ai/message/metadata';
+import type { ToolSet } from '@/ai/tools';
+import type { ChatRunStatus } from '@/generated/prisma/enums';
 
 export type ProjectChatMessage = UIMessage<Metadata, DataPart, ToolSet>;
 
@@ -14,7 +14,7 @@ export type ChatRun = {
   canRetry: boolean;
 };
 
-export type FailedChatRun = Pick<ChatRun, "id" | "status" | "error"> & {
+export type FailedChatRun = Pick<ChatRun, 'id' | 'status' | 'error'> & {
   startedAt: number;
   targetMessageId: string;
   finishedAt: number;
@@ -42,6 +42,6 @@ export type ProjectChatSnapshot = {
 };
 
 /** A side chat's name until its first question names it. */
-export const SIDE_CHAT_TITLE = "Side chat";
+export const SIDE_CHAT_TITLE = 'Side chat';
 
-export { BRIEF_PREFIX } from "@/ai/environment";
+export { BRIEF_PREFIX } from '@/ai/environment';

@@ -1,9 +1,13 @@
-"use client";
+'use client';
 
-import { useState } from "react";
+import { useState } from 'react';
 
-import { isValidCompactAt, MAX_COMPACT_AT, MIN_COMPACT_AT } from "@/ai/context/budget";
-import { Button } from "@/components/ui/button";
+import {
+  isValidCompactAt,
+  MAX_COMPACT_AT,
+  MIN_COMPACT_AT,
+} from '@/ai/context/budget';
+import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -11,17 +15,22 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+} from '@/components/ui/dialog';
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
 
-const grouped = (value: number) => value.toLocaleString("en-US");
+const grouped = (value: number) => value.toLocaleString('en-US');
 
 type CompactAtScope =
   /** A session's own threshold: it can also become the user's default. */
-  | { kind: "session"; onSaveAsDefault: (value: number) => void }
+  | { kind: 'session'; onSaveAsDefault: (value: number) => void }
   /** The user's default for sessions without their own. */
-  | { kind: "default" };
+  | { kind: 'default' };
 
 /**
  * Edits a "Compact at" threshold: the context size at which the agent summarizes earlier work.
@@ -53,7 +62,7 @@ export function CompactAtDialog({
     }
   }
 
-  const digits = draft.replace(/\D/g, "");
+  const digits = draft.replace(/\D/g, '');
   const parsed = digits ? Number(digits) : NaN;
   const valid = isValidCompactAt(parsed);
   const error =
@@ -67,7 +76,7 @@ export function CompactAtDialog({
       <DialogContent className="sm:max-w-md">
         <form
           className="flex flex-col gap-4"
-          onSubmit={(event) => {
+          onSubmit={event => {
             event.preventDefault();
             event.stopPropagation();
             if (!valid) {
@@ -78,9 +87,12 @@ export function CompactAtDialog({
           }}
         >
           <DialogHeader>
-            <DialogTitle>Compact at ({scope.kind === "session" ? "this session" : "default"})</DialogTitle>
+            <DialogTitle>
+              Compact at (
+              {scope.kind === 'session' ? 'this session' : 'default'})
+            </DialogTitle>
             <DialogDescription>
-              {scope.kind === "session"
+              {scope.kind === 'session'
                 ? "Applies to this session only, from the agent's next run."
                 : "Applies to every session that doesn't set its own."}
             </DialogDescription>
@@ -95,17 +107,18 @@ export function CompactAtDialog({
               autoFocus
               value={draft}
               aria-invalid={Boolean(error) || undefined}
-              onChange={(event) => {
-                const next = event.target.value.replace(/\D/g, "").slice(0, 8);
-                setDraft(next ? grouped(Number(next)) : "");
+              onChange={event => {
+                const next = event.target.value.replace(/\D/g, '').slice(0, 8);
+                setDraft(next ? grouped(Number(next)) : '');
               }}
             />
             {error ? (
               <FieldError>{error}</FieldError>
             ) : (
               <FieldDescription>
-                {scope.kind === "session" ? "Default" : "Built-in default"} is {grouped(defaultValue)}, up to{" "}
-                {grouped(MAX_COMPACT_AT)} tokens. Earlier is cheaper per step; later keeps more detail.
+                {scope.kind === 'session' ? 'Default' : 'Built-in default'} is{' '}
+                {grouped(defaultValue)}, up to {grouped(MAX_COMPACT_AT)} tokens.
+                Earlier is cheaper per step; later keeps more detail.
               </FieldDescription>
             )}
           </Field>
@@ -124,7 +137,7 @@ export function CompactAtDialog({
               <Button type="button" variant="ghost" onClick={close}>
                 Cancel
               </Button>
-              {scope.kind === "session" && (
+              {scope.kind === 'session' && (
                 <Button
                   type="button"
                   variant="outline"

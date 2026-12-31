@@ -1,14 +1,14 @@
-import "server-only";
-import { after } from "next/server";
+import 'server-only';
+import { after } from 'next/server';
 
-import type { Scorecard } from "@/ai/agent";
-import { Prisma } from "@/generated/prisma/client";
-import { HttpError } from "@/lib/http.server";
-import prisma from "@/lib/prisma";
-import { chatStreams } from "@/lib/project-chat/streams.server";
-import { daytonaPrices } from "./daytona";
-import { usesDaytona } from "./machine-runtime";
-import type { UsageSummary } from "./session-types";
+import type { Scorecard } from '@/ai/agent';
+import { Prisma } from '@/generated/prisma/client';
+import { HttpError } from '@/lib/http.server';
+import prisma from '@/lib/prisma';
+import { chatStreams } from '@/lib/project-chat/streams.server';
+import { daytonaPrices } from './daytona';
+import { usesDaytona } from './machine-runtime';
+import type { UsageSummary } from './session-types';
 
 function startOfMonth(now = new Date()) {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
@@ -17,7 +17,9 @@ function startOfMonth(now = new Date()) {
 function monthlyLimitUsd() {
   const value = Number(process.env.MONTHLY_USAGE_LIMIT_USD || 50);
   if (!Number.isFinite(value) || value <= 0) {
-    throw new Error("Invalid MONTHLY_USAGE_LIMIT_USD. Set a positive USD amount.");
+    throw new Error(
+      'Invalid MONTHLY_USAGE_LIMIT_USD. Set a positive USD amount.',
+    );
   }
   return value;
 }
@@ -30,12 +32,15 @@ async function daytonaCost(userId: string, since: Date) {
     where: { userId },
     select: { id: true, organizationId: true },
   });
-  const groups = Map.groupBy(sandboxes, (sandbox) => sandbox.organizationId);
+  const groups = Map.groupBy(sandboxes, sandbox => sandbox.organizationId);
   const costs = await Promise.all(
     Array.from(groups, async ([org, owned]) => {
       const { redis } = await chatStreams();
       const prices = await daytonaPrices(org, since, redis).catch(() => {
-        throw new HttpError(503, "Could not verify Daytona usage. Try again shortly.");
+        throw new HttpError(
+          503,
+          'Could not verify Daytona usage. Try again shortly.',
+        );
       });
       return owned.reduce((total, { id }) => total + (prices.get(id) ?? 0), 0);
     }),
@@ -54,7 +59,9 @@ export async function checkpointUsage(
   if (!card.steps) {
     return;
   }
-  await recordUsage(userId, projectId, runId, startedAt, card, { checkpoint: true });
+  await recordUsage(userId, projectId, runId, startedAt, card, {
+    checkpoint: true,
+  });
   const reached = await usageLimitReached(userId);
   if (reached) {
     throw new HttpError(429, reached);
@@ -91,7 +98,8 @@ export async function recordUsage(
       : null;
   const amounts = {
     inputTokens: card.inputTokens - Number(prior?.inputTokens ?? 0),
-    cachedInputTokens: card.cachedInputTokens - Number(prior?.cachedInputTokens ?? 0),
+    cachedInputTokens:
+      card.cachedInputTokens - Number(prior?.cachedInputTokens ?? 0),
     outputTokens: card.outputTokens - Number(prior?.outputTokens ?? 0),
     reasoningTokens: card.reasoningTokens - Number(prior?.reasoningTokens ?? 0),
     costUsd: card.costUsd - (prior?.costUsd ?? 0),
@@ -125,7 +133,8 @@ function enforceMachineBudget(userId: string, limitReached = false) {
   // Let the run finish or the wake request release its machine lease first.
   after(async () => {
     if (limitReached || (await usageLimitReached(userId))) {
-      const { sleepOverBudgetMachines } = await import("@/lib/project-chat/workspace-owner.server");
+      const { sleepOverBudgetMachines } =
+        await import('@/lib/project-chat/workspace-owner.server');
       await sleepOverBudgetMachines(userId);
     }
   });
@@ -139,16 +148,26 @@ export async function monthlyUsage(userId: string): Promise<UsageSummary> {
     prisma.usageRecord.aggregate({
       where,
       _count: true,
-      _sum: { inputTokens: true, cachedInputTokens: true, outputTokens: true, costUsd: true },
+      _sum: {
+        inputTokens: true,
+        cachedInputTokens: true,
+        outputTokens: true,
+        costUsd: true,
+      },
     }),
-    prisma.usageRecord.findMany({ where, distinct: ["projectId"], select: { projectId: true } }),
+    prisma.usageRecord.findMany({
+      where,
+      distinct: ['projectId'],
+      select: { projectId: true },
+    }),
     daytonaCost(userId, since),
   ]);
   const modelCostUsd = totals._sum.costUsd ?? 0;
   return {
     since: since.toISOString(),
     runs: totals._count,
-    sessions: sessions.filter(({ projectId }) => !projectId.startsWith("pr:")).length,
+    sessions: sessions.filter(({ projectId }) => !projectId.startsWith('pr:'))
+      .length,
     inputTokens: Number(totals._sum.inputTokens ?? 0),
     cachedInputTokens: Number(totals._sum.cachedInputTokens ?? 0),
     outputTokens: Number(totals._sum.outputTokens ?? 0),

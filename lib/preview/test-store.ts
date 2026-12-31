@@ -1,4 +1,4 @@
-import type { PreviewStore } from "./access";
+import type { PreviewStore } from './access';
 
 export function memoryStore(): PreviewStore {
   const db = new Map<string, { value: string; expires: number }>();

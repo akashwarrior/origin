@@ -1,6 +1,6 @@
-"use client";
+'use client';
 
-import { memo, useState } from "react";
+import { memo, useState } from 'react';
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
@@ -12,12 +12,12 @@ import {
   GitMergeIcon,
   MoreHorizontalIcon,
   PencilIcon,
-} from "@/components/common/contour";
-import { toast } from "sonner";
+} from '@/components/common/contour';
+import { toast } from 'sonner';
 
-import { Markdown } from "@/components/chat/markdown";
-import { PrStateBadge, PrStatusIcon } from "@/components/review/pr-badges";
-import { PrCommentThread } from "@/components/review/pr-comment-thread";
+import { Markdown } from '@/components/chat/markdown';
+import { PrStateBadge, PrStatusIcon } from '@/components/review/pr-badges';
+import { PrCommentThread } from '@/components/review/pr-comment-thread';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,10 +27,10 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+} from '@/components/ui/alert-dialog';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -38,22 +38,26 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { LoadingLines } from "@/components/common/states";
-import { Spinner } from "@/components/ui/spinner";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
-import type { MergeMethod, PullRequestActivity, PullRequestSummary } from "@/lib/github/pull-request-review";
-import { isOpenPull } from "@/lib/github/pull-state";
-import { timeAgo } from "@/lib/sessions/time";
-import { cn } from "@/lib/utils";
+} from '@/components/ui/dropdown-menu';
+import { LoadingLines } from '@/components/common/states';
+import { Spinner } from '@/components/ui/spinner';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Textarea } from '@/components/ui/textarea';
+import type {
+  MergeMethod,
+  PullRequestActivity,
+  PullRequestSummary,
+} from '@/lib/github/pull-request-review';
+import { isOpenPull } from '@/lib/github/pull-state';
+import { timeAgo } from '@/lib/sessions/time';
+import { cn } from '@/lib/utils';
 
-type OverviewTab = "description" | "discussion" | "commits";
+type OverviewTab = 'description' | 'discussion' | 'commits';
 
 const MERGE_LABELS: Record<MergeMethod, string> = {
-  squash: "Squash and merge",
-  merge: "Create a merge commit",
-  rebase: "Rebase and merge",
+  squash: 'Squash and merge',
+  merge: 'Create a merge commit',
+  rebase: 'Rebase and merge',
 };
 
 function PrActionBar({
@@ -71,25 +75,29 @@ function PrActionBar({
   onToggleDraft: (draft: boolean) => void;
   onMerge: (method: MergeMethod) => void;
 }) {
-  const [mergeMethod, setMergeMethod] = useState<MergeMethod>("squash");
+  const [mergeMethod, setMergeMethod] = useState<MergeMethod>('squash');
   const [confirmMerge, setConfirmMerge] = useState(false);
 
   const open = isOpenPull(summary.state);
-  const draft = summary.state === "DRAFT";
-  const conflicted = activity?.mergeable === "CONFLICTING";
+  const draft = summary.state === 'DRAFT';
+  const conflicted = activity?.mergeable === 'CONFLICTING';
   const canUpdate = activity?.viewerCanUpdate ?? false;
 
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3.5 py-2.5">
         <PrStateBadge state={summary.state} />
-        {open && conflicted && <span className="text-xs text-destructive">Has merge conflicts</span>}
+        {open && conflicted && (
+          <span className="text-xs text-destructive">Has merge conflicts</span>
+        )}
         {summary.mergedAt && (
-          <span className="text-xs text-muted-foreground">Merged {timeAgo(summary.mergedAt)}</span>
+          <span className="text-xs text-muted-foreground">
+            Merged {timeAgo(summary.mergedAt)}
+          </span>
         )}
 
         <div className="ml-auto flex items-center gap-1.5">
-          {summary.state === "OPEN" && canUpdate && (
+          {summary.state === 'OPEN' && canUpdate && (
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
@@ -104,14 +112,17 @@ function PrActionBar({
                 <MoreHorizontalIcon />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuItem disabled={updating} onClick={() => onToggleDraft(true)}>
+                <DropdownMenuItem
+                  disabled={updating}
+                  onClick={() => onToggleDraft(true)}
+                >
                   Convert to draft
                 </DropdownMenuItem>
                 <DropdownMenuRadioGroup
                   value={mergeMethod}
-                  onValueChange={(value) => setMergeMethod(value as MergeMethod)}
+                  onValueChange={value => setMergeMethod(value as MergeMethod)}
                 >
-                  {(Object.keys(MERGE_LABELS) as MergeMethod[]).map((method) => (
+                  {(Object.keys(MERGE_LABELS) as MergeMethod[]).map(method => (
                     <DropdownMenuRadioItem key={method} value={method}>
                       {MERGE_LABELS[method]}
                     </DropdownMenuRadioItem>
@@ -122,14 +133,22 @@ function PrActionBar({
           )}
 
           {draft && (
-            <Button size="sm" disabled={updating || !canUpdate} onClick={() => onToggleDraft(false)}>
+            <Button
+              size="sm"
+              disabled={updating || !canUpdate}
+              onClick={() => onToggleDraft(false)}
+            >
               {updating && <Spinner />}
               Mark ready for review
             </Button>
           )}
 
-          {summary.state === "OPEN" && (
-            <Button size="sm" disabled={merging || conflicted} onClick={() => setConfirmMerge(true)}>
+          {summary.state === 'OPEN' && (
+            <Button
+              size="sm"
+              disabled={merging || conflicted}
+              onClick={() => setConfirmMerge(true)}
+            >
               {merging ? <Spinner /> : <GitMergeIcon />}
               {MERGE_LABELS[mergeMethod]}
             </Button>
@@ -140,13 +159,16 @@ function PrActionBar({
       <AlertDialog open={confirmMerge} onOpenChange={setConfirmMerge}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Merge pull request #{summary.number}?</AlertDialogTitle>
+            <AlertDialogTitle>
+              Merge pull request #{summary.number}?
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              {MERGE_LABELS[mergeMethod]}:{" "}
+              {MERGE_LABELS[mergeMethod]}:{' '}
               <code className="font-mono text-xs">
                 {summary.head.ref} @ {summary.head.sha.slice(0, 7)}
-              </code>{" "}
-              into <code className="font-mono text-xs">{summary.base.ref}</code>.
+              </code>{' '}
+              into <code className="font-mono text-xs">{summary.base.ref}</code>
+              .
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -160,7 +182,7 @@ function PrActionBar({
                 setConfirmMerge(false);
               }}
             >
-              {merging ? "Merging…" : "Confirm merge"}
+              {merging ? 'Merging…' : 'Confirm merge'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -174,7 +196,11 @@ function BranchPill({ name }: { name: string }) {
     <Button
       variant="secondary"
       size="xs"
-      onClick={() => void navigator.clipboard.writeText(name).then(() => toast.success("Branch name copied"))}
+      onClick={() =>
+        void navigator.clipboard
+          .writeText(name)
+          .then(() => toast.success('Branch name copied'))
+      }
       className="max-w-full gap-1.5 font-mono font-normal"
       title={`Copy ${name}`}
     >
@@ -185,10 +211,13 @@ function BranchPill({ name }: { name: string }) {
 }
 
 const VERDICT_LABEL = {
-  approved: { text: "Approved", tone: "bg-chart-2/15 text-chart-2" },
-  "changes-requested": { text: "Changes requested", tone: "bg-destructive/15 text-destructive" },
-  commented: { text: "Commented", tone: "bg-muted text-muted-foreground" },
-  dismissed: { text: "Dismissed", tone: "bg-muted text-muted-foreground" },
+  approved: { text: 'Approved', tone: 'bg-chart-2/15 text-chart-2' },
+  'changes-requested': {
+    text: 'Changes requested',
+    tone: 'bg-destructive/15 text-destructive',
+  },
+  commented: { text: 'Commented', tone: 'bg-muted text-muted-foreground' },
+  dismissed: { text: 'Dismissed', tone: 'bg-muted text-muted-foreground' },
 } as const;
 
 export const PrOverview = memo(function PrOverview({
@@ -226,23 +255,32 @@ export const PrOverview = memo(function PrOverview({
   onSelectFile: (path: string) => void;
   indexByPath: ReadonlyMap<string, number>;
 }) {
-  const [tab, setTab] = useState<OverviewTab>("description");
+  const [tab, setTab] = useState<OverviewTab>('description');
   const [editingDescription, setEditingDescription] = useState(false);
   const [descriptionDraft, setDescriptionDraft] = useState(summary.body);
   const [expandedDescription, setExpandedDescription] = useState(false);
-  const [commentText, setCommentText] = useState("");
+  const [commentText, setCommentText] = useState('');
 
   const discussionCount = summary.stats.comments + summary.stats.reviewComments;
-  const longDescription = summary.body.length > 900 || summary.body.split("\n").length > 14;
+  const longDescription =
+    summary.body.length > 900 || summary.body.split('\n').length > 14;
   const canUpdate = activity?.viewerCanUpdate ?? false;
 
   const feed =
-    tab === "discussion" && activity
+    tab === 'discussion' && activity
       ? [
-          ...activity.comments.map((c) => ({ kind: "comment" as const, at: c.createdAt, item: c })),
-          ...activity.reviews.map((r) => ({ kind: "review" as const, at: r.submittedAt, item: r })),
-          ...activity.threads.map((t) => ({
-            kind: "thread" as const,
+          ...activity.comments.map(c => ({
+            kind: 'comment' as const,
+            at: c.createdAt,
+            item: c,
+          })),
+          ...activity.reviews.map(r => ({
+            kind: 'review' as const,
+            at: r.submittedAt,
+            item: r,
+          })),
+          ...activity.threads.map(t => ({
+            kind: 'thread' as const,
             at: t.comments[0]?.createdAt ?? summary.createdAt,
             item: t,
           })),
@@ -257,13 +295,17 @@ export const PrOverview = memo(function PrOverview({
           {summary.repository.fullName} #{summary.number}
           <PrStateBadge state={summary.state} />
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-balance">{summary.title}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-balance">
+          {summary.title}
+        </h1>
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           {summary.author && (
             <span className="flex items-center gap-1.5">
               <Avatar size="sm">
                 <AvatarImage src={summary.author.avatarUrl} alt="" />
-                <AvatarFallback>{summary.author.login[0]?.toUpperCase()}</AvatarFallback>
+                <AvatarFallback>
+                  {summary.author.login[0]?.toUpperCase()}
+                </AvatarFallback>
               </Avatar>
               {summary.author.login}
             </span>
@@ -286,23 +328,33 @@ export const PrOverview = memo(function PrOverview({
         onMerge={onMerge}
       />
 
-      <Tabs value={tab} onValueChange={(value) => setTab(value as OverviewTab)} className="gap-3">
+      <Tabs
+        value={tab}
+        onValueChange={value => setTab(value as OverviewTab)}
+        className="gap-3"
+      >
         <TabsList variant="line">
           <TabsTrigger value="description">Description</TabsTrigger>
           <TabsTrigger value="discussion">
             Discussion
-            <span className="text-xs text-muted-foreground tabular-nums">{discussionCount}</span>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {discussionCount}
+            </span>
           </TabsTrigger>
           <TabsTrigger value="commits">
             Commits
-            <span className="text-xs text-muted-foreground tabular-nums">{summary.stats.commits}</span>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {summary.stats.commits}
+            </span>
           </TabsTrigger>
         </TabsList>
 
         <TabsContent value="description">
           <div className="relative rounded-xl border bg-card p-4">
             <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-muted-foreground">Description</span>
+              <span className="text-xs font-medium text-muted-foreground">
+                Description
+              </span>
               {canUpdate && !editingDescription && (
                 <Button
                   type="button"
@@ -322,10 +374,12 @@ export const PrOverview = memo(function PrOverview({
             {editingDescription ? (
               <form
                 className="flex flex-col gap-2.5"
-                onSubmit={(event) => {
+                onSubmit={event => {
                   event.preventDefault();
                   if (!updating) {
-                    onSaveDescription(descriptionDraft, () => setEditingDescription(false));
+                    onSaveDescription(descriptionDraft, () =>
+                      setEditingDescription(false),
+                    );
                   }
                 }}
               >
@@ -333,7 +387,7 @@ export const PrOverview = memo(function PrOverview({
                   autoFocus
                   readOnly={updating}
                   value={descriptionDraft}
-                  onChange={(event) => setDescriptionDraft(event.target.value)}
+                  onChange={event => setDescriptionDraft(event.target.value)}
                   rows={8}
                   className="font-mono text-xs"
                 />
@@ -357,8 +411,10 @@ export const PrOverview = memo(function PrOverview({
               <div className="relative">
                 <div
                   className={cn(
-                    "text-sm",
-                    longDescription && !expandedDescription && "max-h-56 overflow-hidden",
+                    'text-sm',
+                    longDescription &&
+                      !expandedDescription &&
+                      'max-h-56 overflow-hidden',
                   )}
                 >
                   <Markdown mode="static">{summary.body}</Markdown>
@@ -366,27 +422,32 @@ export const PrOverview = memo(function PrOverview({
                 {longDescription && (
                   <div
                     className={cn(
-                      "flex justify-center pt-2",
+                      'flex justify-center pt-2',
                       !expandedDescription &&
-                        "absolute inset-x-0 bottom-0 bg-gradient-to-t from-card via-card/90 to-transparent pt-10",
+                        'absolute inset-x-0 bottom-0 bg-gradient-to-t from-card via-card/90 to-transparent pt-10',
                     )}
                   >
                     <Button
                       type="button"
                       size="xs"
                       variant="secondary"
-                      onClick={() => setExpandedDescription((value) => !value)}
+                      onClick={() => setExpandedDescription(value => !value)}
                     >
-                      {expandedDescription ? "Show less" : "Read more"}
+                      {expandedDescription ? 'Show less' : 'Read more'}
                       <ChevronDownIcon
-                        className={cn("transition-transform", expandedDescription && "rotate-180")}
+                        className={cn(
+                          'transition-transform',
+                          expandedDescription && 'rotate-180',
+                        )}
                       />
                     </Button>
                   </div>
                 )}
               </div>
             ) : (
-              <p className="text-sm text-muted-foreground">No description provided.</p>
+              <p className="text-sm text-muted-foreground">
+                No description provided.
+              </p>
             )}
           </div>
         </TabsContent>
@@ -395,8 +456,14 @@ export const PrOverview = memo(function PrOverview({
           <div className="flex flex-col gap-3">
             {activity?.hasEarlierDiscussion && (
               <p className="text-sm text-muted-foreground">
-                Showing up to the last 50 conversation comments and 50 reviews, plus inline threads.{" "}
-                <a href={summary.githubUrl} target="_blank" rel="noopener noreferrer" className="underline">
+                Showing up to the last 50 conversation comments and 50 reviews,
+                plus inline threads.{' '}
+                <a
+                  href={summary.githubUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline"
+                >
                   View earlier discussion on GitHub
                 </a>
               </p>
@@ -405,37 +472,59 @@ export const PrOverview = memo(function PrOverview({
               <div className="rounded-xl border p-2">
                 <LoadingLines count={4} />
               </div>
-            ) : !activity ? null : feed.length === 0 && !activity.hasEarlierDiscussion ? (
+            ) : !activity ? null : feed.length === 0 &&
+              !activity.hasEarlierDiscussion ? (
               <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-                No discussion yet. Leave a comment below or click any diff line to start an inline thread.
+                No discussion yet. Leave a comment below or click any diff line
+                to start an inline thread.
               </p>
             ) : (
               feed.map((entry, idx) => {
-                if (entry.kind !== "thread") {
+                if (entry.kind !== 'thread') {
                   const { id, author, body } = entry.item;
-                  const verdict = entry.kind === "review" ? entry.item.verdict : null;
+                  const verdict =
+                    entry.kind === 'review' ? entry.item.verdict : null;
                   const meta = verdict && VERDICT_LABEL[verdict];
                   return (
                     <div
-                      key={`${verdict ? "r" : "c"}-${id}`}
+                      key={`${verdict ? 'r' : 'c'}-${id}`}
                       className="flex gap-2.5 rounded-xl border bg-card p-3.5"
                     >
                       <Avatar className="mt-0.5 size-6 shrink-0">
-                        <AvatarImage src={author?.avatarUrl} alt={author?.login ?? ""} />
+                        <AvatarImage
+                          src={author?.avatarUrl}
+                          alt={author?.login ?? ''}
+                        />
                         <AvatarFallback className="text-[10px]">
-                          {(author?.login ?? "?").charAt(0).toUpperCase()}
+                          {(author?.login ?? '?').charAt(0).toUpperCase()}
                         </AvatarFallback>
                       </Avatar>
-                      <div className={cn("flex min-w-0 flex-1 flex-col", verdict ? "gap-1.5" : "gap-1")}>
-                        <div className={cn("flex items-center gap-2 text-xs", verdict && "flex-wrap")}>
-                          <span className="font-medium">{author?.login ?? "ghost"}</span>
+                      <div
+                        className={cn(
+                          'flex min-w-0 flex-1 flex-col',
+                          verdict ? 'gap-1.5' : 'gap-1',
+                        )}
+                      >
+                        <div
+                          className={cn(
+                            'flex items-center gap-2 text-xs',
+                            verdict && 'flex-wrap',
+                          )}
+                        >
+                          <span className="font-medium">
+                            {author?.login ?? 'ghost'}
+                          </span>
                           {meta && (
                             <Badge variant="secondary" className={meta.tone}>
-                              {verdict === "approved" && <CheckIcon className="size-3" />}
+                              {verdict === 'approved' && (
+                                <CheckIcon className="size-3" />
+                              )}
                               {meta.text}
                             </Badge>
                           )}
-                          <span className="text-muted-foreground">{timeAgo(entry.at)}</span>
+                          <span className="text-muted-foreground">
+                            {timeAgo(entry.at)}
+                          </span>
                         </div>
                         {(!verdict || body.trim()) && (
                           <div className="text-sm">
@@ -483,26 +572,32 @@ export const PrOverview = memo(function PrOverview({
 
             <form
               className="flex flex-col gap-2 rounded-xl border bg-card p-3.5"
-              onSubmit={(event) => {
+              onSubmit={event => {
                 event.preventDefault();
                 const text = commentText.trim();
                 if (!text || addingComment) {
                   return;
                 }
                 onAddComment(text, () =>
-                  setCommentText((current) => (current === commentText ? "" : current)),
+                  setCommentText(current =>
+                    current === commentText ? '' : current,
+                  ),
                 );
               }}
             >
               <Textarea
                 value={commentText}
-                onChange={(event) => setCommentText(event.target.value)}
+                onChange={event => setCommentText(event.target.value)}
                 placeholder="Add a comment to this pull request…"
                 rows={3}
                 className="text-sm"
               />
               <div className="flex justify-end">
-                <Button type="submit" size="sm" disabled={addingComment || !commentText.trim()}>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={addingComment || !commentText.trim()}
+                >
                   {addingComment && <Spinner />}
                   Comment
                 </Button>
@@ -514,7 +609,8 @@ export const PrOverview = memo(function PrOverview({
         <TabsContent value="commits">
           {activity && activity.commits.length < summary.stats.commits && (
             <p className="mb-2 text-sm text-muted-foreground">
-              Showing the last {activity.commits.length} of {summary.stats.commits} commits.{" "}
+              Showing the last {activity.commits.length} of{' '}
+              {summary.stats.commits} commits.{' '}
               <a
                 className="underline"
                 href={`${summary.githubUrl}/commits`}
@@ -529,16 +625,18 @@ export const PrOverview = memo(function PrOverview({
             {loadingActivity && !activity ? (
               <LoadingLines count={4} />
             ) : (
-              activity?.commits.map((commit) => (
+              activity?.commits.map(commit => (
                 <div
                   key={commit.sha}
                   className="flex items-center gap-3 border-b px-3.5 py-2.5 text-sm last:border-b-0"
                 >
                   <GitCommitHorizontalIcon className="size-4 shrink-0 text-muted-foreground" />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate font-medium">{commit.messageHeadline}</span>
+                    <span className="truncate font-medium">
+                      {commit.messageHeadline}
+                    </span>
                     <span className="text-xs text-muted-foreground">
-                      {commit.author?.login ?? commit.authorName ?? "unknown"} ·{" "}
+                      {commit.author?.login ?? commit.authorName ?? 'unknown'} ·{' '}
                       {timeAgo(commit.committedDate)}
                     </span>
                   </div>
@@ -547,7 +645,13 @@ export const PrOverview = memo(function PrOverview({
                     variant="outline"
                     className="font-mono"
                     nativeButton={false}
-                    render={<a href={commit.url} target="_blank" rel="noopener noreferrer" />}
+                    render={
+                      <a
+                        href={commit.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      />
+                    }
                   >
                     {commit.shortSha}
                     <ArrowUpRightIcon />

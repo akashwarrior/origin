@@ -3,7 +3,7 @@
  * back (`parseSubagentReport`) to show "Researcher finished" with what it returned.
  */
 
-type SubagentReportStatus = "done" | "stopped" | "failed";
+type SubagentReportStatus = 'done' | 'stopped' | 'failed';
 
 /** A subagent's report as the message its parent receives. */
 export function subagentReportMessage(report: {
@@ -15,14 +15,14 @@ export function subagentReportMessage(report: {
   stillRunning: Array<{ id: string; name: string; title: string }>;
 }) {
   const body =
-    report.status === "done"
+    report.status === 'done'
       ? report.text
-      : report.status === "stopped"
-        ? "This subagent was stopped before it finished. Carry on without its result, or do the work yourself."
+      : report.status === 'stopped'
+        ? 'This subagent was stopped before it finished. Carry on without its result, or do the work yourself.'
         : `The subagent failed: ${report.text}. Do the work yourself, or start a new one with a narrower task.`;
   const running = report.stillRunning.length
-    ? `\n\nStill running: ${report.stillRunning.map((child) => `${child.name} (${child.id}, ${child.title})`).join(", ")}.`
-    : "";
+    ? `\n\nStill running: ${report.stillRunning.map(child => `${child.name} (${child.id}, ${child.title})`).join(', ')}.`
+    : '';
   return `<subagent-report id="${report.id}" name="${report.name}" title="${report.title.replace(/"/g, "'")}" status="${report.status}">\n${body}${running}\n</subagent-report>`;
 }
 
@@ -39,12 +39,20 @@ export function parseSubagentReport(text: string) {
     return null;
   }
   const [, id, name, title, status, rest] = match;
-  const body = rest.replace(/\n\nStill running: [^\n]*\.$/, "");
+  const body = rest.replace(/\n\nStill running: [^\n]*\.$/, '');
   const returned =
-    status === "done"
+    status === 'done'
       ? body
-      : status === "failed"
-        ? (body.match(/^The subagent failed: ([\s\S]*)\. Do the work yourself/)?.[1] ?? "")
-        : "";
-  return { id, name, title, status: status as SubagentReportStatus, returned: returned.trim() };
+      : status === 'failed'
+        ? (body.match(
+            /^The subagent failed: ([\s\S]*)\. Do the work yourself/,
+          )?.[1] ?? '')
+        : '';
+  return {
+    id,
+    name,
+    title,
+    status: status as SubagentReportStatus,
+    returned: returned.trim(),
+  };
 }

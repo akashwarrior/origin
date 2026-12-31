@@ -1,11 +1,14 @@
-"use client";
+'use client';
 
-import { useQueryClient } from "@tanstack/react-query";
-import { confirmLeave, redirectAfterLogout } from "@/components/session/unsaved-changes";
-import Link from "next/link";
-import { useTheme } from "next-themes";
-import { useState } from "react";
-import { toast } from "sonner";
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  confirmLeave,
+  redirectAfterLogout,
+} from '@/components/session/unsaved-changes';
+import Link from 'next/link';
+import { useTheme } from 'next-themes';
+import { useState } from 'react';
+import { toast } from 'sonner';
 import {
   ChevronsUpDownIcon,
   ContrastIcon,
@@ -14,23 +17,35 @@ import {
   MoonIcon,
   SettingsIcon,
   SunIcon,
-} from "@/components/common/contour";
+} from '@/components/common/contour';
 
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Separator } from "@/components/ui/separator";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
-import type { SignedInUser } from "@/lib/auth";
-import { authClient } from "@/lib/auth-client";
-import { errorMessage } from "@/lib/utils";
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import { Separator } from '@/components/ui/separator';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import {
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+} from '@/components/ui/sidebar';
+import type { SignedInUser } from '@/lib/auth';
+import { authClient } from '@/lib/auth-client';
+import { errorMessage } from '@/lib/utils';
 
 export const THEMES = [
-  { value: "system", label: "System", icon: MonitorIcon },
-  { value: "light", label: "Light", icon: SunIcon },
-  { value: "dark", label: "Dark", icon: MoonIcon },
+  { value: 'system', label: 'System', icon: MonitorIcon },
+  { value: 'light', label: 'Light', icon: SunIcon },
+  { value: 'dark', label: 'Dark', icon: MoonIcon },
 ] as const;
 
 function useSignOut() {
@@ -45,13 +60,13 @@ function useSignOut() {
     try {
       const { error } = await authClient.signOut();
       if (error) {
-        throw new Error(error.message || "Could not log out");
+        throw new Error(error.message || 'Could not log out');
       }
       queryClient.clear();
       // A full navigation also drops the router's cached authenticated pages.
       redirectAfterLogout();
     } catch (error) {
-      toast.error(errorMessage(error, "Could not log out"));
+      toast.error(errorMessage(error, 'Could not log out'));
       setPending(false);
     }
   }
@@ -64,13 +79,19 @@ function initials(name: string) {
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
-    .map((part) => part[0]!.toUpperCase())
-    .join("");
+    .map(part => part[0]!.toUpperCase())
+    .join('');
 }
 
-export type AvatarUser = Pick<SignedInUser, "name" | "image">;
+export type AvatarUser = Pick<SignedInUser, 'name' | 'image'>;
 
-export function UserAvatar({ user, className }: { user: AvatarUser; className?: string }) {
+export function UserAvatar({
+  user,
+  className,
+}: {
+  user: AvatarUser;
+  className?: string;
+}) {
   return (
     <Avatar className={className}>
       <AvatarImage src={user.image || undefined} alt="" />
@@ -86,14 +107,19 @@ export function NavUser({ user }: { user: AvatarUser }) {
   const { theme, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
   const row =
-    "w-full justify-start gap-2.5 px-2.5 font-normal hover:bg-accent dark:hover:bg-accent [&_svg]:text-muted-foreground";
+    'w-full justify-start gap-2.5 px-2.5 font-normal hover:bg-accent dark:hover:bg-accent [&_svg]:text-muted-foreground';
 
   return (
     <SidebarMenu>
       <SidebarMenuItem>
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger
-            render={<SidebarMenuButton size="lg" className="font-medium data-popup-open:bg-sidebar-accent" />}
+            render={
+              <SidebarMenuButton
+                size="lg"
+                className="font-medium data-popup-open:bg-sidebar-accent"
+              />
+            }
           >
             <UserAvatar user={user} />
             <span className="truncate">{user.name}</span>
@@ -121,7 +147,7 @@ export function NavUser({ user }: { user: AvatarUser }) {
               Theme
               <ToggleGroup
                 aria-label="Theme"
-                value={[theme ?? "system"]}
+                value={[theme ?? 'system']}
                 onValueChange={([value]) => {
                   if (value) {
                     setTheme(value);
@@ -149,9 +175,14 @@ export function NavUser({ user }: { user: AvatarUser }) {
               </ToggleGroup>
             </div>
             <Separator className="my-1" />
-            <Button variant="ghost" className={row} disabled={pending} onClick={() => confirmLeave(signOut)}>
+            <Button
+              variant="ghost"
+              className={row}
+              disabled={pending}
+              onClick={() => confirmLeave(signOut)}
+            >
               <LogOutIcon />
-              {pending ? "Logging out…" : "Log out"}
+              {pending ? 'Logging out…' : 'Log out'}
             </Button>
           </PopoverContent>
         </Popover>

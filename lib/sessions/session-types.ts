@@ -1,6 +1,6 @@
-import type { MachineState, SessionStatus } from "@/generated/prisma/enums";
-import type { PlanItem } from "@/ai/environment";
-import type { MachineConfig } from "./machines";
+import type { MachineState, SessionStatus } from '@/generated/prisma/enums';
+import type { PlanItem } from '@/ai/environment';
+import type { MachineConfig } from './machines';
 
 /** Shapes shared by the session API and its client. */
 
@@ -39,7 +39,12 @@ export type RepoDiff = {
   repo: string;
   branch: string;
   base: string;
-  files: Array<{ path: string; added: number; removed: number; untracked?: boolean }>;
+  files: Array<{
+    path: string;
+    added: number;
+    removed: number;
+    untracked?: boolean;
+  }>;
 };
 
 /** A repository the person can use through the app. */
@@ -99,8 +104,8 @@ export type SubagentSummary = {
   /** "Subagent 1.2". */
   name: string;
   title: string;
-  kind: "explore" | "worker";
-  status: "running" | "queued" | "waiting" | "done" | "stopped" | "failed";
+  kind: 'explore' | 'worker';
+  status: 'running' | 'queued' | 'waiting' | 'done' | 'stopped' | 'failed';
   /** The tool call that started it, in its parent's reply. */
   toolCallId: string | null;
 };
@@ -112,10 +117,15 @@ export type TerminalSummary = {
   createdAt: number;
 };
 
-export type { ActivePort } from "@/ai/environment";
+export type { ActivePort } from '@/ai/environment';
 
 /** A box in the session browser's viewport, in CSS pixels. */
-export type ElementRect = { x: number; y: number; width: number; height: number };
+export type ElementRect = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
 
 /** The element under the pointer in the session browser, for the inspector overlay. */
 export type InspectedElement = {

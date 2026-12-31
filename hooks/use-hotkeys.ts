@@ -1,8 +1,8 @@
-"use client";
+'use client';
 
-import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useSyncExternalStore } from 'react';
 
-import { isApplePlatform, matchesHotkey } from "@/lib/hotkey";
+import { isApplePlatform, matchesHotkey } from '@/lib/hotkey';
 
 const subscribeNothing = () => () => {};
 
@@ -18,7 +18,10 @@ export function useIsApple() {
  */
 export function useHotkeys(
   bindings: Record<string, (event: KeyboardEvent) => void | false>,
-  { enabled = true, capture = false }: { enabled?: boolean; capture?: boolean } = {},
+  {
+    enabled = true,
+    capture = false,
+  }: { enabled?: boolean; capture?: boolean } = {},
 ) {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.repeat) {
@@ -44,7 +47,7 @@ export function useHotkeys(
       return;
     }
     const listener = (event: KeyboardEvent) => onKeyDown(event);
-    window.addEventListener("keydown", listener, capture);
-    return () => window.removeEventListener("keydown", listener, capture);
+    window.addEventListener('keydown', listener, capture);
+    return () => window.removeEventListener('keydown', listener, capture);
   }, [enabled, capture]);
 }

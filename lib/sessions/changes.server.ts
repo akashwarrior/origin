@@ -1,13 +1,16 @@
-import "server-only";
+import 'server-only';
 
-import { exec, type Container } from "./container";
-import type { RepoDiff } from "./session-types";
+import { exec, type Container } from './container';
+import type { RepoDiff } from './session-types';
 
 /** Prints each git repository under /workspace (at most 3 levels down), relative to it; "." for /workspace itself. */
 const FIND_REPOS = `find . -maxdepth 3 -name node_modules -prune -o -type d -name .git -print0 2>/dev/null | sed -z 's#/\\.git$##; s#^\\./##' | head -z -n 20`;
 
 /** Git status of every repository under /workspace: path (relative to /workspace) → "M" | "A" | "D" | "U". */
-export async function machineGitStatus(machine: Container, signal?: AbortSignal) {
+export async function machineGitStatus(
+  machine: Container,
+  signal?: AbortSignal,
+) {
   const result = await exec(
     machine,
     `
@@ -22,8 +25,8 @@ done`,
   if (result.truncated) {
     return status;
   }
-  const entries = result.stdout.split("\0");
-  let repo = "";
+  const entries = result.stdout.split('\0');
+  let repo = '';
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index];
     if (!repo || !entry) {
@@ -36,8 +39,15 @@ done`,
     if (/[RC]/.test(code)) {
       index++;
     }
-    const path = repo === "." ? file : `${repo}/${file}`;
-    status[path] = code === "??" ? "U" : code.includes("D") ? "D" : code.includes("A") ? "A" : "M";
+    const path = repo === '.' ? file : `${repo}/${file}`;
+    status[path] =
+      code === '??'
+        ? 'U'
+        : code.includes('D')
+          ? 'D'
+          : code.includes('A')
+            ? 'A'
+            : 'M';
   }
   return status;
 }
@@ -64,31 +74,54 @@ done`,
     { signal, outputLimit: 4 * 1024 * 1024, timeoutMs: 60_000 },
   );
   if (result.exitCode) {
-    throw new Error("Could not list repository changes.");
+    throw new Error('Could not list repository changes.');
   }
   const repos: RepoDiff[] = [];
-  const fields = result.stdout.split("\0");
+  const fields = result.stdout.split('\0');
   let current: RepoDiff | undefined;
   // Docker keeps a tail on overflow. Skip the possibly partial record and flag the view as incomplete.
   for (let i = result.truncated ? 1 : 0; i < fields.length; i++) {
     const entry = fields[i];
-    if (entry.startsWith("R")) {
-      current = { repo: entry.slice(1), branch: fields[++i] || "HEAD", base: fields[++i], files: [] };
+    if (entry.startsWith('R')) {
+      current = {
+        repo: entry.slice(1),
+        branch: fields[++i] || 'HEAD',
+        base: fields[++i],
+        files: [],
+      };
       repos.push(current);
-    } else if (current && entry.startsWith("U")) {
-      current.files.push({ path: entry.slice(1), untracked: true, added: 0, removed: 0 });
-    } else if (current && entry.startsWith("F")) {
-      const [, added, removed, path] = /^F(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(entry) ?? [];
+    } else if (current && entry.startsWith('U')) {
+      current.files.push({
+        path: entry.slice(1),
+        untracked: true,
+        added: 0,
+        removed: 0,
+      });
+    } else if (current && entry.startsWith('F')) {
+      const [, added, removed, path] =
+        /^F(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(entry) ?? [];
       if (path) {
-        current.files.push({ path, added: Number(added) || 0, removed: Number(removed) || 0 });
+        current.files.push({
+          path,
+          added: Number(added) || 0,
+          removed: Number(removed) || 0,
+        });
       }
     }
   }
-  return { repos: repos.filter(({ files }) => files.length), truncated: result.truncated };
+  return {
+    repos: repos.filter(({ files }) => files.length),
+    truncated: result.truncated,
+  };
 }
 
 /** A bounded preview of one literal changed path, fetched only when its row is expanded. */
-export async function machineFileDiff(machine: Container, repo: string, path: string, signal?: AbortSignal) {
+export async function machineFileDiff(
+  machine: Container,
+  repo: string,
+  path: string,
+  signal?: AbortSignal,
+) {
   const limit = 256 * 1024;
   const result = await exec(
     machine,
@@ -101,14 +134,19 @@ if git --literal-pathspecs ls-files --others --exclude-standard -- "$FILE" | gre
 else
   git --literal-pathspecs diff --no-ext-diff --no-color --no-renames "$base" -- "$FILE" | head -c ${limit + 1} || [ "$?" = 141 ]
 fi`,
-    { signal, env: { REPO: repo, FILE: path }, outputLimit: limit + 1024, timeoutMs: 30_000 },
+    {
+      signal,
+      env: { REPO: repo, FILE: path },
+      outputLimit: limit + 1024,
+      timeoutMs: 30_000,
+    },
   );
   if (result.exitCode) {
-    throw new Error("Could not load the file diff.");
+    throw new Error('Could not load the file diff.');
   }
-  const lines = result.stdout.split("\n", 2_001);
+  const lines = result.stdout.split('\n', 2_001);
   return {
-    chunk: lines.slice(0, 2_000).join("\n"),
+    chunk: lines.slice(0, 2_000).join('\n'),
     truncated: lines.length > 2_000 || Buffer.byteLength(result.stdout) > limit,
   };
 }

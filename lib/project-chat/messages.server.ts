@@ -1,16 +1,16 @@
-import "server-only";
+import 'server-only';
 
-import type { Prisma } from "@/generated/prisma/client";
-import { ChatMessageRole } from "@/generated/prisma/enums";
-import { getAssetIdFromUrl } from "@/lib/assets";
-import { rowModelMessages } from "@/lib/project-chat/model-messages";
-import { getMessageFiles } from "@/lib/project-chat/message";
-import prisma from "@/lib/prisma";
+import type { Prisma } from '@/generated/prisma/client';
+import { ChatMessageRole } from '@/generated/prisma/enums';
+import { getAssetIdFromUrl } from '@/lib/assets';
+import { rowModelMessages } from '@/lib/project-chat/model-messages';
+import { getMessageFiles } from '@/lib/project-chat/message';
+import prisma from '@/lib/prisma';
 
-import { replyParts } from "./activity";
-import type { ProjectChatMessage, ProjectChatSnapshot } from "./protocol";
-import { canRetryRun, latestRunOrder } from "./runs.server";
-import { isSubagent, threadName, type ThreadRef } from "./threads.server";
+import { replyParts } from './activity';
+import type { ProjectChatMessage, ProjectChatSnapshot } from './protocol';
+import { canRetryRun, latestRunOrder } from './runs.server';
+import { isSubagent, threadName, type ThreadRef } from './threads.server';
 
 /** How the chat shows a thread's messages: briefs and reports read as user messages, with their role in metadata. */
 function toChatMessage(row: {
@@ -21,21 +21,21 @@ function toChatMessage(row: {
   createdAt: Date;
   updatedAt: Date;
 }): ProjectChatMessage {
-  const parts = row.parts as ProjectChatMessage["parts"];
+  const parts = row.parts as ProjectChatMessage['parts'];
   const kind =
     row.role === ChatMessageRole.BRIEF
-      ? ("brief" as const)
+      ? ('brief' as const)
       : row.role === ChatMessageRole.REPORT
-        ? ("report" as const)
+        ? ('report' as const)
         : undefined;
-  const stored = row.metadata as ProjectChatMessage["metadata"];
+  const stored = row.metadata as ProjectChatMessage['metadata'];
   return {
     id: row.id,
-    role: row.role === ChatMessageRole.ASSISTANT ? "assistant" : "user",
+    role: row.role === ChatMessageRole.ASSISTANT ? 'assistant' : 'user',
     parts: row.role === ChatMessageRole.ASSISTANT ? replyParts(parts) : parts,
     metadata: {
       kind,
-      ...(kind === "report" && { subagent: stored?.subagent }),
+      ...(kind === 'report' && { subagent: stored?.subagent }),
       ...(row.role === ChatMessageRole.USER && { replyTo: stored?.replyTo }),
       updatedAt: row.updatedAt.getTime(),
       createdAt: row.createdAt.getTime(),
@@ -52,15 +52,25 @@ export async function getThreadMessages(
   const rows = await db.chatMessage.findMany({
     where: { threadId, ...(after && messageBoundaryFilter(after)) },
     orderBy: conversationOrder,
-    select: { id: true, role: true, parts: true, metadata: true, createdAt: true, updatedAt: true },
+    select: {
+      id: true,
+      role: true,
+      parts: true,
+      metadata: true,
+      createdAt: true,
+      updatedAt: true,
+    },
   });
   return rows.map(toChatMessage);
 }
 
 /** Read the messages and run status together so polling sees a consistent snapshot. */
-export function getChatSnapshot(thread: ThreadRef, cursor: { after?: string; updatedAt?: number }) {
+export function getChatSnapshot(
+  thread: ThreadRef,
+  cursor: { after?: string; updatedAt?: number },
+) {
   return prisma.$transaction(
-    async (tx) => {
+    async tx => {
       const [run, attempts] = await Promise.all([
         tx.chatRun.findFirst({
           where: { threadId: thread.id },
@@ -77,7 +87,7 @@ export function getChatSnapshot(thread: ThreadRef, cursor: { after?: string; upd
         tx.chatRun.findMany({
           where: {
             threadId: thread.id,
-            status: { in: ["FAILED", "STOPPED"] },
+            status: { in: ['FAILED', 'STOPPED'] },
             targetMessageId: { not: null },
             finishedAt: { not: null },
           },
@@ -97,14 +107,18 @@ export function getChatSnapshot(thread: ThreadRef, cursor: { after?: string; upd
       const boundary =
         cursor.after && cursor.updatedAt && !isSubagent(thread)
           ? await tx.chatMessage.findFirst({
-              where: { threadId: thread.id, id: cursor.after, updatedAt: new Date(cursor.updatedAt) },
+              where: {
+                threadId: thread.id,
+                id: cursor.after,
+                updatedAt: new Date(cursor.updatedAt),
+              },
               select: { id: true, createdAt: true },
             })
           : null;
       return {
         ...(boundary && { after: boundary.id }),
         messages: await getThreadMessages(thread.id, tx, boundary ?? undefined),
-        failedRuns: attempts.flatMap((attempt) =>
+        failedRuns: attempts.flatMap(attempt =>
           attempt.targetMessageId && attempt.finishedAt
             ? [
                 {
@@ -114,7 +128,9 @@ export function getChatSnapshot(thread: ThreadRef, cursor: { after?: string; upd
                   error: attempt.error,
                   startedAt: attempt.createdAt.getTime(),
                   finishedAt: attempt.finishedAt.getTime(),
-                  steps: Array.isArray(attempt.failedActivity) ? attempt.failedActivity.length : 0,
+                  steps: Array.isArray(attempt.failedActivity)
+                    ? attempt.failedActivity.length
+                    : 0,
                 },
               ]
             : [],
@@ -134,14 +150,17 @@ export function getChatSnapshot(thread: ThreadRef, cursor: { after?: string; upd
         },
       } satisfies ProjectChatSnapshot;
     },
-    { isolationLevel: "RepeatableRead" },
+    { isolationLevel: 'RepeatableRead' },
   );
 }
 
 /** Where a stretch of conversation starts or ends: a message, by its place in order. */
 export type MessageBoundary = { id: string; createdAt: Date };
 
-const conversationOrder = [{ createdAt: "asc" as const }, { id: "asc" as const }];
+const conversationOrder = [
+  { createdAt: 'asc' as const },
+  { id: 'asc' as const },
+];
 
 /** Messages after `boundary`, in conversation order (time, then id). */
 export function messageBoundaryFilter(boundary: MessageBoundary) {
@@ -153,11 +172,11 @@ export function messageBoundaryFilter(boundary: MessageBoundary) {
   };
 }
 
-export function messageAssetIds(messages: Pick<ProjectChatMessage, "parts">[]) {
+export function messageAssetIds(messages: Pick<ProjectChatMessage, 'parts'>[]) {
   return [
     ...new Set(
-      messages.flatMap((message) =>
-        getMessageFiles(message).flatMap((part) => {
+      messages.flatMap(message =>
+        getMessageFiles(message).flatMap(part => {
           const assetId = getAssetIdFromUrl(part.url);
           return assetId ? [assetId] : [];
         }),
@@ -173,7 +192,10 @@ export function messageAssetIds(messages: Pick<ProjectChatMessage, "parts">[]) {
  */
 export async function getModelMessages(
   threadId: string,
-  { after, through }: { after?: MessageBoundary; through?: MessageBoundary | null },
+  {
+    after,
+    through,
+  }: { after?: MessageBoundary; through?: MessageBoundary | null },
 ) {
   const rows = await prisma.chatMessage.findMany({
     where: {

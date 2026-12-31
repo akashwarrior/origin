@@ -1,29 +1,34 @@
-import "server-only";
-import { after } from "next/server";
+import 'server-only';
+import { after } from 'next/server';
 
-import { resolveCompactAt } from "@/ai/context/budget";
-import { subagentName } from "@/ai/subagents";
-import type { Prisma, Thread } from "@/generated/prisma/client";
-import type { ThreadStatus } from "@/generated/prisma/enums";
-import { isSubagent } from "@/lib/project-chat/threads.server";
-import prisma from "@/lib/prisma";
+import { resolveCompactAt } from '@/ai/context/budget';
+import { subagentName } from '@/ai/subagents';
+import type { Prisma, Thread } from '@/generated/prisma/client';
+import type { ThreadStatus } from '@/generated/prisma/enums';
+import { isSubagent } from '@/lib/project-chat/threads.server';
+import prisma from '@/lib/prisma';
 
-import { capMachineSize } from "./machines";
-import { usesDaytona } from "./machine-runtime";
-import { syncFields, syncSandbox } from "./sandbox-sync.server";
-import type { PlanItem, SessionDetails, SessionSummary, SubagentSummary } from "./session-types";
+import { capMachineSize } from './machines';
+import { usesDaytona } from './machine-runtime';
+import { syncFields, syncSandbox } from './sandbox-sync.server';
+import type {
+  PlanItem,
+  SessionDetails,
+  SessionSummary,
+  SubagentSummary,
+} from './session-types';
 
 /** Reads for sessions, shared by the API routes and by server components that prefetch them. */
 
 /** A subagent thread idle without a report is waiting on its own subagents. */
 const SUBAGENT_STATUS = {
-  RUNNING: "running",
-  QUEUED: "queued",
-  IDLE: "waiting",
-  DONE: "done",
-  STOPPED: "stopped",
-  FAILED: "failed",
-} as const satisfies Record<ThreadStatus, SubagentSummary["status"]>;
+  RUNNING: 'running',
+  QUEUED: 'queued',
+  IDLE: 'waiting',
+  DONE: 'done',
+  STOPPED: 'stopped',
+  FAILED: 'failed',
+} as const satisfies Record<ThreadStatus, SubagentSummary['status']>;
 
 const summarySelect = {
   unreadRunId: true,
@@ -44,7 +49,7 @@ type SummaryRow = Prisma.ProjectGetPayload<{ select: typeof summarySelect }>;
 
 type SessionThread = Pick<
   Thread,
-  "id" | "parentId" | "path" | "title" | "kind" | "status" | "parentToolCallId"
+  'id' | 'parentId' | 'path' | 'title' | 'kind' | 'status' | 'parentToolCallId'
 > & {
   runId: string | null;
 };
@@ -55,7 +60,10 @@ function toSummary(row: SummaryRow): SessionSummary {
     title: row.title,
     machine: { system: row.machineSystem, ...capMachineSize(row) },
     machineState: row.machineState,
-    repository: row.repository && row.branch ? { fullName: row.repository, branch: row.branch } : null,
+    repository:
+      row.repository && row.branch
+        ? { fullName: row.repository, branch: row.branch }
+        : null,
     status: row.status,
     unreadRunId: row.unreadRunId,
     pinned: row.pinnedAt !== null,
@@ -66,20 +74,28 @@ function toSummary(row: SummaryRow): SessionSummary {
 /** The user's sessions, most recently active first, one page at a time. */
 export async function listAgentSessions(
   userId: string,
-  { query = "", cursor, limit = 50 }: { query?: string; cursor?: string; limit?: number } = {},
+  {
+    query = '',
+    cursor,
+    limit = 50,
+  }: { query?: string; cursor?: string; limit?: number } = {},
 ) {
   const rows = await prisma.project.findMany({
     where: {
       userId,
       ...(query && {
         OR: [
-          { title: { contains: query, mode: "insensitive" } },
-          { id: { contains: query, mode: "insensitive" } },
+          { title: { contains: query, mode: 'insensitive' } },
+          { id: { contains: query, mode: 'insensitive' } },
         ],
       }),
     },
     // Pinned sessions first, most recently pinned on top; then the rest, most recently active first.
-    orderBy: [{ pinnedAt: { sort: "desc", nulls: "last" } }, { updatedAt: "desc" }, { id: "desc" }],
+    orderBy: [
+      { pinnedAt: { sort: 'desc', nulls: 'last' } },
+      { updatedAt: 'desc' },
+      { id: 'desc' },
+    ],
     ...(cursor && { cursor: { id: cursor, userId }, skip: 1 }),
     take: limit + 1,
     select: summarySelect,
@@ -91,7 +107,10 @@ export async function listAgentSessions(
   };
 }
 
-export async function getAgentSessionDetails(id: string, { opening = false } = {}): Promise<SessionDetails> {
+export async function getAgentSessionDetails(
+  id: string,
+  { opening = false } = {},
+): Promise<SessionDetails> {
   const rowQuery = prisma.project.findUniqueOrThrow({
     where: { id },
     select: {
@@ -116,15 +135,29 @@ export async function getAgentSessionDetails(id: string, { opening = false } = {
   `;
   const [row, threads] = await Promise.all([rowQuery, threadsQuery]);
   // Repair missed events on open. Regular detail refreshes only recover stuck transitions.
-  const { machineState, sandboxId, bootStartedAt, machineCheckedAt, restorePending } = row;
-  const transitioning = machineState === "BOOTING" || machineState === "STOPPING";
+  const {
+    machineState,
+    sandboxId,
+    bootStartedAt,
+    machineCheckedAt,
+    restorePending,
+  } = row;
+  const transitioning =
+    machineState === 'BOOTING' || machineState === 'STOPPING';
   if (
     usesDaytona &&
     (transitioning || (opening && sandboxId)) &&
     (!machineCheckedAt || Date.now() - machineCheckedAt.getTime() >= 60_000)
   ) {
     after(async () => {
-      await syncSandbox({ id, machineState, sandboxId, bootStartedAt, machineCheckedAt, restorePending });
+      await syncSandbox({
+        id,
+        machineState,
+        sandboxId,
+        bootStartedAt,
+        machineCheckedAt,
+        restorePending,
+      });
     });
   }
   const latestRuns: Record<string, string> = {};
@@ -142,12 +175,12 @@ export async function getAgentSessionDetails(id: string, { opening = false } = {
     defaultCompactAt: resolveCompactAt(null, row.user.compactAt),
     plan: Array.isArray(row.plan) ? (row.plan as PlanItem[]) : null,
     latestRuns,
-    subagents: threads.filter(isSubagent).map((thread) => ({
+    subagents: threads.filter(isSubagent).map(thread => ({
       threadId: thread.id,
       parentThreadId: thread.parentId,
       name: subagentName(thread.path),
-      title: thread.title ?? "",
-      kind: thread.kind === "WORKER" ? "worker" : "explore",
+      title: thread.title ?? '',
+      kind: thread.kind === 'WORKER' ? 'worker' : 'explore',
       status: SUBAGENT_STATUS[thread.status],
       toolCallId: thread.parentToolCallId,
     })),

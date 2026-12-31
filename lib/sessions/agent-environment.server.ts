@@ -1,18 +1,38 @@
-import "server-only";
+import 'server-only';
 
-import type { AgentEnvironment, AssetStore, MemoryStore, PlanItem } from "@/ai/environment";
-import { AssetStatus } from "@/generated/prisma/enums";
-import { isSupportedChatAttachmentType } from "@/lib/assets";
-import { existingSessionPull, publishPullRequest, requirePushAccess } from "@/lib/github/repositories.server";
-import prisma from "@/lib/prisma";
-import { saveProjectAsset } from "@/lib/projects/uploads.server";
-import { getAssetObjectBytes } from "@/lib/storage";
-import { deleteMemoryNote, notesFor, saveMemoryNote } from "./memory.server";
-import { readFile, readFileBytes, startBackground, stopBackground } from "./container";
-import { sessionBrowserHost } from "./browser.server";
-import { publishBranch, repositoryUrl } from "./git.server";
-import { withSessionLink } from "./pr-body";
-import { ensureMachine, inspectMachine, runOnMachine, WORKSPACE, writeMachineFile } from "./machine.server";
+import type {
+  AgentEnvironment,
+  AssetStore,
+  MemoryStore,
+  PlanItem,
+} from '@/ai/environment';
+import { AssetStatus } from '@/generated/prisma/enums';
+import { isSupportedChatAttachmentType } from '@/lib/assets';
+import {
+  existingSessionPull,
+  publishPullRequest,
+  requirePushAccess,
+} from '@/lib/github/repositories.server';
+import prisma from '@/lib/prisma';
+import { saveProjectAsset } from '@/lib/projects/uploads.server';
+import { getAssetObjectBytes } from '@/lib/storage';
+import { deleteMemoryNote, notesFor, saveMemoryNote } from './memory.server';
+import {
+  readFile,
+  readFileBytes,
+  startBackground,
+  stopBackground,
+} from './container';
+import { sessionBrowserHost } from './browser.server';
+import { publishBranch, repositoryUrl } from './git.server';
+import { withSessionLink } from './pr-body';
+import {
+  ensureMachine,
+  inspectMachine,
+  runOnMachine,
+  WORKSPACE,
+  writeMachineFile,
+} from './machine.server';
 
 export function sessionEnvironment(
   projectId: string,
@@ -22,18 +42,26 @@ export function sessionEnvironment(
   const owner = () =>
     (ownerId ??= prisma.project
       .findUniqueOrThrow({ where: { id: projectId }, select: { userId: true } })
-      .then((p) => p.userId));
+      .then(p => p.userId));
   return {
     workspace: WORKSPACE,
     shellTimeoutSeconds: deadline ? 120 : undefined,
-    run: (command, options) => runOnMachine(projectId, command, options, deadline),
+    run: (command, options) =>
+      runOnMachine(projectId, command, options, deadline),
     startBackground: async (name, command, options) =>
       startBackground(await ensureMachine(projectId), name, command, options),
-    stopBackground: async (name) => stopBackground(await ensureMachine(projectId), name),
+    stopBackground: async name =>
+      stopBackground(await ensureMachine(projectId), name),
     inspect: (script, options) => inspectMachine(projectId, script, options),
-    readFile: async (path, signal) => readFile(await ensureMachine(projectId, signal), path, signal),
+    readFile: async (path, signal) =>
+      readFile(await ensureMachine(projectId, signal), path, signal),
     readFileBytes: async (path, limit, signal) =>
-      readFileBytes(await ensureMachine(projectId, signal), path, limit, signal),
+      readFileBytes(
+        await ensureMachine(projectId, signal),
+        path,
+        limit,
+        signal,
+      ),
     writeFile: (path, content, signal, revision) =>
       writeMachineFile(projectId, path, content, signal, revision),
 
@@ -45,7 +73,10 @@ export function sessionEnvironment(
     },
 
     async readPlan() {
-      const project = await prisma.project.findUnique({ where: { id: projectId }, select: { plan: true } });
+      const project = await prisma.project.findUnique({
+        where: { id: projectId },
+        select: { plan: true },
+      });
       return Array.isArray(project?.plan) ? (project.plan as PlanItem[]) : [];
     },
 
@@ -67,13 +98,23 @@ export function sessionEnvironment(
         select: { repository: true, branch: true, userId: true },
       });
       if (selected.repository?.toLowerCase() !== repository.toLowerCase()) {
-        throw new Error("Publish only to the repository selected for this session.");
+        throw new Error(
+          'Publish only to the repository selected for this session.',
+        );
       }
-      const { token, defaultBranch } = await requirePushAccess(selected.userId, repository);
+      const { token, defaultBranch } = await requirePushAccess(
+        selected.userId,
+        repository,
+      );
       if (branch === defaultBranch || branch === selected.branch) {
-        throw new Error("Create a new agent/<topic> branch before publishing.");
+        throw new Error('Create a new agent/<topic> branch before publishing.');
       }
-      const existing = await existingSessionPull(token, repository, branch, projectId);
+      const existing = await existingSessionPull(
+        token,
+        repository,
+        branch,
+        projectId,
+      );
       const base = existing?.base ?? requestedBase ?? defaultBranch;
       await publishBranch(
         await ensureMachine(projectId, signal),
@@ -87,10 +128,12 @@ export function sessionEnvironment(
       const pr = await publishPullRequest(repository, {
         title,
         body,
-        ...(existing ? { number: existing.number } : { head: branch, base, draft }),
+        ...(existing
+          ? { number: existing.number }
+          : { head: branch, base, draft }),
       });
       return {
-        status: existing ? "updated" : "opened",
+        status: existing ? 'updated' : 'opened',
         state: pr.state,
         number: pr.number,
         url: pr.url,
@@ -98,7 +141,7 @@ export function sessionEnvironment(
     },
 
     assets: {
-      describe: (ids) =>
+      describe: ids =>
         prisma.asset.findMany({
           where: { projectId, id: { in: ids }, status: AssetStatus.READY },
           select: { id: true, filename: true, mediaType: true },
@@ -115,7 +158,7 @@ export function sessionEnvironment(
           throw new Error(`Unsupported asset media type: ${mediaType}`);
         }
         return saveProjectAsset(projectId, {
-          filename: filename.slice(0, 200) || "image",
+          filename: filename.slice(0, 200) || 'image',
           mediaType,
           bytes,
         });
@@ -123,7 +166,7 @@ export function sessionEnvironment(
     },
 
     memory: {
-      list: async (repositories) => notesFor(await owner(), repositories),
+      list: async repositories => notesFor(await owner(), repositories),
       save: async ({ id, repository, content }) =>
         saveMemoryNote(await owner(), {
           id,
@@ -131,7 +174,7 @@ export function sessionEnvironment(
           content,
           sourceProjectId: projectId,
         }),
-      delete: async (id) => deleteMemoryNote(await owner(), id),
+      delete: async id => deleteMemoryNote(await owner(), id),
     },
 
     browser: sessionBrowserHost(projectId),

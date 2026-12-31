@@ -1,10 +1,10 @@
-"use client";
+'use client';
 
-import { useState } from "react";
-import { toast } from "sonner";
+import { useState } from 'react';
+import { toast } from 'sonner';
 
-import { errorMessage } from "@/lib/utils";
-import { authClient } from "@/lib/auth-client";
+import { errorMessage } from '@/lib/utils';
+import { authClient } from '@/lib/auth-client';
 
 /**
  * Connects GitHub to the signed-in account (whatever they signed in with): GitHub's authorization,
@@ -12,9 +12,9 @@ import { authClient } from "@/lib/auth-client";
  */
 async function connectGitHub() {
   const { error } = await authClient.linkSocial({
-    provider: "github",
-    callbackURL: "/api/github/installed",
-    errorCallbackURL: "/settings/github",
+    provider: 'github',
+    callbackURL: '/api/github/installed',
+    errorCallbackURL: '/settings/github',
   });
   if (error) {
     throw new Error(error.message ?? "Couldn't reach GitHub");

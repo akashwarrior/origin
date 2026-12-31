@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
-import { exec } from "./container";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { spawnSync } from 'node:child_process';
+import { exec } from './container';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   daytonaPrices,
   daytonaPreview,
@@ -8,9 +8,13 @@ import {
   findSandbox,
   setRepositorySecret,
   signedTerminalUrl,
-} from "./daytona";
-const provider = vi.hoisted(() => ({ findByName: vi.fn(), get: vi.fn(), secrets: { set: vi.fn() } }));
-vi.mock("@daytona/sdk", () => ({
+} from './daytona';
+const provider = vi.hoisted(() => ({
+  findByName: vi.fn(),
+  get: vi.fn(),
+  secrets: { set: vi.fn() },
+}));
+vi.mock('@daytona/sdk', () => ({
   Daytona: class {
     v2 = provider;
   },
@@ -18,22 +22,25 @@ vi.mock("@daytona/sdk", () => ({
 const api = vi.fn<typeof fetch>();
 const redis = {
   get: vi.fn(async (): Promise<string | null> => null),
-  set: vi.fn(async () => "OK"),
+  set: vi.fn(async () => 'OK'),
 };
-const name = "agent-session-test";
+const name = 'agent-session-test';
 const sandbox = {
   name,
-  id: "sandbox-id",
+  id: 'sandbox-id',
   persistent: true,
-  state: "started",
+  state: 'started',
   labels: { origin: name },
 };
-const box = { sandbox_id: "123e4567-e89b-42d3-a456-426614174000", region: "us-east-ash-1" };
-const boxId = "sbx_3FfGK34vz4LH5KPfMqZLZM-us-east-ash-1";
+const box = {
+  sandbox_id: '123e4567-e89b-42d3-a456-426614174000',
+  region: 'us-east-ash-1',
+};
+const boxId = 'sbx_3FfGK34vz4LH5KPfMqZLZM-us-east-ash-1';
 const json = (value: unknown) => Response.json(value);
 beforeEach(() => {
-  vi.stubEnv("DAYTONA_API_KEY", "test-key");
-  vi.stubGlobal("fetch", api);
+  vi.stubEnv('DAYTONA_API_KEY', 'test-key');
+  vi.stubGlobal('fetch', api);
 });
 afterEach(() => {
   forgetToolbox(name);
@@ -43,107 +50,151 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it("shares a cumulative bill across callers and refreshes it on expiry and UTC month rollover", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date("2026-12-31T23:58:50Z"));
-  const december = new Date("2026-12-01T00:00:00Z");
-  const bill = (totalPrice: number) => json({ items: [{ ...box, list_cents: { total: totalPrice * 100 } }] });
+it('shares a cumulative bill across callers and refreshes it on expiry and UTC month rollover', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-31T23:58:50Z'));
+  const december = new Date('2026-12-01T00:00:00Z');
+  const bill = (totalPrice: number) =>
+    json({ items: [{ ...box, list_cents: { total: totalPrice * 100 } }] });
   api
     .mockResolvedValueOnce(bill(1))
     .mockResolvedValueOnce(bill(2))
     .mockResolvedValueOnce(json({ items: [] }));
-  const read = () => daytonaPrices("org", december, redis);
+  const read = () => daytonaPrices('org', december, redis);
   const bills = await Promise.all([read(), read()]);
-  expect(bills.map((prices) => prices.get(boxId))).toEqual([1, 1]);
+  expect(bills.map(prices => prices.get(boxId))).toEqual([1, 1]);
   expect(api).toHaveBeenCalledTimes(1);
   const url = new URL(String(api.mock.calls[0][0]));
-  expect(url.origin + url.pathname).toBe("https://analytics.api.daytona.com/usage/spending/sandboxes");
-  expect(url.searchParams.get("from")).toBe(december.toISOString());
-  expect(url.searchParams.get("to")).toBe(new Date().toISOString());
+  expect(url.origin + url.pathname).toBe(
+    'https://analytics.api.daytona.com/usage/spending/sandboxes',
+  );
+  expect(url.searchParams.get('from')).toBe(december.toISOString());
+  expect(url.searchParams.get('to')).toBe(new Date().toISOString());
   vi.setSystemTime(Date.now() + 61_000);
   expect((await read()).get(boxId)).toBe(2);
   vi.setSystemTime(Date.now() + 10_000);
-  expect((await daytonaPrices("org", new Date("2027-01-01T00:00:00Z"), redis)).size).toBe(0);
+  expect(
+    (await daytonaPrices('org', new Date('2027-01-01T00:00:00Z'), redis)).size,
+  ).toBe(0);
 });
 
-it("uses the shared bill on a cold worker without calling Daytona analytics", async () => {
+it('uses the shared bill on a cold worker without calling Daytona analytics', async () => {
   redis.get.mockResolvedValueOnce(JSON.stringify([[boxId, 8]]));
-  const prices = await daytonaPrices("shared", new Date("2026-12-01T00:00:00Z"), redis);
+  const prices = await daytonaPrices(
+    'shared',
+    new Date('2026-12-01T00:00:00Z'),
+    redis,
+  );
   expect(prices.get(boxId)).toBe(8);
   expect(api).not.toHaveBeenCalled();
 });
 
-it("rejects an invalid bill and lets the next request retry immediately", async () => {
-  const since = new Date("2026-12-01T00:00:00Z");
-  api.mockResolvedValueOnce(json({ items: [{ ...box }] })).mockResolvedValueOnce(json({ items: [] }));
-  await expect(daytonaPrices("retry", since, redis)).rejects.toThrow();
-  await expect(daytonaPrices("retry", since, redis)).resolves.toEqual(new Map());
+it('rejects an invalid bill and lets the next request retry immediately', async () => {
+  const since = new Date('2026-12-01T00:00:00Z');
+  api
+    .mockResolvedValueOnce(json({ items: [{ ...box }] }))
+    .mockResolvedValueOnce(json({ items: [] }));
+  await expect(daytonaPrices('retry', since, redis)).rejects.toThrow();
+  await expect(daytonaPrices('retry', since, redis)).resolves.toEqual(
+    new Map(),
+  );
 });
 
-it("counts every page of sandbox costs and converts fractional cents to dollars", async () => {
+it('counts every page of sandbox costs and converts fractional cents to dollars', async () => {
   api
-    .mockResolvedValueOnce(json({ items: [{ ...box, list_cents: { total: 100 } }], next_cursor: "next" }))
     .mockResolvedValueOnce(
       json({
-        items: [{ ...box, sandbox_id: "123e4567-e89b-42d3-a456-426614174001", list_cents: { total: 1.5 } }],
+        items: [{ ...box, list_cents: { total: 100 } }],
+        next_cursor: 'next',
+      }),
+    )
+    .mockResolvedValueOnce(
+      json({
+        items: [
+          {
+            ...box,
+            sandbox_id: '123e4567-e89b-42d3-a456-426614174001',
+            list_cents: { total: 1.5 },
+          },
+        ],
       }),
     );
-  expect(await daytonaPrices("paged", new Date(0), redis)).toEqual(
+  expect(await daytonaPrices('paged', new Date(0), redis)).toEqual(
     new Map([
       [boxId, 1],
-      ["sbx_3FfGK34vz4LH5KPfMqZLZN-us-east-ash-1", 0.015],
+      ['sbx_3FfGK34vz4LH5KPfMqZLZN-us-east-ash-1', 0.015],
     ]),
   );
-  expect(new URL(String(api.mock.calls[1][0])).searchParams.get("cursor")).toBe("next");
+  expect(new URL(String(api.mock.calls[1][0])).searchParams.get('cursor')).toBe(
+    'next',
+  );
 });
 
-it("rejects temporary, unrelated and ambiguous machines", async () => {
+it('rejects temporary, unrelated and ambiguous machines', async () => {
   provider.findByName
     .mockResolvedValueOnce([{ ...sandbox, persistent: false }])
     .mockResolvedValueOnce([{ ...sandbox, labels: {} }])
-    .mockResolvedValueOnce([sandbox, { ...sandbox, id: "other" }]);
-  await expect(findSandbox(name)).rejects.toThrow("temporary");
-  await expect(findSandbox(name)).rejects.toThrow("unrelated");
-  await expect(findSandbox(name)).rejects.toThrow("Multiple");
+    .mockResolvedValueOnce([sandbox, { ...sandbox, id: 'other' }]);
+  await expect(findSandbox(name)).rejects.toThrow('temporary');
+  await expect(findSandbox(name)).rejects.toThrow('unrelated');
+  await expect(findSandbox(name)).rejects.toThrow('Multiple');
 });
 
-it("keeps credentials out of workspace errors", async () => {
-  provider.secrets.set.mockRejectedValueOnce(new Error("reader-token"));
-  await expect(setRepositorySecret(name, "reader-token")).rejects.toThrow(
+it('keeps credentials out of workspace errors', async () => {
+  provider.secrets.set.mockRejectedValueOnce(new Error('reader-token'));
+  await expect(setRepositorySecret(name, 'reader-token')).rejects.toThrow(
     /^Could not configure read-only GitHub access in Daytona\.$/,
   );
 });
 
-it("keeps binary Git output separate from bounded diagnostics", async () => {
-  const machine = { name, workspace: "/tmp", remote: true };
+it('keeps binary Git output separate from bounded diagnostics', async () => {
+  const machine = { name, workspace: '/tmp', remote: true };
   const run = vi
     .fn()
     .mockImplementationOnce(({ argv }, { cwd, env }) => {
       const proc = spawnSync(argv[0], argv.slice(1), {
         cwd,
         env: { ...process.env, ...env },
-        encoding: "utf8",
+        encoding: 'utf8',
       });
-      return { exitCode: proc.status, stdout: proc.stdout, stderr: proc.stderr };
+      return {
+        exitCode: proc.status,
+        stdout: proc.stdout,
+        stderr: proc.stderr,
+      };
     })
-    .mockResolvedValueOnce({ reason: "timed_out", stdout: "partial", stderr: "" });
+    .mockResolvedValueOnce({
+      reason: 'timed_out',
+      stdout: 'partial',
+      stderr: '',
+    });
   provider.findByName.mockResolvedValueOnce([{ ...sandbox, process: { run } }]);
-  const result = await exec(machine, `printf '%s\\0' "$FILE"; printf 'warning' >&2; exit 42`, {
-    env: { FILE: "a'b" },
-    outputLimit: 4,
+  const result = await exec(
+    machine,
+    `printf '%s\\0' "$FILE"; printf 'warning' >&2; exit 42`,
+    {
+      env: { FILE: "a'b" },
+      outputLimit: 4,
+    },
+  );
+  expect(result).toEqual({
+    stdout: "a'b\0",
+    stderr: 'ning',
+    exitCode: 42,
+    truncated: true,
+    timedOut: false,
   });
-  expect(result).toEqual({ stdout: "a'b\0", stderr: "ning", exitCode: 42, truncated: true, timedOut: false });
-  expect(await exec(machine, "sleep 5", { timeoutMs: 1000 })).toMatchObject({
+  expect(await exec(machine, 'sleep 5', { timeoutMs: 1000 })).toMatchObject({
     exitCode: 124,
     timedOut: true,
-    stdout: "partial",
+    stdout: 'partial',
   });
 });
 
-it("refreshes signed previews before expiry and separates ports", async () => {
+it('refreshes signed previews before expiry and separates ports', async () => {
   vi.useFakeTimers();
   const signedPreviewLink = vi.fn(async (port: number) => ({
-    url: "https://preview-" + port + ".example.test",
+    url: 'https://preview-' + port + '.example.test',
   }));
   provider.get.mockResolvedValue({ ...sandbox, ports: { signedPreviewLink } });
   const preview = () => daytonaPreview(sandbox.id, 3000);
@@ -154,13 +205,19 @@ it("refreshes signed previews before expiry and separates ports", async () => {
   expect(signedPreviewLink).toHaveBeenCalledTimes(3);
 });
 
-it("gives the browser only a signed process attachment", async () => {
+it('gives the browser only a signed process attachment', async () => {
   api
-    .mockResolvedValueOnce(json({ toolbox_proxy_url: "https://proxy.daytona.app/toolbox" }))
-    .mockResolvedValueOnce(json({ signature: "short-lived", expires: 100 }));
-  const url = new URL(await signedTerminalUrl("box", "p_123"));
-  expect(url.origin + url.pathname).toBe("wss://proxy.daytona.app/toolbox/box/processes/p_123/attach");
-  expect(url.searchParams.get("signature")).toBe("short-lived");
-  expect(url.href).not.toContain("test-key");
-  expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toEqual({ operation: "process_attach" });
+    .mockResolvedValueOnce(
+      json({ toolbox_proxy_url: 'https://proxy.daytona.app/toolbox' }),
+    )
+    .mockResolvedValueOnce(json({ signature: 'short-lived', expires: 100 }));
+  const url = new URL(await signedTerminalUrl('box', 'p_123'));
+  expect(url.origin + url.pathname).toBe(
+    'wss://proxy.daytona.app/toolbox/box/processes/p_123/attach',
+  );
+  expect(url.searchParams.get('signature')).toBe('short-lived');
+  expect(url.href).not.toContain('test-key');
+  expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toEqual({
+    operation: 'process_attach',
+  });
 });

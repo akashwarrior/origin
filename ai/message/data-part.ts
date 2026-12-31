@@ -1,6 +1,9 @@
-import type { PullRequestResult } from "../environment";
+import type { PullRequestResult } from '../environment';
 
-export type PublishedPullRequest = Pick<PullRequestResult, "number" | "status" | "state"> & {
+export type PublishedPullRequest = Pick<
+  PullRequestResult,
+  'number' | 'status' | 'state'
+> & {
   owner: string;
   repo: string;
   title: string;
@@ -16,8 +19,13 @@ export type DataPart = {
     steps: number;
   };
   /** Stands in for a group of a saved run's steps (they load when it is opened): which, and how many. */
-  steps: { runId: string; group: number; count: number; pullRequests?: PublishedPullRequest[] };
-  "context-usage": {
+  steps: {
+    runId: string;
+    group: number;
+    count: number;
+    pullRequests?: PublishedPullRequest[];
+  };
+  'context-usage': {
     used: number;
     limit: number;
     model?: string;
@@ -39,7 +47,7 @@ export type DataPart = {
       conversation: number;
     };
   };
-  "context-compaction": {
+  'context-compaction': {
     sourceTokenCount: number;
     compactedTokenCount: number;
   };

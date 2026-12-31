@@ -1,7 +1,7 @@
-"use client";
+'use client';
 
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
@@ -12,22 +12,25 @@ import {
   PanelRightIcon,
   RefreshCwIcon,
   XIcon,
-} from "@/components/common/contour";
-import { toast } from "sonner";
+} from '@/components/common/contour';
+import { toast } from 'sonner';
 
-import { GitHubMark } from "@/components/common/github-mark";
-import { LoadingLines, Placeholder } from "@/components/common/states";
-import { TooltipButton } from "@/components/common/tooltip-button";
-import { CommentDrafts } from "@/components/review/pr-comment-thread";
-import { PrDiffSection, type PrDiffSectionHandle } from "@/components/review/pr-diff-section";
-import { PrFileTreePane } from "@/components/review/pr-file-tree";
-import { PrOverview } from "@/components/review/pr-overview";
-import { ReviewScrollArea } from "@/components/review/review-scroll-area";
-import { PrRightPane } from "@/components/review/pr-right-pane";
-import { RightPane } from "@/components/session/right-pane";
-import { PageHeader } from "@/components/shell/page-header";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { GitHubMark } from '@/components/common/github-mark';
+import { LoadingLines, Placeholder } from '@/components/common/states';
+import { TooltipButton } from '@/components/common/tooltip-button';
+import { CommentDrafts } from '@/components/review/pr-comment-thread';
+import {
+  PrDiffSection,
+  type PrDiffSectionHandle,
+} from '@/components/review/pr-diff-section';
+import { PrFileTreePane } from '@/components/review/pr-file-tree';
+import { PrOverview } from '@/components/review/pr-overview';
+import { ReviewScrollArea } from '@/components/review/review-scroll-area';
+import { PrRightPane } from '@/components/review/pr-right-pane';
+import { RightPane } from '@/components/session/right-pane';
+import { PageHeader } from '@/components/shell/page-header';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogClose,
@@ -37,31 +40,52 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@/components/ui/dialog";
-import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
+} from '@/components/ui/dialog';
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldLabel,
+} from '@/components/ui/field';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Spinner } from '@/components/ui/spinner';
+import { Textarea } from '@/components/ui/textarea';
 import {
   useOpenPullRequestInSession,
   usePullRequestActivity,
   usePullRequestFiles,
   usePullRequestMutations,
   usePullRequestSummary,
-} from "@/hooks/use-pull-request-review";
-import type { MergeMethod, PullRequestRef, ReviewEvent } from "@/lib/github/pull-request-review";
-import { isOpenPull } from "@/lib/github/pull-state";
+} from '@/hooks/use-pull-request-review';
+import type {
+  MergeMethod,
+  PullRequestRef,
+  ReviewEvent,
+} from '@/lib/github/pull-request-review';
+import { isOpenPull } from '@/lib/github/pull-state';
 
 const EMPTY_VIEWED: string[] = [];
 
-const REVIEW_CHOICES: { value: ReviewEvent; label: string; description: string }[] = [
-  { value: "COMMENT", label: "Comment", description: "Submit general feedback without approval." },
-  { value: "APPROVE", label: "Approve", description: "Give your approval to merge these changes." },
+const REVIEW_CHOICES: {
+  value: ReviewEvent;
+  label: string;
+  description: string;
+}[] = [
   {
-    value: "REQUEST_CHANGES",
-    label: "Request changes",
-    description: "Submit feedback that must be addressed before merging.",
+    value: 'COMMENT',
+    label: 'Comment',
+    description: 'Submit general feedback without approval.',
+  },
+  {
+    value: 'APPROVE',
+    label: 'Approve',
+    description: 'Give your approval to merge these changes.',
+  },
+  {
+    value: 'REQUEST_CHANGES',
+    label: 'Request changes',
+    description: 'Submit feedback that must be addressed before merging.',
   },
 ];
 
@@ -83,18 +107,25 @@ function ReviewDialog({
   hasPending: boolean;
   submitting: boolean;
   discarding: boolean;
-  onSubmit: (event: ReviewEvent, body: string | null, onSuccess: () => void) => void;
+  onSubmit: (
+    event: ReviewEvent,
+    body: string | null,
+    onSuccess: () => void,
+  ) => void;
   onDiscard: (onSuccess: () => void) => void;
 }) {
   const [openedAt, setOpenedAt] = useState<string | null>(null);
   const changed = openedAt !== null && openedAt !== headSha;
   const busy = submitting || discarding;
-  const [body, setBody] = useState("");
-  const [event, setEvent] = useState<ReviewEvent>("COMMENT");
-  const needsBody = event !== "APPROVE" && !body.trim() && pendingCount === 0;
+  const [body, setBody] = useState('');
+  const [event, setEvent] = useState<ReviewEvent>('COMMENT');
+  const needsBody = event !== 'APPROVE' && !body.trim() && pendingCount === 0;
 
   return (
-    <Dialog open={openedAt !== null} onOpenChange={(open) => setOpenedAt(open ? headSha : null)}>
+    <Dialog
+      open={openedAt !== null}
+      onOpenChange={open => setOpenedAt(open ? headSha : null)}
+    >
       <DialogTrigger disabled={disabled || busy} render={<Button size="sm" />}>
         Review
         {pendingCount > 0 && <Badge variant="secondary">{pendingCount}</Badge>}
@@ -103,14 +134,14 @@ function ReviewDialog({
       <DialogContent>
         <form
           className="flex flex-col gap-5"
-          onSubmit={(formEvent) => {
+          onSubmit={formEvent => {
             formEvent.preventDefault();
             if (changed || disabled || busy || needsBody) {
               return;
             }
             onSubmit(event, body.trim() || null, () => {
-              setBody("");
-              setEvent("COMMENT");
+              setBody('');
+              setEvent('COMMENT');
               setOpenedAt(null);
             });
           }}
@@ -119,16 +150,20 @@ function ReviewDialog({
             <DialogTitle>Review {title}</DialogTitle>
             {changed && (
               <DialogDescription>
-                The branch changed. Check the new changes before reopening this review.
+                The branch changed. Check the new changes before reopening this
+                review.
               </DialogDescription>
             )}
             {disabled && (
-              <DialogDescription>Wait for the pending review to load before submitting.</DialogDescription>
+              <DialogDescription>
+                Wait for the pending review to load before submitting.
+              </DialogDescription>
             )}
             {pendingCount > 0 && (
               <DialogDescription>
-                {pendingCount} pending {pendingCount === 1 ? "comment" : "comments"} will be submitted with
-                your review.
+                {pendingCount} pending{' '}
+                {pendingCount === 1 ? 'comment' : 'comments'} will be submitted
+                with your review.
               </DialogDescription>
             )}
           </DialogHeader>
@@ -140,14 +175,23 @@ function ReviewDialog({
             aria-label="Review summary"
             placeholder="Leave a review summary…"
             value={body}
-            onChange={(change) => setBody(change.target.value)}
+            onChange={change => setBody(change.target.value)}
           />
-          <RadioGroup disabled={busy} value={event} onValueChange={(value) => setEvent(value as ReviewEvent)}>
-            {REVIEW_CHOICES.map((choice) => (
+          <RadioGroup
+            disabled={busy}
+            value={event}
+            onValueChange={value => setEvent(value as ReviewEvent)}
+          >
+            {REVIEW_CHOICES.map(choice => (
               <Field key={choice.value} orientation="horizontal">
-                <RadioGroupItem id={`review-${choice.value}`} value={choice.value} />
+                <RadioGroupItem
+                  id={`review-${choice.value}`}
+                  value={choice.value}
+                />
                 <FieldContent>
-                  <FieldLabel htmlFor={`review-${choice.value}`}>{choice.label}</FieldLabel>
+                  <FieldLabel htmlFor={`review-${choice.value}`}>
+                    {choice.label}
+                  </FieldLabel>
                   <FieldDescription>{choice.description}</FieldDescription>
                 </FieldContent>
               </Field>
@@ -165,8 +209,13 @@ function ReviewDialog({
                 Discard pending review
               </Button>
             )}
-            <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
-            <Button type="submit" disabled={disabled || changed || busy || needsBody}>
+            <DialogClose render={<Button type="button" variant="outline" />}>
+              Cancel
+            </DialogClose>
+            <Button
+              type="submit"
+              disabled={disabled || changed || busy || needsBody}
+            >
               {submitting && <Spinner />}
               Submit review
             </Button>
@@ -210,7 +259,8 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
     updatePull,
     mergePull,
   } = usePullRequestMutations(pullRef);
-  const { open: openInSession, isPending: openingSession } = useOpenPullRequestInSession();
+  const { open: openInSession, isPending: openingSession } =
+    useOpenPullRequestInSession();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const splitRef = useRef<HTMLDivElement>(null);
   const [filesOpen, setFilesPaneOpen] = useState<boolean | null>(null);
@@ -227,7 +277,10 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
   const viewedFiles = activity?.viewedFiles ?? EMPTY_VIEWED;
   const activityReady = activityQuery.isSuccess;
   const { refetch: refetchActivity } = activityQuery;
-  const retryActivity = useCallback(() => void refetchActivity(), [refetchActivity]);
+  const retryActivity = useCallback(
+    () => void refetchActivity(),
+    [refetchActivity],
+  );
   const failed = summaryQuery.isError && !summary;
 
   // The shell sidebar and file tree both reduce the space available for a split.
@@ -273,10 +326,14 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
 
   const { mutate: mutateUpdate } = updatePull;
   const handleSaveDescription = useCallback(
-    (body: string, onSuccess: () => void) => mutateUpdate({ body }, { onSuccess }),
+    (body: string, onSuccess: () => void) =>
+      mutateUpdate({ body }, { onSuccess }),
     [mutateUpdate],
   );
-  const handleToggleDraft = useCallback((draft: boolean) => mutateUpdate({ draft }), [mutateUpdate]);
+  const handleToggleDraft = useCallback(
+    (draft: boolean) => mutateUpdate({ draft }),
+    [mutateUpdate],
+  );
 
   const { mutate: mutateMerge } = mergePull;
   const handleMerge = useCallback(
@@ -290,7 +347,8 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
 
   const { mutate: mutateConvComment } = addConversationComment;
   const handleAddComment = useCallback(
-    (body: string, onSuccess: () => void) => mutateConvComment(body, { onSuccess }),
+    (body: string, onSuccess: () => void) =>
+      mutateConvComment(body, { onSuccess }),
     [mutateConvComment],
   );
 
@@ -302,8 +360,10 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
 
   const { mutate: mutateInlineComment } = createInlineComment;
   const handleCreateComment = useCallback(
-    (payload: Parameters<typeof mutateInlineComment>[0], onSuccess: () => void) =>
-      mutateInlineComment(payload, { onSuccess }),
+    (
+      payload: Parameters<typeof mutateInlineComment>[0],
+      onSuccess: () => void,
+    ) => mutateInlineComment(payload, { onSuccess }),
     [mutateInlineComment],
   );
 
@@ -316,7 +376,8 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
 
   const { mutate: mutateResolve } = resolveThread;
   const handleResolve = useCallback(
-    (threadId: string, resolved: boolean) => mutateResolve({ threadId, resolved }),
+    (threadId: string, resolved: boolean) =>
+      mutateResolve({ threadId, resolved }),
     [mutateResolve],
   );
 
@@ -333,7 +394,11 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
           title="Could not load pull request"
           description={summaryQuery.error.message}
         >
-          <Button size="sm" variant="outline" onClick={() => void summaryQuery.refetch()}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void summaryQuery.refetch()}
+          >
             <RefreshCwIcon />
             Try again
           </Button>
@@ -343,7 +408,11 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
   }
 
   return (
-    <div ref={workspaceRef} data-review-workspace="" className="flex h-full min-h-0">
+    <div
+      ref={workspaceRef}
+      data-review-workspace=""
+      className="flex h-full min-h-0"
+    >
       <PrFileTreePane
         open={filesPaneOpen}
         pullRef={pullRef}
@@ -355,7 +424,10 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
         onClose={handleCloseFilesPane}
       />
 
-      <div ref={splitRef} className="@container/split relative flex min-w-0 flex-1">
+      <div
+        ref={splitRef}
+        className="@container/split relative flex min-w-0 flex-1"
+      >
         <div className="flex min-w-0 flex-1 flex-col">
           <PageHeader className="@container/review-header gap-1 px-2">
             <Button
@@ -366,10 +438,12 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
               render={<Link href="/review" />}
             >
               <ArrowLeftIcon />
-              <span className="@max-[620px]/review-header:hidden">Pull requests</span>
+              <span className="@max-[620px]/review-header:hidden">
+                Pull requests
+              </span>
             </Button>
             <TooltipButton
-              label={filesPaneOpen ? "Hide files" : "Show files"}
+              label={filesPaneOpen ? 'Hide files' : 'Show files'}
               aria-expanded={filesPaneOpen}
               className="text-muted-foreground"
               onClick={() => setFilesPaneOpen(!filesPaneOpen)}
@@ -387,7 +461,7 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
                 onClick={() =>
                   void navigator.clipboard
                     .writeText(window.location.href)
-                    .then(() => toast.success("Link copied"))
+                    .then(() => toast.success('Link copied'))
                 }
               >
                 <LinkIcon />
@@ -398,7 +472,13 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
                     label="Open on GitHub"
                     className="text-muted-foreground @max-[380px]/review-header:hidden"
                     nativeButton={false}
-                    render={<a href={summary.githubUrl} target="_blank" rel="noopener noreferrer" />}
+                    render={
+                      <a
+                        href={summary.githubUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      />
+                    }
                   >
                     <GitHubMark />
                   </TooltipButton>
@@ -410,28 +490,41 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
                     onClick={() => openSession()}
                   >
                     {openingSession && <Spinner />}
-                    <span className="@max-[540px]/review-header:hidden">New session</span>
+                    <span className="@max-[540px]/review-header:hidden">
+                      New session
+                    </span>
                     <ArrowUpRightIcon data-icon="inline-end" />
                   </Button>
                   {isOpenPull(summary.state) && (
                     <ReviewDialog
                       title={`${summary.repository.fullName} #${summary.number}`}
-                      disabled={!activityReady || activityQuery.isFetching || createInlineComment.isPending}
+                      disabled={
+                        !activityReady ||
+                        activityQuery.isFetching ||
+                        createInlineComment.isPending
+                      }
                       headSha={summary.head.sha}
                       pendingCount={activity?.pendingReview.commentCount ?? 0}
                       hasPending={activity?.pendingReview.pendingId != null}
                       submitting={submitReview.isPending}
                       discarding={discardReview.isPending}
                       onSubmit={(event, body, onSuccess) =>
-                        submitReview.mutate({ event, body, commitSha: summary.head.sha }, { onSuccess })
+                        submitReview.mutate(
+                          { event, body, commitSha: summary.head.sha },
+                          { onSuccess },
+                        )
                       }
-                      onDiscard={(onSuccess) => discardReview.mutate(undefined, { onSuccess })}
+                      onDiscard={onSuccess =>
+                        discardReview.mutate(undefined, { onSuccess })
+                      }
                     />
                   )}
                 </>
               )}
               <TooltipButton
-                label={rightPaneOpen ? "Hide info and chat" : "Show info and chat"}
+                label={
+                  rightPaneOpen ? 'Hide info and chat' : 'Show info and chat'
+                }
                 aria-expanded={rightPaneOpen}
                 className="text-muted-foreground"
                 onClick={() => setRightPaneOpen(!rightPaneOpen)}
@@ -442,11 +535,14 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
           </PageHeader>
 
           {(summaryQuery.isError || activityQuery.isError) && (
-            <div role="alert" className="flex items-center gap-3 border-b px-4 py-2 text-sm">
+            <div
+              role="alert"
+              className="flex items-center gap-3 border-b px-4 py-2 text-sm"
+            >
               <span className="min-w-0 flex-1">
                 {summaryQuery.isError
-                  ? "Couldn’t refresh the pull request."
-                  : "Couldn’t load checks and discussion."}{" "}
+                  ? 'Couldn’t refresh the pull request.'
+                  : 'Couldn’t load checks and discussion.'}{' '}
                 {(summaryQuery.error ?? activityQuery.error)?.message}
               </span>
               <Button
@@ -468,17 +564,25 @@ export function ReviewWorkspace({ pullRef }: { pullRef: PullRequestRef }) {
           {createInlineComment.isError &&
             summary &&
             createInlineComment.variables.commitSha !== summary.head.sha && (
-              <div role="alert" className="flex items-center gap-3 border-b px-4 py-2 text-sm">
+              <div
+                role="alert"
+                className="flex items-center gap-3 border-b px-4 py-2 text-sm"
+              >
                 <details className="min-w-0 flex-1">
                   <summary className="cursor-pointer">
-                    The PR changed. Show your unsent comment on {createInlineComment.variables.path}:
+                    The PR changed. Show your unsent comment on{' '}
+                    {createInlineComment.variables.path}:
                     {createInlineComment.variables.line}
                   </summary>
                   <p className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere select-all">
                     {createInlineComment.variables.body}
                   </p>
                 </details>
-                <Button size="xs" variant="outline" onClick={createInlineComment.reset}>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={createInlineComment.reset}
+                >
                   Dismiss
                 </Button>
               </div>

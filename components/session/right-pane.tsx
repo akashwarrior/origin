@@ -1,8 +1,8 @@
-"use client";
+'use client';
 
-import { useRef, useState } from "react";
-import { cn } from "@/lib/utils";
-import { savePaneWidth } from "@/lib/workspace-pane";
+import { useRef, useState } from 'react';
+import { cn } from '@/lib/utils';
+import { savePaneWidth } from '@/lib/workspace-pane';
 
 const MIN_WIDTH = 360;
 /** Room the main card keeps while the pane is being widened. */
@@ -47,7 +47,10 @@ export function RightPane({
       return;
     }
     const next = Math.round(
-      Math.min(Math.max(bounds.right - event.clientX, MIN_WIDTH), bounds.width - MAIN_MIN_WIDTH),
+      Math.min(
+        Math.max(bounds.right - event.clientX, MIN_WIDTH),
+        bounds.width - MAIN_MIN_WIDTH,
+      ),
     );
     latestWidth.current = next;
     setWidth(next);
@@ -69,16 +72,21 @@ export function RightPane({
       aria-label="Workspace"
       inert={!open}
       className={cn(
-        "relative flex shrink-0 justify-start overflow-hidden",
-        animate && !dragging && "transition-[width] duration-300 ease-out motion-reduce:transition-none",
-        expanded && open && "min-w-0 flex-1",
-        "@max-[780px]/split:absolute @max-[780px]/split:inset-0 @max-[780px]/split:z-40 @max-[780px]/split:w-full! @max-[780px]/split:max-w-full! @max-[780px]/split:bg-background",
-        !open && "@max-[780px]/split:hidden",
+        'relative flex shrink-0 justify-start overflow-hidden',
+        animate &&
+          !dragging &&
+          'transition-[width] duration-300 ease-out motion-reduce:transition-none',
+        expanded && open && 'min-w-0 flex-1',
+        '@max-[780px]/split:absolute @max-[780px]/split:inset-0 @max-[780px]/split:z-40 @max-[780px]/split:w-full! @max-[780px]/split:max-w-full! @max-[780px]/split:bg-background',
+        !open && '@max-[780px]/split:hidden',
       )}
       style={
         expanded && open
           ? undefined
-          : { width: open ? width : 0, maxWidth: `calc(100% - ${MAIN_MIN_WIDTH}px)` }
+          : {
+              width: open ? width : 0,
+              maxWidth: `calc(100% - ${MAIN_MIN_WIDTH}px)`,
+            }
       }
     >
       {!expanded && (
@@ -91,8 +99,8 @@ export function RightPane({
           onPointerUp={endResize}
           onPointerCancel={endResize}
           className={cn(
-            "absolute inset-y-4 left-0 z-10 w-1.5 cursor-col-resize rounded-full transition-colors hover:bg-primary/40 @max-[780px]/split:hidden",
-            dragging && "bg-primary/60",
+            'absolute inset-y-4 left-0 z-10 w-1.5 cursor-col-resize rounded-full transition-colors hover:bg-primary/40 @max-[780px]/split:hidden',
+            dragging && 'bg-primary/60',
           )}
         />
       )}

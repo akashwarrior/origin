@@ -1,33 +1,48 @@
 // This entry point runs inside the untrusted workspace. No database, GitHub or provider keys belong here.
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { connect } from "node:net";
-import { browserTools, ensureBrowser, handleUserBrowserAction, status, subscribeBrowser } from "./browser.ts";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'node:http';
+import { connect } from 'node:net';
+import {
+  browserTools,
+  ensureBrowser,
+  handleUserBrowserAction,
+  status,
+  subscribeBrowser,
+} from './browser.ts';
 
-const shells = process.argv.includes("--docker") ? await import("./terminals.ts") : null;
+const shells = process.argv.includes('--docker')
+  ? await import('./terminals.ts')
+  : null;
 const secret = process.env.ORIGIN_CONTROL;
 delete process.env.ORIGIN_CONTROL;
 if (!secret) {
-  throw new Error("Missing workspace key");
+  throw new Error('Missing workspace key');
 }
 
-function events(res: ServerResponse, subscribe: (send: (chunk: string) => void) => () => void) {
+function events(
+  res: ServerResponse,
+  subscribe: (send: (chunk: string) => void) => () => void,
+) {
   res.writeHead(200, {
-    "content-type": "text/event-stream",
-    "cache-control": "no-store, no-transform",
-    "x-accel-buffering": "no",
+    'content-type': 'text/event-stream',
+    'cache-control': 'no-store, no-transform',
+    'x-accel-buffering': 'no',
   });
-  res.write("retry: 500\n\n");
-  const unsubscribe = subscribe((chunk) => {
+  res.write('retry: 500\n\n');
+  const unsubscribe = subscribe(chunk => {
     if (res.writableLength > 2 * 1024 * 1024) {
       res.destroy();
     } else {
       res.write(chunk);
     }
   });
-  const heartbeat = setInterval(() => res.write(": keep-alive\n\n"), 15000);
+  const heartbeat = setInterval(() => res.write(': keep-alive\n\n'), 15000);
   // End gracefully before the hosting function times out. EventSource reconnects with its cursor.
   const rotate = setTimeout(() => res.end(), 240_000);
-  res.once("close", () => {
+  res.once('close', () => {
     clearTimeout(rotate);
     clearInterval(heartbeat);
     unsubscribe();
@@ -35,7 +50,7 @@ function events(res: ServerResponse, subscribe: (send: (chunk: string) => void) 
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse) {
-  if (req.method !== "POST" || req.headers["x-origin-control"] !== secret) {
+  if (req.method !== 'POST' || req.headers['x-origin-control'] !== secret) {
     return res.writeHead(403).end();
   }
   const chunks: Buffer[] = [];
@@ -44,26 +59,35 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   const body = JSON.parse(Buffer.concat(chunks).toString());
   const abort = new AbortController();
-  res.once("close", () => abort.abort());
+  res.once('close', () => abort.abort());
   const signal = abort.signal;
   function json(value: unknown) {
     res
-      .writeHead(200, { "content-type": "application/json", "cache-control": "no-store" })
+      .writeHead(200, {
+        'content-type': 'application/json',
+        'cache-control': 'no-store',
+      })
       .end(JSON.stringify(value ?? null));
   }
   switch (req.url) {
-    case "/ready":
+    case '/ready':
       // Defer an upgrade while the user has a live shell or browser.
-      if (body.version !== process.argv[3] && !status() && !shells?.listTerminals().length) {
+      if (
+        body.version !== process.argv[3] &&
+        !status() &&
+        !shells?.listTerminals().length
+      ) {
         server.close();
         return res.writeHead(409).end();
       }
       return json(true);
-    case "/terminals":
+    case '/terminals':
       return shells ? json(shells.listTerminals()) : res.writeHead(404).end();
-    case "/create":
-      return shells ? json(shells.createTerminal(body)) : res.writeHead(404).end();
-    case "/terminal": {
+    case '/create':
+      return shells
+        ? json(shells.createTerminal(body))
+        : res.writeHead(404).end();
+    case '/terminal': {
       const terminal = shells?.getTerminal(body.id);
       if (!shells || !terminal) {
         return res.writeHead(404).end();
@@ -75,46 +99,50 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       } else if (body.input !== undefined) {
         terminal.process.stdin.write(body.input);
       } else {
-        return events(res, (send) =>
-          shells.subscribeTerminal(terminal, body.after, (event) => {
-            if (event.type === "output") {
-              return send(`id: ${event.sequence}\ndata: ${event.data.toString("base64")}\n\n`);
+        return events(res, send =>
+          shells.subscribeTerminal(terminal, body.after, event => {
+            if (event.type === 'output') {
+              return send(
+                `id: ${event.sequence}\ndata: ${event.data.toString('base64')}\n\n`,
+              );
             }
-            send(`event: exit\ndata: ${event.code ?? ""}\n\n`);
+            send(`event: exit\ndata: ${event.code ?? ''}\n\n`);
             res.end();
           }),
         );
       }
       return json(null);
     }
-    case "/status":
+    case '/status':
       return json(status());
-    case "/action":
+    case '/action':
       return json(await handleUserBrowserAction(body));
-    case "/watch": {
+    case '/watch': {
       const session = await ensureBrowser(signal);
-      return events(res, (send) =>
-        subscribeBrowser(session, body.initialUrl, (event) => {
+      return events(res, send =>
+        subscribeBrowser(session, body.initialUrl, event => {
           send(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-          if (event.type === "closed") {
+          if (event.type === 'closed') {
             res.end();
           }
         }),
       );
     }
-    case "/open":
+    case '/open':
       return json(await browserTools.open(body.url, signal));
-    case "/preview":
+    case '/preview':
       return json(await browserTools.preview(body, signal));
-    case "/console":
+    case '/console':
       return json(await browserTools.console(signal));
-    case "/snapshot":
+    case '/snapshot':
       return json(await browserTools.snapshot(signal));
-    case "/screenshot":
+    case '/screenshot':
       return json(await browserTools.screenshot({ ...body, signal }));
-    case "/run":
-      return json(await browserTools.run(body.script, { ...body.options, signal }));
-    case "/close":
+    case '/run':
+      return json(
+        await browserTools.run(body.script, { ...body.options, signal }),
+      );
+    case '/close':
       return json(await browserTools.close());
     default:
       return res.writeHead(404).end();
@@ -122,33 +150,37 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 }
 
 const server = createServer((req, res) => {
-  void handle(req, res).catch((error) => {
+  void handle(req, res).catch(error => {
     if (res.headersSent) {
       return res.destroy();
     }
     res
-      .writeHead(409, { "content-type": "text/plain" })
-      .end(error instanceof Error ? error.message : "Workspace command failed");
+      .writeHead(409, { 'content-type': 'text/plain' })
+      .end(error instanceof Error ? error.message : 'Workspace command failed');
   });
 });
 
 // Docker publishes only the control port. CONNECT keeps application traffic separate
 // from the authenticated request, including when the app upgrades to WebSocket.
 if (shells) {
-  server.on("connect", (req, socket, head) => {
-    const port = Number(/^127\.0\.0\.1:(\d+)$/.exec(req.url ?? "")?.[1]);
-    if (req.headers["x-origin-control"] !== secret || !port || port >= 32768) {
+  server.on('connect', (req, socket, head) => {
+    const port = Number(/^127\.0\.0\.1:(\d+)$/.exec(req.url ?? '')?.[1]);
+    if (req.headers['x-origin-control'] !== secret || !port || port >= 32768) {
       return socket.destroy();
     }
-    const target = connect(port, "127.0.0.1", () => {
-      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    const target = connect(port, '127.0.0.1', () => {
+      socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       if (head.length) {
         target.write(head);
       }
       socket.pipe(target).pipe(socket);
     });
-    socket.on("error", () => target.destroy()).on("close", () => target.destroy());
-    target.on("error", () => socket.destroy()).on("close", () => socket.destroy());
+    socket
+      .on('error', () => target.destroy())
+      .on('close', () => target.destroy());
+    target
+      .on('error', () => socket.destroy())
+      .on('close', () => socket.destroy());
   });
 }
-server.listen(Number(process.argv[2]), "0.0.0.0");
+server.listen(Number(process.argv[2]), '0.0.0.0');

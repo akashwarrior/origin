@@ -1,22 +1,33 @@
-"use client";
+'use client';
 
-import Link from "next/link";
-import { useState, type SubmitEvent } from "react";
+import Link from 'next/link';
+import { useState, type SubmitEvent } from 'react';
 
-import { AuthHeading, AuthSubmit, EmailField, PasswordField, authLink } from "@/components/auth/auth-fields";
-import { GitHubMark } from "@/components/common/github-mark";
-import { Button } from "@/components/ui/button";
-import { Field, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
-import type { SocialProvider } from "@/lib/auth";
-import { authClient } from "@/lib/auth-client";
-import { BRAND } from "@/lib/brand";
-import { errorMessage } from "@/lib/utils";
+import {
+  AuthHeading,
+  AuthSubmit,
+  EmailField,
+  PasswordField,
+  authLink,
+} from '@/components/auth/auth-fields';
+import { GitHubMark } from '@/components/common/github-mark';
+import { Button } from '@/components/ui/button';
+import {
+  Field,
+  FieldGroup,
+  FieldLabel,
+  FieldSeparator,
+} from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { Spinner } from '@/components/ui/spinner';
+import type { SocialProvider } from '@/lib/auth';
+import { authClient } from '@/lib/auth-client';
+import { BRAND } from '@/lib/brand';
+import { errorMessage } from '@/lib/utils';
 
 const socialButtons = {
-  github: { label: "GitHub", Icon: GitHubMark },
-  google: { label: "Google", Icon: GoogleMark },
+  github: { label: 'GitHub', Icon: GitHubMark },
+  google: { label: 'Google', Icon: GoogleMark },
 };
 
 export function AuthForm({
@@ -25,14 +36,14 @@ export function AuthForm({
   error: initialError,
   preview,
 }: {
-  type: "login" | "signup";
+  type: 'login' | 'signup';
   providers: SocialProvider[];
   error: string | null;
   preview?: string;
 }) {
-  const isLogin = type === "login";
-  const callback = preview ? `/preview/${preview}` : "/";
-  const [pending, setPending] = useState<"email" | SocialProvider | null>(null);
+  const isLogin = type === 'login';
+  const callback = preview ? `/preview/${preview}` : '/';
+  const [pending, setPending] = useState<'email' | SocialProvider | null>(null);
   const [error, setError] = useState(initialError);
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -41,20 +52,29 @@ export function AuthForm({
       return;
     }
     const fields = new FormData(event.currentTarget);
-    const email = String(fields.get("email")).trim();
-    const password = String(fields.get("password"));
-    setPending("email");
+    const email = String(fields.get('email')).trim();
+    const password = String(fields.get('password'));
+    setPending('email');
     setError(null);
     try {
       const { error } = isLogin
         ? await authClient.signIn.email({ email, password, rememberMe: true })
-        : await authClient.signUp.email({ email, password, name: String(fields.get("name")).trim() });
+        : await authClient.signUp.email({
+            email,
+            password,
+            name: String(fields.get('name')).trim(),
+          });
       if (error) {
         throw new Error(error.message);
       }
       window.location.replace(callback);
     } catch (cause) {
-      setError(errorMessage(cause, isLogin ? "Couldn't sign you in" : "Couldn't create your account"));
+      setError(
+        errorMessage(
+          cause,
+          isLogin ? "Couldn't sign you in" : "Couldn't create your account",
+        ),
+      );
       setPending(null);
     }
   }
@@ -83,10 +103,16 @@ export function AuthForm({
 
   return (
     <>
-      <AuthHeading title={isLogin ? `Sign in to ${BRAND.name}` : "Create your account"}>
-        {isLogin ? `New to ${BRAND.name}? ` : "Already have an account? "}
-        <Link replace href={isLogin ? "/signup" : "/login"} className={authLink}>
-          {isLogin ? "Create an account" : "Sign in"}
+      <AuthHeading
+        title={isLogin ? `Sign in to ${BRAND.name}` : 'Create your account'}
+      >
+        {isLogin ? `New to ${BRAND.name}? ` : 'Already have an account? '}
+        <Link
+          replace
+          href={isLogin ? '/signup' : '/login'}
+          className={authLink}
+        >
+          {isLogin ? 'Create an account' : 'Sign in'}
         </Link>
       </AuthHeading>
 
@@ -94,7 +120,7 @@ export function AuthForm({
         {providers.length > 0 && (
           <>
             <div className="grid grid-cols-2 gap-3">
-              {providers.map((provider) => {
+              {providers.map(provider => {
                 const { label, Icon } = socialButtons[provider];
                 return (
                   <Button
@@ -121,20 +147,30 @@ export function AuthForm({
           {!isLogin && (
             <Field>
               <FieldLabel htmlFor="name">Name</FieldLabel>
-              <Input id="name" name="name" autoComplete="name" placeholder="Your name" required />
+              <Input
+                id="name"
+                name="name"
+                autoComplete="name"
+                placeholder="Your name"
+                required
+              />
             </Field>
           )}
           <EmailField />
           <PasswordField kind={type} />
-          <AuthSubmit pending={pending === "email"} disabled={pending !== null} error={error}>
-            {isLogin ? "Sign in" : "Create account"}
+          <AuthSubmit
+            pending={pending === 'email'}
+            disabled={pending !== null}
+            error={error}
+          >
+            {isLogin ? 'Sign in' : 'Create account'}
           </AuthSubmit>
         </form>
       </FieldGroup>
 
       {!isLogin && (
         <p className="mt-5 text-center text-sm text-muted-foreground">
-          Free during beta.{" "}
+          Free during beta.{' '}
           <Link href="/#pricing" className={authLink}>
             See what’s included
           </Link>

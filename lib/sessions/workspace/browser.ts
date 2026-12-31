@@ -1,15 +1,20 @@
-import { runProcess } from "./process.ts";
-import type { Browser, CDPSession, Page } from "playwright-core";
+import { runProcess } from './process.ts';
+import type { Browser, CDPSession, Page } from 'playwright-core';
 
-import type { BrowserHost, BrowserLogEntry, BrowserPageState, BrowserScreenshot } from "@/ai/environment";
+import type {
+  BrowserHost,
+  BrowserLogEntry,
+  BrowserPageState,
+  BrowserScreenshot,
+} from '@/ai/environment';
 import type {
   BrowserAction,
   BrowserFrame,
   BrowserStatus,
   BrowserStreamEvent,
   BrowserViewport,
-} from "../browser-protocol";
-import type { ElementRect, InspectedElement } from "../session-types";
+} from '../browser-protocol';
+import type { ElementRect, InspectedElement } from '../session-types';
 
 const BROWSER_VIEWPORT = { width: 1280, height: 800 };
 const INTERNAL_CDP_PORT = 9223;
@@ -40,12 +45,14 @@ let pending: Promise<SessionBrowser> | undefined;
 function normalizeUrl(raw: string) {
   const trimmed = raw.trim();
   if (!trimmed) {
-    return "about:blank";
+    return 'about:blank';
   }
   if (/^(?:https?|about):/i.test(trimmed)) {
     return trimmed;
   }
-  if (/^(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?(?:\/|$)/i.test(trimmed)) {
+  if (
+    /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?(?:\/|$)/i.test(trimmed)
+  ) {
     return `http://${trimmed}`;
   }
   return `https://${trimmed}`;
@@ -53,16 +60,22 @@ function normalizeUrl(raw: string) {
 
 async function cdpReady() {
   try {
-    const res = await fetch(`http://127.0.0.1:${INTERNAL_CDP_PORT}/json/version`, {
-      signal: AbortSignal.timeout(1_200),
-    });
+    const res = await fetch(
+      `http://127.0.0.1:${INTERNAL_CDP_PORT}/json/version`,
+      {
+        signal: AbortSignal.timeout(1_200),
+      },
+    );
     return res.ok;
   } catch {
     return false;
   }
 }
 
-async function startContainerChromium(executablePath: string, signal?: AbortSignal) {
+async function startContainerChromium(
+  executablePath: string,
+  signal?: AbortSignal,
+) {
   if (await cdpReady()) {
     return;
   }
@@ -98,13 +111,16 @@ async function startContainerChromium(executablePath: string, signal?: AbortSign
         about:blank >/tmp/agent/chrome.log 2>&1 </dev/null &
     fi
   `;
-  const started = await runProcess("bash", ["-c", launchScript], {
+  const started = await runProcess('bash', ['-c', launchScript], {
     env: { CHROME: executablePath },
     timeoutMs: 20_000,
     signal,
   });
   if (started.exitCode !== 0) {
-    throw new Error(started.stderr.trim() || "Failed to start Chromium inside the session machine.");
+    throw new Error(
+      started.stderr.trim() ||
+        'Failed to start Chromium inside the session machine.',
+    );
   }
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
@@ -112,9 +128,11 @@ async function startContainerChromium(executablePath: string, signal?: AbortSign
     if (await cdpReady()) {
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await new Promise(resolve => setTimeout(resolve, 250));
   }
-  throw new Error("Timed out waiting for Chromium to start inside the session machine.");
+  throw new Error(
+    'Timed out waiting for Chromium to start inside the session machine.',
+  );
 }
 
 function pushLog(session: SessionBrowser, entry: BrowserLogEntry) {
@@ -126,7 +144,7 @@ function pushLog(session: SessionBrowser, entry: BrowserLogEntry) {
 
 function browserStatus(session: SessionBrowser): BrowserStatus {
   return {
-    type: "status",
+    type: 'status',
     url: session.url,
     title: session.title,
     ...session.viewport,
@@ -152,11 +170,15 @@ async function emitImmediateFrame(session: SessionBrowser) {
     return;
   }
   try {
-    const buffer = await session.page.screenshot({ type: "jpeg", quality: 82 });
+    const buffer = await session.page.screenshot({ type: 'jpeg', quality: 82 });
     if (session.closed) {
       return;
     }
-    emitFrame(session, { type: "frame", data: buffer.toString("base64"), ...session.viewport });
+    emitFrame(session, {
+      type: 'frame',
+      data: buffer.toString('base64'),
+      ...session.viewport,
+    });
   } catch {
     // Ignore transient screenshot errors during navigation.
   }
@@ -172,13 +194,13 @@ async function syncScreencast(session: SessionBrowser, restart = false) {
   }
   try {
     if (session.screencasting) {
-      await session.cdp.send("Page.stopScreencast").catch(() => undefined);
+      await session.cdp.send('Page.stopScreencast').catch(() => undefined);
       session.screencasting = false;
     }
     if (want) {
       session.screencasting = true;
-      await session.cdp.send("Page.startScreencast", {
-        format: "jpeg",
+      await session.cdp.send('Page.startScreencast', {
+        format: 'jpeg',
         quality: 82,
         maxWidth: session.viewport.width,
         maxHeight: session.viewport.height,
@@ -190,13 +212,15 @@ async function syncScreencast(session: SessionBrowser, restart = false) {
   }
 }
 
-async function connectSessionBrowser(signal?: AbortSignal): Promise<SessionBrowser> {
+async function connectSessionBrowser(
+  signal?: AbortSignal,
+): Promise<SessionBrowser> {
   // Docker ships Playwright. Daytona only needs it when a browser is actually opened.
   if (process.env.ORIGIN_PLAYWRIGHT) {
     const setup = await runProcess(
-      "bash",
+      'bash',
       [
-        "-ec",
+        '-ec',
         `
       if ! command -v chromium >/dev/null; then
         apt-get update -qq
@@ -212,13 +236,18 @@ async function connectSessionBrowser(signal?: AbortSignal): Promise<SessionBrows
       { signal, timeoutMs: 120_000 },
     );
     if (setup.exitCode !== 0) {
-      throw new Error("Could not install Playwright in the workspace.");
+      throw new Error('Could not install Playwright in the workspace.');
     }
   }
-  const { chromium } = await import("playwright-core");
+  const { chromium } = await import('playwright-core');
   await startContainerChromium(chromium.executablePath(), signal);
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${INTERNAL_CDP_PORT}`, { timeout: 15_000 });
-  const context = browser.contexts()[0] ?? (await browser.newContext({ viewport: BROWSER_VIEWPORT }));
+  const browser = await chromium.connectOverCDP(
+    `http://127.0.0.1:${INTERNAL_CDP_PORT}`,
+    { timeout: 15_000 },
+  );
+  const context =
+    browser.contexts()[0] ??
+    (await browser.newContext({ viewport: BROWSER_VIEWPORT }));
   const page = context.pages()[0] ?? (await context.newPage());
   const viewport = { ...BROWSER_VIEWPORT };
   await page.setViewportSize(viewport);
@@ -234,47 +263,57 @@ async function connectSessionBrowser(signal?: AbortSignal): Promise<SessionBrows
     screencasting: false,
     lastFrame: null,
     url: page.url(),
-    title: await page.title().catch(() => ""),
+    title: await page.title().catch(() => ''),
     closed: false,
   };
 
-  page.on("console", (message) => {
+  page.on('console', message => {
     const type = message.type();
-    const level: BrowserLogEntry["level"] =
-      type === "error" ? "error" : type === "warning" ? "warn" : type === "info" ? "info" : "log";
-    pushLog(session, { level, text: message.text().slice(0, 600), at: Date.now() });
-  });
-  page.on("pageerror", (error) => {
+    const level: BrowserLogEntry['level'] =
+      type === 'error'
+        ? 'error'
+        : type === 'warning'
+          ? 'warn'
+          : type === 'info'
+            ? 'info'
+            : 'log';
     pushLog(session, {
-      level: "pageerror",
+      level,
+      text: message.text().slice(0, 600),
+      at: Date.now(),
+    });
+  });
+  page.on('pageerror', error => {
+    pushLog(session, {
+      level: 'pageerror',
       text: String(error.message || error).slice(0, 600),
       at: Date.now(),
     });
   });
-  page.on("requestfailed", (req) => {
+  page.on('requestfailed', req => {
     pushLog(session, {
-      level: "network",
-      text: `FAILED ${req.method()} ${req.url()} (${req.failure()?.errorText ?? "failed"})`,
+      level: 'network',
+      text: `FAILED ${req.method()} ${req.url()} (${req.failure()?.errorText ?? 'failed'})`,
       at: Date.now(),
     });
   });
-  page.on("response", (res) => {
+  page.on('response', res => {
     if (res.status() >= 400) {
       pushLog(session, {
-        level: "network",
+        level: 'network',
         text: `${res.status()} ${res.request().method()} ${res.url()}`,
         at: Date.now(),
       });
     }
   });
-  page.on("framenavigated", (frame) => {
+  page.on('framenavigated', frame => {
     if (frame !== page.mainFrame()) {
       return;
     }
     session.url = page.url();
     void page
       .title()
-      .then((title) => {
+      .then(title => {
         session.title = title;
         emitStatus(session);
       })
@@ -282,23 +321,25 @@ async function connectSessionBrowser(signal?: AbortSignal): Promise<SessionBrows
   });
 
   cdp.on(
-    "Page.screencastFrame",
+    'Page.screencastFrame',
     (payload: {
       data: string;
       sessionId: number;
       metadata: { deviceWidth: number; deviceHeight: number };
     }) => {
-      void cdp.send("Page.screencastFrameAck", { sessionId: payload.sessionId }).catch(() => undefined);
+      void cdp
+        .send('Page.screencastFrameAck', { sessionId: payload.sessionId })
+        .catch(() => undefined);
       if (session.closed) {
         return;
       }
       const width = payload.metadata.deviceWidth || session.viewport.width;
       const height = payload.metadata.deviceHeight || session.viewport.height;
-      emitFrame(session, { type: "frame", data: payload.data, width, height });
+      emitFrame(session, { type: 'frame', data: payload.data, width, height });
     },
   );
 
-  browser.on("disconnected", () => {
+  browser.on('disconnected', () => {
     if (session.closed) {
       return;
     }
@@ -307,7 +348,7 @@ async function connectSessionBrowser(signal?: AbortSignal): Promise<SessionBrows
       current = undefined;
     }
     for (const listener of session.listeners) {
-      listener({ type: "closed" });
+      listener({ type: 'closed' });
     }
     session.listeners.clear();
   });
@@ -326,7 +367,9 @@ export function ensureBrowser(signal?: AbortSignal) {
 }
 
 export function status() {
-  return current ? { url: current.url, title: current.title, logs: current.logs.slice(-40) } : null;
+  return current
+    ? { url: current.url, title: current.title, logs: current.logs.slice(-40) }
+    : null;
 }
 
 async function closeBrowser() {
@@ -334,7 +377,7 @@ async function closeBrowser() {
   if (!session) {
     return;
   }
-  await session.cdp.send("Browser.close").catch(() => undefined);
+  await session.cdp.send('Browser.close').catch(() => undefined);
   await session.browser.close().catch(() => undefined);
 }
 
@@ -352,9 +395,9 @@ export function subscribeBrowser(
     void emitImmediateFrame(session);
   }
   void syncScreencast(session);
-  if (initialUrl && session.url === "about:blank") {
+  if (initialUrl && session.url === 'about:blank') {
     void session.page
-      .goto(initialUrl, { waitUntil: "domcontentloaded", timeout: 15000 })
+      .goto(initialUrl, { waitUntil: 'domcontentloaded', timeout: 15000 })
       .catch(() => undefined);
   }
   return () => {
@@ -363,31 +406,46 @@ export function subscribeBrowser(
   };
 }
 
-async function readPageState(session: SessionBrowser): Promise<BrowserPageState> {
+async function readPageState(
+  session: SessionBrowser,
+): Promise<BrowserPageState> {
   const url = session.page.url();
-  const title = await session.page.title().catch(() => "");
+  const title = await session.page.title().catch(() => '');
   session.url = url;
   session.title = title;
   emitStatus(session);
 
-  let snapshot = "";
+  let snapshot = '';
   try {
-    snapshot = await session.page.locator("body").ariaSnapshot({ timeout: 5_000 });
+    snapshot = await session.page
+      .locator('body')
+      .ariaSnapshot({ timeout: 5_000 });
   } catch {
-    snapshot = await session.page.evaluate(() => document.body?.innerText ?? "").catch(() => "");
+    snapshot = await session.page
+      .evaluate(() => document.body?.innerText ?? '')
+      .catch(() => '');
   }
   if (snapshot.length > SNAPSHOT_LIMIT) {
     snapshot = `${snapshot.slice(0, SNAPSHOT_LIMIT)}\n…[truncated]`;
   }
   const recentErrors = session.logs
-    .filter((entry) => entry.level === "error" || entry.level === "pageerror" || entry.level === "network")
+    .filter(
+      entry =>
+        entry.level === 'error' ||
+        entry.level === 'pageerror' ||
+        entry.level === 'network',
+    )
     .slice(-10)
-    .map((entry) => `[${entry.level}] ${entry.text}`);
-  return { url, title, snapshot: snapshot || "(empty page)", recentErrors };
+    .map(entry => `[${entry.level}] ${entry.text}`);
+  return { url, title, snapshot: snapshot || '(empty page)', recentErrors };
 }
 
 /** Inspects the DOM element at viewport CSS coordinates `(x, y)` for the visual selector overlay. */
-async function inspectElementAt(page: Page, x: number, y: number): Promise<InspectedElement | null> {
+async function inspectElementAt(
+  page: Page,
+  x: number,
+  y: number,
+): Promise<InspectedElement | null> {
   return page.evaluate(
     ({ px, py }) => {
       const el = document.elementFromPoint(px, py);
@@ -399,11 +457,11 @@ async function inspectElementAt(page: Page, x: number, y: number): Promise<Inspe
         return null;
       }
 
-      let selector = "";
+      let selector = '';
       for (let cur: Element | null = el; cur; cur = cur.parentElement) {
-        const suffix = selector ? " > " + selector : "";
+        const suffix = selector ? ' > ' + selector : '';
         if (cur.id) {
-          const byId = "#" + CSS.escape(cur.id);
+          const byId = '#' + CSS.escape(cur.id);
           if (document.querySelectorAll(byId).length === 1) {
             selector = byId + suffix;
             break;
@@ -412,9 +470,11 @@ async function inspectElementAt(page: Page, x: number, y: number): Promise<Inspe
         let part = CSS.escape(cur.localName);
         if (cur.parentElement) {
           const tag = cur.localName;
-          const siblings = Array.from(cur.parentElement.children).filter((child) => child.localName === tag);
+          const siblings = Array.from(cur.parentElement.children).filter(
+            child => child.localName === tag,
+          );
           if (siblings.length > 1) {
-            part += ":nth-of-type(" + (siblings.indexOf(cur) + 1) + ")";
+            part += ':nth-of-type(' + (siblings.indexOf(cur) + 1) + ')';
           }
         }
         selector = part + suffix;
@@ -433,11 +493,18 @@ async function inspectElementAt(page: Page, x: number, y: number): Promise<Inspe
       const cs = window.getComputedStyle(el);
       const tag = el.tagName.toLowerCase();
       const isMedia =
-        tag === "img" || tag === "svg" || tag === "video" || tag === "canvas" || tag === "picture";
+        tag === 'img' ||
+        tag === 'svg' ||
+        tag === 'video' ||
+        tag === 'canvas' ||
+        tag === 'picture';
 
       let componentHint: string | undefined;
       for (const key of Object.keys(el)) {
-        if (key.startsWith("__reactFiber$") || key.startsWith("__reactInternalInstance$")) {
+        if (
+          key.startsWith('__reactFiber$') ||
+          key.startsWith('__reactInternalInstance$')
+        ) {
           type Fiber = {
             type?: unknown;
             _debugOwner?: Fiber;
@@ -446,12 +513,16 @@ async function inspectElementAt(page: Page, x: number, y: number): Promise<Inspe
           };
           let fiber = (el as unknown as Record<string, Fiber | undefined>)[key];
           for (let depth = 0; fiber && depth < 12; depth++) {
-            const fn = fiber.type as { displayName?: string; name?: string } | undefined;
-            const name = typeof fiber.type === "function" ? fn?.displayName || fn?.name : undefined;
+            const fn = fiber.type as
+              { displayName?: string; name?: string } | undefined;
+            const name =
+              typeof fiber.type === 'function'
+                ? fn?.displayName || fn?.name
+                : undefined;
             if (name && /^[A-Z]/.test(name)) {
               const src = fiber._debugSource?.fileName
                 ? ` (${fiber._debugSource.fileName}:${fiber._debugSource.lineNumber ?? 1})`
-                : "";
+                : '';
               componentHint = `${name}${src}`;
               break;
             }
@@ -461,7 +532,10 @@ async function inspectElementAt(page: Page, x: number, y: number): Promise<Inspe
         }
       }
 
-      const text = (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
+      const text = (el.textContent ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 140);
       return {
         rect: {
           x: Math.round(rect.left),
@@ -475,15 +549,17 @@ async function inspectElementAt(page: Page, x: number, y: number): Promise<Inspe
         isMedia,
         componentHint,
         styles: {
-          fontFamily: cs.fontFamily.split(",")[0]?.replace(/["']/g, "").trim() || "sans-serif",
+          fontFamily:
+            cs.fontFamily.split(',')[0]?.replace(/["']/g, '').trim() ||
+            'sans-serif',
           fontSize: cs.fontSize,
           color: cs.color,
-          opacity: `${Math.round(Number.parseFloat(cs.opacity || "1") * 100)}%`,
+          opacity: `${Math.round(Number.parseFloat(cs.opacity || '1') * 100)}%`,
           backgroundColor: cs.backgroundColor,
-          objectFit: cs.objectFit || "fill",
+          objectFit: cs.objectFit || 'fill',
           width: `${Math.round(rect.width)}px`,
           height: `${Math.round(rect.height)}px`,
-          minWidth: cs.minWidth === "0px" ? "auto" : cs.minWidth,
+          minWidth: cs.minWidth === '0px' ? 'auto' : cs.minWidth,
         },
       };
     },
@@ -501,14 +577,22 @@ async function updateElementStyles(
     ({ selector, styles }) => {
       const matches = document.querySelectorAll(selector);
       const el = matches[0];
-      if (matches.length !== 1 || !(el instanceof HTMLElement || el instanceof SVGElement)) {
+      if (
+        matches.length !== 1 ||
+        !(el instanceof HTMLElement || el instanceof SVGElement)
+      ) {
         return null;
       }
-      const saved: Record<string, [string, string]> = JSON.parse(el.dataset.__originOrigStyle ?? "{}");
+      const saved: Record<string, [string, string]> = JSON.parse(
+        el.dataset.__originOrigStyle ?? '{}',
+      );
       if (styles) {
         for (const [prop, value] of Object.entries(styles)) {
           if (!Object.hasOwn(saved, prop)) {
-            saved[prop] = [el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)];
+            saved[prop] = [
+              el.style.getPropertyValue(prop),
+              el.style.getPropertyPriority(prop),
+            ];
           }
           el.style.setProperty(prop, value);
         }
@@ -536,30 +620,42 @@ async function updateElementStyles(
 export async function handleUserBrowserAction(action: BrowserAction) {
   const session = await ensureBrowser();
   const { page } = session;
-  if (action.type === "inspect") {
+  if (action.type === 'inspect') {
     return { element: await inspectElementAt(page, action.x, action.y) };
   }
-  if (action.type === "style" || action.type === "reset-style") {
-    const styles = action.type === "style" ? action.styles : null;
-    return { rect: await updateElementStyles(session, action.selector, styles) };
+  if (action.type === 'style' || action.type === 'reset-style') {
+    const styles = action.type === 'style' ? action.styles : null;
+    return {
+      rect: await updateElementStyles(session, action.selector, styles),
+    };
   }
   switch (action.type) {
-    case "navigate":
-      await page.goto(normalizeUrl(action.url), { waitUntil: "domcontentloaded", timeout: 20_000 });
+    case 'navigate':
+      await page.goto(normalizeUrl(action.url), {
+        waitUntil: 'domcontentloaded',
+        timeout: 20_000,
+      });
       break;
-    case "back":
-      await page.goBack({ waitUntil: "domcontentloaded", timeout: 10_000 }).catch(() => undefined);
+    case 'back':
+      await page
+        .goBack({ waitUntil: 'domcontentloaded', timeout: 10_000 })
+        .catch(() => undefined);
       break;
-    case "forward":
-      await page.goForward({ waitUntil: "domcontentloaded", timeout: 10_000 }).catch(() => undefined);
+    case 'forward':
+      await page
+        .goForward({ waitUntil: 'domcontentloaded', timeout: 10_000 })
+        .catch(() => undefined);
       break;
-    case "reload":
-      await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
+    case 'reload':
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 15_000 });
       break;
-    case "resize": {
+    case 'resize': {
       const width = Math.max(360, Math.min(1920, Math.round(action.width)));
       const height = Math.max(320, Math.min(1200, Math.round(action.height)));
-      if (width !== session.viewport.width || height !== session.viewport.height) {
+      if (
+        width !== session.viewport.width ||
+        height !== session.viewport.height
+      ) {
         session.viewport = { width, height };
         await page.setViewportSize(session.viewport);
         await syncScreencast(session, true);
@@ -567,38 +663,41 @@ export async function handleUserBrowserAction(action: BrowserAction) {
       }
       break;
     }
-    case "click": {
-      const { button = "left", clickCount = 1 } = action;
+    case 'click': {
+      const { button = 'left', clickCount = 1 } = action;
       // Each browser event represents one press, including the second press of a double-click.
       await page.mouse.move(action.x, action.y);
       await page.mouse.down({ button, clickCount });
       await page.mouse.up({ button, clickCount });
       break;
     }
-    case "wheel":
+    case 'wheel':
       await page.mouse.move(action.x, action.y);
       await page.mouse.wheel(action.deltaX, action.deltaY);
       break;
-    case "key":
+    case 'key':
       await page.keyboard.press(action.key);
       break;
-    case "text":
+    case 'text':
       await page.keyboard.insertText(action.text);
       break;
   }
   session.url = page.url();
-  session.title = await page.title().catch(() => "");
+  session.title = await page.title().catch(() => '');
   emitStatus(session);
   return null;
 }
 
-async function captureJpeg(session: SessionBrowser, fullPage: boolean): Promise<Buffer> {
+async function captureJpeg(
+  session: SessionBrowser,
+  fullPage: boolean,
+): Promise<Buffer> {
   try {
     return await session.page.screenshot({
-      type: "jpeg",
+      type: 'jpeg',
       quality: 82,
       fullPage,
-      animations: "allow",
+      animations: 'allow',
       timeout: 12_000,
     });
   } catch (error) {
@@ -607,38 +706,47 @@ async function captureJpeg(session: SessionBrowser, fullPage: boolean): Promise<
     }
     // Playwright's screenshot waits for `document.fonts.ready` and animation stability; fall back
     // directly to CDP capture when slow external fonts or continuous WebGL RAF loops stall it.
-    const { data } = await session.cdp.send("Page.captureScreenshot", {
-      format: "jpeg",
+    const { data } = await session.cdp.send('Page.captureScreenshot', {
+      format: 'jpeg',
       quality: 82,
       captureBeyondViewport: fullPage,
     });
-    return Buffer.from(data, "base64");
+    return Buffer.from(data, 'base64');
   }
 }
 
 async function captureAgentScreenshot(
   session: SessionBrowser,
-  { fullPage = false, preferDesktop = true }: { fullPage?: boolean; preferDesktop?: boolean } = {},
+  {
+    fullPage = false,
+    preferDesktop = true,
+  }: { fullPage?: boolean; preferDesktop?: boolean } = {},
 ): Promise<BrowserScreenshot> {
   const prevViewport = session.page.viewportSize() ?? session.viewport;
-  const resizedForShot = preferDesktop && prevViewport.width < BROWSER_VIEWPORT.width;
+  const resizedForShot =
+    preferDesktop && prevViewport.width < BROWSER_VIEWPORT.width;
   if (resizedForShot) {
     await session.page.setViewportSize(BROWSER_VIEWPORT);
     await session.page
-      .evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+      .evaluate(
+        () =>
+          new Promise(r =>
+            requestAnimationFrame(() => requestAnimationFrame(r)),
+          ),
+      )
       .catch(() => undefined);
   }
   try {
     const buffer = await captureJpeg(session, fullPage);
-    const title = await session.page.title().catch(() => "");
+    const title = await session.page.title().catch(() => '');
     const url = session.page.url();
     session.url = url;
     session.title = title;
     return {
       url,
       title,
-      mediaType: "image/jpeg",
-      base64: buffer.toString("base64"),
+      mediaType: 'image/jpeg',
+      base64: buffer.toString('base64'),
       width: session.viewport.width,
       height: session.viewport.height,
     };
@@ -652,26 +760,35 @@ async function captureAgentScreenshot(
 }
 
 async function navigateAndSettle(page: Page, url: string, settleMs = 0) {
-  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 25_000 });
-  await page.waitForLoadState("load", { timeout: 6_000 }).catch(() => undefined);
-  await page.waitForLoadState("networkidle", { timeout: 4_000 }).catch(() => undefined);
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25_000 });
+  await page
+    .waitForLoadState('load', { timeout: 6_000 })
+    .catch(() => undefined);
+  await page
+    .waitForLoadState('networkidle', { timeout: 4_000 })
+    .catch(() => undefined);
   if (settleMs > 0) {
     await page
       .evaluate(() =>
         Promise.race([
           document.fonts?.ready ?? Promise.resolve(),
-          new Promise((resolve) => setTimeout(resolve, 2_000)),
+          new Promise(resolve => setTimeout(resolve, 2_000)),
         ]),
       )
       .catch(() => undefined);
     await page.waitForTimeout(settleMs);
     await page
-      .evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      .evaluate(
+        () =>
+          new Promise(resolve =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+      )
       .catch(() => undefined);
   }
 }
 
-export const browserTools: Omit<BrowserHost, "ports"> = {
+export const browserTools: Omit<BrowserHost, 'ports'> = {
   async open(url, signal) {
     const session = await ensureBrowser(signal);
     await navigateAndSettle(session.page, normalizeUrl(url));
@@ -681,13 +798,18 @@ export const browserTools: Omit<BrowserHost, "ports"> = {
 
   async preview({ url, title }, signal) {
     if (!url) {
-      throw new Error("No active web server found. Start a server or pass a port or url.");
+      throw new Error(
+        'No active web server found. Start a server or pass a port or url.',
+      );
     }
     const session = await ensureBrowser(signal);
     await navigateAndSettle(session.page, normalizeUrl(url));
     void emitImmediateFrame(session);
     session.url = session.page.url();
-    session.title = title?.trim() || (await session.page.title().catch(() => "")) || session.url;
+    session.title =
+      title?.trim() ||
+      (await session.page.title().catch(() => '')) ||
+      session.url;
     emitStatus(session);
     return { url: session.url, title: session.title };
   },
@@ -697,7 +819,11 @@ export const browserTools: Omit<BrowserHost, "ports"> = {
     return readPageState(session);
   },
 
-  async screenshot({ url, fullPage = false, signal } = {}): Promise<BrowserScreenshot> {
+  async screenshot({
+    url,
+    fullPage = false,
+    signal,
+  } = {}): Promise<BrowserScreenshot> {
     const session = await ensureBrowser(signal);
     if (url?.trim()) {
       await navigateAndSettle(session.page, normalizeUrl(url), 800);
@@ -705,7 +831,10 @@ export const browserTools: Omit<BrowserHost, "ports"> = {
     return captureAgentScreenshot(session, { fullPage, preferDesktop: true });
   },
 
-  async run(script, { screenshot: capture = false, fullPage = false, signal } = {}) {
+  async run(
+    script,
+    { screenshot: capture = false, fullPage = false, signal } = {},
+  ) {
     const session = await ensureBrowser(signal);
     // Execute the Playwright script strictly inside the sandboxed session container (never on the host).
     const runner = `
@@ -738,26 +867,31 @@ const SENTINEL = "__ORIGIN_PW_RESULT__:";
   process.exit(1);
 });
 `;
-    const result = await runProcess("node", ["-e", runner], {
+    const result = await runProcess('node', ['-e', runner], {
       timeoutMs: RUN_TIMEOUT_MS,
       signal,
       env: { PW_SCRIPT: script },
     });
     if (result.exitCode !== 0) {
       const detail = (result.stderr || result.stdout).trim();
-      throw new Error(detail ? detail.slice(-RUN_ERROR_LIMIT) : "Playwright script failed.");
+      throw new Error(
+        detail ? detail.slice(-RUN_ERROR_LIMIT) : 'Playwright script failed.',
+      );
     }
-    const marker = "\n__ORIGIN_PW_RESULT__:";
+    const marker = '\n__ORIGIN_PW_RESULT__:';
     const idx = result.stdout.lastIndexOf(marker);
     if (idx < 0) {
-      throw new Error("Playwright did not return a complete result. Return less output.");
+      throw new Error(
+        'Playwright did not return a complete result. Return less output.',
+      );
     }
-    const line = result.stdout.slice(idx + marker.length).split("\n", 1)[0];
+    const line = result.stdout.slice(idx + marker.length).split('\n', 1)[0];
     const value: unknown = line ? JSON.parse(line) : undefined;
     const actualViewport = session.page.viewportSize();
     if (
       actualViewport &&
-      (actualViewport.width !== session.viewport.width || actualViewport.height !== session.viewport.height)
+      (actualViewport.width !== session.viewport.width ||
+        actualViewport.height !== session.viewport.height)
     ) {
       session.viewport = actualViewport;
     }
@@ -766,7 +900,7 @@ const SENTINEL = "__ORIGIN_PW_RESULT__:";
     const screenshot = capture
       ? await captureAgentScreenshot(session, {
           fullPage,
-          preferDesktop: !script.includes("setViewportSize"),
+          preferDesktop: !script.includes('setViewportSize'),
         })
       : undefined;
     return {
@@ -778,7 +912,7 @@ const SENTINEL = "__ORIGIN_PW_RESULT__:";
 
   async console(signal) {
     const session = await ensureBrowser(signal);
-    const title = await session.page.title().catch(() => "");
+    const title = await session.page.title().catch(() => '');
     return { url: session.page.url(), title, entries: [...session.logs] };
   },
 

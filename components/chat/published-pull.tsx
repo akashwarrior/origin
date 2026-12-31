@@ -1,35 +1,42 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import Link from "next/link";
-import { ArrowUpRightIcon } from "@/components/common/contour";
-import { GitHubMark } from "@/components/common/github-mark";
-import { BrandMark } from "@/components/common/logo";
-import { PullRequestChip } from "@/components/common/pull-request-chip";
-import { CheckStatusIcon } from "@/components/review/pr-badges";
-import { buttonVariants } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { BRAND } from "@/lib/brand";
-import { type PullRequestChecks, pullApiBase, pullRequestPath } from "@/lib/github/pull-request-review";
-import { cn } from "@/lib/utils";
-import type { PublishedPullRequest } from "@/ai/message/data-part";
-import { fetchJson, keys } from "@/lib/queries";
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
+import { ArrowUpRightIcon } from '@/components/common/contour';
+import { GitHubMark } from '@/components/common/github-mark';
+import { BrandMark } from '@/components/common/logo';
+import { PullRequestChip } from '@/components/common/pull-request-chip';
+import { CheckStatusIcon } from '@/components/review/pr-badges';
+import { buttonVariants } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { BRAND } from '@/lib/brand';
+import {
+  type PullRequestChecks,
+  pullApiBase,
+  pullRequestPath,
+} from '@/lib/github/pull-request-review';
+import { cn } from '@/lib/utils';
+import type { PublishedPullRequest } from '@/ai/message/data-part';
+import { fetchJson, keys } from '@/lib/queries';
 
 const pullAction = cn(
-  buttonVariants({ variant: "outline", size: "sm" }),
-  "gap-1.5 text-[13px] shadow-none transition-colors",
+  buttonVariants({ variant: 'outline', size: 'sm' }),
+  'gap-1.5 text-[13px] shadow-none transition-colors',
 );
 
 function checkLabel(value: string) {
   switch (value.toUpperCase()) {
-    case "SUCCESS":
-      return "Passed";
-    case "FAILURE":
-      return "Failed";
-    case "IN_PROGRESS":
-      return "Running";
+    case 'SUCCESS':
+      return 'Passed';
+    case 'FAILURE':
+      return 'Failed';
+    case 'IN_PROGRESS':
+      return 'Running';
     default:
-      return value.charAt(0).toUpperCase() + value.slice(1).toLowerCase().replaceAll("_", " ");
+      return (
+        value.charAt(0).toUpperCase() +
+        value.slice(1).toLowerCase().replaceAll('_', ' ')
+      );
   }
 }
 
@@ -40,9 +47,13 @@ export function PublishedPull({ pull }: { pull: PublishedPullRequest }) {
     isError,
     refetch,
   } = useQuery({
-    queryKey: keys.pull(pull.owner, pull.repo, pull.number, "checks"),
+    queryKey: keys.pull(pull.owner, pull.repo, pull.number, 'checks'),
     queryFn: ({ signal }) =>
-      fetchJson<PullRequestChecks>(`${pullApiBase(pull)}/checks`, "Could not load checks", signal),
+      fetchJson<PullRequestChecks>(
+        `${pullApiBase(pull)}/checks`,
+        'Could not load checks',
+        signal,
+      ),
     enabled: open,
     staleTime: 15_000,
     refetchOnWindowFocus: true,
@@ -57,7 +68,11 @@ export function PublishedPull({ pull }: { pull: PublishedPullRequest }) {
       <PullRequestChip pull={pull} current={current} />
       <CollapsibleContent className="border-t p-3 text-[13px]">
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.75rem),1fr))] gap-2">
-          <Link className={pullAction} href={pullRequestPath(pull)} prefetch={false}>
+          <Link
+            className={pullAction}
+            href={pullRequestPath(pull)}
+            prefetch={false}
+          >
             <BrandMark className="size-3.5" /> Review in {BRAND.name}
           </Link>
           <a
@@ -72,7 +87,8 @@ export function PublishedPull({ pull }: { pull: PublishedPullRequest }) {
         {current ? (
           <div className="mt-3 mb-1 flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
             <span className="font-medium">
-              {current.checkCount} {current.checkCount === 1 ? "check" : "checks"}
+              {current.checkCount}{' '}
+              {current.checkCount === 1 ? 'check' : 'checks'}
             </span>
             {current.headSha && (
               <a
@@ -81,19 +97,27 @@ export function PublishedPull({ pull }: { pull: PublishedPullRequest }) {
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                Commit {current.headSha.slice(0, 7)} <ArrowUpRightIcon className="size-3.5" />
+                Commit {current.headSha.slice(0, 7)}{' '}
+                <ArrowUpRightIcon className="size-3.5" />
               </a>
             )}
           </div>
         ) : null}
         {isError ? (
-          <button type="button" className="mt-2 text-primary" onClick={() => void refetch()}>
+          <button
+            type="button"
+            className="mt-2 text-primary"
+            onClick={() => void refetch()}
+          >
             Couldn’t load checks. Retry
           </button>
         ) : current?.checks.length ? (
-          <ScrollArea viewportProps={{ className: "max-h-56" }}>
+          <ScrollArea viewportProps={{ className: 'max-h-56' }}>
             {current.checks.map(({ status, conclusion, url, name }, index) => (
-              <div key={index} className="flex min-w-0 items-center gap-2 py-1 pr-2">
+              <div
+                key={index}
+                className="flex min-w-0 items-center gap-2 py-1 pr-2"
+              >
                 <CheckStatusIcon status={status} conclusion={conclusion} />
                 {url ? (
                   <a
@@ -128,7 +152,9 @@ export function PublishedPull({ pull }: { pull: PublishedPullRequest }) {
           </ScrollArea>
         ) : (
           <p className="mt-2 text-muted-foreground">
-            {current ? "No checks reported for this commit." : "Loading checks…"}
+            {current
+              ? 'No checks reported for this commit.'
+              : 'Loading checks…'}
           </p>
         )}
       </CollapsibleContent>

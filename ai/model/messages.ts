@@ -1,4 +1,4 @@
-import { formatCheckpoint, type CheckpointPart } from "@/ai/prompts/compaction";
+import { formatCheckpoint, type CheckpointPart } from '@/ai/prompts/compaction';
 
 /**
  * The conversation as the agent keeps it: provider-neutral, plain JSON (stored as is for replay and
@@ -8,10 +8,10 @@ import { formatCheckpoint, type CheckpointPart } from "@/ai/prompts/compaction";
  * base64. Bytes are fetched only when a request is built.
  */
 
-export type TextPart = { type: "text"; text: string };
+export type TextPart = { type: 'text'; text: string };
 
 export type FilePart = {
-  type: "file";
+  type: 'file';
   mediaType: string;
   filename?: string;
   /** Validated byte size of an uploaded file. */
@@ -23,7 +23,7 @@ export type FilePart = {
 };
 
 type ReasoningPart = {
-  type: "reasoning";
+  type: 'reasoning';
   /** The provider's item id, sent back with the encrypted content. */
   id?: string;
   /** The summary the provider shared, if any. */
@@ -32,38 +32,51 @@ type ReasoningPart = {
   encrypted?: string;
 };
 
-export type ToolCallPart = { type: "tool-call"; toolCallId: string; toolName: string; input: unknown };
+export type ToolCallPart = {
+  type: 'tool-call';
+  toolCallId: string;
+  toolName: string;
+  input: unknown;
+};
 
-export type ToolOutput = { type: "text"; value: string } | { type: "json"; value: unknown };
+export type ToolOutput =
+  { type: 'text'; value: string } | { type: 'json'; value: unknown };
 
 export type ToolResultPart = {
-  type: "tool-result";
+  type: 'tool-result';
   toolCallId: string;
   toolName: string;
   output: ToolOutput;
 };
 
 type UserMessage = {
-  role: "user";
+  role: 'user';
   /** The API takes all of these as user messages. Only unmarked messages came from the person. */
-  origin?: "context" | "steering" | "brief" | "report" | "checkpoint";
+  origin?: 'context' | 'steering' | 'brief' | 'report' | 'checkpoint';
   content: string | Array<TextPart | FilePart | CheckpointPart>;
 };
-type AssistantMessage = { role: "assistant"; content: Array<TextPart | ReasoningPart | ToolCallPart> };
-type ToolMessage = { role: "tool"; content: ToolResultPart[] };
+type AssistantMessage = {
+  role: 'assistant';
+  content: Array<TextPart | ReasoningPart | ToolCallPart>;
+};
+type ToolMessage = { role: 'tool'; content: ToolResultPart[] };
 
 export type ModelMessage = UserMessage | AssistantMessage | ToolMessage;
 
-export type AssistantPart = AssistantMessage["content"][number];
+export type AssistantPart = AssistantMessage['content'][number];
 
 /** The text of a message's text parts. */
 export function messageText(message: ModelMessage) {
-  if (typeof message.content === "string") {
+  if (typeof message.content === 'string') {
     return message.content;
   }
   return message.content
-    .flatMap((part) =>
-      part.type === "text" ? [part.text] : part.type === "checkpoint" ? [formatCheckpoint(part)] : [],
+    .flatMap(part =>
+      part.type === 'text'
+        ? [part.text]
+        : part.type === 'checkpoint'
+          ? [formatCheckpoint(part)]
+          : [],
     )
-    .join("\n");
+    .join('\n');
 }

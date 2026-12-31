@@ -1,16 +1,23 @@
-"use client";
+'use client';
 
-import { motion, useReducedMotionConfig } from "motion/react";
-import { useId, type SVGProps } from "react";
+import { motion, useReducedMotionConfig } from 'motion/react';
+import { useId, type SVGProps } from 'react';
 
-import { cn } from "@/lib/utils";
+import { cn } from '@/lib/utils';
 
 /** Extra SVG attributes (`data-icon`, `aria-*`) pass through, so a glyph sits where an icon would. */
-type GlyphProps = Omit<SVGProps<SVGSVGElement>, "children" | "viewBox" | "seed">;
+type GlyphProps = Omit<
+  SVGProps<SVGSVGElement>,
+  'children' | 'viewBox' | 'seed'
+>;
 
 /* Activity marks: strokes, for the chat's activity line */
 
-function Mark({ className, children, ...props }: GlyphProps & { children: React.ReactNode }) {
+function Mark({
+  className,
+  children,
+  ...props
+}: GlyphProps & { children: React.ReactNode }) {
   return (
     <svg
       viewBox="0 0 20 20"
@@ -20,7 +27,7 @@ function Mark({ className, children, ...props }: GlyphProps & { children: React.
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden
-      className={cn("size-4 shrink-0", className)}
+      className={cn('size-4 shrink-0', className)}
       {...props}
     >
       {children}
@@ -51,26 +58,45 @@ export function ThinkingMark(props: GlyphProps) {
 
 /** Its two colours, picked by `seed` so each subagent keeps one: the lit dots and the shadow. */
 const DITHER = [
-  ["var(--chart-5)", "var(--primary)"],
-  ["var(--chart-4)", "var(--chart-1)"],
-  ["var(--chart-2)", "var(--chart-3)"],
+  ['var(--chart-5)', 'var(--primary)'],
+  ['var(--chart-4)', 'var(--chart-1)'],
+  ['var(--chart-2)', 'var(--chart-3)'],
 ] as const;
 
 /**
  * A subagent at work: dots fill the sphere where the light falls and thin out into its shadow, an
  * ordered-dither look, the light slowly orbiting. Holds still under reduced motion.
  */
-export function DitherOrb({ seed = 0, className, ...props }: GlyphProps & { seed?: number }) {
+export function DitherOrb({
+  seed = 0,
+  className,
+  ...props
+}: GlyphProps & { seed?: number }) {
   const id = useId();
   const [light, shadow] = DITHER[seed % DITHER.length];
-  const orbit = "motion-safe:animate-[spin_5s_linear_infinite]";
+  const orbit = 'motion-safe:animate-[spin_5s_linear_infinite]';
   return (
-    <svg viewBox="0 0 20 20" aria-hidden className={cn("size-4 shrink-0", className)} {...props}>
+    <svg
+      viewBox="0 0 20 20"
+      aria-hidden
+      className={cn('size-4 shrink-0', className)}
+      {...props}
+    >
       <defs>
-        <pattern id={`${id}d`} width="1.6" height="1.6" patternUnits="userSpaceOnUse">
+        <pattern
+          id={`${id}d`}
+          width="1.6"
+          height="1.6"
+          patternUnits="userSpaceOnUse"
+        >
           <rect width="1" height="1" fill={light} />
         </pattern>
-        <pattern id={`${id}f`} width="1.6" height="1.6" patternUnits="userSpaceOnUse">
+        <pattern
+          id={`${id}f`}
+          width="1.6"
+          height="1.6"
+          patternUnits="userSpaceOnUse"
+        >
           <rect width="1.6" height="1.6" fill={light} />
           <rect x="1" y="1" width=".6" height=".6" fill={shadow} />
         </pattern>
@@ -84,12 +110,12 @@ export function DitherOrb({ seed = 0, className, ...props }: GlyphProps & { seed
           <stop offset="1" stopColor="white" stopOpacity="0" />
         </radialGradient>
         <mask id={`${id}m`}>
-          <g className={cn("origin-center [transform-box:view-box]", orbit)}>
+          <g className={cn('origin-center [transform-box:view-box]', orbit)}>
             <circle cx="10" cy="10" r="8" fill={`url(#${id}g)`} />
           </g>
         </mask>
         <mask id={`${id}n`}>
-          <g className={cn("origin-center [transform-box:view-box]", orbit)}>
+          <g className={cn('origin-center [transform-box:view-box]', orbit)}>
             <circle cx="10" cy="10" r="8" fill={`url(#${id}h)`} />
           </g>
         </mask>
@@ -99,8 +125,18 @@ export function DitherOrb({ seed = 0, className, ...props }: GlyphProps & { seed
       </defs>
       <g clipPath={`url(#${id}c)`}>
         <circle cx="10" cy="10" r="8" fill={shadow} />
-        <rect width="20" height="20" fill={`url(#${id}d)`} mask={`url(#${id}m)`} />
-        <rect width="20" height="20" fill={`url(#${id}f)`} mask={`url(#${id}n)`} />
+        <rect
+          width="20"
+          height="20"
+          fill={`url(#${id}d)`}
+          mask={`url(#${id}m)`}
+        />
+        <rect
+          width="20"
+          height="20"
+          fill={`url(#${id}f)`}
+          mask={`url(#${id}n)`}
+        />
       </g>
     </svg>
   );
@@ -109,7 +145,7 @@ export function DitherOrb({ seed = 0, className, ...props }: GlyphProps & { seed
 /** A stable orb colour for an id, so a subagent keeps the same orb wherever it appears. */
 export function orbSeed(id: string | undefined) {
   let hash = 0;
-  for (const char of id ?? "") {
+  for (const char of id ?? '') {
     hash = (hash * 31 + char.charCodeAt(0)) | 0;
   }
   return Math.abs(hash);
@@ -137,7 +173,7 @@ function Dots({
   ...props
 }: GlyphProps & {
   dots: Point[];
-  motion?: "pulse" | "breathe";
+  motion?: 'pulse' | 'breathe';
   dim?: boolean;
 }) {
   const reduce = useReducedMotionConfig();
@@ -147,16 +183,22 @@ function Dots({
       viewBox="0 0 20 20"
       fill="currentColor"
       aria-hidden
-      className={cn("size-4 shrink-0", className)}
+      className={cn('size-4 shrink-0', className)}
       {...props}
     >
       {dots.map(([cx, cy], index) => {
-        if (!mode || reduce || (mode === "pulse" && index === 0)) {
+        if (!mode || reduce || (mode === 'pulse' && index === 0)) {
           return (
-            <circle key={index} cx={cx} cy={cy} r={r} opacity={dim ? 0.35 : mode === "breathe" ? 0.45 : 1} />
+            <circle
+              key={index}
+              cx={cx}
+              cy={cy}
+              r={r}
+              opacity={dim ? 0.35 : mode === 'breathe' ? 0.45 : 1}
+            />
           );
         }
-        const opacity = mode === "breathe" ? [0.25, 0.6, 0.25] : [0.2, 1, 0.2];
+        const opacity = mode === 'breathe' ? [0.25, 0.6, 0.25] : [0.2, 1, 0.2];
         return (
           <motion.circle
             key={index}
@@ -165,7 +207,11 @@ function Dots({
             r={r}
             initial={{ opacity: opacity[0] }}
             animate={{ opacity }}
-            transition={{ duration: mode === "breathe" ? 3.6 : 1.2, ease: "easeInOut", repeat: Infinity }}
+            transition={{
+              duration: mode === 'breathe' ? 3.6 : 1.2,
+              ease: 'easeInOut',
+              repeat: Infinity,
+            }}
           />
         );
       })}
@@ -192,7 +238,7 @@ function pulsingDot(index: number, cx: number, cy: number, delay: number) {
       transition={{
         duration: DOT_CYCLE,
         times: [0, 0.15, 0.45, 1],
-        ease: "easeInOut",
+        ease: 'easeInOut',
         repeat: Infinity,
         delay,
       }}
@@ -211,17 +257,22 @@ export function WorkingDots({ className, ...props }: GlyphProps) {
       viewBox="0 0 20 20"
       fill="currentColor"
       aria-hidden
-      className={cn("size-4 shrink-0", className)}
+      className={cn('size-4 shrink-0', className)}
       {...props}
     >
-      {[...MATRIX_CENTRE, ...MATRIX_RING].map((index) => {
+      {[...MATRIX_CENTRE, ...MATRIX_RING].map(index => {
         const cx = MATRIX[index % 4];
         const cy = MATRIX[Math.floor(index / 4)];
         const step = MATRIX_RING.indexOf(index);
         if (step === -1 || reduce) {
           return <circle key={index} cx={cx} cy={cy} r={1.7} opacity={0.6} />;
         }
-        return pulsingDot(index, cx, cy, (step * DOT_CYCLE) / MATRIX_RING.length);
+        return pulsingDot(
+          index,
+          cx,
+          cy,
+          (step * DOT_CYCLE) / MATRIX_RING.length,
+        );
       })}
     </svg>
   );
@@ -305,7 +356,13 @@ const SUBAGENT_SHAPES: Point[][] = [
   [[10, 10], ...ringOf(6, 4.6)],
   ringOf(5, 6),
 ];
-const SUBAGENT_TINTS = ["text-chart-1", "text-chart-2", "text-chart-3", "text-chart-4", "text-chart-5"];
+const SUBAGENT_TINTS = [
+  'text-chart-1',
+  'text-chart-2',
+  'text-chart-3',
+  'text-chart-4',
+  'text-chart-5',
+];
 
 /**
  * A subagent as its own dot shape and tint, picked by `seed` (`orbSeed` of its thread id): still where
@@ -314,20 +371,22 @@ const SUBAGENT_TINTS = ["text-chart-1", "text-chart-2", "text-chart-3", "text-ch
  */
 export function SubagentDots({
   seed = 0,
-  pace = "still",
+  pace = 'still',
   className,
   ...props
 }: GlyphProps & {
   seed?: number;
-  pace?: "still" | "wait" | "queued";
+  pace?: 'still' | 'wait' | 'queued';
 }) {
   return (
     <Dots
       dots={SUBAGENT_SHAPES[seed % SUBAGENT_SHAPES.length]}
-      motion={pace === "wait" ? "pulse" : undefined}
-      dim={pace === "queued"}
+      motion={pace === 'wait' ? 'pulse' : undefined}
+      dim={pace === 'queued'}
       className={cn(
-        pace === "queued" ? "text-muted-foreground" : SUBAGENT_TINTS[seed % SUBAGENT_TINTS.length],
+        pace === 'queued'
+          ? 'text-muted-foreground'
+          : SUBAGENT_TINTS[seed % SUBAGENT_TINTS.length],
         className,
       )}
       {...props}
@@ -346,7 +405,7 @@ export function PulsingDots({ className, ...props }: GlyphProps) {
       viewBox="0 0 20 20"
       fill="currentColor"
       aria-hidden
-      className={cn("size-4 shrink-0", className)}
+      className={cn('size-4 shrink-0', className)}
       {...props}
     >
       {Array.from({ length: 16 }, (_, index) => {
@@ -355,7 +414,12 @@ export function PulsingDots({ className, ...props }: GlyphProps) {
         if (reduce) {
           return <circle key={index} cx={cx} cy={cy} r={1.7} opacity={0.5} />;
         }
-        return pulsingDot(index, cx, cy, MATRIX_CENTRE.includes(index) ? 0 : 0.19);
+        return pulsingDot(
+          index,
+          cx,
+          cy,
+          MATRIX_CENTRE.includes(index) ? 0 : 0.19,
+        );
       })}
     </svg>
   );

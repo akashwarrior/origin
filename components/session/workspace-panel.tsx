@@ -1,8 +1,8 @@
-"use client";
+'use client';
 
-import Link from "next/link";
-import { useState } from "react";
-import { type LucideIcon } from "lucide-react";
+import Link from 'next/link';
+import { useState } from 'react';
+import { type LucideIcon } from 'lucide-react';
 import {
   CircleCheckIcon,
   CircleDashedIcon,
@@ -11,16 +11,20 @@ import {
   GitPullRequestIcon,
   ListChecksIcon,
   MoonIcon,
-} from "@/components/common/contour";
+} from '@/components/common/contour';
 
-import { isActive } from "@/components/chat/subagents";
-import { orbSeed, SubagentDots } from "@/components/common/glyphs";
-import type { PublishedPullRequest } from "@/ai/message/data-part";
-import { machineLabels, SessionStatusIcon, sessionStatusLabel } from "@/components/common/session-status";
-import { LoadingLines, Placeholder } from "@/components/common/states";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { DiffLines, FilePatch } from "@/components/session/file-patch";
+import { isActive } from '@/components/chat/subagents';
+import { orbSeed, SubagentDots } from '@/components/common/glyphs';
+import type { PublishedPullRequest } from '@/ai/message/data-part';
+import {
+  machineLabels,
+  SessionStatusIcon,
+  sessionStatusLabel,
+} from '@/components/common/session-status';
+import { LoadingLines, Placeholder } from '@/components/common/states';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { DiffLines, FilePatch } from '@/components/session/file-patch';
 import {
   Item,
   ItemActions,
@@ -29,30 +33,44 @@ import {
   ItemGroup,
   ItemMedia,
   ItemTitle,
-} from "@/components/ui/item";
-import { Progress } from "@/components/ui/progress";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Spinner } from "@/components/ui/spinner";
-import { useFileDiff, useMachineAction, useSessionDiff } from "@/hooks/use-sessions";
-import type { WorkspaceTabs } from "@/hooks/use-workspace-tabs";
-import { pullRequestPath } from "@/lib/github/pull-request-review";
-import { describeMachine } from "@/lib/sessions/machines";
-import type { PlanItem, RepoDiff, SessionDetails } from "@/lib/sessions/session-types";
-import { cn } from "@/lib/utils";
+} from '@/components/ui/item';
+import { Progress } from '@/components/ui/progress';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Spinner } from '@/components/ui/spinner';
+import {
+  useFileDiff,
+  useMachineAction,
+  useSessionDiff,
+} from '@/hooks/use-sessions';
+import type { WorkspaceTabs } from '@/hooks/use-workspace-tabs';
+import { pullRequestPath } from '@/lib/github/pull-request-review';
+import { describeMachine } from '@/lib/sessions/machines';
+import type {
+  PlanItem,
+  RepoDiff,
+  SessionDetails,
+} from '@/lib/sessions/session-types';
+import { cn } from '@/lib/utils';
 
-export function MachineUnavailable({ session, icon }: { session: SessionDetails; icon: LucideIcon }) {
+export function MachineUnavailable({
+  session,
+  icon,
+}: {
+  session: SessionDetails;
+  icon: LucideIcon;
+}) {
   const machine = useMachineAction(session.id);
-  if (session.machineState === "MISSING") {
+  if (session.machineState === 'MISSING') {
     return (
       <Placeholder
         icon={icon}
         title="Workspace missing"
         description={
           <span className="wrap-anywhere">
-            {session.machineError || "Daytona could not find this workspace."}{" "}
+            {session.machineError || 'Daytona could not find this workspace.'}{' '}
             {session.backupAt
               ? `Restore source files saved ${new Date(session.backupAt).toLocaleString()}. Later changes and installed packages won’t be restored.`
-              : "No source backup is available. Pushed commits are still on GitHub."}
+              : 'No source backup is available. Pushed commits are still on GitHub.'}
           </span>
         }
       >
@@ -61,7 +79,7 @@ export function MachineUnavailable({ session, icon }: { session: SessionDetails;
             size="sm"
             variant="outline"
             disabled={machine.isPending}
-            onClick={() => machine.mutate("restore")}
+            onClick={() => machine.mutate('restore')}
           >
             {machine.isPending && <Spinner />}Restore backup
           </Button>
@@ -69,7 +87,7 @@ export function MachineUnavailable({ session, icon }: { session: SessionDetails;
       </Placeholder>
     );
   }
-  if (session.machineState === "STOPPING") {
+  if (session.machineState === 'STOPPING') {
     return (
       <Placeholder
         icon={icon}
@@ -78,7 +96,7 @@ export function MachineUnavailable({ session, icon }: { session: SessionDetails;
       />
     );
   }
-  if (session.machineState === "BOOTING") {
+  if (session.machineState === 'BOOTING') {
     return (
       <Placeholder
         icon={icon}
@@ -87,21 +105,27 @@ export function MachineUnavailable({ session, icon }: { session: SessionDetails;
       />
     );
   }
-  if (session.machineState === "NONE") {
+  if (session.machineState === 'NONE') {
     return (
-      <Placeholder icon={icon} title="No machine yet" description="The machine starts with the first task." />
+      <Placeholder
+        icon={icon}
+        title="No machine yet"
+        description="The machine starts with the first task."
+      />
     );
   }
-  const failed = session.machineState === "FAILED";
+  const failed = session.machineState === 'FAILED';
   return (
     <Placeholder
       icon={failed ? icon : MoonIcon}
-      title={failed ? "Machine unavailable" : "The machine is asleep"}
+      title={failed ? 'Machine unavailable' : 'The machine is asleep'}
       description={
         failed ? (
-          <span className="wrap-anywhere">{session.machineError || "Try starting the machine again."}</span>
+          <span className="wrap-anywhere">
+            {session.machineError || 'Try starting the machine again.'}
+          </span>
         ) : (
-          "Your files are saved. Resume to pick up where you left off."
+          'Your files are saved. Resume to pick up where you left off.'
         )
       }
     >
@@ -109,10 +133,10 @@ export function MachineUnavailable({ session, icon }: { session: SessionDetails;
         size="sm"
         variant="outline"
         disabled={machine.isPending}
-        onClick={() => machine.mutate("resume")}
+        onClick={() => machine.mutate('resume')}
       >
         {machine.isPending && <Spinner />}
-        {failed ? "Try again" : "Resume"}
+        {failed ? 'Try again' : 'Resume'}
       </Button>
     </Placeholder>
   );
@@ -127,7 +151,7 @@ function FileChanges({
 }: {
   id: string;
   repo: string;
-  file: RepoDiff["files"][number];
+  file: RepoDiff['files'][number];
   expanded: boolean;
   enabled: boolean;
 }) {
@@ -138,22 +162,34 @@ function FileChanges({
       {diff.isError ? (
         <p className="p-3 text-xs text-destructive">{diff.error.message}</p>
       ) : diff.data ? (
-        <DiffLines chunk={diff.data.chunk || "No changes remaining."} />
+        <DiffLines chunk={diff.data.chunk || 'No changes remaining.'} />
       ) : (
         <LoadingLines />
       )}
       {diff.data?.truncated && (
-        <p className="p-3 text-xs text-muted-foreground">Only the beginning of this patch is shown.</p>
+        <p className="p-3 text-xs text-muted-foreground">
+          Only the beginning of this patch is shown.
+        </p>
       )}
     </FilePatch>
   );
 }
 
-function RepoChanges({ id, repo, enabled }: { id: string; repo: RepoDiff; enabled: boolean }) {
+function RepoChanges({
+  id,
+  repo,
+  enabled,
+}: {
+  id: string;
+  repo: RepoDiff;
+  enabled: boolean;
+}) {
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center gap-2 text-sm">
-        <span className="font-medium">{repo.repo === "." ? "workspace" : repo.repo}</span>
+        <span className="font-medium">
+          {repo.repo === '.' ? 'workspace' : repo.repo}
+        </span>
         <Badge variant="outline" className="font-mono">
           <GitBranchIcon />
           {repo.branch}
@@ -176,8 +212,14 @@ function RepoChanges({ id, repo, enabled }: { id: string; repo: RepoDiff; enable
   );
 }
 
-export function ChangesTab({ session, active: enabled }: { session: SessionDetails; active: boolean }) {
-  const running = session.machineState === "RUNNING";
+export function ChangesTab({
+  session,
+  active: enabled,
+}: {
+  session: SessionDetails;
+  active: boolean;
+}) {
+  const running = session.machineState === 'RUNNING';
   const diff = useSessionDiff(session.id, running && enabled);
   if (!running) {
     return <MachineUnavailable session={session} icon={FileDiffIcon} />;
@@ -190,7 +232,10 @@ export function ChangesTab({ session, active: enabled }: { session: SessionDetai
       <Placeholder
         icon={FileDiffIcon}
         title="Couldn’t show changes"
-        description={diff.error?.message ?? "The list of changed files is too large to display."}
+        description={
+          diff.error?.message ??
+          'The list of changed files is too large to display.'
+        }
       />
     );
   }
@@ -206,11 +251,18 @@ export function ChangesTab({ session, active: enabled }: { session: SessionDetai
   return (
     <ScrollArea className="h-full">
       <div className="flex flex-col gap-6 p-4">
-        {diff.data.repos.map((repo) => (
-          <RepoChanges id={session.id} key={repo.repo} repo={repo} enabled={enabled} />
+        {diff.data.repos.map(repo => (
+          <RepoChanges
+            id={session.id}
+            key={repo.repo}
+            repo={repo}
+            enabled={enabled}
+          />
         ))}
         {diff.data.truncated && (
-          <p className="text-xs text-muted-foreground">The diff is too large to show in full.</p>
+          <p className="text-xs text-muted-foreground">
+            The diff is too large to show in full.
+          </p>
         )}
       </div>
     </ScrollArea>
@@ -239,10 +291,10 @@ function Section({
   );
 }
 
-const openRow = "cursor-pointer text-left hover:bg-muted";
+const openRow = 'cursor-pointer text-left hover:bg-muted';
 
 function PlanList({ plan }: { plan: PlanItem[] }) {
-  const done = plan.filter((item) => item.status === "done").length;
+  const done = plan.filter(item => item.status === 'done').length;
   return (
     <Section
       title="Plan"
@@ -255,11 +307,15 @@ function PlanList({ plan }: { plan: PlanItem[] }) {
       <Progress value={(done / plan.length) * 100} className="mx-1 w-auto" />
       <ItemGroup className="gap-0.5">
         {plan.map((item, index) => (
-          <Item key={index} size="xs" variant={item.status === "in_progress" ? "muted" : "default"}>
+          <Item
+            key={index}
+            size="xs"
+            variant={item.status === 'in_progress' ? 'muted' : 'default'}
+          >
             <ItemMedia>
-              {item.status === "done" ? (
+              {item.status === 'done' ? (
                 <CircleCheckIcon className="size-4 text-chart-2" />
-              ) : item.status === "in_progress" ? (
+              ) : item.status === 'in_progress' ? (
                 <Spinner className="size-4 text-primary" />
               ) : (
                 <CircleDashedIcon className="size-4 text-muted-foreground" />
@@ -268,9 +324,10 @@ function PlanList({ plan }: { plan: PlanItem[] }) {
             <ItemContent>
               <ItemTitle
                 className={cn(
-                  "font-normal",
-                  item.status === "done" && "text-muted-foreground line-through",
-                  item.status === "in_progress" && "font-medium",
+                  'font-normal',
+                  item.status === 'done' &&
+                    'text-muted-foreground line-through',
+                  item.status === 'in_progress' && 'font-medium',
                 )}
               >
                 {item.title}
@@ -283,7 +340,9 @@ function PlanList({ plan }: { plan: PlanItem[] }) {
   );
 }
 
-export type WorkspaceSession = SessionDetails & { pullRequests: PublishedPullRequest[] };
+export type WorkspaceSession = SessionDetails & {
+  pullRequests: PublishedPullRequest[];
+};
 
 export function ProgressView({
   session,
@@ -292,47 +351,60 @@ export function ProgressView({
 }: {
   session: WorkspaceSession;
   active: boolean;
-  onOpenTab: WorkspaceTabs["open"];
+  onOpenTab: WorkspaceTabs['open'];
 }) {
-  const running = session.machineState === "RUNNING";
+  const running = session.machineState === 'RUNNING';
   const diff = useSessionDiff(session.id, active && running);
   const subagents = session.subagents.filter(isActive);
-  const changes = (diff.data?.repos ?? []).map((repo) => ({
+  const changes = (diff.data?.repos ?? []).map(repo => ({
     repo,
     added: repo.files.reduce((total, file) => total + file.added, 0),
     removed: repo.files.reduce((total, file) => total + file.removed, 0),
   }));
   const working = subagents.length > 0;
-  const empty = !session.plan?.length && !working && !changes.length && !session.pullRequests.length;
+  const empty =
+    !session.plan?.length &&
+    !working &&
+    !changes.length &&
+    !session.pullRequests.length;
 
   return (
     <ScrollArea className="h-full">
       <div className="flex flex-col gap-6 p-4">
         <Item size="sm" variant="muted">
           <ItemMedia>
-            <SessionStatusIcon status={session.status} unread={!!session.unreadRunId} />
+            <SessionStatusIcon
+              status={session.status}
+              unread={!!session.unreadRunId}
+            />
           </ItemMedia>
           <ItemContent>
             <ItemTitle>{sessionStatusLabel(session.status)}</ItemTitle>
             <ItemDescription>
-              {describeMachine(session.machine)} · machine {machineLabels[session.machineState]}
+              {describeMachine(session.machine)} · machine{' '}
+              {machineLabels[session.machineState]}
             </ItemDescription>
           </ItemContent>
         </Item>
 
-        {session.machineState === "MISSING" ? (
+        {session.machineState === 'MISSING' ? (
           <MachineUnavailable session={session} icon={FileDiffIcon} />
         ) : (
           (session.backupAt || session.backupFailed) && (
             <p className="text-xs text-muted-foreground">
               {session.backupFailed && (
                 <span className="text-destructive">
-                  {session.machineState === "RUNNING" && session.machineError
+                  {session.machineState === 'RUNNING' && session.machineError
                     ? session.machineError
-                    : "Latest source backup failed."}{" "}
+                    : 'Latest source backup failed.'}{' '}
                 </span>
               )}
-              {session.backupAt && <>Source files backed up {new Date(session.backupAt).toLocaleString()}</>}
+              {session.backupAt && (
+                <>
+                  Source files backed up{' '}
+                  {new Date(session.backupAt).toLocaleString()}
+                </>
+              )}
             </p>
           )
         )}
@@ -341,7 +413,7 @@ export function ProgressView({
         {working && (
           <Section title="Working now">
             <ItemGroup className="gap-0.5">
-              {subagents.map((agent) => (
+              {subagents.map(agent => (
                 <Item
                   key={agent.threadId}
                   size="xs"
@@ -349,7 +421,12 @@ export function ProgressView({
                   render={
                     <button
                       type="button"
-                      onClick={() => onOpenTab("subagent", { threadId: agent.threadId, title: agent.name })}
+                      onClick={() =>
+                        onOpenTab('subagent', {
+                          threadId: agent.threadId,
+                          title: agent.name,
+                        })
+                      }
                     />
                   }
                 >
@@ -357,7 +434,11 @@ export function ProgressView({
                     <SubagentDots
                       seed={orbSeed(agent.threadId)}
                       pace={
-                        agent.status === "queued" ? "queued" : agent.status === "waiting" ? "wait" : "still"
+                        agent.status === 'queued'
+                          ? 'queued'
+                          : agent.status === 'waiting'
+                            ? 'wait'
+                            : 'still'
                       }
                     />
                   </ItemMedia>
@@ -381,20 +462,28 @@ export function ProgressView({
                   key={repo.repo}
                   size="xs"
                   className={openRow}
-                  render={<button type="button" onClick={() => onOpenTab("changes")} />}
+                  render={
+                    <button
+                      type="button"
+                      onClick={() => onOpenTab('changes')}
+                    />
+                  }
                 >
                   <ItemMedia>
                     <FileDiffIcon className="size-4 text-muted-foreground" />
                   </ItemMedia>
                   <ItemContent>
                     <ItemTitle className="font-normal">
-                      {repo.repo === "." ? "workspace" : repo.repo}
-                      <span className="font-mono text-xs text-muted-foreground">{repo.branch}</span>
+                      {repo.repo === '.' ? 'workspace' : repo.repo}
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {repo.branch}
+                      </span>
                     </ItemTitle>
                   </ItemContent>
                   <ItemActions className="text-xs tabular-nums">
                     <span className="text-muted-foreground">
-                      {repo.files.length} {repo.files.length === 1 ? "file" : "files"}
+                      {repo.files.length}{' '}
+                      {repo.files.length === 1 ? 'file' : 'files'}
                     </span>
                     <span className="text-chart-2">+{added}</span>
                     <span className="text-destructive">−{removed}</span>
@@ -408,9 +497,13 @@ export function ProgressView({
         {session.pullRequests.length > 0 && (
           <Section title="Pull requests">
             <ItemGroup className="gap-0.5">
-              {session.pullRequests.map((pr) => {
+              {session.pullRequests.map(pr => {
                 return (
-                  <Item key={pullRequestPath(pr)} size="xs" render={<Link href={pullRequestPath(pr)} />}>
+                  <Item
+                    key={pullRequestPath(pr)}
+                    size="xs"
+                    render={<Link href={pullRequestPath(pr)} />}
+                  >
                     <ItemMedia>
                       <GitPullRequestIcon className="size-4" />
                     </ItemMedia>
@@ -420,7 +513,9 @@ export function ProgressView({
                         {pr.owner}/{pr.repo}
                       </ItemDescription>
                     </ItemContent>
-                    <ItemActions className="text-xs text-muted-foreground">#{pr.number}</ItemActions>
+                    <ItemActions className="text-xs text-muted-foreground">
+                      #{pr.number}
+                    </ItemActions>
                   </Item>
                 );
               })}

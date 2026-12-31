@@ -1,12 +1,12 @@
-import "server-only";
+import 'server-only';
 
-import { HttpError } from "@/lib/http.server";
-import prisma from "@/lib/prisma";
-import type { Prisma } from "@/generated/prisma/client";
-import { subagentName } from "@/ai/subagents";
-import type { AgentRole } from "@/ai/tools";
-import type { ThreadKind, ThreadStatus } from "@/generated/prisma/enums";
-import { SIDE_CHAT_TITLE } from "./protocol";
+import { HttpError } from '@/lib/http.server';
+import prisma from '@/lib/prisma';
+import type { Prisma } from '@/generated/prisma/client';
+import { subagentName } from '@/ai/subagents';
+import type { AgentRole } from '@/ai/tools';
+import type { ThreadKind, ThreadStatus } from '@/generated/prisma/enums';
+import { SIDE_CHAT_TITLE } from './protocol';
 
 /**
  * A session's conversations are threads: the main chat (path ""), its subagents ("1", "1.2") and
@@ -29,61 +29,89 @@ export const threadSelect = {
   branchLabel: true,
 } satisfies Prisma.ThreadSelect;
 
-export type ThreadRef = Prisma.ThreadGetPayload<{ select: typeof threadSelect }>;
+export type ThreadRef = Prisma.ThreadGetPayload<{
+  select: typeof threadSelect;
+}>;
 
-export const isSubagent = (thread: Pick<ThreadRef, "kind">) =>
-  thread.kind === "EXPLORE" || thread.kind === "WORKER";
+export const isSubagent = (thread: Pick<ThreadRef, 'kind'>) =>
+  thread.kind === 'EXPLORE' || thread.kind === 'WORKER';
 
 /** "Subagent 1.2" for a subagent, "Side chat" for a side chat, "Main" for the session's chat. */
-export function threadName(thread: Pick<ThreadRef, "kind" | "path">) {
-  return isSubagent(thread) ? subagentName(thread.path) : thread.kind === "SIDE" ? SIDE_CHAT_TITLE : "Main";
+export function threadName(thread: Pick<ThreadRef, 'kind' | 'path'>) {
+  return isSubagent(thread)
+    ? subagentName(thread.path)
+    : thread.kind === 'SIDE'
+      ? SIDE_CHAT_TITLE
+      : 'Main';
 }
 
-export const SUBAGENT_KINDS = ["EXPLORE", "WORKER"] as const satisfies ThreadKind[];
-export const FINISHED_STATUSES = ["DONE", "STOPPED", "FAILED"] as const satisfies ThreadStatus[];
+export const SUBAGENT_KINDS = [
+  'EXPLORE',
+  'WORKER',
+] as const satisfies ThreadKind[];
+export const FINISHED_STATUSES = [
+  'DONE',
+  'STOPPED',
+  'FAILED',
+] as const satisfies ThreadStatus[];
 
 /** Which agent runs a thread: a subagent's kind, or the session's agent. */
-export function agentRole(thread: Pick<ThreadRef, "kind">): AgentRole {
-  return thread.kind === "EXPLORE"
-    ? "explore"
-    : thread.kind === "WORKER"
-      ? "worker"
-      : thread.kind === "SIDE"
-        ? "side"
-        : "main";
+export function agentRole(thread: Pick<ThreadRef, 'kind'>): AgentRole {
+  return thread.kind === 'EXPLORE'
+    ? 'explore'
+    : thread.kind === 'WORKER'
+      ? 'worker'
+      : thread.kind === 'SIDE'
+        ? 'side'
+        : 'main';
 }
 
 /** How a finished subagent's report reads to its parent. */
-export function reportStatus(status: ThreadStatus): "done" | "stopped" | "failed" {
-  return status === "STOPPED" ? "stopped" : status === "FAILED" ? "failed" : "done";
+export function reportStatus(
+  status: ThreadStatus,
+): 'done' | 'stopped' | 'failed' {
+  return status === 'STOPPED'
+    ? 'stopped'
+    : status === 'FAILED'
+      ? 'failed'
+      : 'done';
 }
 
 /** The session's main thread, created with the session. */
 export function mainThread(projectId: string): Promise<ThreadRef> {
   return prisma.thread.findUniqueOrThrow({
-    where: { projectId_path: { projectId, path: "" } },
+    where: { projectId_path: { projectId, path: '' } },
     select: threadSelect,
   });
 }
 
 /** The thread `threadId` of the session, or its main thread when none is named. */
-export async function requireThread(projectId: string, threadId?: string | null): Promise<ThreadRef> {
+export async function requireThread(
+  projectId: string,
+  threadId?: string | null,
+): Promise<ThreadRef> {
   if (!threadId) {
     return mainThread(projectId);
   }
-  const thread = await prisma.thread.findFirst({ where: { id: threadId, projectId }, select: threadSelect });
+  const thread = await prisma.thread.findFirst({
+    where: { id: threadId, projectId },
+    select: threadSelect,
+  });
   if (!thread) {
-    throw new HttpError(404, "Thread not found");
+    throw new HttpError(404, 'Thread not found');
   }
   return thread;
 }
 
 export function threadParam(request: Request) {
-  return new URL(request.url).searchParams.get("thread");
+  return new URL(request.url).searchParams.get('thread');
 }
 
 /** Every thread below `threadId`, deepest last. */
-export async function descendantIds(threadId: string, db: Prisma.TransactionClient) {
+export async function descendantIds(
+  threadId: string,
+  db: Prisma.TransactionClient,
+) {
   const found: string[] = [];
   let frontier = [threadId];
   while (frontier.length) {
@@ -91,10 +119,10 @@ export async function descendantIds(threadId: string, db: Prisma.TransactionClie
       where: { parentId: { in: frontier }, kind: { in: [...SUBAGENT_KINDS] } },
       select: { id: true },
     });
-    frontier = children.map((child) => child.id);
+    frontier = children.map(child => child.id);
     found.push(...frontier);
   }
   return found;
 }
 
-export const ACTIVE_STATUSES: ThreadStatus[] = ["RUNNING", "QUEUED"];
+export const ACTIVE_STATUSES: ThreadStatus[] = ['RUNNING', 'QUEUED'];

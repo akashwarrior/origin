@@ -1,6 +1,10 @@
-import type { ComponentProps, ReactNode } from "react";
-import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { ComponentProps, ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 
 type ResultChipProps = ComponentProps<typeof Button> & {
   icon: ReactNode;
@@ -10,7 +14,15 @@ type ResultChipProps = ComponentProps<typeof Button> & {
   tooltip?: ReactNode;
 };
 
-export function ResultChip({ icon, heading, detail, action, tooltip, children, ...props }: ResultChipProps) {
+export function ResultChip({
+  icon,
+  heading,
+  detail,
+  action,
+  tooltip,
+  children,
+  ...props
+}: ResultChipProps) {
   const button = (
     <Button
       variant="ghost"
@@ -22,7 +34,9 @@ export function ResultChip({ icon, heading, detail, action, tooltip, children, .
       </span>
       <span className="flex min-w-0 flex-col">
         <span className="truncate leading-4.5">{heading}</span>
-        <span className="truncate text-xs font-normal text-muted-foreground">{detail}</span>
+        <span className="truncate text-xs font-normal text-muted-foreground">
+          {detail}
+        </span>
       </span>
       {children}
     </Button>

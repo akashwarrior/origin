@@ -1,12 +1,22 @@
-import "server-only";
+import 'server-only';
 
-import type { Sandbox } from "@daytona/sdk/v2";
-import type { Prisma } from "@/generated/prisma/client";
-import prisma from "@/lib/prisma";
-import { chatStreams } from "@/lib/project-chat/streams.server";
-import { forgetController } from "./controller";
-import { daytonaToolbox, findSandbox, forgetToolbox, sandboxState } from "./daytona";
-import { IDLE_SLEEP_MS, machineName, readyKey, usesDaytona } from "./machine-runtime";
+import type { Sandbox } from '@daytona/sdk/v2';
+import type { Prisma } from '@/generated/prisma/client';
+import prisma from '@/lib/prisma';
+import { chatStreams } from '@/lib/project-chat/streams.server';
+import { forgetController } from './controller';
+import {
+  daytonaToolbox,
+  findSandbox,
+  forgetToolbox,
+  sandboxState,
+} from './daytona';
+import {
+  IDLE_SLEEP_MS,
+  machineName,
+  readyKey,
+  usesDaytona,
+} from './machine-runtime';
 
 export const syncFields = {
   id: true,
@@ -25,7 +35,7 @@ type Observation = Prisma.ProjectGetPayload<{
 // observation only if the same boot is still current and no newer check won.
 export async function syncSandbox(project: Observation) {
   if (
-    project.machineState === "BOOTING" &&
+    project.machineState === 'BOOTING' &&
     project.bootStartedAt &&
     Date.now() - project.bootStartedAt.getTime() < 210_000
   ) {
@@ -34,13 +44,14 @@ export async function syncSandbox(project: Observation) {
   // If the worker exited before registering a sandbox, the next explicit
   // start must finish provisioning before it is usable.
   if (!project.sandboxId) {
-    if (project.machineState === "BOOTING") {
+    if (project.machineState === 'BOOTING') {
       await prisma.project.updateMany({
         where: project,
         data: {
-          machineState: "FAILED",
+          machineState: 'FAILED',
           bootStartedAt: null,
-          machineError: "Workspace startup was interrupted. Try starting it again.",
+          machineError:
+            'Workspace startup was interrupted. Try starting it again.',
         },
       });
     }
@@ -54,8 +65,8 @@ export async function syncSandbox(project: Observation) {
   }
   // Leave a stop claim in place while the SDK waits for shutdown.
   if (
-    project.machineState === "STOPPING" &&
-    state === "RUNNING" &&
+    project.machineState === 'STOPPING' &&
+    state === 'RUNNING' &&
     project.machineCheckedAt &&
     Date.now() - project.machineCheckedAt.getTime() < 60_000
   ) {
@@ -64,11 +75,15 @@ export async function syncSandbox(project: Observation) {
   // Even a sandbox that reappears after a 404 can have unfinished machine setup.
   // An explicit retry must verify setup before exposing it.
   const interrupted =
-    state !== "MISSING" &&
-    (project.machineState === "FAILED" ||
-      project.machineState === "MISSING" ||
-      (project.machineState === "BOOTING" && !!project.bootStartedAt));
-  const machineState = project.restorePending ? "MISSING" : interrupted ? "FAILED" : state;
+    state !== 'MISSING' &&
+    (project.machineState === 'FAILED' ||
+      project.machineState === 'MISSING' ||
+      (project.machineState === 'BOOTING' && !!project.bootStartedAt));
+  const machineState = project.restorePending
+    ? 'MISSING'
+    : interrupted
+      ? 'FAILED'
+      : state;
   const changed = machineState !== project.machineState;
   const saved = await prisma.project.updateMany({
     where: project,
@@ -78,11 +93,12 @@ export async function syncSandbox(project: Observation) {
         machineState,
         machineError:
           interrupted && !project.restorePending
-            ? "Workspace setup was interrupted. Try starting it again."
-            : machineState === "FAILED"
-              ? "Daytona reported a machine error."
+            ? 'Workspace setup was interrupted. Try starting it again.'
+            : machineState === 'FAILED'
+              ? 'Daytona reported a machine error.'
               : null,
-        bootStartedAt: machineState === "RUNNING" ? project.bootStartedAt : null,
+        bootStartedAt:
+          machineState === 'RUNNING' ? project.bootStartedAt : null,
       }),
     },
   });
@@ -117,11 +133,14 @@ export function keepRunAwake(projectId: string, signal: AbortSignal) {
     } catch (error) {
       sandbox = undefined;
       forgetToolbox(name);
-      console.error("Could not refresh active sandbox", projectId, error);
+      console.error('Could not refresh active sandbox', projectId, error);
     }
   };
   void ping();
-  const timer = setInterval(ping, Math.min(60_000, Math.max(15_000, IDLE_SLEEP_MS / 3)));
+  const timer = setInterval(
+    ping,
+    Math.min(60_000, Math.max(15_000, IDLE_SLEEP_MS / 3)),
+  );
   timer.unref();
   return () => {
     stopped = true;

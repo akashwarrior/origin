@@ -1,10 +1,10 @@
-"use client";
+'use client';
 
-import { useAtom } from "jotai";
-import { atomWithStorage } from "jotai/utils";
+import { useAtom } from 'jotai';
+import { atomWithStorage } from 'jotai/utils';
 
-import { CloudIcon, DatabaseIcon } from "@/components/common/contour";
-import { buttonVariants } from "@/components/ui/button";
+import { CloudIcon, DatabaseIcon } from '@/components/common/contour';
+import { buttonVariants } from '@/components/ui/button';
 import {
   Select,
   SelectContent,
@@ -13,11 +13,19 @@ import {
   SelectLabel,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
-import { DEFAULT_MACHINE, MACHINE_PRESETS, machinePreset, type MachineConfig } from "@/lib/sessions/machines";
+} from '@/components/ui/select';
+import {
+  DEFAULT_MACHINE,
+  MACHINE_PRESETS,
+  machinePreset,
+  type MachineConfig,
+} from '@/lib/sessions/machines';
 
-const sizes = Object.entries(MACHINE_PRESETS).map(([label, value]) => ({ label, value }));
-const machineAtom = atomWithStorage("machine", DEFAULT_MACHINE);
+const sizes = Object.entries(MACHINE_PRESETS).map(([label, value]) => ({
+  label,
+  value,
+}));
+const machineAtom = atomWithStorage('machine', DEFAULT_MACHINE);
 
 function sizeLabel(machine: MachineConfig) {
   return `${machine.cpus} CPU / ${machine.memoryGb} GB`;
@@ -33,29 +41,30 @@ export function CloudMachinePicker({
   machine,
   onMachineChange,
   showSize = false,
-  align = "end",
+  align = 'end',
 }: {
   machine: MachineConfig;
   onMachineChange: (value: MachineConfig) => void;
   showSize?: boolean;
-  align?: "start" | "end";
+  align?: 'start' | 'end';
 }) {
   return (
     <Select
-      value={sizes.find((size) => size.value === machine)}
-      onValueChange={(next) => next && onMachineChange(next.value)}
-      itemToStringValue={(size) => size.label}
+      value={sizes.find(size => size.value === machine)}
+      onValueChange={next => next && onMachineChange(next.value)}
+      itemToStringValue={size => size.label}
     >
       <SelectTrigger
         size="sm"
         aria-label={`Cloud machine, ${sizeLabel(machine)}`}
         className={
           showSize
-            ? "tabular-nums"
+            ? 'tabular-nums'
             : buttonVariants({
-                variant: "ghost",
-                size: "sm",
-                className: "pr-1.5 text-muted-foreground shadow-none dark:bg-transparent",
+                variant: 'ghost',
+                size: 'sm',
+                className:
+                  'pr-1.5 text-muted-foreground shadow-none dark:bg-transparent',
               })
         }
       >
@@ -69,7 +78,7 @@ export function CloudMachinePicker({
       >
         <SelectGroup>
           <SelectLabel>Cloud machine</SelectLabel>
-          {sizes.map((size) => (
+          {sizes.map(size => (
             <SelectItem
               key={size.label}
               value={size}
@@ -80,7 +89,9 @@ export function CloudMachinePicker({
                 <DatabaseIcon className="size-3.5 opacity-60 group-aria-selected:opacity-100 group-aria-selected:**:text-primary!" />
                 {size.label}
               </span>
-              <span className="ml-auto tabular-nums opacity-65">{sizeLabel(size.value)}</span>
+              <span className="ml-auto tabular-nums opacity-65">
+                {sizeLabel(size.value)}
+              </span>
             </SelectItem>
           ))}
         </SelectGroup>

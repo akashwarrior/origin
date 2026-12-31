@@ -1,34 +1,40 @@
-import "server-only";
+import 'server-only';
 
-import type { Prisma } from "@/generated/prisma/client";
-import type { MachineState } from "@/generated/prisma/enums";
-import prisma from "@/lib/prisma";
-import { deleteBackups } from "@/lib/sessions/backup.server";
-import { usesDaytona } from "@/lib/sessions/machine-runtime";
-import { removeMachine, sleepMachine } from "@/lib/sessions/machine.server";
-import { deleteStoredObjects, UPLOAD_RECHECK_MS } from "@/lib/storage";
-import { liveRun } from "./runs.server";
-import { errorResponse, HttpError } from "@/lib/http.server";
+import type { Prisma } from '@/generated/prisma/client';
+import type { MachineState } from '@/generated/prisma/enums';
+import prisma from '@/lib/prisma';
+import { deleteBackups } from '@/lib/sessions/backup.server';
+import { usesDaytona } from '@/lib/sessions/machine-runtime';
+import { removeMachine, sleepMachine } from '@/lib/sessions/machine.server';
+import { deleteStoredObjects, UPLOAD_RECHECK_MS } from '@/lib/storage';
+import { liveRun } from './runs.server';
+import { errorResponse, HttpError } from '@/lib/http.server';
 
 /** Serialize short changes to the session's run tree, including deletion, across app processes. */
-export async function lockWorkspace(tx: Prisma.TransactionClient, projectId: string) {
+export async function lockWorkspace(
+  tx: Prisma.TransactionClient,
+  projectId: string,
+) {
   const rows = await tx.$queryRaw<
     { machineState: MachineState }[]
   >`SELECT "machineState" FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
   if (!rows.length) {
-    throw new HttpError(404, "Session not found");
+    throw new HttpError(404, 'Session not found');
   }
   return rows[0].machineState;
 }
 
 export function workspaceBusy() {
-  return errorResponse(409, "The session is busy. Try again when the current operation finishes.");
+  return errorResponse(
+    409,
+    'The session is busy. Try again when the current operation finishes.',
+  );
 }
 
 export async function sleepOverBudgetMachines(userId: string) {
   const idle = () => ({
     userId,
-    machineState: "RUNNING" as const,
+    machineState: 'RUNNING' as const,
     threads: { none: { runs: { some: liveRun() } } },
   });
   const projects = await prisma.project.findMany({
@@ -36,28 +42,32 @@ export async function sleepOverBudgetMachines(userId: string) {
     select: { id: true, sandboxId: true, bootStartedAt: true },
   });
   await Promise.all(
-    projects.map(async (project) => {
+    projects.map(async project => {
       try {
         // A new run can start during backup. Claim the same boot under the run admission lock.
         await sleepMachine(project.id, () =>
-          prisma.$transaction(async (tx) => {
+          prisma.$transaction(async tx => {
             await lockWorkspace(tx, project.id);
             const claim = await tx.project.updateMany({
               where: { ...project, ...idle() },
-              data: { machineState: "STOPPING", machineCheckedAt: new Date() },
+              data: { machineState: 'STOPPING', machineCheckedAt: new Date() },
             });
             return claim.count > 0;
           }),
         );
       } catch (error) {
-        console.error("Could not stop over-budget workspace", project.id, error);
+        console.error(
+          'Could not stop over-budget workspace',
+          project.id,
+          error,
+        );
       }
     }),
   );
 }
 
 export async function deleteWorkspace(projectId: string) {
-  const job = await prisma.$transaction(async (tx) => {
+  const job = await prisma.$transaction(async tx => {
     await lockWorkspace(tx, projectId);
     const busy = await tx.chatRun.findFirst({
       where: { thread: { projectId }, ...liveRun() },
@@ -70,10 +80,16 @@ export async function deleteWorkspace(projectId: string) {
       where: { projectId },
       select: { objectKey: true, createdAt: true },
     });
-    const recheck = assets.some(({ createdAt }) => Date.now() - createdAt.getTime() < UPLOAD_RECHECK_MS);
+    const recheck = assets.some(
+      ({ createdAt }) => Date.now() - createdAt.getTime() < UPLOAD_RECHECK_MS,
+    );
     const objectKeys = assets.map(({ objectKey }) => objectKey);
     await tx.workspaceCleanup.create({
-      data: { projectId, objectKeys, retryAt: new Date(Date.now() + (recheck ? UPLOAD_RECHECK_MS : 60_000)) },
+      data: {
+        projectId,
+        objectKeys,
+        retryAt: new Date(Date.now() + (recheck ? UPLOAD_RECHECK_MS : 60_000)),
+      },
     });
     await tx.project.delete({ where: { id: projectId } });
     return { projectId, objectKeys, recheck };
@@ -85,7 +101,7 @@ export async function deleteWorkspace(projectId: string) {
     await cleanWorkspace(job, job.recheck);
     return new Response(null, { status: 204 });
   } catch (error) {
-    console.error("Session cleanup will retry", projectId, error);
+    console.error('Session cleanup will retry', projectId, error);
     return Response.json({ cleanupPending: true }, { status: 202 });
   }
 }
@@ -108,7 +124,7 @@ async function cleanWorkspace(
 export async function retryWorkspaceCleanup() {
   const due = await prisma.workspaceCleanup.findMany({
     where: { retryAt: { lte: new Date() } },
-    orderBy: { retryAt: "asc" },
+    orderBy: { retryAt: 'asc' },
     take: 10,
   });
   for (const job of due) {
@@ -123,7 +139,7 @@ export async function retryWorkspaceCleanup() {
     try {
       await cleanWorkspace(job);
     } catch (error) {
-      console.error("Session cleanup failed", job.projectId, error);
+      console.error('Session cleanup failed', job.projectId, error);
     }
   }
 }

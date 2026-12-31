@@ -1,21 +1,21 @@
-import "server-only";
+import 'server-only';
 
-import prisma from "@/lib/prisma";
+import prisma from '@/lib/prisma';
 import {
   getAssetIdFromUrl,
   getAssetUrl,
   MAX_CHAT_ATTACHMENTS,
   MAX_CHAT_ATTACHMENTS_SIZE,
   isSupportedChatAttachmentType,
-} from "@/lib/assets";
-import { AssetStatus } from "@/generated/prisma/enums";
-import type { ProjectChatMessage } from "@/lib/project-chat/protocol";
+} from '@/lib/assets';
+import { AssetStatus } from '@/generated/prisma/enums';
+import type { ProjectChatMessage } from '@/lib/project-chat/protocol';
 
 export async function normalizeSubmittedMessageAssets(
   projectId: string,
   message: ProjectChatMessage,
 ): Promise<ProjectChatMessage | null> {
-  const fileParts = message.parts.filter((part) => part.type === "file");
+  const fileParts = message.parts.filter(part => part.type === 'file');
   if (fileParts.length === 0) {
     return message;
   }
@@ -23,8 +23,11 @@ export async function normalizeSubmittedMessageAssets(
     return null;
   }
 
-  const assetIds = fileParts.map((part) => getAssetIdFromUrl(part.url));
-  if (assetIds.some((assetId) => !assetId) || new Set(assetIds).size !== assetIds.length) {
+  const assetIds = fileParts.map(part => getAssetIdFromUrl(part.url));
+  if (
+    assetIds.some(assetId => !assetId) ||
+    new Set(assetIds).size !== assetIds.length
+  ) {
     return null;
   }
 
@@ -45,17 +48,18 @@ export async function normalizeSubmittedMessageAssets(
 
   if (
     assets.length !== trustedAssetIds.length ||
-    assets.some((asset) => !isSupportedChatAttachmentType(asset.mediaType)) ||
-    assets.reduce((total, asset) => total + asset.size, 0) > MAX_CHAT_ATTACHMENTS_SIZE
+    assets.some(asset => !isSupportedChatAttachmentType(asset.mediaType)) ||
+    assets.reduce((total, asset) => total + asset.size, 0) >
+      MAX_CHAT_ATTACHMENTS_SIZE
   ) {
     return null;
   }
 
-  const assetById = new Map(assets.map((asset) => [asset.id, asset]));
+  const assetById = new Map(assets.map(asset => [asset.id, asset]));
   return {
     ...message,
-    parts: message.parts.map((part) => {
-      if (part.type !== "file") {
+    parts: message.parts.map(part => {
+      if (part.type !== 'file') {
         return part;
       }
 

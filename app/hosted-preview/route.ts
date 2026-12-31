@@ -1,17 +1,20 @@
-import { route } from "@/lib/http.server";
-import { hostedPreview } from "@/lib/preview/hosted";
-import { previewDependencies } from "@/lib/preview/service";
-import { daytonaPreview } from "@/lib/sessions/daytona";
+import { route } from '@/lib/http.server';
+import { hostedPreview } from '@/lib/preview/hosted';
+import { previewDependencies } from '@/lib/preview/service';
+import { daytonaPreview } from '@/lib/sessions/daytona';
 
 export const maxDuration = 300;
 let serve: ReturnType<typeof hostedPreview>;
 
 // The wildcard host uses its own session-bound grant. Never serve sandbox HTML on the app host.
-export const GET = route(async (request) => {
-  if (!process.env.PREVIEW_ORIGIN || !request.headers.has("x-origin-path")) {
+export const GET = route(async request => {
+  if (!process.env.PREVIEW_ORIGIN || !request.headers.has('x-origin-path')) {
     return new Response(null, { status: 404 });
   }
-  serve ??= hostedPreview({ ...previewDependencies(), endpoint: daytonaPreview });
+  serve ??= hostedPreview({
+    ...previewDependencies(),
+    endpoint: daytonaPreview,
+  });
   return serve(request);
 });
 

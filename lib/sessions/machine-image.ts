@@ -1,20 +1,20 @@
-import { createHash } from "node:crypto";
+import { createHash } from 'node:crypto';
 
-import { dependencies } from "@/package.json";
-import { BRAND } from "@/lib/brand";
-import { docker, dockerFailure } from "./docker";
+import { dependencies } from '@/package.json';
+import { BRAND } from '@/lib/brand';
+import { docker, dockerFailure } from './docker';
 
-export const WORKSPACE = "/workspace";
-export const playwrightPackage = `playwright-core@${dependencies["playwright-core"]}`;
+export const WORKSPACE = '/workspace';
+export const playwrightPackage = `playwright-core@${dependencies['playwright-core']}`;
 
-function gitSetup(scope: "system" | "global") {
+function gitSetup(scope: 'system' | 'global') {
   return [
     `user.name "${BRAND.name}"`,
     `user.email "${BRAND.slug}-agent@users.noreply.github.com"`,
-    "init.defaultBranch main",
+    'init.defaultBranch main',
     "--replace-all safe.directory '*'",
-    "advice.detachedHead false",
-  ].map((setting) => `git config --${scope} ${setting}`);
+    'advice.detachedHead false',
+  ].map(setting => `git config --${scope} ${setting}`);
 }
 
 // Daytona's Debian base includes Git and Python. Install Node once on the persistent disk.
@@ -29,8 +29,8 @@ export function daytonaSetup(withRepository: boolean) {
   fi
   corepack enable
   mkdir -p /workspace /tmp/agent "$HOME/.local"
-  ${gitSetup("global").join("\n  ")}
-  ${withRepository ? `git config --global --replace-all credential.https://github.com.helper '!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=$GH_TOKEN"; fi; }; f'` : ""}`;
+  ${gitSetup('global').join('\n  ')}
+  ${withRepository ? `git config --global --replace-all credential.https://github.com.helper '!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=$GH_TOKEN"; fi; }; f'` : ''}`;
 }
 
 // Local development and evals share this image, tagged by the hash of its Dockerfile.
@@ -50,7 +50,7 @@ ENV NODE_PATH=/usr/local/lib/node_modules
 RUN corepack enable \\
  && npm install -g --no-audit --no-fund --ignore-scripts ${playwrightPackage} \\
  && rm -rf /root/.npm \\
- && ${gitSetup("system").join(" \\\n && ")} \\
+ && ${gitSetup('system').join(' \\\n && ')} \\
  && mkdir -p ${WORKSPACE} /tmp/agent /etc/docker \\
  && echo '{"storage-driver":"overlay2"}' > /etc/docker/daemon.json
 ENV LANG=C.UTF-8 TERM=xterm-256color PIP_BREAK_SYSTEM_PACKAGES=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 PNPM_HOME=/root/.local/share/pnpm PATH=/root/.local/share/pnpm:/root/.local/bin:$PATH
@@ -79,7 +79,7 @@ exec /usr/bin/docker "$@"
 SCRIPT
 `;
 
-export const IMAGE = `agent-machine:${createHash("sha256").update(DOCKERFILE).digest("hex").slice(0, 12)}`;
+export const IMAGE = `agent-machine:${createHash('sha256').update(DOCKERFILE).digest('hex').slice(0, 12)}`;
 
 const local = globalThis as typeof globalThis & {
   machineImageBuild?: Promise<void>;
@@ -87,7 +87,7 @@ const local = globalThis as typeof globalThis & {
 
 /** Builds the image if this host doesn't have it yet (a few minutes, once). */
 export async function ensureImage(signal?: AbortSignal) {
-  const found = await docker(["image", "inspect", IMAGE], {
+  const found = await docker(['image', 'inspect', IMAGE], {
     timeoutMs: 30_000,
     signal,
   });
@@ -95,13 +95,15 @@ export async function ensureImage(signal?: AbortSignal) {
     return;
   }
   local.machineImageBuild ??= (async () => {
-    console.info(`[machine] Building machine image ${IMAGE} (one-time, a few minutes)…`);
-    const built = await docker(["build", "-t", IMAGE, "-"], {
+    console.info(
+      `[machine] Building machine image ${IMAGE} (one-time, a few minutes)…`,
+    );
+    const built = await docker(['build', '-t', IMAGE, '-'], {
       stdin: DOCKERFILE,
       timeoutMs: 30 * 60_000,
     });
     if (built.exitCode !== 0) {
-      throw dockerFailure("Building the machine image", built);
+      throw dockerFailure('Building the machine image', built);
     }
     console.info(`[machine] Machine image ${IMAGE} is ready.`);
   })().finally(() => {

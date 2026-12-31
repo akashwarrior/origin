@@ -1,12 +1,12 @@
-import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { promisify } from "node:util";
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
 
-import type { AgentEnvironment } from "@/ai/environment";
-import * as container from "@/lib/sessions/container";
-import { dockerLimits } from "@/lib/sessions/docker";
-import { ensureImage, IMAGE, WORKSPACE } from "@/lib/sessions/machine-image";
-import { DEFAULT_MACHINE } from "@/lib/sessions/machines";
+import type { AgentEnvironment } from '@/ai/environment';
+import * as container from '@/lib/sessions/container';
+import { dockerLimits } from '@/lib/sessions/docker';
+import { ensureImage, IMAGE, WORKSPACE } from '@/lib/sessions/machine-image';
+import { DEFAULT_MACHINE } from '@/lib/sessions/machines';
 
 const run = promisify(execFile);
 
@@ -21,27 +21,28 @@ type EvalMachine = {
 export async function startMachine(): Promise<EvalMachine> {
   await ensureImage();
   const name = `eval-${randomUUID().slice(0, 8)}`;
-  await run("docker", [
-    "run",
-    "-d",
-    "--rm",
-    "--label",
-    "agent.eval=1",
-    "--name",
+  await run('docker', [
+    'run',
+    '-d',
+    '--rm',
+    '--label',
+    'agent.eval=1',
+    '--name',
     name,
     ...dockerLimits(DEFAULT_MACHINE),
-    "--network",
-    "none",
+    '--network',
+    'none',
     IMAGE,
-    "sleep",
-    "infinity",
+    'sleep',
+    'infinity',
   ]);
   const c = { name, workspace: WORKSPACE };
   const env: AgentEnvironment = {
     workspace: WORKSPACE,
     run: (command, options) => container.runCommand(c, command, options),
-    startBackground: (name, command, options) => container.startBackground(c, name, command, options),
-    stopBackground: (name) => container.stopBackground(c, name),
+    startBackground: (name, command, options) =>
+      container.startBackground(c, name, command, options),
+    stopBackground: name => container.stopBackground(c, name),
     inspect: async (script, options) => {
       const result = await container.exec(c, script, {
         cwd: options?.cwd,
@@ -49,11 +50,17 @@ export async function startMachine(): Promise<EvalMachine> {
         signal: options?.signal,
         timeoutMs: 120_000,
       });
-      return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+      return {
+        exitCode: result.exitCode,
+        stdout: result.stdout,
+        stderr: result.stderr,
+      };
     },
-    readFileBytes: (path, limit, signal) => container.readFileBytes(c, path, limit, signal),
+    readFileBytes: (path, limit, signal) =>
+      container.readFileBytes(c, path, limit, signal),
     readFile: (path, signal) => container.readFile(c, path, signal),
-    writeFile: (path, content, signal) => container.writeFile(c, path, content, signal),
+    writeFile: (path, content, signal) =>
+      container.writeFile(c, path, content, signal),
   };
   return {
     env,
@@ -65,13 +72,16 @@ export async function startMachine(): Promise<EvalMachine> {
       if (result.truncated) {
         throw new Error(`Eval script output truncated: ${script}`);
       }
-      return { exitCode: result.exitCode, output: result.stdout + result.stderr };
+      return {
+        exitCode: result.exitCode,
+        output: result.stdout + result.stderr,
+      };
     },
     async copyIn(from, to) {
-      await run("docker", ["cp", from, `${name}:${to}`]);
+      await run('docker', ['cp', from, `${name}:${to}`]);
     },
     async remove() {
-      await run("docker", ["rm", "-f", name]).catch(() => undefined);
+      await run('docker', ['rm', '-f', name]).catch(() => undefined);
     },
   };
 }

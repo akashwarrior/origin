@@ -1,5 +1,5 @@
-import { PasswordRecovery } from "@/components/auth/password-recovery";
-import { BRAND } from "@/lib/brand";
+import { PasswordRecovery } from '@/components/auth/password-recovery';
+import { BRAND } from '@/lib/brand';
 
 export const metadata = { title: `Forgot password · ${BRAND.name}` };
 

@@ -1,25 +1,25 @@
-import { runAgent, type Scorecard } from "@/ai/agent";
-import type { ReasoningEffort } from "@/ai/config";
-import { agentInstructions } from "@/ai/context/instructions";
+import { runAgent, type Scorecard } from '@/ai/agent';
+import type { ReasoningEffort } from '@/ai/config';
+import { agentInstructions } from '@/ai/context/instructions';
 import {
   BRIEF_PREFIX,
   type AgentEnvironment,
   type SubagentHandle,
   type SubagentHost,
   type SubagentKind,
-} from "@/ai/environment";
-import { Inbox } from "@/ai/loop";
-import type { ModelMessage } from "@/ai/model/messages";
-import { EXPLORE_PROMPT, WORKER_PROMPT } from "@/ai/prompts/subagent";
-import { subagentReportMessage } from "@/ai/subagent-report";
-import type { TraceLogger } from "@/ai/trace-logger";
+} from '@/ai/environment';
+import { Inbox } from '@/ai/loop';
+import type { ModelMessage } from '@/ai/model/messages';
+import { EXPLORE_PROMPT, WORKER_PROMPT } from '@/ai/prompts/subagent';
+import { subagentReportMessage } from '@/ai/subagent-report';
+import type { TraceLogger } from '@/ai/trace-logger';
 
-import { DEFAULT_SUBAGENT_DEPTH } from "@/ai/subagent-limits";
+import { DEFAULT_SUBAGENT_DEPTH } from '@/ai/subagent-limits';
 
 /** What the model and the user call the subagent at `path` ("1.2"): `subagent-1.2`, "Subagent 1.2". */
 export const subagentId = (path: string) => `subagent-${path}`;
 export const subagentName = (path: string) => `Subagent ${path}`;
-export const pathOfSubagentId = (id: string) => id.replace(/^subagent-/, "");
+export const pathOfSubagentId = (id: string) => id.replace(/^subagent-/, '');
 /** The path of a parent's `number`th subagent: "3" under the session's agent, "1.3" under Subagent 1. */
 export const childPath = (parentPath: string, number: number) =>
   parentPath ? `${parentPath}.${number}` : String(number);
@@ -27,18 +27,26 @@ export const childPath = (parentPath: string, number: number) =>
 /** The subagent's instructions: its role's prompt, plus the memory and repository guidance the agent has. */
 export function subagentInstructions(
   kind: SubagentKind,
-  env: Pick<AgentEnvironment, "workspace" | "inspect" | "memory">,
+  env: Pick<AgentEnvironment, 'workspace' | 'inspect' | 'memory'>,
   signal?: AbortSignal,
 ) {
-  return agentInstructions(env, signal, kind === "explore" ? EXPLORE_PROMPT : WORKER_PROMPT);
+  return agentInstructions(
+    env,
+    signal,
+    kind === 'explore' ? EXPLORE_PROMPT : WORKER_PROMPT,
+  );
 }
 
 /** The kinds a subagent at `depth` (1 is a child of the session's agent) may start under `maxDepth`. */
-export function kindsAt(depth: number, maxDepth: number, parentKind: SubagentKind | "main"): SubagentKind[] {
+export function kindsAt(
+  depth: number,
+  maxDepth: number,
+  parentKind: SubagentKind | 'main',
+): SubagentKind[] {
   if (depth > maxDepth) {
     return [];
   }
-  return parentKind === "explore" ? ["explore"] : ["explore", "worker"];
+  return parentKind === 'explore' ? ['explore'] : ['explore', 'worker'];
 }
 
 /** One worker at a time per session: workers share the machine's files. */
@@ -102,7 +110,7 @@ export class LocalSubagents {
       /** 1 for the session agent's own subagents. */
       depth?: number;
       path?: string;
-      kind?: SubagentKind | "main";
+      kind?: SubagentKind | 'main';
       promptCacheKey?: string;
       slot?: WorkerSlot;
       onUsage?: (scorecard: Scorecard) => void;
@@ -116,7 +124,7 @@ export class LocalSubagents {
     const kinds = kindsAt(
       depth,
       this.options.maxDepth ?? DEFAULT_SUBAGENT_DEPTH,
-      this.options.kind ?? "main",
+      this.options.kind ?? 'main',
     );
     if (!kinds.length) {
       return undefined;
@@ -125,13 +133,14 @@ export class LocalSubagents {
       kinds,
       start: async ({ kind, effort, title, task }) => {
         const number = ++this.count;
-        const path = childPath(this.options.path ?? "", number);
-        const slot = this.options.slot ?? (this.options.slot = new WorkerSlot());
+        const path = childPath(this.options.path ?? '', number);
+        const slot =
+          this.options.slot ?? (this.options.slot = new WorkerSlot());
         const child: Child = {
           handle: {
             id: subagentId(path),
             name: subagentName(path),
-            status: kind === "worker" && slot.busy ? "queued" : "running",
+            status: kind === 'worker' && slot.busy ? 'queued' : 'running',
           },
           kind,
           effort,
@@ -158,30 +167,37 @@ export class LocalSubagents {
         }
         // Finished: it runs again, its conversation intact.
         if (!child.running) {
-          const queued = child.kind === "worker" && this.options.slot?.busy;
+          const queued = child.kind === 'worker' && this.options.slot?.busy;
           child.running = this.work(child, message);
           return {
             ...child.handle,
-            status: queued ? "queued" : "running",
-            delivery: queued ? "on-start" : "resumed",
+            status: queued ? 'queued' : 'running',
+            delivery: queued ? 'on-start' : 'resumed',
           };
         }
         // An explicit follow-up may resume a stopped branch while its last turn is unwinding.
         if (child.stopper?.signal.aborted) {
           child.followUps.push(message);
-          return { ...child.handle, status: "queued", delivery: "resumed" };
+          return { ...child.handle, status: 'queued', delivery: 'resumed' };
         }
         // Waiting for the worker slot: the message joins its first turn.
         if (!child.inbox) {
-          child.messages.push({ role: "user", origin: "brief", content: message });
-          return { ...child.handle, status: "queued", delivery: "on-start" };
+          child.messages.push({
+            role: 'user',
+            origin: 'brief',
+            content: message,
+          });
+          return { ...child.handle, status: 'queued', delivery: 'on-start' };
         }
         if (interrupt) {
-          child.inbox.steer(`${BRIEF_PREFIX}${++this.interrupts}`, { role: "user", content: message });
-          return { ...child.handle, status: "running", delivery: "now" };
+          child.inbox.steer(`${BRIEF_PREFIX}${++this.interrupts}`, {
+            role: 'user',
+            content: message,
+          });
+          return { ...child.handle, status: 'running', delivery: 'now' };
         }
         child.followUps.push(message);
-        return { ...child.handle, status: "running", delivery: "after-turn" };
+        return { ...child.handle, status: 'running', delivery: 'after-turn' };
       },
       stop: async ({ id }) => {
         const child = this.children.get(id);
@@ -191,9 +207,9 @@ export class LocalSubagents {
         const active = this.active(child);
         this.stopTree(child);
         if (active) {
-          this.report(child, "stopped", "");
+          this.report(child, 'stopped', '');
         }
-        return { ...child.handle, status: "stopped" };
+        return { ...child.handle, status: 'stopped' };
       },
     };
   }
@@ -213,7 +229,7 @@ export class LocalSubagents {
     const late =
       this.inbox
         ?.take(true)
-        .filter(({ id }) => id.startsWith("subagent:"))
+        .filter(({ id }) => id.startsWith('subagent:'))
         .map(({ message }) => message.content as string) ?? [];
     const reports = [...this.pending, ...late];
     this.pending = [];
@@ -224,11 +240,14 @@ export class LocalSubagents {
     if (child.stopper?.signal.aborted) {
       return child.followUps.length > 0;
     }
-    return !!child.running || [...child.nested.children.values()].some((nested) => this.active(nested));
+    return (
+      !!child.running ||
+      [...child.nested.children.values()].some(nested => this.active(nested))
+    );
   }
 
   private runningTurns(): Promise<void>[] {
-    return [...this.children.values()].flatMap((child) =>
+    return [...this.children.values()].flatMap(child =>
       child.running ? [child.running] : child.nested.runningTurns(),
     );
   }
@@ -250,12 +269,16 @@ export class LocalSubagents {
     }
     const reports = child.nested.takeUndelivered();
     if (reports.length) {
-      child.running = this.work(child, reports.join("\n\n"), "report");
+      child.running = this.work(child, reports.join('\n\n'), 'report');
     }
   }
 
-  private async work(child: Child, message: string, origin: "brief" | "report" = "brief") {
-    child.messages.push({ role: "user", origin, content: message });
+  private async work(
+    child: Child,
+    message: string,
+    origin: 'brief' | 'report' = 'brief',
+  ) {
+    child.messages.push({ role: 'user', origin, content: message });
     const { env, logger } = this.options;
     child.stopper = new AbortController();
     const signal = AbortSignal.any([this.options.signal, child.stopper.signal]);
@@ -273,7 +296,9 @@ export class LocalSubagents {
           signal,
           logger,
           reasoningEffort: child.effort,
-          promptCacheKey: this.options.promptCacheKey && `${this.options.promptCacheKey}:${child.kind}`,
+          promptCacheKey:
+            this.options.promptCacheKey &&
+            `${this.options.promptCacheKey}:${child.kind}`,
           inbox,
         });
         child.messages.push(...outcome.responseMessages);
@@ -286,7 +311,7 @@ export class LocalSubagents {
           for (const { id, message } of inbox.take(true)) {
             if (id.startsWith(BRIEF_PREFIX)) {
               child.followUps.push(message.content as string);
-            } else if (id.startsWith("subagent:")) {
+            } else if (id.startsWith('subagent:')) {
               child.nested.pending.push(message.content as string);
             }
           }
@@ -295,7 +320,10 @@ export class LocalSubagents {
     };
     let outcome: Awaited<ReturnType<typeof run>> | null = null;
     try {
-      outcome = child.kind === "worker" ? await this.options.slot!.run(run) : await run();
+      outcome =
+        child.kind === 'worker'
+          ? await this.options.slot!.run(run)
+          : await run();
     } catch (error) {
       // The parent already sent a single stopped report for the entire branch.
       if (!child.stopper.signal.aborted || this.options.signal.aborted) {
@@ -304,7 +332,7 @@ export class LocalSubagents {
     }
     child.running = undefined;
     if (child.followUps.length) {
-      child.running = this.work(child, child.followUps.splice(0).join("\n\n"));
+      child.running = this.work(child, child.followUps.splice(0).join('\n\n'));
       return;
     }
     if (!outcome || signal.aborted) {
@@ -319,13 +347,19 @@ export class LocalSubagents {
     }
     this.report(
       child,
-      outcome.generationFailed ? "failed" : "done",
-      outcome.generationFailed ? (outcome.error ?? "unknown error") : outcome.text.trim() || "(no report)",
+      outcome.generationFailed ? 'failed' : 'done',
+      outcome.generationFailed
+        ? (outcome.error ?? 'unknown error')
+        : outcome.text.trim() || '(no report)',
     );
   }
 
   /** Hands the parent a subagent's report: into its running turn, or held to wake it. */
-  private report(child: Child, status: "done" | "stopped" | "failed", body: string) {
+  private report(
+    child: Child,
+    status: 'done' | 'stopped' | 'failed',
+    body: string,
+  ) {
     const text = subagentReportMessage({
       id: child.handle.id,
       name: child.handle.name,
@@ -333,11 +367,14 @@ export class LocalSubagents {
       status,
       text: body,
       stillRunning: [...this.children.values()]
-        .filter((other) => other !== child && this.active(other))
-        .map((other) => ({ ...other.handle, title: other.title })),
+        .filter(other => other !== child && this.active(other))
+        .map(other => ({ ...other.handle, title: other.title })),
     });
     if (this.inbox) {
-      this.inbox.steer(`subagent:${child.handle.id}`, { role: "user", content: text });
+      this.inbox.steer(`subagent:${child.handle.id}`, {
+        role: 'user',
+        content: text,
+      });
     } else {
       this.pending.push(text);
       this.options.onWake?.();

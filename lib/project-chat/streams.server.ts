@@ -1,15 +1,22 @@
-import "server-only";
+import 'server-only';
 
-import { UI_STREAM_HEADERS } from "@/ai/ui-stream";
-import { createClient } from "redis";
-import { createResumableStreamContext, type Publisher, type Subscriber } from "resumable-stream";
+import { UI_STREAM_HEADERS } from '@/ai/ui-stream';
+import { createClient } from 'redis';
+import {
+  createResumableStreamContext,
+  type Publisher,
+  type Subscriber,
+} from 'resumable-stream';
 
-import prisma from "@/lib/prisma";
-import { liveRun } from "./runs.server";
-import { observeResumedStream } from "./resumed-stream";
+import prisma from '@/lib/prisma';
+import { liveRun } from './runs.server';
+import { observeResumedStream } from './resumed-stream';
 
 type StreamConnection = {
-  redis: Pick<ReturnType<typeof createClient>, "eval" | "set" | "get" | "getDel" | "del">;
+  redis: Pick<
+    ReturnType<typeof createClient>,
+    'eval' | 'set' | 'get' | 'getDel' | 'del'
+  >;
   context: ReturnType<typeof createResumableStreamContext>;
   signal: AbortSignal;
 };
@@ -18,10 +25,12 @@ const local = globalThis as typeof globalThis & {
   streamConnection?: Promise<StreamConnection>;
 };
 
-async function connectStreams(onDisconnect: () => void): Promise<StreamConnection> {
+async function connectStreams(
+  onDisconnect: () => void,
+): Promise<StreamConnection> {
   const url = process.env.REDIS_URL;
   if (!url) {
-    throw new Error("REDIS_URL is required for chat streaming");
+    throw new Error('REDIS_URL is required for chat streaming');
   }
   const publisher = createClient({
     url,
@@ -39,18 +48,18 @@ async function connectStreams(onDisconnect: () => void): Promise<StreamConnectio
     onDisconnect();
     void Promise.allSettled([publisher.disconnect(), subscriber.disconnect()]);
   };
-  publisher.on("error", close).on("end", close);
-  subscriber.on("error", close).on("end", close);
+  publisher.on('error', close).on('end', close);
+  subscriber.on('error', close).on('end', close);
   try {
     await Promise.all([publisher.connect(), subscriber.connect()]);
     signal.throwIfAborted();
     const context = createResumableStreamContext({
-      keyPrefix: "chat",
+      keyPrefix: 'chat',
       // The producer drains the stream itself. Subscription failures must not pin a function.
       waitUntil: null,
       publisher: {
         connect: () => publisher.connect(),
-        get: async (key) => {
+        get: async key => {
           try {
             return await publisher.get(key);
           } catch (error) {
@@ -60,26 +69,28 @@ async function connectStreams(onDisconnect: () => void): Promise<StreamConnectio
             return null;
           }
         },
-        incr: (key) => publisher.incr(key),
+        incr: key => publisher.incr(key),
         set: async (key, value, options) => {
           try {
             return await publisher.set(key, value, options);
           } catch (error) {
             // Keep draining the original response after a Redis disconnect.
-            if (value !== "DONE") {
+            if (value !== 'DONE') {
               throw error;
             }
           }
         },
         publish: (channel, message) =>
-          channel.includes(":request:")
+          channel.includes(':request:')
             ? publisher.publish(channel, message)
             : publisher.publish(channel, message).catch(() => 0),
       } satisfies Publisher,
       subscriber: {
         connect: () => subscriber.connect(),
-        subscribe: (channel, listener) => subscriber.subscribe(channel, listener),
-        unsubscribe: (channel) => subscriber.unsubscribe(channel).catch(() => undefined),
+        subscribe: (channel, listener) =>
+          subscriber.subscribe(channel, listener),
+        unsubscribe: channel =>
+          subscriber.unsubscribe(channel).catch(() => undefined),
       } satisfies Subscriber,
     });
     return { context, signal, redis: publisher };
@@ -98,7 +109,7 @@ export function chatStreams() {
       delete local.streamConnection;
     }
   };
-  const connection = connectStreams(invalidate).catch((error) => {
+  const connection = connectStreams(invalidate).catch(error => {
     invalidate();
     throw error;
   });
@@ -108,13 +119,16 @@ export function chatStreams() {
 
 export function streamResponse(stream: ReadableStream<string>) {
   return new Response(stream.pipeThrough(new TextEncoderStream()), {
-    headers: { ...UI_STREAM_HEADERS, "Cache-Control": "no-store" },
+    headers: { ...UI_STREAM_HEADERS, 'Cache-Control': 'no-store' },
   });
 }
 
-export async function resumeChatStream(runId: string, requestSignal: AbortSignal) {
+export async function resumeChatStream(
+  runId: string,
+  requestSignal: AbortSignal,
+) {
   const { context, signal, redis } = await chatStreams();
-  const streamId = (await redis.get("origin:agent:stream:" + runId)) ?? runId;
+  const streamId = (await redis.get('origin:agent:stream:' + runId)) ?? runId;
   const stream = await observeResumedStream(
     context.resumeExistingStream(streamId),
     AbortSignal.any([signal, requestSignal]),
@@ -134,7 +148,7 @@ export async function resumeChatStream(runId: string, requestSignal: AbortSignal
 
 export function chatUnavailable() {
   const message = process.env.REDIS_URL
-    ? "Chat streaming is unavailable. Try again shortly."
-    : "Chat streaming needs Redis. Set REDIS_URL and restart the app.";
+    ? 'Chat streaming is unavailable. Try again shortly.'
+    : 'Chat streaming needs Redis. Set REDIS_URL and restart the app.';
   return Response.json({ error: message }, { status: 503 });
 }

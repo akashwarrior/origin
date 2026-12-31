@@ -1,20 +1,26 @@
-import "server-only";
+import 'server-only';
 
-import { Inbox } from "@/ai/loop";
-import type { Prisma } from "@/generated/prisma/client";
-import prisma from "@/lib/prisma";
+import { Inbox } from '@/ai/loop';
+import type { Prisma } from '@/generated/prisma/client';
+import prisma from '@/lib/prisma';
 
 const heartbeatMs = 5_000;
 export const RUN_LEASE_MS = 90_000;
 
 export const latestRunOrder = [
-  { createdAt: "desc" },
-  { id: "desc" },
+  { createdAt: 'desc' },
+  { id: 'desc' },
 ] satisfies Prisma.ChatRunOrderByWithRelationInput[];
 
-export function canRetryRun(run: { status: string; targetMessageId: string | null; submission: unknown }) {
+export function canRetryRun(run: {
+  status: string;
+  targetMessageId: string | null;
+  submission: unknown;
+}) {
   return Boolean(
-    run.targetMessageId && run.submission && (run.status === "FAILED" || run.status === "STOPPED"),
+    run.targetMessageId &&
+    run.submission &&
+    (run.status === 'FAILED' || run.status === 'STOPPED'),
   );
 }
 
@@ -23,7 +29,10 @@ export function nextChatRunLease() {
 }
 
 /** A run still working: running, with a lease some process keeps renewing. */
-export const liveRun = () => ({ status: "RUNNING" as const, leaseExpiresAt: { gt: new Date() } });
+export const liveRun = () => ({
+  status: 'RUNNING' as const,
+  leaseExpiresAt: { gt: new Date() },
+});
 
 export type ActiveRun = {
   controller: AbortController;
@@ -65,7 +74,11 @@ export function registerChatRun(threadId: string) {
           const nextExpiry = nextChatRunLease();
           const [active] = await prisma.chatRun.updateManyAndReturn({
             // An in-flight heartbeat must not shorten the lease issued during a handoff.
-            where: { id: runId, ...liveRun(), AND: { leaseExpiresAt: expiresAt } },
+            where: {
+              id: runId,
+              ...liveRun(),
+              AND: { leaseExpiresAt: expiresAt },
+            },
             data: { leaseExpiresAt: nextExpiry },
             select: { stopRequestedAt: true },
           });
@@ -106,24 +119,33 @@ export function registerChatRun(threadId: string) {
 /** Ends the running runs `where` matches: stopped if someone asked, failed with `error` otherwise. */
 function endRuns(where: Prisma.ChatRunWhereInput, error: string) {
   const finishedAt = new Date();
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async tx => {
     // Lock in the same order as new turns and stops, before touching the run.
     const [main] = await tx.chatRun.findMany({
-      where: { AND: [where, { thread: { kind: "MAIN" } }] },
+      where: { AND: [where, { thread: { kind: 'MAIN' } }] },
       orderBy: latestRunOrder,
       take: 1,
-      select: { id: true, threadId: true, thread: { select: { projectId: true } } },
+      select: {
+        id: true,
+        threadId: true,
+        thread: { select: { projectId: true } },
+      },
     });
     if (main) {
       await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${main.thread.projectId} FOR UPDATE`;
     }
     await tx.chatRun.updateMany({
       where: { ...where, stopRequestedAt: { not: null } },
-      data: { status: "STOPPED", leaseExpiresAt: null, finishedAt, error: "You stopped this run." },
+      data: {
+        status: 'STOPPED',
+        leaseExpiresAt: null,
+        finishedAt,
+        error: 'You stopped this run.',
+      },
     });
     await tx.chatRun.updateMany({
       where,
-      data: { status: "FAILED", leaseExpiresAt: null, finishedAt, error },
+      data: { status: 'FAILED', leaseExpiresAt: null, finishedAt, error },
     });
     if (!main) {
       return;
@@ -134,10 +156,19 @@ function endRuns(where: Prisma.ChatRunWhereInput, error: string) {
       select: { id: true, status: true },
     });
     // A heartbeat may have renewed the lease, or a newer turn may already own the icon.
-    if (latest?.id === main.id && (latest.status === "STOPPED" || latest.status === "FAILED")) {
+    if (
+      latest?.id === main.id &&
+      (latest.status === 'STOPPED' || latest.status === 'FAILED')
+    ) {
       await tx.project.updateMany({
-        where: { id: main.thread.projectId, status: { in: ["QUEUED", "RUNNING"] } },
-        data: { status: latest.status, unreadRunId: latest.status === "FAILED" ? latest.id : null },
+        where: {
+          id: main.thread.projectId,
+          status: { in: ['QUEUED', 'RUNNING'] },
+        },
+        data: {
+          status: latest.status,
+          unreadRunId: latest.status === 'FAILED' ? latest.id : null,
+        },
       });
     }
   });
@@ -145,10 +176,13 @@ function endRuns(where: Prisma.ChatRunWhereInput, error: string) {
 
 export function expiredRun(now = Date.now()): Prisma.ChatRunWhereInput {
   return {
-    status: "RUNNING",
+    status: 'RUNNING',
     OR: [
       { leaseExpiresAt: { lte: new Date(now) } },
-      { leaseExpiresAt: null, createdAt: { lte: new Date(now - RUN_LEASE_MS) } },
+      {
+        leaseExpiresAt: null,
+        createdAt: { lte: new Date(now - RUN_LEASE_MS) },
+      },
     ],
   };
 }
@@ -171,7 +205,10 @@ export async function recoverInterruptedRuns(projectId: string) {
     }
   }
   try {
-    await endRuns({ thread: { projectId }, ...expiredRun(now) }, "The run was interrupted. You can retry.");
+    await endRuns(
+      { thread: { projectId }, ...expiredRun(now) },
+      'The run was interrupted. You can retry.',
+    );
     return true;
   } catch (error) {
     recoveredAt.delete(projectId);
@@ -179,14 +216,23 @@ export async function recoverInterruptedRuns(projectId: string) {
   }
 }
 
-export function getActiveChatRunId(threadId: string, db: Prisma.TransactionClient = prisma) {
-  return db.chatRun.findFirst({ where: { threadId, ...liveRun() }, select: { id: true } });
+export function getActiveChatRunId(
+  threadId: string,
+  db: Prisma.TransactionClient = prisma,
+) {
+  return db.chatRun.findFirst({
+    where: { threadId, ...liveRun() },
+    select: { id: true },
+  });
 }
 
 /** Whether anything runs in the session: its chat or any subagent. */
 export async function sessionBusy(projectId: string) {
   return Boolean(
-    await prisma.chatRun.findFirst({ where: { thread: { projectId }, ...liveRun() }, select: { id: true } }),
+    await prisma.chatRun.findFirst({
+      where: { thread: { projectId }, ...liveRun() },
+      select: { id: true },
+    }),
   );
 }
 

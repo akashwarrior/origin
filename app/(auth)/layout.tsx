@@ -1,11 +1,13 @@
-import Link from "next/link";
-import type { ReactNode } from "react";
+import Link from 'next/link';
+import type { ReactNode } from 'react';
 
-import { BrandMark } from "@/components/common/logo";
-import { BrandArt } from "@/components/common/brand-art";
-import { BRAND } from "@/lib/brand";
+import { BrandMark } from '@/components/common/logo';
+import { BrandArt } from '@/components/common/brand-art';
+import { BRAND } from '@/lib/brand';
 
-export default function AuthLayout({ children }: Readonly<{ children: ReactNode }>) {
+export default function AuthLayout({
+  children,
+}: Readonly<{ children: ReactNode }>) {
   return (
     <main className="min-h-svh md:grid md:grid-cols-2">
       <aside className="relative isolate flex h-32 items-center overflow-hidden bg-primary/5 px-6 sm:h-44 md:sticky md:top-0 md:h-svh md:items-start md:p-12">

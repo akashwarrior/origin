@@ -1,12 +1,16 @@
-"use client";
+'use client';
 
-import type { ReactNode } from "react";
+import type { ReactNode } from 'react';
 
-import { Button } from "@/components/ui/button";
-import { Kbd, KbdGroup } from "@/components/ui/kbd";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useIsApple } from "@/hooks/use-hotkeys";
-import { hotkeyLabels } from "@/lib/hotkey";
+import { Button } from '@/components/ui/button';
+import { Kbd, KbdGroup } from '@/components/ui/kbd';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import { useIsApple } from '@/hooks/use-hotkeys';
+import { hotkeyLabels } from '@/lib/hotkey';
 
 export function Keys({ hotkey }: { hotkey: string }) {
   const apple = useIsApple();
@@ -34,20 +38,28 @@ export function TooltipButton({
   label,
   tooltip,
   side,
-  size = "icon-sm",
-  variant = "ghost",
+  size = 'icon-sm',
+  variant = 'ghost',
   children,
   ...props
-}: Omit<React.ComponentProps<typeof Button>, "aria-label"> & {
+}: Omit<React.ComponentProps<typeof Button>, 'aria-label'> & {
   label: string;
   /** Shown instead of the label, e.g. with a keyboard shortcut. */
   tooltip?: ReactNode;
-  side?: React.ComponentProps<typeof TooltipContent>["side"];
+  side?: React.ComponentProps<typeof TooltipContent>['side'];
 }) {
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<Button type="button" size={size} variant={variant} aria-label={label} {...props} />}
+        render={
+          <Button
+            type="button"
+            size={size}
+            variant={variant}
+            aria-label={label}
+            {...props}
+          />
+        }
       >
         {children}
       </TooltipTrigger>

@@ -1,8 +1,8 @@
-import "server-only";
+import 'server-only';
 
-import { resolveCompactAt } from "@/ai/context/budget";
-import { DEFAULT_SUBAGENT_DEPTH } from "@/ai/subagent-limits";
-import prisma from "@/lib/prisma";
+import { resolveCompactAt } from '@/ai/context/budget';
+import { DEFAULT_SUBAGENT_DEPTH } from '@/ai/subagent-limits';
+import prisma from '@/lib/prisma';
 
 const select = { compactAt: true, subagentDepth: true } as const;
 
@@ -16,9 +16,13 @@ function resolveDefaults(user: Defaults) {
 }
 
 export async function getAgentSettings(id: string) {
-  return resolveDefaults(await prisma.user.findUniqueOrThrow({ where: { id }, select }));
+  return resolveDefaults(
+    await prisma.user.findUniqueOrThrow({ where: { id }, select }),
+  );
 }
 
 export async function updateAgentSettings(id: string, data: Partial<Defaults>) {
-  return resolveDefaults(await prisma.user.update({ where: { id }, data, select }));
+  return resolveDefaults(
+    await prisma.user.update({ where: { id }, data, select }),
+  );
 }

@@ -1,6 +1,12 @@
-"use client";
+'use client';
 
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from 'react';
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -12,15 +18,18 @@ import {
   PowerIcon,
   RotateCwIcon,
   TerminalIcon,
-} from "@/components/common/contour";
+} from '@/components/common/contour';
 
-import { BrowserInspectorOverlay, type BrowserToolMode } from "@/components/session/browser-inspector";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Toggle } from "@/components/ui/toggle";
-import { Button } from "@/components/ui/button";
+import {
+  BrowserInspectorOverlay,
+  type BrowserToolMode,
+} from '@/components/session/browser-inspector';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Toggle } from '@/components/ui/toggle';
+import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,26 +37,30 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Spinner } from "@/components/ui/spinner";
-import { BRAND } from "@/lib/brand";
-import { workspacePort } from "@/lib/preview/target";
-import { fetchJson, sendJson } from "@/lib/queries";
-import { cn, errorMessage } from "@/lib/utils";
-import type { ActivePort, ElementRect, InspectedElement } from "@/lib/sessions/session-types";
-import type { BrowserLogEntry } from "@/ai/environment";
+} from '@/components/ui/dropdown-menu';
+import { Spinner } from '@/components/ui/spinner';
+import { BRAND } from '@/lib/brand';
+import { workspacePort } from '@/lib/preview/target';
+import { fetchJson, sendJson } from '@/lib/queries';
+import { cn, errorMessage } from '@/lib/utils';
+import type {
+  ActivePort,
+  ElementRect,
+  InspectedElement,
+} from '@/lib/sessions/session-types';
+import type { BrowserLogEntry } from '@/ai/environment';
 import {
   BROWSER_VIEWPORT,
   type BrowserAction,
   type BrowserFrame,
   type BrowserStatus,
   type BrowserViewport,
-} from "@/lib/sessions/browser-protocol";
+} from '@/lib/sessions/browser-protocol';
 
 function formatSegmentedUrl(
   raw: string,
 ): { scheme: string; host: string; path: string; port?: number } | null {
-  if (!raw || raw === "about:blank") {
+  if (!raw || raw === 'about:blank') {
     return null;
   }
   const parsed = URL.parse(raw);
@@ -57,8 +70,11 @@ function formatSegmentedUrl(
   const port = workspacePort(parsed);
   return {
     scheme: `${parsed.protocol}//`,
-    host: port === undefined ? parsed.host : BRAND.slug + (parsed.port ? ":" + parsed.port : ""),
-    path: parsed.pathname + parsed.search + parsed.hash || "/",
+    host:
+      port === undefined
+        ? parsed.host
+        : BRAND.slug + (parsed.port ? ':' + parsed.port : ''),
+    path: parsed.pathname + parsed.search + parsed.hash || '/',
     port,
   };
 }
@@ -76,37 +92,44 @@ export function BrowserView({
   onTitleChange?: (title: string) => void;
   onSendChat: (text: string) => Promise<void>;
 }) {
-  const [urlInput, setUrlInput] = useState("");
+  const [urlInput, setUrlInput] = useState('');
   const [editingUrl, setEditingUrl] = useState(false);
-  const [currentUrl, setCurrentUrl] = useState("");
-  const [title, setTitle] = useState("");
-  const [status, setStatus] = useState<"connecting" | "live" | "closed" | "error">("connecting");
+  const [currentUrl, setCurrentUrl] = useState('');
+  const [title, setTitle] = useState('');
+  const [status, setStatus] = useState<
+    'connecting' | 'live' | 'closed' | 'error'
+  >('connecting');
   const [errorText, setErrorText] = useState<string | null>(null);
   const [hasFrame, setHasFrame] = useState(false);
   const [viewport, setViewport] = useState<BrowserViewport>(BROWSER_VIEWPORT);
-  const [displaySize, setDisplaySize] = useState<BrowserViewport>(BROWSER_VIEWPORT);
+  const [displaySize, setDisplaySize] =
+    useState<BrowserViewport>(BROWSER_VIEWPORT);
   const [stopping, setStopping] = useState(false);
   const stopPending = useRef(false);
   const [sending, setSending] = useState(false);
-  const disconnected = status === "closed" || status === "error";
+  const disconnected = status === 'closed' || status === 'error';
 
   const [ports, setPorts] = useState<ActivePort[]>([]);
   const [logs, setLogs] = useState<BrowserLogEntry[]>([]);
   const [showConsole, setShowConsole] = useState(false);
 
   const [selecting, setSelecting] = useState(false);
-  const [tool, setTool] = useState<BrowserToolMode>("select");
+  const [tool, setTool] = useState<BrowserToolMode>('select');
   const [hovered, setHovered] = useState<InspectedElement | null>(null);
   const [selected, setSelected] = useState<InspectedElement | null>(null);
   const [styleEdits, setStyleEdits] = useState<Record<string, string>>({});
   const [region, setRegion] = useState<ElementRect | null>(null);
-  const [strokes, setStrokes] = useState<Array<Array<{ x: number; y: number }>>>([]);
+  const [strokes, setStrokes] = useState<
+    Array<Array<{ x: number; y: number }>>
+  >([]);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stream = useRef<EventSource | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
-  const pendingStyle = useRef<Extract<BrowserAction, { type: "style" }> | null>(null);
+  const pendingStyle = useRef<Extract<BrowserAction, { type: 'style' }> | null>(
+    null,
+  );
   const [inspectorKey, setInspectorKey] = useState(0);
   const inspection = useRef(0);
   const generation = useRef(0);
@@ -121,14 +144,20 @@ export function BrowserView({
   // Only adjacent, unsent style patches can merge. Resets, navigation and input retain their order.
   const postAction = useCallback(
     <T = null,>(payload: BrowserAction): Promise<T | null> => {
-      if (stopPending.current || (!stream.current && payload.type !== "navigate")) {
+      if (
+        stopPending.current ||
+        (!stream.current && payload.type !== 'navigate')
+      ) {
         return Promise.resolve(null);
       }
-      if (payload.type === "style" && pendingStyle.current?.selector === payload.selector) {
+      if (
+        payload.type === 'style' &&
+        pendingStyle.current?.selector === payload.selector
+      ) {
         Object.assign(pendingStyle.current.styles, payload.styles);
         return Promise.resolve(null);
       }
-      pendingStyle.current = payload.type === "style" ? payload : null;
+      pendingStyle.current = payload.type === 'style' ? payload : null;
       const epoch = generation.current;
       const request = queue.current.then(async () => {
         if (epoch !== generation.current) {
@@ -138,11 +167,16 @@ export function BrowserView({
           pendingStyle.current = null;
         }
         try {
-          const result = await sendJson<T>(endpoint, "POST", payload, "Browser action failed");
+          const result = await sendJson<T>(
+            endpoint,
+            'POST',
+            payload,
+            'Browser action failed',
+          );
           if (epoch !== generation.current) {
             return null;
           }
-          if (payload.type !== "resize" && payload.type !== "inspect") {
+          if (payload.type !== 'resize' && payload.type !== 'inspect') {
             setErrorText(null);
           }
           return result ?? null;
@@ -150,9 +184,11 @@ export function BrowserView({
           if (epoch !== generation.current) {
             return null;
           }
-          const message = errorMessage(error, "Failed to reach browser");
+          const message = errorMessage(error, 'Failed to reach browser');
           setErrorText(
-            message === "Browser action failed" && error instanceof Error && "status" in error
+            message === 'Browser action failed' &&
+              error instanceof Error &&
+              'status' in error
               ? `${message} (${error.status})`
               : message,
           );
@@ -179,20 +215,24 @@ export function BrowserView({
 
   const clearInspector = () => {
     if (selected && Object.keys(styleEdits).length) {
-      void postAction({ type: "reset-style", selector: selected.selector });
+      void postAction({ type: 'reset-style', selector: selected.selector });
     }
     clearLocalInspector();
   };
 
   const disconnect = useCallback(
-    (reason: "closed" | "error") => {
+    (reason: 'closed' | 'error') => {
       generation.current++;
       pendingStyle.current = null;
       stream.current?.close();
       stream.current = null;
       setHasFrame(false);
       setStatus(reason);
-      setErrorText(reason === "error" ? "Disconnected from the browser stream. Retry to reconnect." : null);
+      setErrorText(
+        reason === 'error'
+          ? 'Disconnected from the browser stream. Retry to reconnect.'
+          : null,
+      );
       clearLocalInspector();
     },
     [clearLocalInspector],
@@ -200,10 +240,10 @@ export function BrowserView({
 
   const fetchMeta = useCallback(async () => {
     try {
-      const data = await fetchJson<{ ports: ActivePort[]; logs: BrowserLogEntry[] }>(
-        endpoint,
-        "Failed to load browser details",
-      );
+      const data = await fetchJson<{
+        ports: ActivePort[];
+        logs: BrowserLogEntry[];
+      }>(endpoint, 'Failed to load browser details');
       setPorts(data.ports);
       setLogs(data.logs);
     } catch {
@@ -228,12 +268,12 @@ export function BrowserView({
     const source = new EventSource(`${endpoint}/stream`);
     stream.current = source;
 
-    source.addEventListener("status", (event) => {
+    source.addEventListener('status', event => {
       if (source !== stream.current) {
         return;
       }
       const data = JSON.parse(event.data) as BrowserStatus;
-      setStatus("live");
+      setStatus('live');
       setCurrentUrl(data.url);
       setTitle(data.title);
       if (data.title) {
@@ -242,7 +282,7 @@ export function BrowserView({
       setViewport({ width: data.width, height: data.height });
     });
 
-    source.addEventListener("frame", (event) => {
+    source.addEventListener('frame', event => {
       if (source !== stream.current) {
         return;
       }
@@ -260,22 +300,25 @@ export function BrowserView({
           canvas.width = data.width;
           canvas.height = data.height;
         }
-        const ctx = canvas.getContext("2d");
+        const ctx = canvas.getContext('2d');
         ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
         setHasFrame(true);
-        setStatus("live");
+        setStatus('live');
       };
       img.src = `data:image/jpeg;base64,${data.data}`;
     });
 
-    source.addEventListener("closed", () => {
+    source.addEventListener('closed', () => {
       if (source === stream.current) {
-        disconnect("closed");
+        disconnect('closed');
       }
     });
     source.onerror = () => {
-      if (source === stream.current && source.readyState === EventSource.CLOSED) {
-        disconnect("error");
+      if (
+        source === stream.current &&
+        source.readyState === EventSource.CLOSED
+      ) {
+        disconnect('error');
       }
     };
 
@@ -305,8 +348,8 @@ export function BrowserView({
       setDisplaySize({ width: rect.width, height: rect.height });
       window.clearTimeout(debounceTimer);
       debounceTimer = window.setTimeout(() => {
-        if (status === "live") {
-          void postAction({ type: "resize", width: w, height: h });
+        if (status === 'live') {
+          void postAction({ type: 'resize', width: w, height: h });
         }
       }, 180);
     };
@@ -328,8 +371,12 @@ export function BrowserView({
     if (!rect.width || !rect.height) {
       return null;
     }
-    const x = Math.round(((event.clientX - rect.left) / rect.width) * viewport.width);
-    const y = Math.round(((event.clientY - rect.top) / rect.height) * viewport.height);
+    const x = Math.round(
+      ((event.clientX - rect.left) / rect.width) * viewport.width,
+    );
+    const y = Math.round(
+      ((event.clientY - rect.top) / rect.height) * viewport.height,
+    );
     return {
       x: Math.max(0, Math.min(viewport.width, x)),
       y: Math.max(0, Math.min(viewport.height, y)),
@@ -337,7 +384,7 @@ export function BrowserView({
   };
 
   const handleReconnect = () => {
-    setStatus("connecting");
+    setStatus('connecting');
     setErrorText(null);
   };
 
@@ -347,7 +394,7 @@ export function BrowserView({
     if (disconnected) {
       handleReconnect();
     }
-    void postAction({ type: "navigate", url });
+    void postAction({ type: 'navigate', url });
   };
 
   const handleNavigate = (event: React.FormEvent) => {
@@ -360,7 +407,7 @@ export function BrowserView({
     }
   };
 
-  const navigateHistory = (type: "back" | "forward" | "reload") => {
+  const navigateHistory = (type: 'back' | 'forward' | 'reload') => {
     clearInspector();
     void postAction({ type });
   };
@@ -381,7 +428,7 @@ export function BrowserView({
       return;
     }
 
-    if (selecting && tool === "region" && regionOriginRef.current) {
+    if (selecting && tool === 'region' && regionOriginRef.current) {
       const origin = regionOriginRef.current;
       setRegion({
         x: Math.min(origin.x, coords.x),
@@ -392,8 +439,8 @@ export function BrowserView({
       return;
     }
 
-    if (selecting && tool === "draw" && drawingRef.current) {
-      setStrokes((prev) => {
+    if (selecting && tool === 'draw' && drawingRef.current) {
+      setStrokes(prev => {
         const copy = [...prev];
         copy[copy.length - 1] = [...copy[copy.length - 1], coords];
         return copy;
@@ -401,7 +448,7 @@ export function BrowserView({
       return;
     }
 
-    if (!selecting || tool !== "select" || selected) {
+    if (!selecting || tool !== 'select' || selected) {
       return;
     }
     const now = Date.now();
@@ -411,8 +458,11 @@ export function BrowserView({
     lastHoverInspectRef.current = now;
     hoverPendingRef.current = true;
     const request = inspection.current;
-    void postAction<{ element: InspectedElement | null }>({ type: "inspect", ...coords })
-      .then((res) => {
+    void postAction<{ element: InspectedElement | null }>({
+      type: 'inspect',
+      ...coords,
+    })
+      .then(res => {
         if (res && request === inspection.current) {
           setHovered(res.element);
         }
@@ -434,20 +484,22 @@ export function BrowserView({
     if (!coords) {
       return;
     }
-    if (tool === "region") {
+    if (tool === 'region') {
       clearInspector();
       regionOriginRef.current = coords;
       setRegion({ x: coords.x, y: coords.y, width: 0, height: 0 });
-    } else if (tool === "draw") {
+    } else if (tool === 'draw') {
       drawingRef.current = true;
-      setStrokes((prev) => [...prev, [coords]]);
+      setStrokes(prev => [...prev, [coords]]);
     }
   };
 
   const handleMouseUp = () => {
     if (regionOriginRef.current) {
       regionOriginRef.current = null;
-      setRegion((prev) => (prev && prev.width > 8 && prev.height > 8 ? prev : null));
+      setRegion(prev =>
+        prev && prev.width > 8 && prev.height > 8 ? prev : null,
+      );
     }
     drawingRef.current = false;
   };
@@ -463,12 +515,15 @@ export function BrowserView({
     }
 
     if (selecting) {
-      if (tool !== "select" || event.button !== 0) {
+      if (tool !== 'select' || event.button !== 0) {
         return;
       }
       clearInspector();
       const request = inspection.current;
-      void postAction<{ element: InspectedElement | null }>({ type: "inspect", ...coords }).then((res) => {
+      void postAction<{ element: InspectedElement | null }>({
+        type: 'inspect',
+        ...coords,
+      }).then(res => {
         if (request === inspection.current && res?.element) {
           setSelected(res.element);
           setHovered(null);
@@ -477,8 +532,14 @@ export function BrowserView({
       return;
     }
 
-    const button = event.button === 2 ? "right" : event.button === 1 ? "middle" : "left";
-    void postAction({ type: "click", ...coords, button, clickCount: Math.min(3, Math.max(1, event.detail)) });
+    const button =
+      event.button === 2 ? 'right' : event.button === 1 ? 'middle' : 'left';
+    void postAction({
+      type: 'click',
+      ...coords,
+      button,
+      clickCount: Math.min(3, Math.max(1, event.detail)),
+    });
   };
 
   const handleWheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
@@ -498,7 +559,7 @@ export function BrowserView({
       clearInspector();
     }
     void postAction({
-      type: "wheel",
+      type: 'wheel',
       ...coords,
       deltaX: Math.round(event.deltaX),
       deltaY: Math.round(event.deltaY),
@@ -507,7 +568,7 @@ export function BrowserView({
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLCanvasElement>) => {
     if (selecting) {
-      if (event.key === "Escape" && !sending) {
+      if (event.key === 'Escape' && !sending) {
         clearInspector();
       }
       return;
@@ -517,28 +578,28 @@ export function BrowserView({
     }
     if (event.key.length === 1) {
       event.preventDefault();
-      void postAction({ type: "text", text: event.key });
+      void postAction({ type: 'text', text: event.key });
       return;
     }
     if (
       [
-        "Enter",
-        "Backspace",
-        "Delete",
-        "Tab",
-        "Escape",
-        "ArrowUp",
-        "ArrowDown",
-        "ArrowLeft",
-        "ArrowRight",
-        "Home",
-        "End",
-        "PageUp",
-        "PageDown",
+        'Enter',
+        'Backspace',
+        'Delete',
+        'Tab',
+        'Escape',
+        'ArrowUp',
+        'ArrowDown',
+        'ArrowLeft',
+        'ArrowRight',
+        'Home',
+        'End',
+        'PageUp',
+        'PageDown',
       ].includes(event.key)
     ) {
       event.preventDefault();
-      void postAction({ type: "key", key: event.key });
+      void postAction({ type: 'key', key: event.key });
     }
   };
 
@@ -548,13 +609,17 @@ export function BrowserView({
     }
     const { selector } = selected;
     const request = inspection.current;
-    setStyleEdits((previous) => (styles ? { ...previous, ...styles } : {}));
+    setStyleEdits(previous => (styles ? { ...previous, ...styles } : {}));
     const result = await postAction<{ rect: ElementRect | null }>(
-      styles ? { type: "style", selector, styles } : { type: "reset-style", selector },
+      styles
+        ? { type: 'style', selector, styles }
+        : { type: 'reset-style', selector },
     );
     const rect = result?.rect;
     if (rect && request === inspection.current) {
-      setSelected((previous) => (previous?.selector === selector ? { ...previous, rect } : previous));
+      setSelected(previous =>
+        previous?.selector === selector ? { ...previous, rect } : previous,
+      );
     }
   };
 
@@ -564,20 +629,22 @@ export function BrowserView({
     if (description) {
       lines.push(description);
     } else {
-      lines.push("Apply the style changes I previewed on the selected element.");
+      lines.push(
+        'Apply the style changes I previewed on the selected element.',
+      );
     }
 
-    lines.push("", `Page: ${currentUrl || "about:blank"}`);
+    lines.push('', `Page: ${currentUrl || 'about:blank'}`);
     if (selected) {
       lines.push(
-        `Selected element: \`<${selected.tagName}>\` (\`${selected.selector}\`)${selected.componentHint ? ` · component \`${selected.componentHint}\`` : ""}`,
+        `Selected element: \`<${selected.tagName}>\` (\`${selected.selector}\`)${selected.componentHint ? ` · component \`${selected.componentHint}\`` : ''}`,
       );
       if (selected.text) {
         lines.push(`Text: "${selected.text}"`);
       }
       const editEntries = Object.entries(styleEdits);
       if (editEntries.length) {
-        lines.push("Requested style changes:");
+        lines.push('Requested style changes:');
         for (const [prop, val] of editEntries) {
           lines.push(`- \`${prop}: ${val}\``);
         }
@@ -593,20 +660,24 @@ export function BrowserView({
       );
       for (const points of strokes) {
         const step = Math.max(1, Math.ceil(points.length / 100));
-        const sampled = points.filter((_, i) => i % step === 0 || i === points.length - 1);
-        lines.push(`- ${sampled.map(({ x, y }) => `${x},${y}`).join(" ")}`);
+        const sampled = points.filter(
+          (_, i) => i % step === 0 || i === points.length - 1,
+        );
+        lines.push(`- ${sampled.map(({ x, y }) => `${x},${y}`).join(' ')}`);
       }
     }
     setSending(true);
     try {
-      await onSendChat(lines.join("\n"));
+      await onSendChat(lines.join('\n'));
       if (request === inspection.current) {
         setErrorText(null);
         clearInspector();
       }
     } catch (error) {
       if (request === inspection.current) {
-        setErrorText(errorMessage(error, "Could not send the change. Try again."));
+        setErrorText(
+          errorMessage(error, 'Could not send the change. Try again.'),
+        );
       }
     } finally {
       setSending(false);
@@ -623,10 +694,10 @@ export function BrowserView({
     pendingStyle.current = null;
     try {
       await queue.current;
-      await sendJson(endpoint, "DELETE", undefined, "Could not stop browser");
-      disconnect("closed");
+      await sendJson(endpoint, 'DELETE', undefined, 'Could not stop browser');
+      disconnect('closed');
     } catch (error) {
-      setErrorText(errorMessage(error, "Could not stop browser"));
+      setErrorText(errorMessage(error, 'Could not stop browser'));
     } finally {
       stopPending.current = false;
       setStopping(false);
@@ -634,11 +705,15 @@ export function BrowserView({
   };
 
   const segmented = formatSegmentedUrl(currentUrl);
-  const matchedPort = segmented?.port ? ports.find((p) => p.port === segmented.port) : ports[0];
+  const matchedPort = segmented?.port
+    ? ports.find(p => p.port === segmented.port)
+    : ports[0];
   const previewUrl =
-    matchedPort?.previewUrl && matchedPort.previewUrl + (segmented?.port ? segmented.path : "");
+    matchedPort?.previewUrl &&
+    matchedPort.previewUrl + (segmented?.port ? segmented.path : '');
   const errorCount = logs.filter(
-    (l) => l.level === "error" || l.level === "pageerror" || l.level === "network",
+    l =>
+      l.level === 'error' || l.level === 'pageerror' || l.level === 'network',
   ).length;
   const scaleX = displaySize.width / viewport.width;
   const scaleY = displaySize.height / viewport.height;
@@ -651,8 +726,8 @@ export function BrowserView({
           variant="ghost"
           size="icon-xs"
           aria-label="Back"
-          disabled={status !== "live"}
-          onClick={() => navigateHistory("back")}
+          disabled={status !== 'live'}
+          onClick={() => navigateHistory('back')}
         >
           <ArrowLeftIcon className="size-3.5" />
         </Button>
@@ -661,8 +736,8 @@ export function BrowserView({
           variant="ghost"
           size="icon-xs"
           aria-label="Forward"
-          disabled={status !== "live"}
-          onClick={() => navigateHistory("forward")}
+          disabled={status !== 'live'}
+          onClick={() => navigateHistory('forward')}
         >
           <ArrowRightIcon className="size-3.5" />
         </Button>
@@ -671,13 +746,13 @@ export function BrowserView({
           variant="ghost"
           size="icon-xs"
           aria-label="Reload"
-          disabled={status !== "live"}
-          onClick={() => navigateHistory("reload")}
+          disabled={status !== 'live'}
+          onClick={() => navigateHistory('reload')}
         >
           <RotateCwIcon className="size-3.5" />
         </Button>
 
-        <DropdownMenu onOpenChange={(open) => open && void fetchMeta()}>
+        <DropdownMenu onOpenChange={open => open && void fetchMeta()}>
           <DropdownMenuTrigger
             render={
               <Button
@@ -696,19 +771,22 @@ export function BrowserView({
             }
           />
           <DropdownMenuContent align="start" className="w-64">
-            <div className="px-2 py-1.5 text-[11px] font-medium text-muted-foreground">Active ports</div>
+            <div className="px-2 py-1.5 text-[11px] font-medium text-muted-foreground">
+              Active ports
+            </div>
             {ports.length ? (
-              ports.map((entry) => (
+              ports.map(entry => (
                 <DropdownMenuItem
                   key={entry.port}
                   onClick={() => navigateToUrl(entry.url)}
                   className="flex items-center justify-between gap-2"
                 >
                   <span className="flex items-center gap-2 font-mono text-xs">
-                    <span className="size-1.5 rounded-full bg-emerald-500" />:{entry.port}
+                    <span className="size-1.5 rounded-full bg-emerald-500" />:
+                    {entry.port}
                   </span>
                   <span className="truncate text-[11px] text-muted-foreground">
-                    {entry.process || "Live"}
+                    {entry.process || 'Live'}
                   </span>
                 </DropdownMenuItem>
               ))
@@ -724,7 +802,7 @@ export function BrowserView({
           {editingUrl ? (
             <Input
               value={urlInput}
-              onChange={(event) => setUrlInput(event.target.value)}
+              onChange={event => setUrlInput(event.target.value)}
               onBlur={() => setEditingUrl(false)}
               placeholder="http://localhost:3000"
               aria-label="Browser URL"
@@ -737,22 +815,32 @@ export function BrowserView({
               size="xs"
               aria-label="Edit browser URL"
               onClick={() => {
-                setUrlInput(currentUrl === "about:blank" ? (ports[0]?.url ?? "") : currentUrl);
+                setUrlInput(
+                  currentUrl === 'about:blank'
+                    ? (ports[0]?.url ?? '')
+                    : currentUrl,
+                );
                 setEditingUrl(true);
               }}
               className="h-7 w-full justify-start gap-0.5 overflow-hidden bg-muted/40 font-mono font-normal text-muted-foreground"
             >
               {segmented ? (
                 <>
-                  <span className="shrink-0 opacity-65">{segmented.scheme}</span>
+                  <span className="shrink-0 opacity-65">
+                    {segmented.scheme}
+                  </span>
                   <span className="shrink-0 rounded bg-primary/10 px-1 py-0.5 text-primary">
                     {segmented.host}
                   </span>
-                  <span className="truncate text-foreground/80">{segmented.path}</span>
+                  <span className="truncate text-foreground/80">
+                    {segmented.path}
+                  </span>
                 </>
               ) : (
                 <span className="truncate opacity-60">
-                  {ports[0] ? ports[0].url : "Enter a URL (e.g. http://localhost:3000)"}
+                  {ports[0]
+                    ? ports[0].url
+                    : 'Enter a URL (e.g. http://localhost:3000)'}
                 </span>
               )}
             </Button>
@@ -761,9 +849,9 @@ export function BrowserView({
 
         <Toggle
           size="sm"
-          disabled={status !== "live"}
+          disabled={status !== 'live'}
           pressed={selecting}
-          onPressedChange={(next) => {
+          onPressedChange={next => {
             if (!next) {
               clearInspector();
             }
@@ -772,27 +860,36 @@ export function BrowserView({
           className="h-7 gap-1.5 px-2 text-xs text-muted-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary"
         >
           <MousePointerClickIcon className="size-3.5" />
-          {selecting ? "Selecting" : "Select"}
+          {selecting ? 'Selecting' : 'Select'}
         </Toggle>
 
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
-              <Button type="button" variant="ghost" size="icon-xs" aria-label="Browser options">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Browser options"
+              >
                 <MoreHorizontalIcon className="size-3.5" />
               </Button>
             }
           />
           <DropdownMenuContent align="end" className="w-52">
             {matchedPort && previewUrl ? (
-              <DropdownMenuItem onClick={() => window.open(previewUrl, "_blank", "noopener,noreferrer")}>
+              <DropdownMenuItem
+                onClick={() =>
+                  window.open(previewUrl, '_blank', 'noopener,noreferrer')
+                }
+              >
                 <ExternalLinkIcon className="size-3.5" />
                 Open port {matchedPort.port} in new tab
               </DropdownMenuItem>
             ) : null}
             <DropdownMenuCheckboxItem
               checked={showConsole}
-              onCheckedChange={(checked) => {
+              onCheckedChange={checked => {
                 if (checked) {
                   void fetchMeta();
                 }
@@ -801,10 +898,12 @@ export function BrowserView({
             >
               <TerminalIcon className="size-3.5" />
               Console
-              {errorCount > 0 && <Badge variant="destructive">{errorCount}</Badge>}
+              {errorCount > 0 && (
+                <Badge variant="destructive">{errorCount}</Badge>
+              )}
             </DropdownMenuCheckboxItem>
             <DropdownMenuSeparator />
-            {status === "live" ? (
+            {status === 'live' ? (
               <DropdownMenuItem onClick={() => void handleStop()}>
                 <PowerIcon className="size-3.5" />
                 Stop browser
@@ -820,7 +919,10 @@ export function BrowserView({
       </div>
 
       {errorText ? (
-        <Alert variant="destructive" className="rounded-none border-x-0 border-t-0 px-3 py-1.5">
+        <Alert
+          variant="destructive"
+          className="rounded-none border-x-0 border-t-0 px-3 py-1.5"
+        >
           <AlertDescription className="text-xs">{errorText}</AlertDescription>
         </Alert>
       ) : null}
@@ -847,10 +949,15 @@ export function BrowserView({
           }}
           onWheel={handleWheel}
           onKeyDown={handleKeyDown}
-          onContextMenu={(event) => event.preventDefault()}
-          aria-label={title ? `Live browser: ${title}` : "Live browser viewport"}
-          className={cn("size-full block outline-none", selecting ? "cursor-crosshair" : "cursor-default")}
-          style={{ display: hasFrame ? "block" : "none" }}
+          onContextMenu={event => event.preventDefault()}
+          aria-label={
+            title ? `Live browser: ${title}` : 'Live browser viewport'
+          }
+          className={cn(
+            'size-full block outline-none',
+            selecting ? 'cursor-crosshair' : 'cursor-default',
+          )}
+          style={{ display: hasFrame ? 'block' : 'none' }}
         />
 
         {selecting ? (
@@ -863,7 +970,7 @@ export function BrowserView({
             tool={tool}
             key={inspectorKey}
             sending={sending}
-            onToolChange={(next) => {
+            onToolChange={next => {
               if (tool !== next) {
                 clearInspector();
               }
@@ -874,7 +981,9 @@ export function BrowserView({
             region={region}
             strokes={strokes}
             styleEdits={styleEdits}
-            onStyleChange={(prop, value) => void updateStyles({ [prop]: value })}
+            onStyleChange={(prop, value) =>
+              void updateStyles({ [prop]: value })
+            }
             onResetStyles={() => void updateStyles(null)}
             onClear={clearInspector}
             onSubmitPrompt={handleSubmitInspectorPrompt}
@@ -888,7 +997,7 @@ export function BrowserView({
                 <Spinner className="size-5" />
                 <p>Connecting to the session browser…</p>
               </>
-            ) : status === "closed" ? (
+            ) : status === 'closed' ? (
               <>
                 <GlobeIcon className="size-6 opacity-60" />
                 <p>Browser is stopped.</p>
@@ -907,7 +1016,7 @@ export function BrowserView({
             )}
             {ports.length > 0 ? (
               <div className="mt-1 flex flex-wrap justify-center gap-1.5">
-                {ports.map((entry) => (
+                {ports.map(entry => (
                   <Button
                     key={entry.port}
                     size="xs"
@@ -927,27 +1036,36 @@ export function BrowserView({
       {showConsole ? (
         <ScrollArea
           className="shrink-0 border-t bg-muted/40 font-mono text-[11px]"
-          viewportProps={{ "aria-label": "Browser console", className: "max-h-40 px-3 py-2" }}
+          viewportProps={{
+            'aria-label': 'Browser console',
+            className: 'max-h-40 px-3 py-2',
+          }}
         >
           {logs.length ? (
             logs.map((entry, idx) => (
               <div
                 key={`${entry.at}:${idx}`}
                 className={cn(
-                  "truncate py-0.5",
-                  entry.level === "error" || entry.level === "pageerror" || entry.level === "network"
-                    ? "text-destructive"
-                    : entry.level === "warn"
-                      ? "text-chart-3"
-                      : "text-muted-foreground",
+                  'truncate py-0.5',
+                  entry.level === 'error' ||
+                    entry.level === 'pageerror' ||
+                    entry.level === 'network'
+                    ? 'text-destructive'
+                    : entry.level === 'warn'
+                      ? 'text-chart-3'
+                      : 'text-muted-foreground',
                 )}
               >
-                <span className="mr-2 uppercase opacity-60">[{entry.level}]</span>
+                <span className="mr-2 uppercase opacity-60">
+                  [{entry.level}]
+                </span>
                 {entry.text}
               </div>
             ))
           ) : (
-            <div className="text-muted-foreground">No console messages yet.</div>
+            <div className="text-muted-foreground">
+              No console messages yet.
+            </div>
           )}
         </ScrollArea>
       ) : null}

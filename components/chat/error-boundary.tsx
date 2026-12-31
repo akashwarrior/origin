@@ -1,10 +1,10 @@
-"use client";
+'use client';
 
-import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
-import { catchError, type ErrorInfo } from "next/error";
-import type { ReactNode } from "react";
+import { CircleAlertIcon, RefreshCwIcon } from 'lucide-react';
+import { catchError, type ErrorInfo } from 'next/error';
+import type { ReactNode } from 'react';
 
-import { Button } from "@/components/ui/button";
+import { Button } from '@/components/ui/button';
 
 function ErrorFallback(_props: { children?: ReactNode }, { retry }: ErrorInfo) {
   return (
@@ -12,7 +12,9 @@ function ErrorFallback(_props: { children?: ReactNode }, { retry }: ErrorInfo) {
       <CircleAlertIcon className="size-6 text-destructive" />
       <div>
         <p className="font-medium">Couldn&apos;t load this chat</p>
-        <p className="text-sm text-muted-foreground">Check your connection and try again.</p>
+        <p className="text-sm text-muted-foreground">
+          Check your connection and try again.
+        </p>
       </div>
       <Button variant="outline" onClick={retry}>
         <RefreshCwIcon />

@@ -1,25 +1,46 @@
-"use client";
+'use client';
 
-import { memo, useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
-import { processFile, Virtualizer, type DiffLineAnnotation, type SelectedLineRange } from "@pierre/diffs";
-import { FileDiff, VirtualizerContext, WorkerPoolContextProvider, useVirtualizer } from "@pierre/diffs/react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import {
+  processFile,
+  Virtualizer,
+  type DiffLineAnnotation,
+  type SelectedLineRange,
+} from '@pierre/diffs';
+import {
+  FileDiff,
+  VirtualizerContext,
+  WorkerPoolContextProvider,
+  useVirtualizer,
+} from '@pierre/diffs/react';
 import {
   ArrowUpRightIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CopyIcon,
   UnfoldVerticalIcon,
-} from "@/components/common/contour";
-import { toast } from "sonner";
+} from '@/components/common/contour';
+import { toast } from 'sonner';
 
-import { TooltipButton } from "@/components/common/tooltip-button";
-import { Label } from "@/components/ui/label";
-import { FileTypeIcon } from "@/components/common/file-type-icon";
-import { PrCommentComposer, PrCommentThread } from "@/components/review/pr-comment-thread";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { usePullRequestFileContent } from "@/hooks/use-pull-request-review";
+import { TooltipButton } from '@/components/common/tooltip-button';
+import { Label } from '@/components/ui/label';
+import { FileTypeIcon } from '@/components/common/file-type-icon';
+import {
+  PrCommentComposer,
+  PrCommentThread,
+} from '@/components/review/pr-comment-thread';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { usePullRequestFileContent } from '@/hooks/use-pull-request-review';
 import {
   enrichWithContents,
   canExpandFile,
@@ -28,13 +49,19 @@ import {
   type PullRequestFile,
   type PullRequestRef,
   type ReviewThread,
-} from "@/lib/github/pull-request-review";
+} from '@/lib/github/pull-request-review';
 
-const DIFF_THEME = { dark: "github-dark-default", light: "github-light-default" } as const;
+const DIFF_THEME = {
+  dark: 'github-dark-default',
+  light: 'github-light-default',
+} as const;
 
 // One dedicated Shiki worker + bounded AST LRU keeps memory low while staying off the main thread.
 const workerPoolOptions = {
-  workerFactory: () => new Worker(new URL("@pierre/diffs/worker/worker-portable.js", import.meta.url)),
+  workerFactory: () =>
+    new Worker(
+      new URL('@pierre/diffs/worker/worker-portable.js', import.meta.url),
+    ),
   poolSize: 1,
   totalASTLRUCacheSize: 40,
 };
@@ -64,8 +91,13 @@ export function DiffWorkerPool({
   }, [scrollContainerRef, virtualizer]);
 
   return (
-    <WorkerPoolContextProvider poolOptions={workerPoolOptions} highlighterOptions={highlighterOptions}>
-      <VirtualizerContext.Provider value={virtualizer}>{children}</VirtualizerContext.Provider>
+    <WorkerPoolContextProvider
+      poolOptions={workerPoolOptions}
+      highlighterOptions={highlighterOptions}
+    >
+      <VirtualizerContext.Provider value={virtualizer}>
+        {children}
+      </VirtualizerContext.Provider>
     </WorkerPoolContextProvider>
   );
 }
@@ -76,7 +108,7 @@ export type DraftSite = {
   path: string;
   line: number;
   startLine: number | null;
-  side: "additions" | "deletions";
+  side: 'additions' | 'deletions';
 };
 
 type AnnotationMeta = {
@@ -84,9 +116,19 @@ type AnnotationMeta = {
   threads: ReviewThread[];
 };
 
-export function DiffCardSkeleton({ height, retry }: { height: number; retry?: () => void }) {
+export function DiffCardSkeleton({
+  height,
+  retry,
+}: {
+  height: number;
+  retry?: () => void;
+}) {
   return (
-    <div data-loading-file="" className="overflow-hidden rounded-xl border bg-card" style={{ height }}>
+    <div
+      data-loading-file=""
+      className="overflow-hidden rounded-xl border bg-card"
+      style={{ height }}
+    >
       {retry ? (
         <div className="flex h-full items-center justify-center gap-3 text-sm text-muted-foreground">
           Couldn’t load this part of the review.
@@ -115,11 +157,18 @@ export function DiffCardSkeleton({ height, retry }: { height: number; retry?: ()
 
 // Background pages append to the same file objects. Reuse their measurements
 // without keeping a review or its patches alive after the query is evicted.
-const patchSizes = new WeakMap<PullRequestFile, { patch: string; unified: number; split: number }>();
+const patchSizes = new WeakMap<
+  PullRequestFile,
+  { patch: string; unified: number; split: number }
+>();
 
 // Match the renderer's 20px lines, 8px padding and line-info separators.
-export function estimateExpandedHeight(file: PullRequestFile, patch: string | null, split: boolean) {
-  if (!patch || file.renderability !== "patch") {
+export function estimateExpandedHeight(
+  file: PullRequestFile,
+  patch: string | null,
+  split: boolean,
+) {
+  if (!patch || file.renderability !== 'patch') {
     return COLLAPSED_CARD_HEIGHT + 52;
   }
   const cached = patchSizes.get(file);
@@ -132,7 +181,7 @@ export function estimateExpandedHeight(file: PullRequestFile, patch: string | nu
   let paired = 0;
   for (let i = 0; i < patch.length;) {
     const prefix = patch[i];
-    if (prefix === "@") {
+    if (prefix === '@') {
       if (i > 0) {
         height += 48;
       } else if (!/^@@ -[01][, ]/.test(patch)) {
@@ -141,16 +190,16 @@ export function estimateExpandedHeight(file: PullRequestFile, patch: string | nu
       deletions = 0;
     } else {
       height += 20;
-      if (prefix === "-") {
+      if (prefix === '-') {
         deletions++;
-      } else if (prefix === "+" && deletions > 0) {
+      } else if (prefix === '+' && deletions > 0) {
         paired++;
         deletions--;
       } else {
         deletions = 0;
       }
     }
-    const end = patch.indexOf("\n", i);
+    const end = patch.indexOf('\n', i);
     if (end === -1) {
       break;
     }
@@ -169,8 +218,8 @@ type DiffProps = {
   deferHighlight: boolean;
   file: PullRequestFile;
   patch: string | null;
-  diffStyle: "unified" | "split";
-  themeType: "dark" | "light";
+  diffStyle: 'unified' | 'split';
+  themeType: 'dark' | 'light';
   threads: ReviewThread[];
   draft: DraftSite | null;
   hasPendingReview: boolean;
@@ -179,7 +228,12 @@ type DiffProps = {
   resolving: boolean;
   onOpenDraft: (site: DraftSite) => void;
   onCancelDraft: () => void;
-  onSubmitDraft: (site: DraftSite, body: string, pending: boolean, clear: () => void) => void;
+  onSubmitDraft: (
+    site: DraftSite,
+    body: string,
+    pending: boolean,
+    clear: () => void,
+  ) => void;
   onReply: (commentId: string, body: string, onSuccess: () => void) => void;
   onResolve: (threadId: string, resolved: boolean) => void;
 };
@@ -216,7 +270,7 @@ const DiffBody = memo(function DiffBody({
 
   // The same blob can have different diffs against different bases.
   const baseDiff = useMemo(() => {
-    if (file.renderability !== "patch" || !patch) {
+    if (file.renderability !== 'patch' || !patch) {
       return null;
     }
     return processFile(toGitPatch(file, patch), {
@@ -232,7 +286,7 @@ const DiffBody = memo(function DiffBody({
       return enrichWithContents(baseDiff, fullContent);
     }
     if (plain) {
-      return { ...baseDiff, lang: "text" as const, cacheKey: undefined };
+      return { ...baseDiff, lang: 'text' as const, cacheKey: undefined };
     }
     return baseDiff;
   }, [baseDiff, fullContent, plain]);
@@ -242,11 +296,15 @@ const DiffBody = memo(function DiffBody({
       return undefined;
     }
     const byKey = new Map<string, DiffLineAnnotation<AnnotationMeta>>();
-    function annotation(side: DraftSite["side"], lineNumber: number) {
+    function annotation(side: DraftSite['side'], lineNumber: number) {
       const key = `${side}:${lineNumber}`;
       let entry = byKey.get(key);
       if (!entry) {
-        entry = { side, lineNumber, metadata: { showDraft: false, threads: [] } };
+        entry = {
+          side,
+          lineNumber,
+          metadata: { showDraft: false, threads: [] },
+        };
         byKey.set(key, entry);
       }
       return entry.metadata;
@@ -263,14 +321,21 @@ const DiffBody = memo(function DiffBody({
   }, [threads, draft]);
 
   const selectedLines: SelectedLineRange | null = useMemo(
-    () => (draft ? { start: draft.startLine ?? draft.line, end: draft.line, side: draft.side } : null),
+    () =>
+      draft
+        ? {
+            start: draft.startLine ?? draft.line,
+            end: draft.line,
+            side: draft.side,
+          }
+        : null,
     [draft],
   );
 
   const handleGutterClick = useCallback(
     (range: SelectedLineRange) => {
-      if (range.endSide && range.endSide !== (range.side ?? "additions")) {
-        toast.error("Select lines on the same side of the diff.");
+      if (range.endSide && range.endSide !== (range.side ?? 'additions')) {
+        toast.error('Select lines on the same side of the diff.');
         return;
       }
       const start = Math.min(range.start, range.end);
@@ -279,7 +344,7 @@ const DiffBody = memo(function DiffBody({
         path: file.path,
         line: end,
         startLine: start !== end ? start : null,
-        side: range.side ?? "additions",
+        side: range.side ?? 'additions',
       });
     },
     [file.path, onOpenDraft],
@@ -291,7 +356,7 @@ const DiffBody = memo(function DiffBody({
       theme: DIFF_THEME,
       themeType,
       disableFileHeader: true,
-      hunkSeparators: "line-info" as const,
+      hunkSeparators: 'line-info' as const,
       expandUnchanged: false,
       enableGutterUtility: true,
       enableLineSelection: true,
@@ -305,13 +370,17 @@ const DiffBody = memo(function DiffBody({
       const meta = annotation.metadata;
       return (
         <div className="flex flex-col gap-2 border-y border-border bg-muted/20 p-3">
-          {meta.threads.map((thread) => (
+          {meta.threads.map(thread => (
             <PrCommentThread
               key={thread.id ?? `${thread.line}-${thread.comments[0]?.id}`}
               thread={thread}
               originalLines={
-                patch && thread.side === "additions" && thread.line != null
-                  ? patchLineText(patch, thread.startLine ?? thread.line, thread.line)
+                patch && thread.side === 'additions' && thread.line != null
+                  ? patchLineText(
+                      patch,
+                      thread.startLine ?? thread.line,
+                      thread.line,
+                    )
                   : []
               }
               replying={replying}
@@ -335,12 +404,18 @@ const DiffBody = memo(function DiffBody({
               hasPendingReview={hasPendingReview}
               mode="thread"
               suggestionSeed={
-                patch && draft.side === "additions"
-                  ? patchLineText(patch, draft.startLine ?? draft.line, draft.line).join("\n")
-                  : ""
+                patch && draft.side === 'additions'
+                  ? patchLineText(
+                      patch,
+                      draft.startLine ?? draft.line,
+                      draft.line,
+                    ).join('\n')
+                  : ''
               }
               onCancel={onCancelDraft}
-              onSubmit={(body, pending, clear) => onSubmitDraft(draft, body, pending, clear)}
+              onSubmit={(body, pending, clear) =>
+                onSubmitDraft(draft, body, pending, clear)
+              }
               className="max-w-3xl"
             />
           )}
@@ -367,14 +442,14 @@ const DiffBody = memo(function DiffBody({
   if (!fileDiff) {
     const emptyNote =
       file.changes === 0
-        ? file.status === "added"
-          ? "Empty file added."
-          : file.status === "deleted"
-            ? "Empty file deleted."
-            : file.status === "renamed"
-              ? "File renamed without content changes."
-              : "No textual changes."
-        : "Binary or very large diff not shown inline.";
+        ? file.status === 'added'
+          ? 'Empty file added.'
+          : file.status === 'deleted'
+            ? 'Empty file deleted.'
+            : file.status === 'renamed'
+              ? 'File renamed without content changes.'
+              : 'No textual changes.'
+        : 'Binary or very large diff not shown inline.';
     return (
       <div className="flex items-center justify-between gap-3 px-4 py-4 text-xs text-muted-foreground">
         <span>{emptyNote}</span>
@@ -383,7 +458,13 @@ const DiffBody = memo(function DiffBody({
             size="xs"
             variant="outline"
             nativeButton={false}
-            render={<a href={file.githubUrl} target="_blank" rel="noopener noreferrer" />}
+            render={
+              <a
+                href={file.githubUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              />
+            }
           >
             View on GitHub
             <ArrowUpRightIcon />
@@ -434,7 +515,11 @@ export const FileDiffCard = memo(function FileDiffCard({
   ...diff
 }: FileDiffCardProps) {
   const { file, threads, draft, deferHighlight } = diff;
-  const context = usePullRequestFileContent(diff.pullRef, diff.headSha, file.path);
+  const context = usePullRequestFileContent(
+    diff.pullRef,
+    diff.headSha,
+    file.path,
+  );
 
   const attachRef = useCallback(
     (node: HTMLElement | null) => {
@@ -443,8 +528,9 @@ export const FileDiffCard = memo(function FileDiffCard({
     [file.path, onRegisterNode],
   );
 
-  const openThreads = threads.filter((t) => !t.isResolved).length;
-  const canLoadContext = !collapsed && canExpandFile(file) && context.data == null;
+  const openThreads = threads.filter(t => !t.isResolved).length;
+  const canLoadContext =
+    !collapsed && canExpandFile(file) && context.data == null;
 
   return (
     <section
@@ -466,7 +552,10 @@ export const FileDiffCard = memo(function FileDiffCard({
           ) : (
             <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
           )}
-          <FileTypeIcon path={file.path} className="size-4 shrink-0 text-muted-foreground" />
+          <FileTypeIcon
+            path={file.path}
+            className="size-4 shrink-0 text-muted-foreground"
+          />
           <span className="truncate font-mono text-xs font-medium">
             {file.previousPath && file.previousPath !== file.path
               ? `${file.previousPath} → ${file.path}`
@@ -475,7 +564,10 @@ export const FileDiffCard = memo(function FileDiffCard({
         </Button>
 
         {collapsed && autoCollapsed && !viewed && (
-          <Badge variant="outline" className="text-[10px] text-muted-foreground">
+          <Badge
+            variant="outline"
+            className="text-[10px] text-muted-foreground"
+          >
             Large diff
           </Badge>
         )}
@@ -485,7 +577,9 @@ export const FileDiffCard = memo(function FileDiffCard({
           label="Copy file path"
           className="text-muted-foreground"
           onClick={() =>
-            void navigator.clipboard.writeText(file.path).then(() => toast.success("Path copied"))
+            void navigator.clipboard
+              .writeText(file.path)
+              .then(() => toast.success('Path copied'))
           }
         >
           <CopyIcon className="size-3.5" />
@@ -493,7 +587,9 @@ export const FileDiffCard = memo(function FileDiffCard({
 
         {canLoadContext &&
           (context.data === null ? (
-            <span className="text-xs text-muted-foreground">Full context unavailable</span>
+            <span className="text-xs text-muted-foreground">
+              Full context unavailable
+            </span>
           ) : context.isError || context.isFetching ? (
             <Button
               variant="ghost"
@@ -501,7 +597,9 @@ export const FileDiffCard = memo(function FileDiffCard({
               disabled={context.isFetching}
               onClick={() => void context.refetch()}
             >
-              {context.isFetching ? "Loading context…" : "Retry loading context"}
+              {context.isFetching
+                ? 'Loading context…'
+                : 'Retry loading context'}
             </Button>
           ) : (
             <TooltipButton
@@ -517,13 +615,17 @@ export const FileDiffCard = memo(function FileDiffCard({
 
         {openThreads > 0 && (
           <Badge variant="secondary" className="text-[11px]">
-            {openThreads} {openThreads === 1 ? "thread" : "threads"}
+            {openThreads} {openThreads === 1 ? 'thread' : 'threads'}
           </Badge>
         )}
 
         <span className="flex items-center gap-1.5 font-mono text-xs tabular-nums">
-          {file.additions > 0 && <span className="text-chart-2">+{file.additions}</span>}
-          {file.deletions > 0 && <span className="text-destructive">−{file.deletions}</span>}
+          {file.additions > 0 && (
+            <span className="text-chart-2">+{file.additions}</span>
+          )}
+          {file.deletions > 0 && (
+            <span className="text-destructive">−{file.deletions}</span>
+          )}
         </span>
 
         <Label className="cursor-pointer gap-1.5 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
@@ -531,7 +633,7 @@ export const FileDiffCard = memo(function FileDiffCard({
             type="checkbox"
             checked={viewed}
             disabled={settingViewed}
-            onChange={(event) => onToggleViewed(file.path, event.target.checked)}
+            onChange={event => onToggleViewed(file.path, event.target.checked)}
             className="size-3.5 cursor-pointer accent-primary"
           />
           Viewed
@@ -542,14 +644,23 @@ export const FileDiffCard = memo(function FileDiffCard({
           label="Open on GitHub"
           className="text-muted-foreground"
           nativeButton={false}
-          render={<a href={file.githubUrl} target="_blank" rel="noopener noreferrer" />}
+          render={
+            <a
+              href={file.githubUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            />
+          }
         >
           <ArrowUpRightIcon className="size-3.5" />
         </TooltipButton>
       </div>
 
       {!collapsed && (
-        <div className="border-t" style={{ minHeight: estimatedHeight - COLLAPSED_CARD_HEIGHT }}>
+        <div
+          className="border-t"
+          style={{ minHeight: estimatedHeight - COLLAPSED_CARD_HEIGHT }}
+        >
           <DiffBody
             {...diff}
             deferHighlight={deferHighlight && !threads.length && !draft}

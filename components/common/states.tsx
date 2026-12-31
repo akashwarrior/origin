@@ -1,4 +1,4 @@
-import type { LucideIcon } from "lucide-react";
+import type { LucideIcon } from 'lucide-react';
 
 import {
   Empty,
@@ -7,10 +7,10 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@/components/ui/empty";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
-import { cn } from "@/lib/utils";
+} from '@/components/ui/empty';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Spinner } from '@/components/ui/spinner';
+import { cn } from '@/lib/utils';
 
 export function Placeholder({
   icon: Icon,
@@ -26,7 +26,7 @@ export function Placeholder({
   className?: string;
 }) {
   return (
-    <Empty className={cn("h-full", className)}>
+    <Empty className={cn('h-full', className)}>
       <EmptyHeader>
         {Icon && (
           <EmptyMedia variant="icon">
@@ -41,9 +41,15 @@ export function Placeholder({
   );
 }
 
-export function Loading({ description, className }: { description: string; className?: string }) {
+export function Loading({
+  description,
+  className,
+}: {
+  description: string;
+  className?: string;
+}) {
   return (
-    <Empty className={cn("h-full", className)}>
+    <Empty className={cn('h-full', className)}>
       <EmptyHeader>
         <EmptyMedia>
           <Spinner className="size-5" />
@@ -54,11 +60,21 @@ export function Loading({ description, className }: { description: string; class
   );
 }
 
-export function LoadingLines({ count = 4, className }: { count?: number; className?: string }) {
+export function LoadingLines({
+  count = 4,
+  className,
+}: {
+  count?: number;
+  className?: string;
+}) {
   return (
-    <div className={cn("flex flex-col gap-2 p-4", className)}>
+    <div className={cn('flex flex-col gap-2 p-4', className)}>
       {Array.from({ length: count }, (_, index) => (
-        <Skeleton key={index} className="h-4" style={{ width: `${80 - index * 12}%` }} />
+        <Skeleton
+          key={index}
+          className="h-4"
+          style={{ width: `${80 - index * 12}%` }}
+        />
       ))}
     </div>
   );

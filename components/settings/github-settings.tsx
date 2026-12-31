@@ -1,38 +1,44 @@
-"use client";
+'use client';
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 
-import { ArrowUpRightIcon, FolderGit2Icon, PlusIcon } from "@/components/common/contour";
-import { GitHubMark } from "@/components/common/github-mark";
+import {
+  ArrowUpRightIcon,
+  FolderGit2Icon,
+  PlusIcon,
+} from '@/components/common/contour';
+import { GitHubMark } from '@/components/common/github-mark';
 import {
   SettingsGroup,
   SettingsProfile,
   SettingsQueryState,
   SettingsRow,
-} from "@/components/settings/settings-section";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
-import { useGitHubAccount } from "@/hooks/use-sessions";
-import { authClient } from "@/lib/auth-client";
-import { BRAND } from "@/lib/brand";
-import { useConnectGitHub } from "@/lib/github/connect.client";
-import { keys } from "@/lib/queries";
-import type { GitHubAccount } from "@/lib/sessions/session-types";
+} from '@/components/settings/settings-section';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
+import { useGitHubAccount } from '@/hooks/use-sessions';
+import { authClient } from '@/lib/auth-client';
+import { BRAND } from '@/lib/brand';
+import { useConnectGitHub } from '@/lib/github/connect.client';
+import { keys } from '@/lib/queries';
+import type { GitHubAccount } from '@/lib/sessions/session-types';
 
 async function disconnectGitHub() {
   const accounts = await authClient.listAccounts();
   if (accounts.error) {
-    throw new Error(accounts.error.message || "Couldn’t verify your linked accounts");
+    throw new Error(
+      accounts.error.message || 'Couldn’t verify your linked accounts',
+    );
   }
-  const github = accounts.data.find((account) => account.providerId === "github");
+  const github = accounts.data.find(account => account.providerId === 'github');
   if (!github) {
     return;
   }
   const { error } = await authClient.unlinkAccount({ accountId: github.id });
   if (error) {
-    throw new Error(error.message || "Couldn’t disconnect GitHub");
+    throw new Error(error.message || 'Couldn’t disconnect GitHub');
   }
 }
 
@@ -48,7 +54,7 @@ function ConnectedAccount({ account }: { account: GitHubAccount }) {
         predicate: ({ queryKey }) => queryKey.length > keys.github.length,
       });
       client.setQueryData(keys.github, null);
-      toast.success("GitHub disconnected");
+      toast.success('GitHub disconnected');
     },
   });
 
@@ -63,7 +69,11 @@ function ConnectedAccount({ account }: { account: GitHubAccount }) {
       title={account.login}
       description={`${BRAND.name} uses this account for repositories and pull requests.`}
     >
-      <Button variant="outline" onClick={() => disconnect.mutate()} disabled={disconnect.isPending}>
+      <Button
+        variant="outline"
+        onClick={() => disconnect.mutate()}
+        disabled={disconnect.isPending}
+      >
         {disconnect.isPending && <Spinner />}
         Disconnect
       </Button>
@@ -74,40 +84,48 @@ function ConnectedAccount({ account }: { account: GitHubAccount }) {
 function RepositoryAccess({ installations, installUrl }: GitHubAccount) {
   return (
     <SettingsGroup title="Repository access">
-      {installations.map(({ id, accountLogin, accountType, repositorySelection }) => {
-        const organization = accountType === "Organization";
-        const url = organization
-          ? `https://github.com/organizations/${accountLogin}/settings/installations/${id}`
-          : `https://github.com/settings/installations/${id}`;
-        return (
-          <SettingsRow
-            key={id}
-            title={
-              <>
-                <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate">{accountLogin}</span>
-              </>
-            }
-            description={`${organization ? "Organization" : "Personal account"} · ${repositorySelection === "all" ? "all repositories" : "selected repositories"}`}
-          >
-            <Button
-              variant="outline"
-              size="sm"
-              nativeButton={false}
-              render={<a href={url} target="_blank" rel="noopener noreferrer" />}
+      {installations.map(
+        ({ id, accountLogin, accountType, repositorySelection }) => {
+          const organization = accountType === 'Organization';
+          const url = organization
+            ? `https://github.com/organizations/${accountLogin}/settings/installations/${id}`
+            : `https://github.com/settings/installations/${id}`;
+          return (
+            <SettingsRow
+              key={id}
+              title={
+                <>
+                  <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{accountLogin}</span>
+                </>
+              }
+              description={`${organization ? 'Organization' : 'Personal account'} · ${repositorySelection === 'all' ? 'all repositories' : 'selected repositories'}`}
             >
-              Choose repositories
-              <ArrowUpRightIcon data-icon="inline-end" />
-            </Button>
-          </SettingsRow>
-        );
-      })}
+              <Button
+                variant="outline"
+                size="sm"
+                nativeButton={false}
+                render={
+                  <a href={url} target="_blank" rel="noopener noreferrer" />
+                }
+              >
+                Choose repositories
+                <ArrowUpRightIcon data-icon="inline-end" />
+              </Button>
+            </SettingsRow>
+          );
+        },
+      )}
       <SettingsRow
-        title={installations.length ? "Another account or organization" : "Install the GitHub app"}
+        title={
+          installations.length
+            ? 'Another account or organization'
+            : 'Install the GitHub app'
+        }
         description={`Choose which repositories ${BRAND.name} can access.`}
       >
         <Button
-          variant={installations.length ? "outline" : "default"}
+          variant={installations.length ? 'outline' : 'default'}
           size="sm"
           nativeButton={false}
           render={<a href={installUrl} />}
@@ -124,7 +142,12 @@ function GitHubConnection() {
   const account = useGitHubAccount();
   const { connect, connecting } = useConnectGitHub();
   if (account.data === undefined) {
-    return <SettingsQueryState title="Couldn’t load your GitHub account" query={account} />;
+    return (
+      <SettingsQueryState
+        title="Couldn’t load your GitHub account"
+        query={account}
+      />
+    );
   }
   if (!account.data) {
     return (

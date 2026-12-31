@@ -1,20 +1,28 @@
-import "server-only";
+import 'server-only';
 
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import prisma from "@/lib/prisma";
-import { deleteStoredObjects, getAssetObjectBytes, listStoredObjects, putAssetObject } from "@/lib/storage";
-import { shellQuote, type Container } from "./container";
-import { daytonaToolbox } from "./daytona";
-import { repositoryUrl } from "./git.server";
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import prisma from '@/lib/prisma';
+import {
+  deleteStoredObjects,
+  getAssetObjectBytes,
+  listStoredObjects,
+  putAssetObject,
+} from '@/lib/storage';
+import { shellQuote, type Container } from './container';
+import { daytonaToolbox } from './daytona';
+import { repositoryUrl } from './git.server';
 
 const prefix = (projectId: string) => `workspace-backups/${projectId}/`;
-const backupKey = (projectId: string, at: Date) => prefix(projectId) + at.getTime() + ".zip";
+const backupKey = (projectId: string, at: Date) =>
+  prefix(projectId) + at.getTime() + '.zip';
 
 export async function deleteBackups(projectId: string, before?: Date) {
   const keys = await listStoredObjects(prefix(projectId));
-  await deleteStoredObjects(keys.filter((key) => !before || key < backupKey(projectId, before)));
+  await deleteStoredObjects(
+    keys.filter(key => !before || key < backupKey(projectId, before)),
+  );
 }
 
 const maxSize = 64 * 1024 * 1024;
@@ -23,47 +31,64 @@ export class BackupTooLarge extends Error {}
 function verifyArchive(bytes: Uint8Array) {
   const archive = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   // The final 64 bytes are a hex SHA-256 in the ZIP end record’s comment.
-  const digest = createHash("sha256").update(archive.subarray(0, -64)).digest("hex");
+  const digest = createHash('sha256')
+    .update(archive.subarray(0, -64))
+    .digest('hex');
   if (
     archive.length < 86 ||
     archive.readUInt32LE(archive.length - 86) !== 0x06054b50 ||
-    archive.toString("utf8", archive.length - 64) !== digest
+    archive.toString('utf8', archive.length - 64) !== digest
   ) {
-    throw new Error("Incomplete workspace backup.");
+    throw new Error('Incomplete workspace backup.');
   }
   return digest;
 }
 
-function command(action: "save" | "restore", repository: string | null) {
-  const source = readFileSync(join(process.cwd(), "lib/sessions/workspace/backup.py"), "utf8");
+function command(action: 'save' | 'restore', repository: string | null) {
+  const source = readFileSync(
+    join(process.cwd(), 'lib/sessions/workspace/backup.py'),
+    'utf8',
+  );
   return [
-    "python3",
-    "-I",
-    "-c",
+    'python3',
+    '-I',
+    '-c',
     source,
     action,
-    repository?.split("/")[1] ?? "",
-    repository ? repositoryUrl(repository) : "",
+    repository?.split('/')[1] ?? '',
+    repository ? repositoryUrl(repository) : '',
   ]
     .map(shellQuote)
-    .join(" ");
+    .join(' ');
 }
 
 // Keep the old object until a complete replacement is ready. Never unpack
 // sandbox-controlled files or run their Git commands on the application host.
-export async function saveBackup(projectId: string, machine: Container, signal: AbortSignal) {
+export async function saveBackup(
+  projectId: string,
+  machine: Container,
+  signal: AbortSignal,
+) {
   const project = await prisma.project.findUnique({
     where: { id: projectId },
-    select: { machineState: true, repository: true, restorePending: true, sandboxId: true, backupAt: true },
+    select: {
+      machineState: true,
+      repository: true,
+      restorePending: true,
+      sandboxId: true,
+      backupAt: true,
+    },
   });
-  if (project?.machineState !== "RUNNING" || project.restorePending) {
+  if (project?.machineState !== 'RUNNING' || project.restorePending) {
     return;
   }
-  const backupAt = new Date(Math.max(Date.now(), (project.backupAt?.getTime() ?? 0) + 1));
+  const backupAt = new Date(
+    Math.max(Date.now(), (project.backupAt?.getTime() ?? 0) + 1),
+  );
   const toolbox = await daytonaToolbox(machine.name);
-  const archive = await toolbox.withTempFile(async (file) => {
+  const archive = await toolbox.withTempFile(async file => {
     const { exitCode } = await toolbox.execute(
-      `${command("save", project.repository)} > ${file}`,
+      `${command('save', project.repository)} > ${file}`,
       180,
       signal,
       machine.workspace,
@@ -72,7 +97,7 @@ export async function saveBackup(projectId: string, machine: Container, signal: 
       throw new BackupTooLarge();
     }
     if (exitCode !== 0) {
-      throw new Error("Workspace backup unavailable.");
+      throw new Error('Workspace backup unavailable.');
     }
     const bytes = await toolbox.download(file, maxSize, signal);
     if (!bytes) {
@@ -82,9 +107,9 @@ export async function saveBackup(projectId: string, machine: Container, signal: 
   });
   const digest = verifyArchive(archive);
   const key = backupKey(projectId, backupAt);
-  await putAssetObject(key, "application/zip", archive, signal);
+  await putAssetObject(key, 'application/zip', archive, signal);
   if (verifyArchive(await getAssetObjectBytes(key, signal)) !== digest) {
-    throw new Error("Stored workspace backup did not match.");
+    throw new Error('Stored workspace backup did not match.');
   }
   // The database pointer changes only after the new object survives a round trip.
   // A timeout can leave an unreferenced object, so sweep older versions on success.
@@ -94,13 +119,13 @@ export async function saveBackup(projectId: string, machine: Container, signal: 
       sandboxId: project.sandboxId,
       backupAt: project.backupAt,
       restorePending: false,
-      machineState: "RUNNING",
+      machineState: 'RUNNING',
     },
     data: { backupAt, backupFailed: false, machineError: null },
   });
   if (saved.count) {
-    await deleteBackups(projectId, backupAt).catch((error) =>
-      console.error("Backup cleanup failed", projectId, error),
+    await deleteBackups(projectId, backupAt).catch(error =>
+      console.error('Backup cleanup failed', projectId, error),
     );
   }
 }
@@ -112,19 +137,27 @@ export async function restoreBackup(
   repository: string | null,
   signal: AbortSignal,
 ) {
-  const bytes = await getAssetObjectBytes(backupKey(projectId, backupAt), signal);
+  const bytes = await getAssetObjectBytes(
+    backupKey(projectId, backupAt),
+    signal,
+  );
   if (bytes.byteLength > maxSize) {
     throw new BackupTooLarge();
   }
   verifyArchive(bytes);
   const toolbox = await daytonaToolbox(machine.name);
-  await toolbox.withTempFile(async (file) => {
+  await toolbox.withTempFile(async file => {
     await toolbox.upload(file, bytes, signal);
-    const restore = `${command("restore", repository)} ${file}`;
-    const { exitCode } = await toolbox.execute(restore, 180, signal, machine.workspace);
+    const restore = `${command('restore', repository)} ${file}`;
+    const { exitCode } = await toolbox.execute(
+      restore,
+      180,
+      signal,
+      machine.workspace,
+    );
     if (exitCode !== 0) {
       throw new Error(
-        "Could not verify the restored workspace. Your backup is still saved. Retry from the workspace panel.",
+        'Could not verify the restored workspace. Your backup is still saved. Retry from the workspace panel.',
       );
     }
   });

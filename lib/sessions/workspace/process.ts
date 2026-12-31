@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn } from 'node:child_process';
 
 export type ProcessResult = {
   exitCode: number;
@@ -46,20 +46,24 @@ class Tail {
     }
   }
   toString() {
-    return Buffer.concat(this.#chunks).toString("utf8");
+    return Buffer.concat(this.#chunks).toString('utf8');
   }
 }
 
-export function runProcess(binary: string, args: string[], options: ProcessOptions): Promise<ProcessResult> {
+export function runProcess(
+  binary: string,
+  args: string[],
+  options: ProcessOptions,
+): Promise<ProcessResult> {
   return new Promise((resolve, reject) => {
     const { signal } = options;
     if (signal?.aborted) {
-      return reject(signal.reason ?? new Error("Cancelled"));
+      return reject(signal.reason ?? new Error('Cancelled'));
     }
 
     const child = spawn(binary, args, {
       cwd: options.cwd,
-      stdio: [options.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       env: options.env ? { ...process.env, ...options.env } : process.env,
     });
     const limit = options.outputLimit ?? DEFAULT_LIMIT;
@@ -68,10 +72,10 @@ export function runProcess(binary: string, args: string[], options: ProcessOptio
     let timedOut = false;
     let settled = false;
 
-    child.stdout!.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.stderr!.on("data", (chunk: Buffer) => stderr.push(chunk));
+    child.stdout!.on('data', (chunk: Buffer) => stdout.push(chunk));
+    child.stderr!.on('data', (chunk: Buffer) => stderr.push(chunk));
     if (options.stdin !== undefined && child.stdin) {
-      child.stdin.on("error", () => undefined);
+      child.stdin.on('error', () => undefined);
       child.stdin.end(options.stdin);
     }
 
@@ -86,25 +90,29 @@ export function runProcess(binary: string, args: string[], options: ProcessOptio
     const timer = options.timeoutMs
       ? setTimeout(() => {
           timedOut = true;
-          stop("SIGKILL");
+          stop('SIGKILL');
         }, options.timeoutMs)
       : undefined;
-    const abort = () => stop("SIGTERM");
-    signal?.addEventListener("abort", abort, { once: true });
+    const abort = () => stop('SIGTERM');
+    signal?.addEventListener('abort', abort, { once: true });
 
     const done = () => {
       settled = true;
       clearTimeout(timer);
-      signal?.removeEventListener("abort", abort);
+      signal?.removeEventListener('abort', abort);
     };
-    child.once("error", (error) => {
+    child.once('error', error => {
       if (settled) {
         return;
       }
       done();
-      reject(/ENOENT/.test(String(error)) ? new Error(`${binary} is not installed or not on PATH.`) : error);
+      reject(
+        /ENOENT/.test(String(error))
+          ? new Error(`${binary} is not installed or not on PATH.`)
+          : error,
+      );
     });
-    child.once("close", (code) => {
+    child.once('close', code => {
       if (settled) {
         return;
       }

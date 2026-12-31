@@ -1,14 +1,18 @@
-import { BRAND } from "@/lib/brand";
+import { BRAND } from '@/lib/brand';
 
-const SESSION_LINK = "<!-- session-link -->";
+const SESSION_LINK = '<!-- session-link -->';
 
 /**
  * The PR description with a link back to the session that wrote it, so a reviewer can see the
  * agent's steps; an earlier link is replaced, so updating the PR doesn't stack them.
  */
-export function withSessionLink(body: string, projectId: string, appUrl = process.env.BETTER_AUTH_URL) {
+export function withSessionLink(
+  body: string,
+  projectId: string,
+  appUrl = process.env.BETTER_AUTH_URL,
+) {
   const text = body.split(SESSION_LINK)[0].trimEnd();
-  const base = appUrl?.replace(/\/$/, "");
+  const base = appUrl?.replace(/\/$/, '');
   if (!base) {
     return text;
   }
@@ -16,8 +20,11 @@ export function withSessionLink(body: string, projectId: string, appUrl = proces
 }
 
 /** The body is editable. This is only a hint until the saved publish result matches. */
-export function linkedSession(body: string | null, appUrl = process.env.BETTER_AUTH_URL) {
-  const base = appUrl?.replace(/\/$/, "");
+export function linkedSession(
+  body: string | null,
+  appUrl = process.env.BETTER_AUTH_URL,
+) {
+  const base = appUrl?.replace(/\/$/, '');
   if (!base || !body) {
     return null;
   }

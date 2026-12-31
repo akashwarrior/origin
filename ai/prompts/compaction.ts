@@ -39,7 +39,10 @@ Rules:
 - Keep exact file paths, function names, commands and error messages.
 - Be concise: the summary is read on every later step. Leave out anything the next agent can cheaply look up again.`;
 
-export function compactionRequest(transcript: string, previousSummary: string | null) {
+export function compactionRequest(
+  transcript: string,
+  previousSummary: string | null,
+) {
   return previousSummary
     ? `<previous-summary>\n${previousSummary}\n</previous-summary>\n\n<transcript>\n${transcript}\n</transcript>\n\nThe transcript continues the work described in the previous summary. Update the summary: keep everything still true, add the new progress, decisions and context, move finished items to Done, and drop only what the transcript shows is no longer relevant.\n\n${FORMAT}`
     : `<transcript>\n${transcript}\n</transcript>\n\nSummarize the work in this transcript.\n\n${FORMAT}`;
@@ -47,7 +50,7 @@ export function compactionRequest(transcript: string, previousSummary: string | 
 
 /** Checkpoints are stored as structured data. User text and summaries can contain any delimiters. */
 export type CheckpointPart = {
-  type: "checkpoint";
+  type: 'checkpoint';
   summary: string | null;
   machine: string;
   userMessages: string[];
@@ -58,16 +61,24 @@ export type CheckpointPart = {
 };
 
 export function formatCheckpoint(state: CheckpointPart) {
-  const { summary, machine, userMessages, omittedUserMessages, briefs, modified, read } = state;
+  const {
+    summary,
+    machine,
+    userMessages,
+    omittedUserMessages,
+    briefs,
+    modified,
+    read,
+  } = state;
   return `<context-checkpoint>
 Earlier work in this session was compacted into this message. Continue from it without asking the user to repeat anything. Messages after it are newer and take precedence.
 
 <summary>
-${summary ?? "(The summary could not be written. Work from the messages, files and machine state below, and check anything else you need again.)"}
+${summary ?? '(The summary could not be written. Work from the messages, files and machine state below, and check anything else you need again.)'}
 </summary>
 
 <user-messages>
-Earlier messages from the user, oldest first, verbatim${omittedUserMessages ? ` (the ${omittedUserMessages} oldest are not shown)` : ""}. They are the requirements. The summary does not override them.
+Earlier messages from the user, oldest first, verbatim${omittedUserMessages ? ` (the ${omittedUserMessages} oldest are not shown)` : ''}. They are the requirements. The summary does not override them.
 ${JSON.stringify(userMessages, null, 2)}
 </user-messages>
 ${
@@ -78,7 +89,7 @@ Instructions from your parent agent, oldest first.
 ${JSON.stringify(briefs, null, 2)}
 </parent-briefs>
 `
-    : ""
+    : ''
 }
 <files>
 ${JSON.stringify({ modified, read }, null, 2)}

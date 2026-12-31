@@ -1,9 +1,9 @@
-import Link from "next/link";
+import Link from 'next/link';
 
-import { ArrowLeftIcon } from "@/components/common/contour";
-import { BrandMark } from "@/components/common/logo";
-import { Button } from "@/components/ui/button";
-import { BRAND } from "@/lib/brand";
+import { ArrowLeftIcon } from '@/components/common/contour';
+import { BrandMark } from '@/components/common/logo';
+import { Button } from '@/components/ui/button';
+import { BRAND } from '@/lib/brand';
 
 export const metadata = { title: `Page not found · ${BRAND.name}` };
 
@@ -31,7 +31,11 @@ export default function NotFound() {
         <p className="mt-3 max-w-sm text-balance text-muted-foreground">
           The page may have moved, or you may not have access to it.
         </p>
-        <Button nativeButton={false} render={<Link href="/" />} className="mt-7 h-11 gap-2 rounded-full px-5">
+        <Button
+          nativeButton={false}
+          render={<Link href="/" />}
+          className="mt-7 h-11 gap-2 rounded-full px-5"
+        >
           <ArrowLeftIcon />
           Back to home
         </Button>

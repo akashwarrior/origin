@@ -1,6 +1,6 @@
-import type { PullState } from "@/lib/github/pull-state";
-import type { FileDiffMetadata, Hunk } from "@pierre/diffs";
-import { isRepositorySegment } from "./repository-name";
+import type { PullState } from '@/lib/github/pull-state';
+import type { FileDiffMetadata, Hunk } from '@pierre/diffs';
+import { isRepositorySegment } from './repository-name';
 
 export type PullRequestRef = {
   owner: string;
@@ -29,12 +29,12 @@ export type PullRequestListItem = {
   number: number;
   title: string;
   state: PullState;
-  author: Pick<GitHubActor, "login"> | null;
+  author: Pick<GitHubActor, 'login'> | null;
   headRef: string;
   additions: number;
   deletions: number;
-  reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
-  checkState: "SUCCESS" | "FAILURE" | "PENDING" | "ERROR" | "EXPECTED" | null;
+  reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
+  checkState: 'SUCCESS' | 'FAILURE' | 'PENDING' | 'ERROR' | 'EXPECTED' | null;
   updatedAt: string;
 };
 
@@ -73,7 +73,8 @@ export type ConversationComment = {
   createdAt: string;
 };
 
-export type ConversationVerdict = "approved" | "changes-requested" | "commented" | "dismissed";
+export type ConversationVerdict =
+  'approved' | 'changes-requested' | 'commented' | 'dismissed';
 
 export type ConversationReview = {
   id: string;
@@ -97,7 +98,7 @@ export type InlineCommentInput = {
   commitSha: string;
   path: string;
   line: number;
-  side: "additions" | "deletions";
+  side: 'additions' | 'deletions';
   startLine: number | null;
   pending: boolean;
 };
@@ -106,7 +107,7 @@ export type ReviewThread = {
   id: string | null;
   path: string;
   line: number | null;
-  side: "additions" | "deletions";
+  side: 'additions' | 'deletions';
   startLine: number | null;
   isResolved: boolean;
   isOutdated: boolean;
@@ -121,8 +122,8 @@ export type PendingReview = {
   commentCount: number;
 };
 
-export type ReviewEvent = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
-export type MergeMethod = "squash" | "merge" | "rebase";
+export type ReviewEvent = 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT';
+export type MergeMethod = 'squash' | 'merge' | 'rebase';
 
 export type PullRequestSummary = {
   repository: { fullName: string };
@@ -149,9 +150,13 @@ export type PullRequestSummary = {
 };
 
 export type PullRequestActivity = {
-  mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+  mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
   viewerCanUpdate: boolean;
-  reviewers: Array<GitHubActor & { state: "PENDING" | "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" }>;
+  reviewers: Array<
+    GitHubActor & {
+      state: 'PENDING' | 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED';
+    }
+  >;
   checks: PullRequestCheck[];
   comments: ConversationComment[];
   reviews: ConversationReview[];
@@ -167,11 +172,11 @@ export type PullRequestDetails = PullRequestSummary & PullRequestActivity;
 export type PullRequestFile = {
   path: string;
   previousPath: string | null;
-  status: "added" | "modified" | "deleted" | "renamed" | "copied" | "unknown";
+  status: 'added' | 'modified' | 'deleted' | 'renamed' | 'copied' | 'unknown';
   additions: number;
   deletions: number;
   changes: number;
-  renderability: "patch" | "binary-or-large";
+  renderability: 'patch' | 'binary-or-large';
   githubUrl: string;
 };
 
@@ -189,7 +194,10 @@ const GENERATED_FILE =
   /(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|Gemfile\.lock|poetry\.lock|composer\.lock|go\.sum)$|\.(?:min\.(?:js|css)|map|snap|generated\.[^/]+)$/i;
 
 /** Files that start collapsed by default so large PRs paint immediately (click to expand). */
-export function isLargeOrGeneratedFile(file: PullRequestFile, patch: string | null) {
+export function isLargeOrGeneratedFile(
+  file: PullRequestFile,
+  patch: string | null,
+) {
   if (GENERATED_FILE.test(file.path)) {
     return true;
   }
@@ -202,7 +210,8 @@ export function isLargeOrGeneratedFile(file: PullRequestFile, patch: string | nu
   return false;
 }
 
-const PR_URL_PATTERN = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#].*)?$/i;
+const PR_URL_PATTERN =
+  /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#].*)?$/i;
 const PR_SHORTHAND_PATTERN = /^([^/]+)\/([^/#]+)(?:#|\/pull\/)(\d+)$/i;
 
 export function parsePullRequestRef({
@@ -215,16 +224,22 @@ export function parsePullRequestRef({
   number: string;
 }): PullRequestRef | null {
   const id = Number(number);
-  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(owner) || !isRepositorySegment(repo)) {
+  if (
+    !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(owner) ||
+    !isRepositorySegment(repo)
+  ) {
     return null;
   }
-  return /^\d+$/.test(number) && Number.isSafeInteger(id) && id > 0 ? { owner, repo, number: id } : null;
+  return /^\d+$/.test(number) && Number.isSafeInteger(id) && id > 0
+    ? { owner, repo, number: id }
+    : null;
 }
 
 /** Accept a GitHub PR URL or shorthand such as owner/repo#123. */
 export function parsePullRequestInput(raw: string): PullRequestRef | null {
   const trimmed = raw.trim();
-  const match = PR_URL_PATTERN.exec(trimmed) ?? PR_SHORTHAND_PATTERN.exec(trimmed);
+  const match =
+    PR_URL_PATTERN.exec(trimmed) ?? PR_SHORTHAND_PATTERN.exec(trimmed);
   if (!match) {
     return null;
   }
@@ -242,27 +257,34 @@ export function pullRequestPath(ref: PullRequestRef) {
 
 /** Wraps a GitHub file patch fragment in a full unified diff header so `@pierre/diffs` parses it cleanly. */
 export function toGitPatch(file: PullRequestFile, patch: string) {
-  const from = file.status === "added" ? "/dev/null" : `a/${file.previousPath ?? file.path}`;
-  const to = file.status === "deleted" ? "/dev/null" : `b/${file.path}`;
+  const from =
+    file.status === 'added'
+      ? '/dev/null'
+      : `a/${file.previousPath ?? file.path}`;
+  const to = file.status === 'deleted' ? '/dev/null' : `b/${file.path}`;
   const header = [
     `diff --git a/${file.previousPath ?? file.path} b/${file.path}`,
-    ...(file.status === "added" ? ["new file mode 100644"] : []),
-    ...(file.status === "deleted" ? ["deleted file mode 100644"] : []),
-    ...(file.status === "renamed" && file.previousPath
+    ...(file.status === 'added' ? ['new file mode 100644'] : []),
+    ...(file.status === 'deleted' ? ['deleted file mode 100644'] : []),
+    ...(file.status === 'renamed' && file.previousPath
       ? [`rename from ${file.previousPath}`, `rename to ${file.path}`]
       : []),
     `--- ${from}`,
     `+++ ${to}`,
-  ].join("\n");
-  return `${header}\n${patch}${patch.endsWith("\n") ? "" : "\n"}`;
+  ].join('\n');
+  return `${header}\n${patch}${patch.endsWith('\n') ? '' : '\n'}`;
 }
 
 const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
 /** Extracts the new-side lines `[start..end]` (1-based) from a unified patch fragment, for suggestion blocks. */
-export function patchLineText(patch: string, start: number, end: number): string[] {
-  const rows = patch.split("\n");
-  if (rows.at(-1) === "") {
+export function patchLineText(
+  patch: string,
+  start: number,
+  end: number,
+): string[] {
+  const rows = patch.split('\n');
+  if (rows.at(-1) === '') {
     rows.pop();
   }
   const lines: string[] = [];
@@ -273,7 +295,7 @@ export function patchLineText(patch: string, start: number, end: number): string
       newLine = Number(hunk[1]);
       continue;
     }
-    if (newLine === null || row.startsWith("-") || row.startsWith("\\")) {
+    if (newLine === null || row.startsWith('-') || row.startsWith('\\')) {
       continue;
     }
     if (newLine >= start && newLine <= end) {
@@ -285,11 +307,19 @@ export function patchLineText(patch: string, start: number, end: number): string
 }
 
 export function canExpandFile(file: PullRequestFile) {
-  return file.renderability === "patch" && file.status !== "added" && file.status !== "deleted";
+  return (
+    file.renderability === 'patch' &&
+    file.status !== 'added' &&
+    file.status !== 'deleted'
+  );
 }
 
-function shiftedContent(hunk: Hunk, additionDelta: number, deletionDelta: number) {
-  return hunk.hunkContent.map((block) => ({
+function shiftedContent(
+  hunk: Hunk,
+  additionDelta: number,
+  deletionDelta: number,
+) {
+  return hunk.hunkContent.map(block => ({
     ...block,
     additionLineIndex: block.additionLineIndex + additionDelta,
     deletionLineIndex: block.deletionLineIndex + deletionDelta,
@@ -299,23 +329,29 @@ function shiftedContent(hunk: Hunk, additionDelta: number, deletionDelta: number
 const LINE_SPLIT = /(?<=\n)/;
 
 /** Merges full file contents into a partial `@pierre/diffs` metadata object so unchanged context lines can expand. */
-function withFullContents(diff: FileDiffMetadata, content: string): FileDiffMetadata {
+function withFullContents(
+  diff: FileDiffMetadata,
+  content: string,
+): FileDiffMetadata {
   const additionLines = content.length === 0 ? [] : content.split(LINE_SPLIT);
   const deletionLines: string[] = [];
   let nextNewLine = 0;
   for (const hunk of diff.hunks) {
     for (let line = nextNewLine; line < hunk.additionStart - 1; line += 1) {
-      deletionLines.push(additionLines[line] ?? "");
+      deletionLines.push(additionLines[line] ?? '');
     }
     deletionLines.push(
-      ...diff.deletionLines.slice(hunk.deletionLineIndex, hunk.deletionLineIndex + hunk.deletionCount),
+      ...diff.deletionLines.slice(
+        hunk.deletionLineIndex,
+        hunk.deletionLineIndex + hunk.deletionCount,
+      ),
     );
     nextNewLine = hunk.additionStart - 1 + hunk.additionCount;
   }
   for (let line = nextNewLine; line < additionLines.length; line += 1) {
-    deletionLines.push(additionLines[line] ?? "");
+    deletionLines.push(additionLines[line] ?? '');
   }
-  const hunks = diff.hunks.map((hunk) => ({
+  const hunks = diff.hunks.map(hunk => ({
     ...hunk,
     additionLineIndex: hunk.additionStart - 1,
     deletionLineIndex: hunk.deletionStart - 1,
@@ -335,9 +371,15 @@ function withFullContents(diff: FileDiffMetadata, content: string): FileDiffMeta
   };
 }
 
-const enrichedCache = new WeakMap<FileDiffMetadata, { content: string; enriched: FileDiffMetadata }>();
+const enrichedCache = new WeakMap<
+  FileDiffMetadata,
+  { content: string; enriched: FileDiffMetadata }
+>();
 
-export function enrichWithContents(diff: FileDiffMetadata, content: string): FileDiffMetadata {
+export function enrichWithContents(
+  diff: FileDiffMetadata,
+  content: string,
+): FileDiffMetadata {
   const cached = enrichedCache.get(diff);
   if (cached?.content === content) {
     return cached.enriched;
@@ -350,29 +392,36 @@ export function enrichWithContents(diff: FileDiffMetadata, content: string): Fil
 /** Splits a comment body into alternating markdown text and GitHub `suggestion` fenced blocks. */
 export function parseCommentSegments(
   body: string,
-): Array<{ type: "markdown"; text: string } | { type: "suggestion"; lines: string[] }> {
-  const segments: Array<{ type: "markdown"; text: string } | { type: "suggestion"; lines: string[] }> = [];
+): Array<
+  { type: 'markdown'; text: string } | { type: 'suggestion'; lines: string[] }
+> {
+  const segments: Array<
+    { type: 'markdown'; text: string } | { type: 'suggestion'; lines: string[] }
+  > = [];
   const regex = /```suggestion\r?\n([\s\S]*?)```/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(body)) !== null) {
     const before = body.slice(lastIndex, match.index).trim();
     if (before) {
-      segments.push({ type: "markdown", text: before });
+      segments.push({ type: 'markdown', text: before });
     }
-    const raw = match[1].replace(/\r?\n$/, "");
-    segments.push({ type: "suggestion", lines: raw === "" ? [] : raw.split(/\r?\n/) });
+    const raw = match[1].replace(/\r?\n$/, '');
+    segments.push({
+      type: 'suggestion',
+      lines: raw === '' ? [] : raw.split(/\r?\n/),
+    });
     lastIndex = match.index + match[0].length;
   }
   const after = body.slice(lastIndex).trim();
   if (after) {
-    segments.push({ type: "markdown", text: after });
+    segments.push({ type: 'markdown', text: after });
   }
   return segments;
 }
 
 type FileTreeDirectory = {
-  type: "directory";
+  type: 'directory';
   key: string;
   label: string;
   depth: number;
@@ -381,7 +430,7 @@ type FileTreeDirectory = {
 };
 
 type FileTreeLeaf = {
-  type: "file";
+  type: 'file';
   depth: number;
   name: string;
   file: PullRequestFile;
@@ -417,14 +466,16 @@ function buildNodes(
   const nodes: FileTreeNode[] = [];
   let total = 0;
 
-  const sortedDirs = [...parent.dirs.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const sortedDirs = [...parent.dirs.values()].sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
   for (const dir of sortedDirs) {
     const { label, current } = compressTrieDir(dir);
     const key = prefix ? `${prefix}/${label}` : label;
     const child = buildNodes(current, key, depth + 1);
     total += child.count;
     nodes.push({
-      type: "directory",
+      type: 'directory',
       key,
       label,
       depth,
@@ -433,13 +484,15 @@ function buildNodes(
     });
   }
 
-  const sortedFiles = [...parent.files].sort((a, b) => a.path.localeCompare(b.path));
+  const sortedFiles = [...parent.files].sort((a, b) =>
+    a.path.localeCompare(b.path),
+  );
   for (const file of sortedFiles) {
     total += 1;
     nodes.push({
-      type: "file",
+      type: 'file',
       depth,
-      name: file.path.slice(file.path.lastIndexOf("/") + 1),
+      name: file.path.slice(file.path.lastIndexOf('/') + 1),
       file,
     });
   }
@@ -448,10 +501,12 @@ function buildNodes(
 }
 
 /** Builds a sorted, single-child-compacted folder tree from flat PR file paths. */
-export function buildFileTree(files: readonly PullRequestFile[]): FileTreeNode[] {
-  const root: TrieDir = { name: "", dirs: new Map(), files: [] };
+export function buildFileTree(
+  files: readonly PullRequestFile[],
+): FileTreeNode[] {
+  const root: TrieDir = { name: '', dirs: new Map(), files: [] };
   for (const file of files) {
-    const parts = file.path.split("/");
+    const parts = file.path.split('/');
     let node = root;
     for (let i = 0; i < parts.length - 1; i += 1) {
       const segment = parts[i];
@@ -464,12 +519,25 @@ export function buildFileTree(files: readonly PullRequestFile[]): FileTreeNode[]
     }
     node.files.push(file);
   }
-  return buildNodes(root, "", 0).nodes;
+  return buildNodes(root, '', 0).nodes;
 }
 
 type FlatFileTreeRow =
-  | { type: "directory"; key: string; label: string; depth: number; fileCount: number; open: boolean }
-  | { type: "file"; key: string; depth: number; name: string; file: PullRequestFile };
+  | {
+      type: 'directory';
+      key: string;
+      label: string;
+      depth: number;
+      fileCount: number;
+      open: boolean;
+    }
+  | {
+      type: 'file';
+      key: string;
+      depth: number;
+      name: string;
+      file: PullRequestFile;
+    };
 
 /** Flattens visible (non-collapsed) tree nodes into a single array for O(1)-DOM virtualization. */
 export function flattenVisibleFileTree(
@@ -480,10 +548,10 @@ export function flattenVisibleFileTree(
   const rows: FlatFileTreeRow[] = [];
   const walk = (list: readonly FileTreeNode[]) => {
     for (const node of list) {
-      if (node.type === "directory") {
+      if (node.type === 'directory') {
         const open = forceExpand || !collapsedDirs.has(node.key);
         rows.push({
-          type: "directory",
+          type: 'directory',
           key: `dir:${node.key}`,
           label: node.label,
           depth: node.depth,
@@ -495,7 +563,7 @@ export function flattenVisibleFileTree(
         }
       } else {
         rows.push({
-          type: "file",
+          type: 'file',
           key: node.file.path,
           depth: node.depth,
           name: node.name,

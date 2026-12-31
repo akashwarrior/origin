@@ -1,10 +1,14 @@
-"use client";
+'use client';
 
-import { useRouter } from "next/navigation";
-import { confirmLeave } from "@/components/session/unsaved-changes";
-import { toast } from "sonner";
-import { useState } from "react";
-import { GitBranchIcon, MessageCircleIcon, type LucideIcon } from "lucide-react";
+import { useRouter } from 'next/navigation';
+import { confirmLeave } from '@/components/session/unsaved-changes';
+import { toast } from 'sonner';
+import { useState } from 'react';
+import {
+  GitBranchIcon,
+  MessageCircleIcon,
+  type LucideIcon,
+} from 'lucide-react';
 import {
   FileDiffIcon,
   FolderTreeIcon,
@@ -19,21 +23,39 @@ import {
   SquareTerminalIcon,
   Trash2Icon,
   XIcon,
-} from "@/components/common/contour";
+} from '@/components/common/contour';
 
-import { FileTypeIcon } from "@/components/common/file-type-icon";
-import { ChangesTab, ProgressView, type WorkspaceSession } from "@/components/session/workspace-panel";
-import { pullRequestPath } from "@/lib/github/pull-request-review";
-import { CodeWorkspace, ExplorerProvider, useExplorer } from "@/components/session/code-workspace";
-import { Loading, Placeholder } from "@/components/common/states";
-import { BrowserView } from "@/components/session/browser-view";
-import type { TerminalSummary } from "@/lib/sessions/session-types";
-import { TerminalView } from "@/components/session/terminal-view";
-import { ThreadChat } from "@/components/chat/thread-chat";
-import { Keys, Shortcut, TooltipButton } from "@/components/common/tooltip-button";
-import { Button } from "@/components/ui/button";
-import { ButtonGroup } from "@/components/ui/button-group";
-import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
+import { FileTypeIcon } from '@/components/common/file-type-icon';
+import {
+  ChangesTab,
+  ProgressView,
+  type WorkspaceSession,
+} from '@/components/session/workspace-panel';
+import { pullRequestPath } from '@/lib/github/pull-request-review';
+import {
+  CodeWorkspace,
+  ExplorerProvider,
+  useExplorer,
+} from '@/components/session/code-workspace';
+import { Loading, Placeholder } from '@/components/common/states';
+import { BrowserView } from '@/components/session/browser-view';
+import type { TerminalSummary } from '@/lib/sessions/session-types';
+import { TerminalView } from '@/components/session/terminal-view';
+import { ThreadChat } from '@/components/chat/thread-chat';
+import {
+  Keys,
+  Shortcut,
+  TooltipButton,
+} from '@/components/common/tooltip-button';
+import { Button } from '@/components/ui/button';
+import { ButtonGroup } from '@/components/ui/button-group';
+import {
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from '@/components/ui/item';
 import {
   Command,
   CommandEmpty,
@@ -42,20 +64,24 @@ import {
   CommandItem,
   CommandList,
   CommandShortcut,
-} from "@/components/ui/command";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { DiscardChangesDialog } from "@/components/session/discard-changes-dialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { orbSeed, SubagentDots } from "@/components/common/glyphs";
+} from '@/components/ui/command';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { DiscardChangesDialog } from '@/components/session/discard-changes-dialog';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { orbSeed, SubagentDots } from '@/components/common/glyphs';
 
-import { useHotkeys } from "@/hooks/use-hotkeys";
-import { useQueryClient } from "@tanstack/react-query";
-import { useSideChats, useTerminals } from "@/hooks/use-sessions";
-import type { TabKind, WorkspaceTab, WorkspaceTabs } from "@/hooks/use-workspace-tabs";
-import { cn, errorMessage } from "@/lib/utils";
-import { keys, sendJson } from "@/lib/queries";
-import { SIDE_CHAT_TITLE } from "@/lib/project-chat/protocol";
-import { shortTimeAgo } from "@/lib/sessions/time";
+import { useHotkeys } from '@/hooks/use-hotkeys';
+import { useQueryClient } from '@tanstack/react-query';
+import { useSideChats, useTerminals } from '@/hooks/use-sessions';
+import type {
+  TabKind,
+  WorkspaceTab,
+  WorkspaceTabs,
+} from '@/hooks/use-workspace-tabs';
+import { cn, errorMessage } from '@/lib/utils';
+import { keys, sendJson } from '@/lib/queries';
+import { SIDE_CHAT_TITLE } from '@/lib/project-chat/protocol';
+import { shortTimeAgo } from '@/lib/sessions/time';
 
 const TOOLS: Array<{
   kind: TabKind;
@@ -65,84 +91,90 @@ const TOOLS: Array<{
   description: string;
 }> = [
   {
-    kind: "progress",
-    label: "Progress",
+    kind: 'progress',
+    label: 'Progress',
     icon: ListChecksIcon,
-    description: "What the agent is doing, its plan and changes",
+    description: 'What the agent is doing, its plan and changes',
   },
   {
-    kind: "files",
-    label: "Files",
+    kind: 'files',
+    label: 'Files',
     icon: FolderTreeIcon,
-    hotkey: "mod+p",
-    description: "Browse /workspace",
+    hotkey: 'mod+p',
+    description: 'Browse /workspace',
   },
   {
-    kind: "changes",
-    label: "Changes",
+    kind: 'changes',
+    label: 'Changes',
     icon: FileDiffIcon,
-    description: "Diff of every repository",
+    description: 'Diff of every repository',
   },
   {
-    kind: "terminal",
-    label: "New terminal",
+    kind: 'terminal',
+    label: 'New terminal',
     icon: SquareTerminalIcon,
-    hotkey: "ctrl+j",
-    description: "Open a shell in the workspace",
+    hotkey: 'ctrl+j',
+    description: 'Open a shell in the workspace',
   },
   {
-    kind: "browser",
-    label: "Browser",
+    kind: 'browser',
+    label: 'Browser',
     icon: GlobeIcon,
-    description: "Live headless Chromium on the machine",
+    description: 'Live headless Chromium on the machine',
   },
   {
-    kind: "side-chat",
+    kind: 'side-chat',
     label: SIDE_CHAT_TITLE,
     icon: MessageCircleIcon,
-    description: "Ask without interrupting",
+    description: 'Ask without interrupting',
   },
 ];
 
 function TabIcon({ tab }: { tab: WorkspaceTab }) {
-  const className = "size-3.5 shrink-0";
-  if (tab.kind === "file") {
-    return <FileTypeIcon path={tab.path ?? ""} className={className} />;
+  const className = 'size-3.5 shrink-0';
+  if (tab.kind === 'file') {
+    return <FileTypeIcon path={tab.path ?? ''} className={className} />;
   }
-  if (tab.kind === "launcher") {
+  if (tab.kind === 'launcher') {
     return <SearchIcon className={className} />;
   }
-  if (tab.kind === "subagent") {
+  if (tab.kind === 'subagent') {
     return <SubagentDots seed={orbSeed(tab.threadId)} className={className} />;
   }
-  const tool = TOOLS.find((entry) => entry.kind === tab.kind)!;
+  const tool = TOOLS.find(entry => entry.kind === tab.kind)!;
   return <tool.icon className={className} />;
 }
 
 function tabLabel(tab: WorkspaceTab) {
-  if (tab.kind === "terminal") {
-    return "Terminal";
+  if (tab.kind === 'terminal') {
+    return 'Terminal';
   }
-  if (tab.kind === "launcher") {
-    return "New tab";
+  if (tab.kind === 'launcher') {
+    return 'New tab';
   }
-  if (tab.kind === "browser") {
-    return tab.title || "Browser";
+  if (tab.kind === 'browser') {
+    return tab.title || 'Browser';
   }
-  if (tab.kind === "side-chat") {
+  if (tab.kind === 'side-chat') {
     return tab.title ?? SIDE_CHAT_TITLE;
   }
-  if (tab.kind === "subagent") {
-    return tab.title ?? "Subagent";
+  if (tab.kind === 'subagent') {
+    return tab.title ?? 'Subagent';
   }
-  if (tab.kind === "file") {
-    return tab.path?.split("/").pop() ?? "File";
+  if (tab.kind === 'file') {
+    return tab.path?.split('/').pop() ?? 'File';
   }
-  return TOOLS.find((tool) => tool.kind === tab.kind)!.label;
+  return TOOLS.find(tool => tool.kind === tab.kind)!.label;
 }
 
 /** Closes the thing a launcher row opens, without selecting the row. */
-function CloseItemButton({ label, onClose }: { label: string; onClose: () => void }) {
+function CloseItemButton({
+  label,
+  onClose,
+}: {
+  label: string;
+  onClose: () => void;
+}) {
   const stop = (event: React.SyntheticEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -155,7 +187,7 @@ function CloseItemButton({ label, onClose }: { label: string; onClose: () => voi
       title={label}
       className="-my-1 text-muted-foreground hover:text-destructive"
       onPointerDown={stop}
-      onClick={(event) => {
+      onClick={event => {
         stop(event);
         onClose();
       }}
@@ -183,29 +215,36 @@ function Launcher({
   const onOpenTab = workspace.open;
   const client = useQueryClient();
   const router = useRouter();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState('');
   const sideChats = useSideChats(session.id, active).data ?? [];
-  const showTerminals = active && session.machineState === "RUNNING";
+  const showTerminals = active && session.machineState === 'RUNNING';
   const terminals = useTerminals(session.id, showTerminals).data ?? [];
 
   async function stopTerminal(id: string) {
-    const queryKey = keys.agentSession(session.id, "terminals");
+    const queryKey = keys.agentSession(session.id, 'terminals');
     await client.cancelQueries({ queryKey });
     client.setQueryData<{ terminals: TerminalSummary[] }>(
       queryKey,
-      (data) => data && { terminals: data.terminals.filter((terminal) => terminal.id !== id) },
+      data =>
+        data && {
+          terminals: data.terminals.filter(terminal => terminal.id !== id),
+        },
     );
     try {
       await sendJson(
         `/api/projects/${session.id}/terminals/${encodeURIComponent(id)}`,
-        "DELETE",
+        'DELETE',
         undefined,
-        "Could not stop terminal",
+        'Could not stop terminal',
       );
     } catch (error) {
-      if (!(error instanceof Error && "status" in error && error.status === 404)) {
+      if (!(
+        error instanceof Error &&
+        'status' in error &&
+        error.status === 404
+      )) {
         void client.invalidateQueries({ queryKey });
-        toast.error(errorMessage(error, "Could not stop terminal"));
+        toast.error(errorMessage(error, 'Could not stop terminal'));
         return;
       }
     }
@@ -238,7 +277,9 @@ function Launcher({
                 >
                   <Icon />
                   <span>{label}</span>
-                  <span className="truncate text-xs text-muted-foreground max-sm:hidden">{description}</span>
+                  <span className="truncate text-xs text-muted-foreground max-sm:hidden">
+                    {description}
+                  </span>
                   {hotkey && (
                     <CommandShortcut>
                       <Keys hotkey={hotkey} />
@@ -253,8 +294,8 @@ function Launcher({
                   <CommandItem
                     key={id}
                     value={`terminal-${id}`}
-                    keywords={[`Terminal ${index + 1}`, "shell", "bash"]}
-                    onSelect={() => onOpenTab("terminal", { terminalId: id })}
+                    keywords={[`Terminal ${index + 1}`, 'shell', 'bash']}
+                    onSelect={() => onOpenTab('terminal', { terminalId: id })}
                   >
                     <SquareTerminalIcon />
                     <span>Terminal {index + 1}</span>
@@ -271,28 +312,40 @@ function Launcher({
             )}
             {session.subagents.length > 0 && (
               <CommandGroup heading="Subagents">
-                {session.subagents.map((agent) => (
+                {session.subagents.map(agent => (
                   <CommandItem
                     key={agent.threadId}
                     value={`subagent-${agent.threadId}`}
                     keywords={[agent.name, agent.title, agent.kind]}
-                    onSelect={() => onOpenTab("subagent", { threadId: agent.threadId, title: agent.name })}
+                    onSelect={() =>
+                      onOpenTab('subagent', {
+                        threadId: agent.threadId,
+                        title: agent.name,
+                      })
+                    }
                   >
                     <SubagentDots seed={orbSeed(agent.threadId)} />
                     <span className="truncate">{agent.title}</span>
-                    <CommandShortcut className="tracking-normal">{agent.name}</CommandShortcut>
+                    <CommandShortcut className="tracking-normal">
+                      {agent.name}
+                    </CommandShortcut>
                   </CommandItem>
                 ))}
               </CommandGroup>
             )}
             {sideChats.length > 0 && (
               <CommandGroup heading="Side chats">
-                {sideChats.map((chat) => (
+                {sideChats.map(chat => (
                   <CommandItem
                     key={chat.id}
                     value={`side-chat-${chat.id}`}
                     keywords={[chat.title]}
-                    onSelect={() => onOpenTab("side-chat", { sideChatId: chat.id, title: chat.title })}
+                    onSelect={() =>
+                      onOpenTab('side-chat', {
+                        sideChatId: chat.id,
+                        title: chat.title,
+                      })
+                    }
                   >
                     <MessageCircleIcon />
                     <span className="truncate">{chat.title}</span>
@@ -305,7 +358,7 @@ function Launcher({
             )}
             {session.pullRequests.length > 0 && (
               <CommandGroup heading="Pull requests">
-                {session.pullRequests.map((pr) => (
+                {session.pullRequests.map(pr => (
                   <CommandItem
                     key={pullRequestPath(pr)}
                     value={pullRequestPath(pr)}
@@ -346,12 +399,25 @@ function TabBody({
   onSendChat: (text: string) => Promise<void>;
 }) {
   switch (tab.kind) {
-    case "launcher":
-      return <Launcher session={session} onOpen={onOpenTool} workspace={workspace} active={active} />;
-    case "progress":
-      return <ProgressView session={session} active={active} onOpenTab={workspace.open} />;
-    case "files":
-    case "file":
+    case 'launcher':
+      return (
+        <Launcher
+          session={session}
+          onOpen={onOpenTool}
+          workspace={workspace}
+          active={active}
+        />
+      );
+    case 'progress':
+      return (
+        <ProgressView
+          session={session}
+          active={active}
+          onOpenTab={workspace.open}
+        />
+      );
+    case 'files':
+    case 'file':
       return (
         <CodeWorkspace
           session={session}
@@ -359,51 +425,62 @@ function TabBody({
           path={tab.path}
           reveal={tab.reveal}
           onOpenFile={workspace.openFile}
-          onOpenChanges={() => onOpenTool("changes")}
-          onDirtyChange={(dirty) => tab.dirty !== dirty && workspace.update(tab.id, { dirty })}
+          onOpenChanges={() => onOpenTool('changes')}
+          onDirtyChange={dirty =>
+            tab.dirty !== dirty && workspace.update(tab.id, { dirty })
+          }
         />
       );
-    case "changes":
+    case 'changes':
       return <ChangesTab session={session} active={active} />;
-    case "terminal":
+    case 'terminal':
       return (
         <TerminalView
           projectId={session.id}
           terminalId={tab.terminalId}
           active={active}
-          onTerminalId={(terminalId) => workspace.update(tab.id, { terminalId })}
+          onTerminalId={terminalId => workspace.update(tab.id, { terminalId })}
         />
       );
-    case "browser":
+    case 'browser':
       return (
         <BrowserView
           projectId={session.id}
           active={active}
           preview={tab.preview}
-          onTitleChange={(title) => tab.title !== title && workspace.update(tab.id, { title })}
+          onTitleChange={title =>
+            tab.title !== title && workspace.update(tab.id, { title })
+          }
           onSendChat={onSendChat}
         />
       );
-    case "subagent":
+    case 'subagent':
       return tab.threadId ? (
         <ThreadChat
           projectId={session.id}
           threadId={tab.threadId}
           readOnly
-          onThread={(thread) => tab.title !== thread.name && workspace.update(tab.id, { title: thread.name })}
+          onThread={thread =>
+            tab.title !== thread.name &&
+            workspace.update(tab.id, { title: thread.name })
+          }
         />
       ) : null;
-    case "side-chat":
+    case 'side-chat':
       return tab.sideChatId ? (
         <ThreadChat
           projectId={session.id}
           threadId={tab.sideChatId}
-          placeholder={() => "Ask about this session…"}
+          placeholder={() => 'Ask about this session…'}
           // Named by its first question once asked.
-          onThread={(thread) =>
-            thread.title && tab.title !== thread.title && workspace.update(tab.id, { title: thread.title })
+          onThread={thread =>
+            thread.title &&
+            tab.title !== thread.title &&
+            workspace.update(tab.id, { title: thread.title })
           }
-          header={(thread) => thread?.branchLabel && <BranchLabel label={thread.branchLabel} />}
+          header={thread =>
+            thread?.branchLabel && <BranchLabel label={thread.branchLabel} />
+          }
           empty={<SideChatEmpty />}
           takePendingMessage={() => {
             const question = tab.pendingQuestion;
@@ -449,15 +526,15 @@ function Pane({
 }) {
   const explorer = useExplorer();
   useHotkeys(
-    { "mod+shift+\\": () => explorer.setVisible(!explorer.visible) },
+    { 'mod+shift+\\': () => explorer.setVisible(!explorer.visible) },
     { enabled: visible, capture: true },
   );
   return (
     <Tabs
       className="h-full min-h-0 gap-0 bg-background"
       value={workspace.activeId}
-      onValueChange={(id) => {
-        if (typeof id === "string") {
+      onValueChange={id => {
+        if (typeof id === 'string') {
           workspace.activate(id);
         }
       }}
@@ -469,30 +546,40 @@ function Pane({
             aria-label="Workspace"
             className="gap-1 bg-transparent p-0 group-data-horizontal/tabs:h-10"
           >
-            {workspace.tabs.map((tab) => {
+            {workspace.tabs.map(tab => {
               const selected = tab.id === workspace.activeId;
               const closeButton = (
                 <Button
                   size="icon-sm"
-                  variant={selected ? "secondary" : "ghost"}
+                  variant={selected ? 'secondary' : 'ghost'}
                   aria-label={`Close ${tabLabel(tab)}`}
-                  onClick={tab.dirty ? undefined : () => workspace.close(tab.id)}
+                  onClick={
+                    tab.dirty ? undefined : () => workspace.close(tab.id)
+                  }
                   className={cn(
-                    "opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100",
-                    selected && "opacity-100",
+                    'opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100',
+                    selected && 'opacity-100',
                   )}
                 >
                   <XIcon />
                 </Button>
               );
               return (
-                <ButtonGroup key={tab.id} className="group/tab max-w-52 shrink-0">
+                <ButtonGroup
+                  key={tab.id}
+                  className="group/tab max-w-52 shrink-0"
+                >
                   <TabsTrigger
                     value={tab.id}
                     className="h-8 min-w-0 flex-initial gap-1 px-2.5 font-normal text-muted-foreground hover:bg-muted data-active:bg-secondary group-data-[variant=default]/tabs-list:data-active:shadow-none dark:data-active:border-transparent dark:data-active:bg-secondary"
                   >
                     <TabIcon tab={tab} />
-                    <span className={cn("truncate", tab.kind === "launcher" && "italic")}>
+                    <span
+                      className={cn(
+                        'truncate',
+                        tab.kind === 'launcher' && 'italic',
+                      )}
+                    >
                       {tabLabel(tab)}
                     </span>
                     {tab.dirty && (
@@ -518,14 +605,14 @@ function Pane({
             <TooltipButton
               label="New tab"
               tooltip={<Shortcut label="New tab" hotkey="alt+t" />}
-              onClick={() => workspace.open("launcher")}
+              onClick={() => workspace.open('launcher')}
             >
               <PlusIcon />
             </TooltipButton>
           </TabsList>
         </ScrollArea>
         <TooltipButton
-          label={expanded ? "Show the chat" : "Expand"}
+          label={expanded ? 'Show the chat' : 'Expand'}
           className="@max-[780px]/split:hidden"
           onClick={onToggleExpand}
         >
@@ -536,10 +623,15 @@ function Pane({
         </TooltipButton>
       </div>
       <div className="relative min-h-0 flex-1">
-        {workspace.tabs.map((tab) => {
+        {workspace.tabs.map(tab => {
           const active = visible && tab.id === workspace.activeId;
           return (
-            <TabsContent key={tab.id} value={tab.id} keepMounted className="absolute inset-0">
+            <TabsContent
+              key={tab.id}
+              value={tab.id}
+              keepMounted
+              className="absolute inset-0"
+            >
               <TabBody
                 tab={tab}
                 session={session}
@@ -560,7 +652,11 @@ function Pane({
 
 function BranchLabel({ label }: { label: string }) {
   return (
-    <Item variant="muted" size="sm" className="mx-4 mt-4 w-auto max-w-3xl self-stretch">
+    <Item
+      variant="muted"
+      size="sm"
+      className="mx-4 mt-4 w-auto max-w-3xl self-stretch"
+    >
       <ItemMedia variant="icon">
         <GitBranchIcon />
       </ItemMedia>

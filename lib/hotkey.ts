@@ -1,41 +1,59 @@
 /** Hotkeys are written like "mod+k" (⌘ on Apple platforms, Ctrl elsewhere), "ctrl+shift+d" or "mod+shift+\\". */
-type Hotkey = { key: string; mod: boolean; ctrl: boolean; meta: boolean; alt: boolean; shift: boolean };
-type Modifier = "mod" | "ctrl" | "meta" | "alt" | "shift";
+type Hotkey = {
+  key: string;
+  mod: boolean;
+  ctrl: boolean;
+  meta: boolean;
+  alt: boolean;
+  shift: boolean;
+};
+type Modifier = 'mod' | 'ctrl' | 'meta' | 'alt' | 'shift';
 
-const MODIFIERS = new Set(["mod", "ctrl", "meta", "alt", "shift"]);
+const MODIFIERS = new Set(['mod', 'ctrl', 'meta', 'alt', 'shift']);
 
 const APPLE_LABELS: Record<string, string> = {
-  escape: "Esc",
-  meta: "⌘",
-  ctrl: "⌃",
-  alt: "⌥",
-  shift: "⇧",
-  enter: "↵",
+  escape: 'Esc',
+  meta: '⌘',
+  ctrl: '⌃',
+  alt: '⌥',
+  shift: '⇧',
+  enter: '↵',
 };
 const OTHER_LABELS: Record<string, string> = {
-  escape: "Esc",
-  meta: "Win",
-  ctrl: "Ctrl",
-  alt: "Alt",
-  shift: "Shift",
-  enter: "Enter",
+  escape: 'Esc',
+  meta: 'Win',
+  ctrl: 'Ctrl',
+  alt: 'Alt',
+  shift: 'Shift',
+  enter: 'Enter',
 };
 
 export function isApplePlatform() {
-  if (typeof navigator === "undefined") {
+  if (typeof navigator === 'undefined') {
     return false;
   }
-  const { userAgentData } = navigator as Navigator & { userAgentData?: { platform?: string } };
-  return /mac|iphone|ipad|ipod/i.test(userAgentData?.platform || navigator.platform || navigator.userAgent);
+  const { userAgentData } = navigator as Navigator & {
+    userAgentData?: { platform?: string };
+  };
+  return /mac|iphone|ipad|ipod/i.test(
+    userAgentData?.platform || navigator.platform || navigator.userAgent,
+  );
 }
 
 /** A trailing "+" is the plus key ("mod++"). Null for a hotkey without exactly one key. */
 function parseHotkey(hotkey: string): Hotkey | null {
-  const parsed: Hotkey = { key: "", mod: false, ctrl: false, meta: false, alt: false, shift: false };
+  const parsed: Hotkey = {
+    key: '',
+    mod: false,
+    ctrl: false,
+    meta: false,
+    alt: false,
+    shift: false,
+  };
   for (const token of hotkey
     .trim()
     .split(/\+(?!$)/)
-    .map((token) => token.toLowerCase())) {
+    .map(token => token.toLowerCase())) {
     if (MODIFIERS.has(token)) {
       parsed[token as Modifier] = true;
     } else if (parsed.key) {
@@ -48,14 +66,18 @@ function parseHotkey(hotkey: string): Hotkey | null {
 }
 
 function physicalKey(code: string) {
-  if (code === "Backslash") {
-    return "\\";
+  if (code === 'Backslash') {
+    return '\\';
   }
   return /^(?:Key|Digit)(.)$/.exec(code)?.[1].toLowerCase();
 }
 
 /** Whether `event` is `hotkey`, with exactly its modifiers held. */
-export function matchesHotkey(event: KeyboardEvent, hotkey: string, apple = isApplePlatform()) {
+export function matchesHotkey(
+  event: KeyboardEvent,
+  hotkey: string,
+  apple = isApplePlatform(),
+) {
   const want = parseHotkey(hotkey);
   // Autofill dispatches keydown without a key.
   if (!want || !event.key) {
@@ -75,7 +97,7 @@ export function matchesHotkey(event: KeyboardEvent, hotkey: string, apple = isAp
   // Alt and Shift change the typed character (⌥T is "†", ⇧\ is "|"), and so do non-Latin layouts:
   // then match the key's place. An ASCII character typed plainly is trusted, so AZERTY's A is "a".
   const remapped = event.altKey || event.shiftKey || !/^[ -~]$/.test(event.key);
-  return remapped && physicalKey(event.code ?? "") === want.key;
+  return remapped && physicalKey(event.code ?? '') === want.key;
 }
 
 /** The keycaps for `hotkey` on this platform, modifiers in the platform's order: ["⇧", "⌘", "\\"]. */

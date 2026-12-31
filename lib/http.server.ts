@@ -1,9 +1,9 @@
-import "server-only";
+import 'server-only';
 
-import type { NextRequest } from "next/server";
-import type { z } from "zod";
+import type { NextRequest } from 'next/server';
+import type { z } from 'zod';
 
-import { auth } from "@/lib/auth";
+import { auth } from '@/lib/auth';
 
 export class HttpError extends Error {
   constructor(
@@ -15,14 +15,18 @@ export class HttpError extends Error {
   }
 }
 
-export function errorResponse(status: number, message: string, details?: Record<string, unknown>) {
+export function errorResponse(
+  status: number,
+  message: string,
+  details?: Record<string, unknown>,
+) {
   return Response.json({ error: message, ...details }, { status });
 }
 
 export async function requireUserId(request: Request) {
   const session = await auth.api.getSession({ headers: request.headers });
   if (!session) {
-    throw new HttpError(401, "Unauthorized");
+    throw new HttpError(401, 'Unauthorized');
   }
   return session.user.id;
 }
@@ -30,7 +34,7 @@ export async function requireUserId(request: Request) {
 export async function parseJson<Schema extends z.ZodType>(
   request: Request,
   schema: Schema,
-  message = "Invalid request",
+  message = 'Invalid request',
 ): Promise<z.output<Schema>> {
   const parsed = schema.safeParse(await request.json().catch(() => undefined));
   if (!parsed.success) {
@@ -42,9 +46,11 @@ export async function parseJson<Schema extends z.ZodType>(
 export function parseSearchParams<Schema extends z.ZodType>(
   request: NextRequest,
   schema: Schema,
-  message = "Invalid request",
+  message = 'Invalid request',
 ): z.output<Schema> {
-  const parsed = schema.safeParse(Object.fromEntries(request.nextUrl.searchParams));
+  const parsed = schema.safeParse(
+    Object.fromEntries(request.nextUrl.searchParams),
+  );
   if (!parsed.success) {
     throw new HttpError(400, message);
   }
@@ -52,7 +58,9 @@ export function parseSearchParams<Schema extends z.ZodType>(
 }
 
 /** Turns thrown HttpErrors into their response and anything else into a logged 500. */
-export function route<Context>(handler: (request: NextRequest, context: Context) => Promise<Response>) {
+export function route<Context>(
+  handler: (request: NextRequest, context: Context) => Promise<Response>,
+) {
   return async (request: NextRequest, context: Context) => {
     try {
       return await handler(request, context);
@@ -60,22 +68,31 @@ export function route<Context>(handler: (request: NextRequest, context: Context)
       if (error instanceof HttpError) {
         return errorResponse(error.status, error.message, error.details);
       }
-      console.error(`${request.method} ${request.nextUrl.pathname} failed`, error);
-      return errorResponse(500, "Something went wrong. Try again.");
+      console.error(
+        `${request.method} ${request.nextUrl.pathname} failed`,
+        error,
+      );
+      return errorResponse(500, 'Something went wrong. Try again.');
     }
   };
 }
 
 /** Never pass cookies or headers supplied by a workspace back to the app origin. */
 export function workspaceStream(response: Response) {
-  if (!response.ok || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
-    throw new HttpError(response.status === 404 ? 404 : 502, "Workspace stream unavailable");
+  if (
+    !response.ok ||
+    !response.headers.get('content-type')?.startsWith('text/event-stream')
+  ) {
+    throw new HttpError(
+      response.status === 404 ? 404 : 502,
+      'Workspace stream unavailable',
+    );
   }
   return new Response(response.body, {
     headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "private, no-store, no-transform",
-      "X-Accel-Buffering": "no",
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'private, no-store, no-transform',
+      'X-Accel-Buffering': 'no',
     },
   });
 }

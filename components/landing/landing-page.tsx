@@ -1,78 +1,83 @@
-import Link from "next/link";
+import Link from 'next/link';
 
-import { BrandArt } from "@/components/common/brand-art";
+import { BrandArt } from '@/components/common/brand-art';
 import {
   ArrowDownIcon,
   ArrowRightIcon,
   ArrowUpIcon,
   ArrowUpRightIcon,
   MenuIcon,
-} from "@/components/common/contour";
-import { BrandMark } from "@/components/common/logo";
-import { SessionDemo } from "@/components/landing/session-demo";
-import { WorkspaceSketch } from "@/components/landing/sketches";
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
-import { Button } from "@/components/ui/button";
+} from '@/components/common/contour';
+import { BrandMark } from '@/components/common/logo';
+import { SessionDemo } from '@/components/landing/session-demo';
+import { WorkspaceSketch } from '@/components/landing/sketches';
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@/components/ui/accordion';
+import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { BRAND } from "@/lib/brand";
-import { cn } from "@/lib/utils";
+} from '@/components/ui/dropdown-menu';
+import { BRAND } from '@/lib/brand';
+import { cn } from '@/lib/utils';
 
 const SECTIONS = [
-  { label: "Demo", href: "#demo", footerLabel: "Interactive demo" },
-  { label: "Workspace", href: "#workspace" },
-  { label: "FAQ", href: "#faq" },
+  { label: 'Demo', href: '#demo', footerLabel: 'Interactive demo' },
+  { label: 'Workspace', href: '#workspace' },
+  { label: 'FAQ', href: '#faq' },
 ];
 
 const FEATURES = [
   {
-    id: "sessions",
-    title: "Work in parallel",
+    id: 'sessions',
+    title: 'Work in parallel',
     copy: `Give each task its own cloud machine. ${BRAND.name} can fix a bug on one branch while you build a feature on another.`,
   },
   {
-    id: "side",
-    title: "Ask a side question",
+    id: 'side',
+    title: 'Ask a side question',
     copy: `Use /btw to ask why a test failed or how a file works. ${BRAND.name} answers without interrupting the main task.`,
   },
   {
-    id: "review",
-    title: "Review the change",
-    copy: "Inspect the diff, try the app in the browser, and run your own tests before you merge.",
+    id: 'review',
+    title: 'Review the change',
+    copy: 'Inspect the diff, try the app in the browser, and run your own tests before you merge.',
   },
 ] as const;
 
 const QUESTIONS = [
   {
-    id: "pricing",
+    id: 'pricing',
     question: `How much does ${BRAND.name} cost?`,
     answer: `${BRAND.name} is free during beta. Each session includes a cloud workspace with an editor, terminal, and browser. We haven’t announced post-beta pricing yet.`,
   },
   {
-    id: "github",
-    question: "Do I need a GitHub account?",
+    id: 'github',
+    question: 'Do I need a GitHub account?',
     answer:
-      "You can sign up with email and paste a public repository URL to get started. Connect GitHub to use private repositories or open pull requests.",
+      'You can sign up with email and paste a public repository URL to get started. Connect GitHub to use private repositories or open pull requests.',
   },
   {
-    id: "cloud",
+    id: 'cloud',
     question: `Where does ${BRAND.name} run my code?`,
     answer:
-      "Each session runs in its own cloud container. Your local checkout stays untouched, and you can work on several tasks at once.",
+      'Each session runs in its own cloud container. Your local checkout stays untouched, and you can work on several tasks at once.',
   },
   {
-    id: "later",
-    question: "Can I come back to a session later?",
+    id: 'later',
+    question: 'Can I come back to a session later?',
     answer:
-      "Yes. An idle workspace goes to sleep. Send another message to wake it up with your files and installed dependencies intact.",
+      'Yes. An idle workspace goes to sleep. Send another message to wake it up with your files and installed dependencies intact.',
   },
   {
-    id: "merge",
-    question: "Can I review the code before merging?",
+    id: 'merge',
+    question: 'Can I review the code before merging?',
     answer: `Yes. Inspect the diff in ${BRAND.name}, run your own checks, and review the pull request on GitHub before you merge.`,
   },
 ] as const;
@@ -83,10 +88,10 @@ function Wordmark({ large = false }: { large?: boolean }) {
       href="/"
       aria-label={`${BRAND.name} home`}
       className={cn(
-        "flex w-fit items-center leading-none [&_svg]:size-[1em]",
+        'flex w-fit items-center leading-none [&_svg]:size-[1em]',
         large
-          ? "gap-[0.25em] text-[clamp(32px,3vw,52px)] font-[630] tracking-[-0.067em] max-md:text-[clamp(24px,7vw,28px)]"
-          : "gap-[9px] text-[26px] font-[580] tracking-[-0.062em] max-md:gap-1.5 max-md:text-[23px]",
+          ? 'gap-[0.25em] text-[clamp(32px,3vw,52px)] font-[630] tracking-[-0.067em] max-md:text-[clamp(24px,7vw,28px)]'
+          : 'gap-[9px] text-[26px] font-[580] tracking-[-0.062em] max-md:gap-1.5 max-md:text-[23px]',
       )}
     >
       <BrandMark />
@@ -101,7 +106,7 @@ function StartButton({ className }: { className?: string }) {
       nativeButton={false}
       render={<Link href="/signup" />}
       className={cn(
-        "group/start h-auto rounded-full font-[530] tracking-[-0.025em] hover:bg-primary/87",
+        'group/start h-auto rounded-full font-[530] tracking-[-0.025em] hover:bg-primary/87',
         className,
       )}
     >
@@ -111,9 +116,11 @@ function StartButton({ className }: { className?: string }) {
   );
 }
 
-const linkClassName = "font-[510] transition-colors hover:text-primary";
-const footerLink = "font-[435] text-muted-foreground transition-colors hover:text-primary";
-const sectionTitle = "text-(length:--scale) leading-[1.07] font-normal tracking-[-0.058em] text-balance";
+const linkClassName = 'font-[510] transition-colors hover:text-primary';
+const footerLink =
+  'font-[435] text-muted-foreground transition-colors hover:text-primary';
+const sectionTitle =
+  'text-(length:--scale) leading-[1.07] font-normal tracking-[-0.058em] text-balance';
 
 export function LandingPage() {
   return (
@@ -127,14 +134,17 @@ export function LandingPage() {
           aria-label="Main"
           className="flex gap-[clamp(20px,2.3vw,42px)] max-[970px]:gap-[17px] max-md:hidden"
         >
-          {SECTIONS.map((section) => (
+          {SECTIONS.map(section => (
             <a key={section.href} href={section.href} className={linkClassName}>
               {section.label}
             </a>
           ))}
         </nav>
         <div className="flex items-center justify-self-end max-md:ml-auto">
-          <Link href="/login" className={cn("flex items-center gap-1", linkClassName)}>
+          <Link
+            href="/login"
+            className={cn('flex items-center gap-1', linkClassName)}
+          >
             Sign in
             <ArrowUpRightIcon className="size-3.5" />
           </Link>
@@ -152,8 +162,11 @@ export function LandingPage() {
               <MenuIcon />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              {SECTIONS.map((section) => (
-                <DropdownMenuItem key={section.href} render={<a href={section.href} />}>
+              {SECTIONS.map(section => (
+                <DropdownMenuItem
+                  key={section.href}
+                  render={<a href={section.href} />}
+                >
                   {section.label}
                 </DropdownMenuItem>
               ))}
@@ -180,12 +193,18 @@ export function LandingPage() {
             in the cloud.
           </h1>
           <p className="mt-[26px] max-w-[min(46%,23em)] text-[clamp(18px,1.42vw,22px)] leading-[1.55] tracking-[-0.025em] text-balance text-muted-foreground max-[1000px]:max-w-1/2 max-md:mt-5 max-md:max-w-[24em] max-md:text-[17px]">
-            Give {BRAND.name} a task in your repo. It writes the code, runs your tests, and opens a pull
-            request for you to review.
+            Give {BRAND.name} a task in your repo. It writes the code, runs your
+            tests, and opens a pull request for you to review.
           </p>
           <div className="mt-8 flex items-center gap-[clamp(23px,2.1vw,38px)] max-md:mt-[25px] max-[500px]:gap-[17px] max-[500px]:text-[14px]">
             <StartButton className="min-h-[52px] gap-[22px] px-[22px] text-base max-[500px]:min-h-[46px] max-[500px]:gap-2.5 max-[500px]:px-4 max-[500px]:text-[14px]" />
-            <a href="#demo" className={cn("flex min-h-11 items-center gap-[7px]", linkClassName)}>
+            <a
+              href="#demo"
+              className={cn(
+                'flex min-h-11 items-center gap-[7px]',
+                linkClassName,
+              )}
+            >
               Try the demo
               <ArrowDownIcon className="size-4" />
             </a>
@@ -203,7 +222,7 @@ export function LandingPage() {
             A workspace for every task.
           </h2>
           <div className="mt-[clamp(48px,5vw,84px)] grid grid-cols-3 gap-[6%] max-[1000px]:gap-[3%] max-md:grid-cols-1 max-md:gap-[38px]">
-            {FEATURES.map((feature) => (
+            {FEATURES.map(feature => (
               <article
                 key={feature.id}
                 className="flex flex-col items-start min-[491px]:max-md:grid min-[491px]:max-md:grid-cols-[26%_1fr] min-[491px]:max-md:gap-x-6"
@@ -228,11 +247,14 @@ export function LandingPage() {
           aria-labelledby="faq-title"
           className="mx-(--edge) grid scroll-mt-24 grid-cols-[39%_53%] justify-between border-t py-(--space) max-md:grid-cols-1 max-md:gap-[30px]"
         >
-          <h2 id="faq-title" className={cn(sectionTitle, "max-w-[8em] max-md:max-w-[13em]")}>
+          <h2
+            id="faq-title"
+            className={cn(sectionTitle, 'max-w-[8em] max-md:max-w-[13em]')}
+          >
             Frequently asked questions
           </h2>
-          <Accordion defaultValue={["pricing"]} hiddenUntilFound>
-            {QUESTIONS.map((item) => (
+          <Accordion defaultValue={['pricing']} hiddenUntilFound>
+            {QUESTIONS.map(item => (
               <AccordionItem
                 key={item.id}
                 value={item.id}
@@ -266,7 +288,10 @@ export function LandingPage() {
               </a>
             ))}
           </nav>
-          <nav aria-label={BRAND.name} className="flex flex-col items-start gap-3">
+          <nav
+            aria-label={BRAND.name}
+            className="flex flex-col items-start gap-3"
+          >
             <strong className="mb-[5px] font-[560]">{BRAND.name}</strong>
             <a href="#pricing" className={footerLink}>
               Pricing
@@ -280,7 +305,13 @@ export function LandingPage() {
           <small className="text-[14px]">
             © {new Date().getFullYear()} {BRAND.name}
           </small>
-          <a href="#top" className={cn(footerLink, "flex min-h-9 items-center gap-1.5 text-sm")}>
+          <a
+            href="#top"
+            className={cn(
+              footerLink,
+              'flex min-h-9 items-center gap-1.5 text-sm',
+            )}
+          >
             Back to top
             <ArrowUpIcon className="size-[15px]" />
           </a>

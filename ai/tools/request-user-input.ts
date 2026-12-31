@@ -1,16 +1,16 @@
-import { tool } from "@/ai/tools/tool";
-import { z } from "zod";
+import { tool } from '@/ai/tools/tool';
+import { z } from 'zod';
 
 const questionIdSchema = z
   .string()
   .regex(/^[a-z][a-z0-9_]{0,47}$/)
-  .describe("Stable snake_case identifier for this question.");
+  .describe('Stable snake_case identifier for this question.');
 
 const optionSchema = z.strictObject({
   id: z
     .string()
     .regex(/^[a-z][a-z0-9_]{0,47}$/)
-    .describe("Stable snake_case option identifier."),
+    .describe('Stable snake_case option identifier.'),
   label: z.string().min(1).max(80),
   description: z.string().min(1).max(240).optional(),
 });
@@ -18,29 +18,31 @@ const optionSchema = z.strictObject({
 const questionSchema = z
   .strictObject({
     id: questionIdSchema,
-    header: z.string().min(1).max(24).describe("Short UI label."),
+    header: z.string().min(1).max(24).describe('Short UI label.'),
     question: z.string().min(1).max(500),
     options: z
       .array(optionSchema)
       .min(2)
       .max(4)
       .optional()
-      .describe("Mutually exclusive choices. Omit for a free-text question."),
+      .describe('Mutually exclusive choices. Omit for a free-text question.'),
     allowFreeText: z
       .boolean()
       .default(true)
-      .describe("Whether the user may provide an answer outside the listed choices."),
+      .describe(
+        'Whether the user may provide an answer outside the listed choices.',
+      ),
   })
   .superRefine((question, ctx) => {
     if (!question.options && !question.allowFreeText) {
       ctx.addIssue({
-        code: "custom",
-        message: "A question without options must allow free-text answers",
+        code: 'custom',
+        message: 'A question without options must allow free-text answers',
       });
     }
-    const optionIds = question.options?.map((option) => option.id) ?? [];
+    const optionIds = question.options?.map(option => option.id) ?? [];
     if (new Set(optionIds).size !== optionIds.length) {
-      ctx.addIssue({ code: "custom", message: "Option IDs must be unique" });
+      ctx.addIssue({ code: 'custom', message: 'Option IDs must be unique' });
     }
   });
 
@@ -50,12 +52,14 @@ const userInputRequestSchema = z
       .array(questionSchema)
       .min(1)
       .max(3)
-      .describe("Only questions that block a materially correct implementation."),
+      .describe(
+        'Only questions that block a materially correct implementation.',
+      ),
   })
   .superRefine(({ questions }, ctx) => {
-    const ids = questions.map((question) => question.id);
+    const ids = questions.map(question => question.id);
     if (new Set(ids).size !== ids.length) {
-      ctx.addIssue({ code: "custom", message: "Question IDs must be unique" });
+      ctx.addIssue({ code: 'custom', message: 'Question IDs must be unique' });
     }
   });
 
@@ -66,8 +70,9 @@ const answerSchema = z
     text: z.string().trim().min(1).max(2_000).optional(),
   })
   .refine(
-    ({ selectedOptionId, text }) => (selectedOptionId === undefined) !== (text === undefined),
-    "Provide either an option or a text answer",
+    ({ selectedOptionId, text }) =>
+      (selectedOptionId === undefined) !== (text === undefined),
+    'Provide either an option or a text answer',
   );
 
 const userInputResponseSchema = z.strictObject({
@@ -77,15 +82,20 @@ const userInputResponseSchema = z.strictObject({
 type UserInputRequest = z.infer<typeof userInputRequestSchema>;
 export type UserInputResponse = z.infer<typeof userInputResponseSchema>;
 
-export function validateUserInputResponse(input: UserInputRequest, output: unknown) {
+export function validateUserInputResponse(
+  input: UserInputRequest,
+  output: unknown,
+) {
   const response = userInputResponseSchema.parse(output);
-  const answers = new Map(response.answers.map((answer) => [answer.questionId, answer]));
+  const answers = new Map(
+    response.answers.map(answer => [answer.questionId, answer]),
+  );
 
   if (answers.size !== response.answers.length) {
-    throw new Error("Each question must be answered exactly once");
+    throw new Error('Each question must be answered exactly once');
   }
   if (answers.size !== input.questions.length) {
-    throw new Error("Every requested question must be answered");
+    throw new Error('Every requested question must be answered');
   }
 
   for (const question of input.questions) {
@@ -95,7 +105,9 @@ export function validateUserInputResponse(input: UserInputRequest, output: unkno
     }
 
     if (answer.selectedOptionId) {
-      const valid = question.options?.some((option) => option.id === answer.selectedOptionId);
+      const valid = question.options?.some(
+        option => option.id === answer.selectedOptionId,
+      );
       if (!valid) {
         throw new Error(`Invalid option for ${question.id}`);
       }

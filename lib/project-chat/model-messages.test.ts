@@ -1,54 +1,67 @@
-import { expect, it } from "vitest";
+import { expect, it } from 'vitest';
 
-import { requestsPullRequest } from "@/lib/project-chat/message";
-import { answeredQuestions, rowModelMessages } from "@/lib/project-chat/model-messages";
-import type { ProjectChatMessage } from "@/lib/project-chat/protocol";
+import { requestsPullRequest } from '@/lib/project-chat/message';
+import {
+  answeredQuestions,
+  rowModelMessages,
+} from '@/lib/project-chat/model-messages';
+import type { ProjectChatMessage } from '@/lib/project-chat/protocol';
 
-const parts = (value: unknown) => value as ProjectChatMessage["parts"];
+const parts = (value: unknown) => value as ProjectChatMessage['parts'];
 
-it("keeps publishing out of edit, push, review and informational requests", () => {
+it('keeps publishing out of edit, push, review and informational requests', () => {
   for (const text of [
-    "Fix the layout and push your changes",
-    "Review PR #123",
+    'Fix the layout and push your changes',
+    'Review PR #123',
     "Don't open a PR",
-    "How do I create a pull request?",
-    "Explain how to open a PR",
-    "Update the PR button styling without opening anything",
-    "Remove the instruction `open a PR`",
+    'How do I create a pull request?',
+    'Explain how to open a PR',
+    'Update the PR button styling without opening anything',
+    'Remove the instruction `open a PR`',
   ]) {
     expect(requestsPullRequest(text), text).toBe(false);
   }
-  expect(requestsPullRequest("Fix the layout and open a draft PR explaining how it works.")).toBe(true);
-  expect(requestsPullRequest("Please update the existing pull request.")).toBe(true);
+  expect(
+    requestsPullRequest(
+      'Fix the layout and open a draft PR explaining how it works.',
+    ),
+  ).toBe(true);
+  expect(requestsPullRequest('Please update the existing pull request.')).toBe(
+    true,
+  );
 });
 
 it("puts a user message's stored turn context just before it, and keeps attachments as references", () => {
   const messages = rowModelMessages({
-    role: "USER",
+    role: 'USER',
     modelParts: null,
-    modelContext: "<turn-context>1</turn-context>",
+    modelContext: '<turn-context>1</turn-context>',
     parts: parts([
-      { type: "text", text: "Match this" },
+      { type: 'text', text: 'Match this' },
       {
-        type: "file",
-        url: "/api/assets/0b9f2a1e-3c4d-4e5f-8a6b-7c8d9e0f1a2b",
-        mediaType: "image/png",
-        filename: "a.png",
+        type: 'file',
+        url: '/api/assets/0b9f2a1e-3c4d-4e5f-8a6b-7c8d9e0f1a2b',
+        mediaType: 'image/png',
+        filename: 'a.png',
         size: 123,
       },
     ]),
   });
   expect(messages).toEqual([
-    { role: "user", origin: "context", content: "<turn-context>1</turn-context>" },
     {
-      role: "user",
+      role: 'user',
+      origin: 'context',
+      content: '<turn-context>1</turn-context>',
+    },
+    {
+      role: 'user',
       content: [
-        { type: "text", text: "Match this" },
+        { type: 'text', text: 'Match this' },
         {
-          type: "file",
-          assetId: "0b9f2a1e-3c4d-4e5f-8a6b-7c8d9e0f1a2b",
-          mediaType: "image/png",
-          filename: "a.png",
+          type: 'file',
+          assetId: '0b9f2a1e-3c4d-4e5f-8a6b-7c8d9e0f1a2b',
+          mediaType: 'image/png',
+          filename: 'a.png',
           size: 123,
         },
       ],
@@ -56,66 +69,102 @@ it("puts a user message's stored turn context just before it, and keeps attachme
   ]);
 });
 
-it("replays stored model messages instead of the rendered assistant reply", () => {
-  const modelParts = [{ role: "assistant", content: [{ type: "reasoning", id: "rs", encrypted: "E" }] }];
-  const parts = [{ type: "text", text: "Hi" }];
-  expect(rowModelMessages({ role: "ASSISTANT", parts, modelParts, modelContext: null })).toEqual(modelParts);
+it('replays stored model messages instead of the rendered assistant reply', () => {
+  const modelParts = [
+    {
+      role: 'assistant',
+      content: [{ type: 'reasoning', id: 'rs', encrypted: 'E' }],
+    },
+  ];
+  const parts = [{ type: 'text', text: 'Hi' }];
+  expect(
+    rowModelMessages({
+      role: 'ASSISTANT',
+      parts,
+      modelParts,
+      modelContext: null,
+    }),
+  ).toEqual(modelParts);
 });
 
-it("tags user messages with their brief or report origin", () => {
-  const parts = [{ type: "text", text: "Review this" }];
-  for (const role of ["BRIEF", "REPORT"] as const) {
-    expect(rowModelMessages({ role, parts, modelParts: null, modelContext: null })).toEqual([
-      { role: "user", origin: role.toLowerCase(), content: parts },
-    ]);
+it('tags user messages with their brief or report origin', () => {
+  const parts = [{ type: 'text', text: 'Review this' }];
+  for (const role of ['BRIEF', 'REPORT'] as const) {
+    expect(
+      rowModelMessages({ role, parts, modelParts: null, modelContext: null }),
+    ).toEqual([{ role: 'user', origin: role.toLowerCase(), content: parts }]);
   }
 });
 
 it("turns the person's answers into the tool results the model continues from", () => {
   const stored = [
     {
-      role: "assistant" as const,
-      content: [{ type: "tool-call" as const, toolCallId: "q1", toolName: "requestUserInput", input: {} }],
+      role: 'assistant' as const,
+      content: [
+        {
+          type: 'tool-call' as const,
+          toolCallId: 'q1',
+          toolName: 'requestUserInput',
+          input: {},
+        },
+      ],
     },
   ];
   const answered = parts([
     {
-      type: "tool-requestUserInput",
-      toolCallId: "q1",
-      state: "output-available",
+      type: 'tool-requestUserInput',
+      toolCallId: 'q1',
+      state: 'output-available',
       input: {},
-      output: { answers: [{ questionId: "db", selectedOptionId: "pg" }] },
+      output: { answers: [{ questionId: 'db', selectedOptionId: 'pg' }] },
     },
   ]);
   expect(answeredQuestions(stored, answered)).toEqual({
-    role: "tool",
+    role: 'tool',
     content: [
       {
-        type: "tool-result",
-        toolCallId: "q1",
-        toolName: "requestUserInput",
-        output: { type: "json", value: { answers: [{ questionId: "db", selectedOptionId: "pg" }] } },
+        type: 'tool-result',
+        toolCallId: 'q1',
+        toolName: 'requestUserInput',
+        output: {
+          type: 'json',
+          value: { answers: [{ questionId: 'db', selectedOptionId: 'pg' }] },
+        },
       },
     ],
   });
-  expect(answeredQuestions([...stored, answeredQuestions(stored, answered)!], answered)).toBeNull();
+  expect(
+    answeredQuestions(
+      [...stored, answeredQuestions(stored, answered)!],
+      answered,
+    ),
+  ).toBeNull();
 });
 
 it("puts the quoted message before a reply's own text", () => {
   expect(
     rowModelMessages({
-      role: "USER",
-      parts: parts([{ type: "text", text: "Why this one?" }]),
-      metadata: { replyTo: { messageId: "m1", role: "assistant", text: "Use the second queue." } },
+      role: 'USER',
+      parts: parts([{ type: 'text', text: 'Why this one?' }]),
+      metadata: {
+        replyTo: {
+          messageId: 'm1',
+          role: 'assistant',
+          text: 'Use the second queue.',
+        },
+      },
       modelParts: null,
       modelContext: null,
     }),
   ).toEqual([
     {
-      role: "user",
+      role: 'user',
       content: [
-        { type: "text", text: '<reply-to source="your earlier reply">\nUse the second queue.\n</reply-to>' },
-        { type: "text", text: "Why this one?" },
+        {
+          type: 'text',
+          text: '<reply-to source="your earlier reply">\nUse the second queue.\n</reply-to>',
+        },
+        { type: 'text', text: 'Why this one?' },
       ],
     },
   ]);
