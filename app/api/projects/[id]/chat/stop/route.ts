@@ -1,21 +1,34 @@
 import { z } from 'zod';
 
-import { parseJson, route } from '@/lib/http.server';
+import {
+  HttpError,
+  parseJson,
+  parseSearchParams,
+  requireUserId,
+  route,
+} from '@/lib/http.server';
 import { stopThreadTree } from '@/lib/project-chat/subagents.server';
-import { requireThread, threadParam } from '@/lib/project-chat/threads.server';
-import { requireProject } from '@/lib/projects/access.server';
+import {
+  isSubagent,
+  requireThread,
+  threadQuery,
+} from '@/lib/project-chat/threads.server';
 
 const stopSchema = z.strictObject({ runId: z.uuid().optional() });
 
-/**
- * Stops a thread (`?thread=`, the session's chat by default) and every subagent below it. A stopped
- * subagent tells its parent, which carries on without it.
- */
 export const POST = route(
   async (request, { params }: RouteContext<'/api/projects/[id]/chat/stop'>) => {
-    const { project } = await requireProject(request, (await params).id);
+    const userId = await requireUserId(request);
     const { runId } = await parseJson(request, stopSchema, 'Invalid run ID');
-    const thread = await requireThread(project.id, threadParam(request));
+    const { thread: threadId } = parseSearchParams(request, threadQuery);
+    const thread = await requireThread(userId, (await params).id, threadId);
+    // Only the subagent control targets an entire thread without a run ID.
+    if (!runId && !isSubagent(thread)) {
+      throw new HttpError(
+        400,
+        'A run ID is required to stop this conversation.',
+      );
+    }
     await stopThreadTree(thread, runId);
     return new Response(null, { status: 204 });
   },

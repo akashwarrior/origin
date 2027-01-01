@@ -1,18 +1,15 @@
-/**
- * Finding the text an edit replaces. Exact first; then line by line ignoring trailing whitespace,
- * typographic quotes and dashes, and non-breaking spaces, which models often get wrong when they
- * copy code (pi and OpenCode do the same). Windows line endings are kept. On a miss, the closest
- * lines in the file come back so the next attempt can copy them.
- */
+import { headTail } from '@/ai/tools/output';
 
-type Edit = { oldString: string; newString: string; replaceAll?: boolean };
+interface Edit {
+  oldString: string;
+  newString: string;
+  replaceAll?: boolean;
+}
 
 type EditResult =
   | {
       ok: true;
       content: string;
-      replacements: number;
-      line: number;
       fuzzy: boolean;
     }
   | {
@@ -35,15 +32,16 @@ const toLf = (text: string) => text.replace(/\r\n/g, '\n');
 
 /** The best partial match with two lines of context on each side, numbered. */
 function nearest(lines: string[], wanted: string[]) {
-  const target = wanted.map(line => line.trim()).filter(Boolean);
-  if (!target.length) {
+  const target = wanted.map(line => line.trim());
+  if (!target.some(Boolean)) {
     return null;
   }
+  const trimmed = lines.map(line => line.trim());
   let best = { start: -1, score: 0 };
   for (let start = 0; start < lines.length; start++) {
     let score = 0;
     for (let i = 0; i < wanted.length && start + i < lines.length; i++) {
-      if (lines[start + i].trim() === wanted[i].trim() && wanted[i].trim()) {
+      if (target[i] && trimmed[start + i] === target[i]) {
         score++;
       }
     }
@@ -56,10 +54,11 @@ function nearest(lines: string[], wanted: string[]) {
   }
   const from = Math.max(0, best.start - 2);
   const to = Math.min(lines.length, best.start + wanted.length + 2);
-  return lines
+  const context = lines
     .slice(from, to)
     .map((line, i) => `${from + i + 1}\t${line}`)
     .join('\n');
+  return headTail(context, 3_000, 3_000, 'Use readFile for the full context');
 }
 
 export function applyEdit(
@@ -71,16 +70,9 @@ export function applyEdit(
   const text = toLf(content);
   const old = toLf(oldString);
   const replacement = toLf(newString);
-  const done = (
-    next: string,
-    replacements: number,
-    index: number,
-    fuzzy: boolean,
-  ): EditResult => ({
+  const done = (next: string, fuzzy: boolean): EditResult => ({
     ok: true,
     content: crlf ? next.replace(/\n/g, '\r\n') : next,
-    replacements,
-    line: text.slice(0, index).split('\n').length,
     fuzzy,
   });
 
@@ -93,15 +85,14 @@ export function applyEdit(
   const first = text.indexOf(old);
   if (first >= 0) {
     if (replaceAll) {
-      const parts = text.split(old);
-      return done(parts.join(replacement), parts.length - 1, first, false);
+      return done(text.split(old).join(replacement), false);
     }
     if (text.indexOf(old, first + 1) >= 0) {
       return ambiguous;
     }
     const next =
       text.slice(0, first) + replacement + text.slice(first + old.length);
-    return done(next, 1, first, false);
+    return done(next, false);
   }
 
   // Line by line, as whole lines: a trailing newline on oldString is not a line of its own.
@@ -112,12 +103,10 @@ export function applyEdit(
   const target = wanted.map(normalizeLine);
   // A trailing newline consumes the separator after the last matched line.
   const offsets = [0];
-  for (const line of lines) {
-    offsets.push(offsets.at(-1)! + line.length + 1);
+  for (const [index, line] of lines.entries()) {
+    offsets.push(offsets[index] + line.length + 1);
   }
-  let index = -1;
   let cursor = 0;
-  let count = 0;
   const parts: string[] = [];
   for (
     let start = 0;
@@ -127,19 +116,16 @@ export function applyEdit(
     if (!target.every((line, i) => normalized[start + i] === line)) {
       continue;
     }
-    if (index < 0) {
-      index = offsets[start];
-    } else if (!replaceAll) {
+    if (parts.length && !replaceAll) {
       return ambiguous;
     }
     parts.push(text.slice(cursor, offsets[start]), replacement);
     cursor = offsets[start + target.length] - (trailing ? 0 : 1);
-    count++;
     if (replaceAll) {
       start += target.length - 1;
     }
   }
-  if (!count) {
+  if (!parts.length) {
     const near = nearest(lines, wanted);
     return {
       ok: false,
@@ -151,25 +137,20 @@ export function applyEdit(
     };
   }
   parts.push(text.slice(cursor));
-  return done(parts.join(''), count, index, true);
+  return done(parts.join(''), true);
 }
 
 /** Applies edits in order; all or nothing. */
 export function applyEdits(content: string, edits: Edit[]) {
   let current = content;
-  const applied: Array<{ line: number; replacements: number; fuzzy: boolean }> =
-    [];
+  let fuzzy = false;
   for (const [index, edit] of edits.entries()) {
     const result = applyEdit(current, edit);
     if (!result.ok) {
       return { ...result, index };
     }
     current = result.content;
-    applied.push({
-      line: result.line,
-      replacements: result.replacements,
-      fuzzy: result.fuzzy,
-    });
+    fuzzy ||= result.fuzzy;
   }
-  return { ok: true as const, content: current, applied };
+  return { ok: true as const, content: current, fuzzy };
 }

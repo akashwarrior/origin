@@ -1,9 +1,8 @@
 'use client';
 
-import { sendJson } from '@/lib/queries';
-import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import {
+  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -11,6 +10,19 @@ import {
   useRef,
   useState,
 } from 'react';
+import { toast } from 'sonner';
+
+import type { PublishedPullRequest } from '@/ai/message/data-part';
+import { ChatWorkspaceProvider } from '@/components/chat/chat-messages';
+import ChatSessionErrorBoundary from '@/components/chat/error-boundary';
+import {
+  SubagentsProvider,
+  useSubagentsValue,
+} from '@/components/chat/subagents';
+import {
+  SessionChat,
+  type ThreadChatHandle,
+} from '@/components/chat/thread-chat';
 import {
   ChevronDownIcon,
   FolderOpenIcon,
@@ -19,28 +31,8 @@ import {
   PencilIcon,
   Trash2Icon,
 } from '@/components/common/contour';
-import { toast } from 'sonner';
-
-import { ChatWorkspaceProvider } from '@/components/chat/chat-messages';
-import ChatSessionErrorBoundary from '@/components/chat/error-boundary';
-import { PageHeader } from '@/components/shell/page-header';
-import { RightPane } from '@/components/session/right-pane';
-import { UnsavedChangesWarning } from '@/components/session/unsaved-changes';
-import {
-  SubagentsProvider,
-  useSubagentsValue,
-} from '@/components/chat/subagents';
 import { TooltipButton } from '@/components/common/tooltip-button';
-import {
-  SessionChat,
-  SessionChatFallback,
-  type ThreadChatHandle,
-} from '@/components/chat/thread-chat';
-import {
-  DeleteSessionDialog,
-  SessionTitleInput,
-  useSessionPower,
-} from '@/components/session/session-actions';
+import { PageHeader } from '@/components/shell/page-header';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -53,28 +45,34 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useHotkeys } from '@/hooks/use-hotkeys';
 import { useAgentSession, useReadReceipt } from '@/hooks/use-sessions';
 import {
+  type ToolTab,
   tabParam,
   useWorkspaceTabs,
-  type TabKind,
 } from '@/hooks/use-workspace-tabs';
 import {
+  type ProjectChatSnapshot,
   SIDE_CHAT_TITLE,
-  type ProjectChatMessage,
 } from '@/lib/project-chat/protocol';
-import type { PublishedPullRequest } from '@/ai/message/data-part';
-import type {
-  SessionDetails,
-  SubagentSummary,
-} from '@/lib/sessions/session-types';
+import { sendJson } from '@/lib/queries';
+import type { SessionDetails } from '@/lib/sessions/session-types';
 import { cn, errorMessage } from '@/lib/utils';
-import { savePaneState, type PaneState } from '@/lib/workspace-pane';
+import { type PaneState, savePaneState } from '@/lib/workspace-pane';
+
+import { RightPane } from './right-pane';
+import {
+  DeleteSessionDialog,
+  SessionTitleInput,
+  useSessionPower,
+} from './session-actions';
+import { UnsavedChangesWarning } from './unsaved-changes';
+import type { SideChatOptions } from './workspace-tools';
 
 function SessionTitle({
   session,
   onOpenTool,
 }: {
   session: SessionDetails;
-  onOpenTool: (kind: TabKind) => void;
+  onOpenTool: (kind: ToolTab) => void;
 }) {
   const router = useRouter();
   const [renaming, setRenaming] = useState(false);
@@ -150,7 +148,7 @@ function SessionHeader({
   session: SessionDetails;
   panelOpen: boolean;
   onOpenPanel: () => void;
-  onOpenTool: (kind: TabKind) => void;
+  onOpenTool: (kind: ToolTab) => void;
 }) {
   return (
     <PageHeader>
@@ -163,7 +161,6 @@ function SessionHeader({
         >
           <ListChecksIcon />
         </TooltipButton>
-        {/* While the pane is open, its own header has the close button. */}
         {!panelOpen && (
           <TooltipButton
             label="Open workspace"
@@ -178,36 +175,42 @@ function SessionHeader({
   );
 }
 
-const WorkspacePane = dynamic(
-  () =>
-    import('@/components/session/workspace-tabs').then(m => m.WorkspacePane),
-  {
-    loading: PaneSkeleton,
-  },
-);
+const WorkspacePane = lazy(async () => ({
+  default: (await import('./workspace-tabs')).WorkspacePane,
+}));
 
-const NO_SUBAGENTS: SubagentSummary[] = [];
+type Panel = 'open' | 'expanded' | 'closed';
 
 export function SessionView({
   sessionId,
-  initialMessages,
+  initialSnapshot,
   pane,
   paneWidth,
 }: {
   sessionId: string;
-  initialMessages: Promise<ProjectChatMessage[]>;
-  /** The pane as it was left (cookies, read by the page). */
+  initialSnapshot: Promise<ProjectChatSnapshot>;
   pane: PaneState;
   paneWidth: number | null;
 }) {
-  const session = useAgentSession(sessionId);
+  const { data: session } = useAgentSession(sessionId);
   const [pullRequests, setPullRequests] = useState<PublishedPullRequest[]>([]);
-  useReadReceipt(session.data);
+  useReadReceipt(session);
   const workspace = useWorkspaceTabs(pane.tabs, pane.active);
-  const { tabs, open: openTab, update: updateTab, close: closeTab } = workspace;
-  const [panelOpen, setPanelOpen] = useState(pane.open);
+  const {
+    tabs,
+    activeId,
+    activate,
+    open: openTab,
+    update: updateTab,
+    close: closeTab,
+  } = workspace;
 
-  const { activeId } = workspace;
+  // Defer restored tabs until the first open, then keep their drafts and scrollback.
+  const [panel, setPanel] = useState<Panel | null>(pane.open ? 'open' : null);
+  const panelOpen =
+    tabs.length > 0 && (panel === 'open' || panel === 'expanded');
+  const expanded = panelOpen && panel === 'expanded';
+
   useEffect(() => {
     const saved: string[] = [];
     let active = 0;
@@ -224,75 +227,62 @@ export function SessionView({
     savePaneState(sessionId, { open: panelOpen, tabs: saved, active });
   }, [sessionId, panelOpen, tabs, activeId]);
 
-  const [expanded, setExpanded] = useState(false);
+  const showPanel = useCallback(() => {
+    setPanel(expanded ? 'expanded' : 'open');
+  }, [expanded]);
 
-  const showPanel = useCallback(() => setPanelOpen(true), []);
-  const closePanel = useCallback(() => {
-    setPanelOpen(false);
-    setExpanded(false);
-  }, []);
-
-  /** Opens a tool in the pane, creating the side chat first when that is what was asked for. */
+  const sideChat =
+    tabs.find(tab => tab.id === activeId && tab.kind === 'side-chat') ??
+    tabs.findLast(tab => tab.kind === 'side-chat');
   const openTool = useCallback(
-    async (
-      kind: TabKind,
-      options: { question?: string; branchLabel?: string } = {},
-    ) => {
+    async (kind: ToolTab, options: SideChatOptions = {}) => {
       showPanel();
       if (kind !== 'side-chat') {
-        openTab(kind);
+        openTab({ kind });
         return;
       }
-      const tabId = openTab('side-chat', { title: SIDE_CHAT_TITLE });
+      if (options.resume && sideChat) {
+        activate(sideChat.id);
+        return;
+      }
+      const tabId = openTab({ kind: 'side-chat', title: SIDE_CHAT_TITLE });
       try {
-        const created = await sendJson<{ id: string; title: string }>(
+        const chat = await sendJson<{ id: string; title: string }>(
           `/api/projects/${sessionId}/side-chats`,
           'POST',
           {
-            ...(options.question && { title: options.question.slice(0, 60) }),
+            resume: options.resume,
+            title: options.question?.slice(0, 60),
             branchLabel: options.branchLabel?.slice(0, 300),
           },
           'Could not start a side chat',
         );
         updateTab(tabId, {
-          sideChatId: created.id,
-          title: created.title,
+          kind: 'side-chat',
+          threadId: chat.id,
+          title: chat.title,
           pendingQuestion: options.question,
         });
       } catch (error) {
-        // The tab would wait for a chat that never comes.
         closeTab(tabId);
         toast.error(errorMessage(error, 'Could not start a side chat'));
       }
     },
-    [closeTab, openTab, sessionId, showPanel, updateTab],
+    [activate, closeTab, openTab, sessionId, showPanel, sideChat, updateTab],
   );
 
-  // A subagent's link opens its conversation in a tab (an open one is focused).
   const openSubagent = useCallback(
     ({ threadId, name }: { threadId: string; name: string }) => {
       showPanel();
-      openTab('subagent', { threadId, title: name });
+      openTab({ kind: 'subagent', threadId, title: name });
     },
     [openTab, showPanel],
   );
   const subagents = useSubagentsValue(
     sessionId,
-    session.data?.subagents ?? NO_SUBAGENTS,
+    session.subagents,
     openSubagent,
   );
-
-  // The pane is never empty while open: closing its last tab closes it, and opening it with no tabs
-  // shows a new tab page.
-  const hadTabs = useRef(tabs.length > 0);
-  useEffect(() => {
-    if (tabs.length === 0 && hadTabs.current) {
-      closePanel();
-    } else if (panelOpen && tabs.length === 0) {
-      openTab('launcher');
-    }
-    hadTabs.current = tabs.length > 0;
-  }, [panelOpen, tabs.length, openTab, closePanel]);
 
   const lastShell = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -302,7 +292,6 @@ export function SessionView({
     }
   }, [tabs, activeId]);
 
-  // Captured, so they work while the terminal or the editor has focus.
   useHotkeys(
     {
       'mod+p': () => void openTool('files'),
@@ -310,15 +299,12 @@ export function SessionView({
         const terminal = tabs.find(tab => tab.kind === 'terminal');
         showPanel();
         if (terminal) {
-          workspace.activate(terminal.id);
+          activate(terminal.id);
         } else {
-          openTab('terminal', { terminalId: lastShell.current });
+          openTab({ kind: 'terminal', terminalId: lastShell.current });
         }
       },
-      'alt+t': () => {
-        showPanel();
-        openTab('launcher');
-      },
+      'alt+t': () => void openTool('launcher'),
     },
     { capture: true },
   );
@@ -334,19 +320,21 @@ export function SessionView({
   const openPreview = useCallback(
     (url: string, title?: string) => {
       showPanel();
-      openTab('browser', { preview: { url }, ...(title && { title }) });
+      openTab({ kind: 'browser', preview: { url }, title });
     },
     [openTab, showPanel],
   );
   const chatWorkspace = useMemo(
-    () => ({ openPreview, openProgress: () => void openTool('progress') }),
+    () => ({ openPreview, openTool }),
     [openPreview, openTool],
   );
 
   return (
     <SubagentsProvider value={subagents}>
       <ChatWorkspaceProvider value={chatWorkspace}>
-        {tabs.some(tab => tab.dirty) && <UnsavedChangesWarning />}
+        {tabs.some(tab => tab.kind === 'file' && tab.dirty) && (
+          <UnsavedChangesWarning />
+        )}
         <div className="@container/split relative flex h-full min-h-0">
           <div
             className={cn(
@@ -354,30 +342,26 @@ export function SessionView({
               panelOpen && (expanded ? 'hidden' : '@max-[780px]/split:hidden'),
             )}
           >
-            {session.data ? (
-              <SessionHeader
-                session={session.data}
-                panelOpen={panelOpen}
-                onOpenPanel={showPanel}
-                onOpenTool={kind => void openTool(kind)}
-              />
-            ) : (
-              <PageHeader />
-            )}
+            <SessionHeader
+              session={session}
+              panelOpen={panelOpen}
+              onOpenPanel={() => {
+                if (!tabs.length) {
+                  openTab({ kind: 'launcher' });
+                }
+                showPanel();
+              }}
+              onOpenTool={openTool}
+            />
 
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col items-center">
               <ChatSessionErrorBoundary>
-                <Suspense fallback={<SessionChatFallback />}>
-                  <SessionChat
-                    projectId={sessionId}
-                    initialMessages={initialMessages}
-                    onPulls={setPullRequests}
-                    chatRef={chatRef}
-                    onSideQuestion={(question, branchLabel) =>
-                      void openTool('side-chat', { question, branchLabel })
-                    }
-                  />
-                </Suspense>
+                <SessionChat
+                  projectId={sessionId}
+                  initialSnapshot={initialSnapshot}
+                  onPulls={setPullRequests}
+                  chatRef={chatRef}
+                />
               </ChatSessionErrorBoundary>
             </div>
           </div>
@@ -387,19 +371,21 @@ export function SessionView({
             expanded={expanded}
             initialWidth={paneWidth}
           >
-            {!panelOpen && !tabs.length ? null : session.data ? (
-              <WorkspacePane
-                session={{ ...session.data, pullRequests }}
-                workspace={workspace}
-                visible={panelOpen}
-                expanded={expanded}
-                onToggleExpand={() => setExpanded(value => !value)}
-                onClose={closePanel}
-                onOpenTool={kind => void openTool(kind)}
-                onSendChat={sendChatMessage}
-              />
-            ) : (
-              <PaneSkeleton />
+            {panel && tabs.length > 0 && (
+              <Suspense fallback={<PaneSkeleton />}>
+                <WorkspacePane
+                  session={{ ...session, pullRequests }}
+                  workspace={workspace}
+                  visible={panelOpen}
+                  expanded={expanded}
+                  onToggleExpand={() =>
+                    setPanel(expanded ? 'open' : 'expanded')
+                  }
+                  onClose={() => setPanel('closed')}
+                  onOpenTool={openTool}
+                  onSendChat={sendChatMessage}
+                />
+              </Suspense>
             )}
           </RightPane>
         </div>

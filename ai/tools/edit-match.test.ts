@@ -6,17 +6,12 @@ const source =
   "function total(items) {\n  const label = 'Total';   \n  return items.length;\n}\n";
 
 describe('applyEdit', () => {
-  it('replaces an exact, unique match and reports its line', () => {
+  it('replaces an exact, unique match', () => {
     const result = applyEdit(source, {
       oldString: '  return items.length;',
       newString: '  return items.reduce((a, b) => a + b, 0);',
     });
-    expect(result).toMatchObject({
-      ok: true,
-      line: 3,
-      fuzzy: false,
-      replacements: 1,
-    });
+    expect(result).toMatchObject({ ok: true, fuzzy: false });
     expect(result.ok && result.content).toContain('items.reduce');
   });
 
@@ -37,7 +32,6 @@ describe('applyEdit', () => {
     ).toMatchObject({
       ok: true,
       content: 'b();\nb();\n',
-      replacements: 2,
     });
   });
 
@@ -53,7 +47,6 @@ describe('applyEdit', () => {
       });
       expect(applyEdit(content, { ...edit, replaceAll: true })).toMatchObject({
         content: expected,
-        replacements: 1,
       });
     },
   );
@@ -62,7 +55,6 @@ describe('applyEdit', () => {
     const edit = { oldString: 'a\n', newString: 'x', replaceAll: true };
     expect(applyEdit('a  \r\nb\r\na  \r\nc', edit)).toMatchObject({
       content: 'xb\r\nxc',
-      replacements: 2,
     });
     expect(applyEdit('a  \nb', { ...edit, newString: 'x\n' })).toMatchObject({
       content: 'x\nb',
@@ -74,7 +66,7 @@ describe('applyEdit', () => {
       oldString: '  const label = ‘Total’;\n  return items.length;',
       newString: "  const label = 'Sum';\n  return items.length;",
     });
-    expect(result).toMatchObject({ ok: true, fuzzy: true, line: 2 });
+    expect(result).toMatchObject({ ok: true, fuzzy: true });
     expect(result.ok && result.content).toBe(
       "function total(items) {\n  const label = 'Sum';\n  return items.length;\n}\n",
     );
@@ -96,10 +88,22 @@ describe('applyEdit', () => {
       oldString: '  const label = ‘Total’;\n',
       newString: '',
     });
-    expect(result).toMatchObject({ ok: true, fuzzy: true, line: 2 });
+    expect(result).toMatchObject({ ok: true, fuzzy: true });
     expect(result.ok && result.content).toBe(
       'function total(items) {\n  return items.length;\n}\n',
     );
+  });
+
+  it('bounds recovery text when the nearest match borders a minified line', () => {
+    const result = applyEdit(`header\n${'x'.repeat(100_000)}`, {
+      oldString: 'header\nwrong line',
+      newString: 'fixed',
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.recovery).toContain('1\theader');
+      expect(result.recovery.length).toBeLessThan(6_500);
+    }
   });
 
   it('shows the closest lines on a miss', () => {

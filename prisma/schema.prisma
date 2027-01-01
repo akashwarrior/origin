@@ -227,10 +227,10 @@ model ChatMessage {
   id           String          @id @default(cuid())
   threadId     String
   role         ChatMessageRole
-  /// Ordered UI message parts, validated in application code.
+  /// Visible chat parts and summaries of expandable runs.
   parts        Json
-  /// The assistant turn as Responses API items, for replay (reasoning, tool calls and outputs).
-  modelParts   Json?
+  /// Model messages for replay, encoded as Base64 of Brotli-compressed JSON.
+  modelParts   String?
   /// The turn context sent just before this message (date, machine, repositories), so later turns
   /// resend the same history and the provider's cache still holds. Server-only.
   modelContext String?
@@ -264,8 +264,8 @@ model ChatRun {
   responseMessageId String?
   /// What the person sent, so a failed or stopped run can be retried.
   submission        Json?
-  /// Failed runs have no committed assistant message to read their activity from.
-  failedActivity    Json?
+  /// The steps shown when the user expands this run, including failed and stopped runs.
+  activity          Json?
   error             String?
   leaseExpiresAt    DateTime?
   stopRequestedAt   DateTime?
@@ -288,8 +288,8 @@ model ChatRun {
 model ContextCheckpoint {
   threadId           String   @id
   throughMessageId   String   @unique
-  /// The compacted prefix plus any exact tail created after compaction in the same run.
-  checkpointMessages Json
+  /// Compacted prefix and subsequent messages, encoded like ChatMessage.modelParts.
+  checkpointMessages String
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 

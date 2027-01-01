@@ -1,8 +1,11 @@
 'use client';
 
+import type { LucideIcon } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
-import { type LucideIcon } from 'lucide-react';
+import { type ReactNode, useMemo, useState } from 'react';
+
+import type { PublishedPullRequest } from '@/ai/message/data-part';
+import { isActive } from '@/components/chat/subagents';
 import {
   CircleCheckIcon,
   CircleDashedIcon,
@@ -12,10 +15,7 @@ import {
   ListChecksIcon,
   MoonIcon,
 } from '@/components/common/contour';
-
-import { isActive } from '@/components/chat/subagents';
 import { orbSeed, SubagentDots } from '@/components/common/glyphs';
-import type { PublishedPullRequest } from '@/ai/message/data-part';
 import {
   machineLabels,
   SessionStatusIcon,
@@ -24,7 +24,6 @@ import {
 import { LoadingLines, Placeholder } from '@/components/common/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { DiffLines, FilePatch } from '@/components/session/file-patch';
 import {
   Item,
   ItemActions,
@@ -51,6 +50,8 @@ import type {
   SessionDetails,
 } from '@/lib/sessions/session-types';
 import { cn } from '@/lib/utils';
+
+import { DiffLines, FilePatch } from './file-patch';
 
 export function MachineUnavailable({
   session,
@@ -214,13 +215,13 @@ function RepoChanges({
 
 export function ChangesTab({
   session,
-  active: enabled,
+  active,
 }: {
   session: SessionDetails;
   active: boolean;
 }) {
   const running = session.machineState === 'RUNNING';
-  const diff = useSessionDiff(session.id, running && enabled);
+  const diff = useSessionDiff(session.id, running && active);
   if (!running) {
     return <MachineUnavailable session={session} icon={FileDiffIcon} />;
   }
@@ -256,7 +257,7 @@ export function ChangesTab({
             id={session.id}
             key={repo.repo}
             repo={repo}
-            enabled={enabled}
+            enabled={active}
           />
         ))}
         {diff.data.truncated && (
@@ -269,16 +270,14 @@ export function ChangesTab({
   );
 }
 
-/* Progress: what the agent is doing now, its plan, and what it has done so far */
-
 function Section({
   title,
   aside,
   children,
 }: {
   title: string;
-  aside?: React.ReactNode;
-  children: React.ReactNode;
+  aside?: ReactNode;
+  children: ReactNode;
 }) {
   return (
     <section className="flex flex-col gap-2">
@@ -340,9 +339,9 @@ function PlanList({ plan }: { plan: PlanItem[] }) {
   );
 }
 
-export type WorkspaceSession = SessionDetails & {
+export interface WorkspaceSession extends SessionDetails {
   pullRequests: PublishedPullRequest[];
-};
+}
 
 export function ProgressView({
   session,
@@ -356,11 +355,19 @@ export function ProgressView({
   const running = session.machineState === 'RUNNING';
   const diff = useSessionDiff(session.id, active && running);
   const subagents = session.subagents.filter(isActive);
-  const changes = (diff.data?.repos ?? []).map(repo => ({
-    repo,
-    added: repo.files.reduce((total, file) => total + file.added, 0),
-    removed: repo.files.reduce((total, file) => total + file.removed, 0),
-  }));
+  const changes = useMemo(
+    () =>
+      (diff.data?.repos ?? []).map(repo => {
+        let added = 0;
+        let removed = 0;
+        for (const file of repo.files) {
+          added += file.added;
+          removed += file.removed;
+        }
+        return { repo, added, removed };
+      }),
+    [diff.data],
+  );
   const working = subagents.length > 0;
   const empty =
     !session.plan?.length &&
@@ -422,7 +429,8 @@ export function ProgressView({
                     <button
                       type="button"
                       onClick={() =>
-                        onOpenTab('subagent', {
+                        onOpenTab({
+                          kind: 'subagent',
                           threadId: agent.threadId,
                           title: agent.name,
                         })
@@ -465,7 +473,7 @@ export function ProgressView({
                   render={
                     <button
                       type="button"
-                      onClick={() => onOpenTab('changes')}
+                      onClick={() => onOpenTab({ kind: 'changes' })}
                     />
                   }
                 >
@@ -498,12 +506,9 @@ export function ProgressView({
           <Section title="Pull requests">
             <ItemGroup className="gap-0.5">
               {session.pullRequests.map(pr => {
+                const href = pullRequestPath(pr);
                 return (
-                  <Item
-                    key={pullRequestPath(pr)}
-                    size="xs"
-                    render={<Link href={pullRequestPath(pr)} />}
-                  >
+                  <Item key={href} size="xs" render={<Link href={href} />}>
                     <ItemMedia>
                       <GitPullRequestIcon className="size-4" />
                     </ItemMedia>

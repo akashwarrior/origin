@@ -15,8 +15,15 @@ import agentPrompt from '@/ai/prompts/agent';
 const GUIDANCE_FILES = ['AGENTS.md', 'CLAUDE.md'];
 const SEPARATOR = '\u001e';
 
-type Repository = { path: string; fullName: string | null };
-type GuidanceFile = { path: string; content: string; truncated: boolean };
+interface Repository {
+  path: string;
+  fullName: string | null;
+}
+interface GuidanceFile {
+  path: string;
+  content: string;
+  truncated: boolean;
+}
 
 /** "owner/name" from a GitHub remote URL. */
 export function repositoryName(remote: string) {

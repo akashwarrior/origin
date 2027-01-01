@@ -1,8 +1,24 @@
 'use client';
 
 import Image from 'next/image';
-import { atom, useAtom } from 'jotai';
-import * as React from 'react';
+import { atom, useAtomValue, useSetAtom } from 'jotai';
+import {
+  type ComponentProps,
+  type ComponentType,
+  type ReactNode,
+  type RefObject,
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   ArrowUpIcon,
   FileTextIcon,
@@ -13,14 +29,13 @@ import {
   SquareIcon,
   XIcon,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
 
 import type { ReplyTo } from '@/ai/message/metadata';
-import {
-  CHAT_ATTACHMENT_ACCEPT,
-  MAX_CHAT_ATTACHMENTS_SIZE,
-} from '@/lib/assets';
+import { useHydrated } from '@/hooks/use-hydrated';
+import { CHAT_ATTACHMENT_ACCEPT } from '@/lib/assets';
 import { morphHeight } from '@/lib/motion';
+import { MAX_CHAT_BATCH } from '@/lib/project-chat/protocol';
+import { cn, randomUuid } from '@/lib/utils';
 
 import {
   Attachment,
@@ -33,7 +48,7 @@ import {
   AttachmentTitle,
   AttachmentTrigger,
 } from '@/components/ui/attachment';
-import { Keys } from '@/components/common/tooltip-button';
+import { Shortcut, TooltipButton } from '@/components/common/tooltip-button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Button } from '@/components/ui/button';
 import {
@@ -51,15 +66,11 @@ import {
   CommandItem,
   CommandList,
 } from '@/components/ui/command';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
 
 import { haptic } from './haptics';
 import { formatBytes, insertText, isComposing } from './text';
 import {
+  uploadError,
   usePromptFiles,
   type PromptFile,
   type PromptFileOptions,
@@ -67,42 +78,65 @@ import {
 
 type PromptStatus = 'ready' | 'submitted' | 'streaming' | 'error';
 
-type PromptMessage = {
+export interface PromptMessage {
   text: string;
   files: PromptFile[];
   replyTo?: ReplyTo;
-};
+}
 
-type QueuedMessage = PromptMessage & { id: string; failed?: boolean };
+interface QueuedMessage extends PromptMessage {
+  id: string;
+  failed?: boolean;
+}
 
 // A side chat can be closed and reopened while its messages are waiting.
 const queuesAtom = atom<Record<string, QueuedMessage[]>>({});
 const emptyQueue: QueuedMessage[] = [];
 
-/**
- * A `/` command. Typing `/` at the start of the message lists them; sending `/name args` runs `run`
- * instead of sending, or sends what `expand` makes of the arguments.
- */
-type PromptCommand = {
-  name: string;
-  description: string;
-  icon?: React.ComponentType<{ className?: string }>;
-  /** What goes after the name, shown in the menu ("question"); without one, picking it runs it at once. */
-  argument?: string;
-  run?: (args: string) => void;
-  expand?: (args: string) => string;
-};
+function usePromptQueue(key: string) {
+  const queueAtom = useMemo(
+    () => atom(get => get(queuesAtom)[key] ?? emptyQueue),
+    [key],
+  );
+  const queue = useAtomValue(queueAtom);
+  const setQueues = useSetAtom(queuesAtom);
 
-/** The command a message starts with, and the text after it. */
-function matchCommand(commands: PromptCommand[] | undefined, text: string) {
-  const match = commands?.length
-    ? text.match(/^\/([\w-]+)(?:\s+([\s\S]*))?$/)
-    : null;
-  const command = match && commands!.find(entry => entry.name === match[1]);
-  return command ? { command, args: match![2]?.trim() ?? '' } : null;
+  function setQueue(update: (items: QueuedMessage[]) => QueuedMessage[]) {
+    setQueues(current => {
+      const next = { ...current };
+      const items = update(current[key] ?? emptyQueue);
+      if (items.length) {
+        next[key] = items;
+      } else {
+        delete next[key];
+      }
+      return next;
+    });
+  }
+
+  return { queue, setQueue };
 }
 
-// Chat keeps the original controls. Other composers can supply their own artwork.
+export interface PromptCommand {
+  name: string;
+  description: string;
+  icon: ComponentType<{ className?: string }>;
+  acceptsArgs?: boolean;
+  run: (args: string) => void;
+}
+
+function matchCommand(commands: PromptCommand[], text: string) {
+  const match = text.match(/^\/([\w-]+)(?:\s+(.*))?$/s);
+  if (!match) {
+    return;
+  }
+  const [, name, args = ''] = match;
+  const command = commands.find(entry => entry.name === name);
+  return command && (!args || command.acceptsArgs)
+    ? { command, args }
+    : undefined;
+}
+
 const chatIcons = {
   ArrowUpIcon,
   FileTextIcon,
@@ -114,26 +148,24 @@ const chatIcons = {
   XIcon,
 };
 
-/** Longer pastes become a text attachment instead of filling the field. */
 const PASTE_LIMIT = 5000;
 
-type PromptInputContextValue = {
+interface PromptInputContextValue {
   icons: typeof chatIcons;
   text: string;
   setText: (value: string) => void;
-  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
-  groupRef: React.RefObject<HTMLDivElement | null>;
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  groupRef: RefObject<HTMLDivElement | null>;
   busy: boolean;
   disabled: boolean;
-  maxLength?: number;
-  files: PromptFile[];
-  addFiles: (files: File[], extra?: { pasted?: string }) => void;
-  removeFile: (id: string) => void;
-  retryFile: (id: string) => void;
+  maxLength: number;
+  attachments: ReturnType<typeof usePromptFiles>;
   openFileDialog: () => void;
   queue: QueuedMessage[];
   removeQueued: (id: string) => void;
-  sendQueuedNow: (id: string) => void;
+  sendQueuedNow: () => void;
+  queueError: string | null;
+  queueFailed: boolean;
   submit: () => void;
   stop?: () => void;
   dragging: boolean;
@@ -143,45 +175,30 @@ type PromptInputContextValue = {
   coarse: boolean;
   canSubmit: boolean;
   blockedReason: string | null;
-  commands?: PromptCommand[];
-  /** Runs a command now (picked from the menu without arguments, or sent). */
+  commands: PromptCommand[];
   runCommand: (command: PromptCommand, args: string) => void;
-};
+}
 
-const PromptInputContext = React.createContext<PromptInputContextValue | null>(
-  null,
-);
+const PromptInputContext = createContext<PromptInputContextValue | null>(null);
 
-function usePromptInput(part = 'usePromptInput') {
-  const context = React.useContext(PromptInputContext);
+export function usePromptInput(part: string) {
+  const context = useContext(PromptInputContext);
   if (!context) {
     throw new Error(`${part} must be used within <PromptInput>.`);
   }
   return context;
 }
 
+const coarsePointer =
+  typeof window === 'undefined' ? null : window.matchMedia('(pointer: coarse)');
+
 function subscribeCoarse(callback: () => void) {
-  if (typeof window.matchMedia !== 'function') {
-    return () => {};
-  }
-  const query = window.matchMedia('(pointer: coarse)');
-  query.addEventListener('change', callback);
-  return () => query.removeEventListener('change', callback);
+  coarsePointer?.addEventListener('change', callback);
+  return () => coarsePointer?.removeEventListener('change', callback);
 }
 
 function readCoarse() {
-  return (
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(pointer: coarse)').matches
-  );
-}
-
-function useCoarsePointer() {
-  return React.useSyncExternalStore(subscribeCoarse, readCoarse, () => false);
-}
-
-function hasFiles(event: DragEvent | React.DragEvent) {
-  return Array.from(event.dataTransfer?.types ?? []).includes('Files');
+  return coarsePointer?.matches ?? false;
 }
 
 function readDraft(key: string) {
@@ -203,9 +220,12 @@ function writeDraft(key: string, value: string) {
 }
 
 function usePromptDraft(key: string) {
-  const [text, update] = React.useState('');
-  const pending = React.useRef<{ timer: number; value: string } | null>(null);
-  const flush = React.useCallback(() => {
+  const hydrated = useHydrated();
+  const [text, update] = useState(() =>
+    typeof window === 'undefined' ? '' : readDraft(key),
+  );
+  const pending = useRef<{ timer: number; value: string } | null>(null);
+  const flush = useCallback(() => {
     if (!pending.current) {
       return;
     }
@@ -214,54 +234,44 @@ function usePromptDraft(key: string) {
     pending.current = null;
   }, [key]);
 
-  React.useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage is only available after hydration.
-    update(readDraft(key));
+  useEffect(() => {
     window.addEventListener('pagehide', flush);
     return () => {
       window.removeEventListener('pagehide', flush);
       flush();
     };
-  }, [key, flush]);
+  }, [flush]);
 
-  const setText = React.useCallback(
-    (value: string) => {
-      update(value);
-      window.clearTimeout(pending.current?.timer);
-      if (value) {
-        pending.current = { value, timer: window.setTimeout(flush, 400) };
-      } else {
-        pending.current = null;
-        writeDraft(key, '');
-      }
-    },
-    [key, flush],
-  );
+  function setText(value: string) {
+    update(value);
+    window.clearTimeout(pending.current?.timer);
+    if (value) {
+      pending.current = { value, timer: window.setTimeout(flush, 400) };
+    } else {
+      pending.current = null;
+      writeDraft(key, '');
+    }
+  }
 
-  return [text, setText] as const;
+  return { text: hydrated ? text : '', setText };
 }
 
-let queued = 0;
+interface PromptInputProps extends PromptFileOptions {
+  children: ReactNode;
+  onSubmit: (messages: PromptMessage[]) => Promise<void>;
+  icons?: typeof chatIcons;
+  status?: PromptStatus;
+  onStop?: () => void;
+  maxLength: number;
+  draftKey: string;
+  globalDrop?: boolean;
+  disabled?: boolean;
+  commands?: PromptCommand[];
+  replyTo?: ReplyTo | null;
+  setReplyTo?: (reply: ReplyTo | null) => void;
+}
 
-type PromptInputProps = Omit<
-  React.ComponentProps<'form'>,
-  'onSubmit' | 'value'
-> &
-  Omit<PromptFileOptions, 'onReject'> & {
-    onSubmit: (message: PromptMessage) => Promise<void>;
-    icons?: typeof chatIcons;
-    status?: PromptStatus;
-    onStop?: () => void;
-    maxLength?: number;
-    draftKey: string;
-    globalDrop?: boolean;
-    disabled?: boolean;
-    commands?: PromptCommand[];
-    replyTo?: ReplyTo | null;
-    setReplyTo?: (reply: ReplyTo | null) => void;
-  };
-
-function PromptInput({
+export function PromptInput({
   icons = chatIcons,
   onSubmit,
   status = 'ready',
@@ -270,164 +280,126 @@ function PromptInput({
   draftKey,
   globalDrop = false,
   disabled = false,
-  commands,
+  commands = [],
   replyTo,
   setReplyTo,
   maxFiles,
   maxFileSize,
   upload,
-  className,
   children,
-  ...props
 }: PromptInputProps) {
-  const [text, setText] = usePromptDraft(draftKey);
-  const coarse = useCoarsePointer();
-  const [queues, setQueues] = useAtom(queuesAtom);
-  const queue = queues[draftKey] ?? emptyQueue;
-  const setQueue = React.useCallback(
-    (update: (list: QueuedMessage[]) => QueuedMessage[]) => {
-      setQueues(current => {
-        const next = { ...current };
-        const list = update(current[draftKey] ?? emptyQueue);
-        if (list.length) {
-          next[draftKey] = list;
-        } else {
-          delete next[draftKey];
-        }
-        return next;
-      });
-    },
-    [draftKey, setQueues],
-  );
-  const [dragging, setDragging] = React.useState(false);
-  const [announcement, setAnnouncement] = React.useState('');
-  const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
-  const groupRef = React.useRef<HTMLDivElement | null>(null);
-  const inputRef = React.useRef<HTMLInputElement>(null);
-  const dragDepth = React.useRef(0);
-  const hintId = React.useId();
+  const { text, setText } = usePromptDraft(draftKey);
+  const coarse = useSyncExternalStore(subscribeCoarse, readCoarse, () => false);
+  const { queue, setQueue } = usePromptQueue(draftKey);
+
+  const [dragging, setDragging] = useState(false);
+  const [announcement, setAnnouncement] = useState('');
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const groupRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const hintId = useId();
   const busy = status === 'submitted' || status === 'streaming';
 
-  const announce = React.useCallback((message: string) => {
+  function announce(message: string) {
     setAnnouncement(current => (current === message ? `${message} ` : message));
-  }, []);
+  }
 
-  const files = usePromptFiles({
+  const attachments = usePromptFiles({
     maxFiles,
     maxFileSize,
     upload,
-    onReject: (file, reason) =>
-      announce(`${file.name || 'File'} not added. ${reason}.`),
+    announce,
   });
-
-  const addFiles = React.useCallback(
-    (incoming: File[], extra?: { pasted?: string }) => {
-      if (incoming.length === 0) {
-        return;
-      }
-      const { accepted } = files.add(incoming, extra);
-      if (accepted.length > 0) {
-        announce(
-          extra?.pasted !== undefined
-            ? 'Long paste added as an attachment'
-            : `${accepted.length} ${accepted.length === 1 ? 'file' : 'files'} attached`,
-        );
-      }
-    },
-    [files, announce],
-  );
-
-  const currentReply = React.useRef(replyTo);
-  React.useLayoutEffect(() => {
+  const currentReply = useRef(replyTo);
+  useLayoutEffect(() => {
     currentReply.current = replyTo;
   }, [replyTo]);
 
-  const delivering = React.useRef(false);
-  const deliver = React.useCallback(
-    async (message: PromptMessage) => {
-      delivering.current = true;
-      announce('Sending message');
-      try {
-        await onSubmit(message);
-        announce('Message sent');
-        haptic('success');
-      } catch {
-        // Keep edits made while this message was in flight separate from a rejected reply.
-        const field = textareaRef.current;
-        if (
-          field &&
-          !field.value &&
-          !currentReply.current &&
-          files.restore(message.files)
-        ) {
-          setText(message.text);
-          setReplyTo?.(message.replyTo ?? null);
-          announce('Couldn’t send. Your message is back in the box.');
-        } else if (onStop) {
-          const item = { ...message, id: `queued-${++queued}`, failed: true };
-          setQueue(list => [item, ...list]);
-          announce('Couldn’t send. Retry the message above your draft.');
-        } else {
-          writeDraft(draftKey, message.text);
-        }
-      } finally {
-        delivering.current = false;
+  const delivering = useRef(false);
+  async function deliver(input: PromptMessage | QueuedMessage[]) {
+    delivering.current = true;
+    announce('Sending message');
+    try {
+      await onSubmit(Array.isArray(input) ? input : [input]);
+    } catch {
+      if (Array.isArray(input)) {
+        const failed = input.map(item => ({ ...item, failed: true }));
+        setQueue(list => [...failed, ...list]);
+        announce('Couldn’t send. Your messages are still queued.');
+        return;
       }
-    },
-    [
-      announce,
-      draftKey,
-      files,
-      onStop,
-      onSubmit,
-      setQueue,
-      setReplyTo,
-      setText,
-    ],
-  );
+      const message = input;
+      const field = textareaRef.current;
+      if (
+        field &&
+        !field.value &&
+        !currentReply.current &&
+        attachments.restore(message.files)
+      ) {
+        setText(message.text);
+        setReplyTo?.(message.replyTo ?? null);
+        announce('Couldn’t send. Your message is back in the box.');
+      } else if (onStop) {
+        const item = { ...message, id: randomUuid(), failed: true };
+        setQueue(list => [item, ...list]);
+        announce('Couldn’t send. Retry the message above your draft.');
+      } else {
+        writeDraft(draftKey, message.text);
+      }
+      return;
+    } finally {
+      delivering.current = false;
+    }
+    announce('Message sent');
+    haptic('success');
+  }
 
-  // Once the reply finishes, the next queued message goes out.
-  React.useEffect(() => {
-    const first = queue[0];
-    if (busy || disabled || delivering.current || !first || first.failed) {
+  const queueFailed = queue.some(item => item.failed);
+  const queueError = useMemo(() => {
+    if (!queue.length) {
+      return null;
+    }
+    if (queue.length > MAX_CHAT_BATCH) {
+      return `Send up to ${MAX_CHAT_BATCH} messages at once.`;
+    }
+    const files = queue.flatMap(item => item.files);
+    if (files.length > maxFiles) {
+      return `Queued messages can include up to ${maxFiles} files in total.`;
+    }
+    return uploadError(files);
+  }, [queue, maxFiles]);
+
+  const sendQueue = useEffectEvent(() => {
+    if (delivering.current) {
       return;
     }
-    setQueue(list => list.filter(item => item.id !== first.id));
-    void deliver(first);
-  }, [busy, disabled, queue, setQueue, deliver]);
+    const batch = new Set(queue);
+    setQueue(list => list.filter(item => !batch.has(item)));
+    void deliver(queue);
+  });
 
-  const uploading = files.files.some(file => file.state === 'uploading');
-  const failed = files.files.some(
-    file => file.state === 'error' && file.retryable,
-  );
-  const ready = files.files.filter(file => file.state === 'done');
-  const over = maxLength !== undefined && text.length > maxLength;
-  const empty = !text.trim() && ready.length === 0;
-  const attachmentError =
-    ready.reduce((sum, entry) => sum + entry.size, 0) >
-    MAX_CHAT_ATTACHMENTS_SIZE
-      ? `Attachments can add up to ${formatBytes(MAX_CHAT_ATTACHMENTS_SIZE)}`
-      : null;
-  const blockedReason = over
-    ? `Your message is over ${maxLength!.toLocaleString()} characters`
-    : uploading
-      ? 'Waiting for files to finish uploading'
-      : failed
-        ? 'Retry or remove the files that didn’t upload'
-        : attachmentError;
-  const canSubmit = !disabled && !empty && !blockedReason;
+  useEffect(() => {
+    if (!busy && !disabled && queue.length && !queueError && !queueFailed) {
+      sendQueue();
+    }
+  }, [busy, disabled, queue, queueError, queueFailed]);
 
-  // A command runs whether or not the agent is busy (a side question doesn't wait).
-  const runCommand = React.useCallback(
-    (command: PromptCommand, args: string) => {
-      setText('');
-      command.run?.(args);
-      textareaRef.current?.focus();
-    },
-    [setText],
-  );
+  const trimmed = text.trim();
+  const blockedReason =
+    text.length > maxLength
+      ? `Your message is over ${maxLength.toLocaleString()} characters`
+      : attachments.blockedReason;
+  const canSubmit =
+    !disabled && !blockedReason && (trimmed.length > 0 || attachments.hasReady);
 
-  const submit = React.useCallback(() => {
+  function runCommand(command: PromptCommand, args: string) {
+    setText('');
+    command.run(args);
+    textareaRef.current?.focus();
+  }
+
+  function submit() {
     const field = textareaRef.current;
     if (!canSubmit || (!busy && delivering.current)) {
       field?.focus();
@@ -436,124 +408,97 @@ function PromptInput({
       }
       return;
     }
-    haptic('tap');
-    const invoked = matchCommand(commands, text.trim());
-    if (invoked?.command.run) {
+    haptic();
+    const invoked = matchCommand(commands, trimmed);
+    if (invoked) {
       runCommand(invoked.command, invoked.args);
       return;
     }
     const message: PromptMessage = {
-      text:
-        invoked?.command.expand && invoked.args
-          ? invoked.command.expand(invoked.args)
-          : text.trim(),
-      files: files.take(),
+      text: trimmed,
+      files: attachments.take(),
       replyTo: replyTo ?? undefined,
     };
     setReplyTo?.(null);
     setText('');
     if (busy) {
-      const item = { ...message, id: `queued-${++queued}` };
+      const item = { ...message, id: randomUuid() };
       setQueue(list => [...list, item]);
       announce('Message queued. It sends when the reply finishes.');
     } else {
       void deliver(message);
     }
     field?.focus();
-  }, [
-    canSubmit,
-    blockedReason,
-    commands,
-    runCommand,
-    text,
-    files,
-    busy,
-    setText,
-    deliver,
-    announce,
-    setQueue,
-    replyTo,
-    setReplyTo,
-  ]);
+  }
 
-  const stop = React.useMemo(
-    () =>
-      onStop
-        ? () => {
-            haptic('tap');
-            onStop();
-            announce('Stop requested');
-            textareaRef.current?.focus();
-          }
-        : undefined,
-    [onStop, announce],
-  );
+  function stop() {
+    haptic();
+    onStop?.();
+    announce('Stop requested');
+    textareaRef.current?.focus();
+  }
 
-  const sendQueuedNow = React.useCallback(
-    (id: string) => {
-      setQueue(list => {
-        const item = list.find(entry => entry.id === id);
-        return item
-          ? [
-              { ...item, failed: false },
-              ...list.filter(entry => entry.id !== id),
-            ]
-          : list;
-      });
-      if (busy) {
-        onStop?.();
-      }
-    },
-    [busy, onStop, setQueue],
-  );
+  function removeQueued(id: string) {
+    setQueue(list => list.filter(item => item.id !== id));
+  }
 
-  React.useEffect(() => {
-    if (!globalDrop || disabled) {
+  function sendQueuedNow() {
+    if (queueFailed) {
+      setQueue(list =>
+        list.map(item => (item.failed ? { ...item, failed: false } : item)),
+      );
+    }
+    if (busy) {
+      onStop?.();
+    }
+  }
+
+  const dropFiles = useEffectEvent((files: FileList) => {
+    attachments.add(Array.from(files));
+    textareaRef.current?.focus();
+  });
+
+  useEffect(() => {
+    const target = globalDrop ? window : formRef.current;
+    if (!target) {
       return;
     }
     let depth = 0;
-    const enter = (event: DragEvent) => {
-      if (!hasFiles(event)) {
-        return;
-      }
-      depth++;
-      setDragging(true);
-    };
-    const over = (event: DragEvent) => {
-      if (hasFiles(event)) {
-        event.preventDefault();
-      }
-    };
-    const leave = (event: DragEvent) => {
-      if (!hasFiles(event)) {
-        return;
-      }
-      depth = Math.max(0, depth - 1);
-      if (depth === 0) {
-        setDragging(false);
-      }
-    };
-    const drop = (event: DragEvent) => {
-      if (!hasFiles(event)) {
+    function handleDrag(event: Event) {
+      if (
+        !(event instanceof DragEvent) ||
+        !event.dataTransfer?.types.includes('Files')
+      ) {
         return;
       }
       event.preventDefault();
-      depth = 0;
-      setDragging(false);
-      addFiles(Array.from(event.dataTransfer?.files ?? []));
-      textareaRef.current?.focus();
-    };
-    window.addEventListener('dragenter', enter);
-    window.addEventListener('dragover', over);
-    window.addEventListener('dragleave', leave);
-    window.addEventListener('drop', drop);
-    return () => {
-      window.removeEventListener('dragenter', enter);
-      window.removeEventListener('dragover', over);
-      window.removeEventListener('dragleave', leave);
-      window.removeEventListener('drop', drop);
-    };
-  }, [globalDrop, disabled, addFiles]);
+      if (disabled) {
+        return;
+      }
+      switch (event.type) {
+        case 'dragenter':
+          depth++;
+          setDragging(true);
+          break;
+        case 'dragleave':
+          depth = Math.max(0, depth - 1);
+          if (!depth) {
+            setDragging(false);
+          }
+          break;
+        case 'drop':
+          depth = 0;
+          setDragging(false);
+          dropFiles(event.dataTransfer.files);
+          break;
+      }
+    }
+    const controller = new AbortController();
+    for (const name of ['dragenter', 'dragover', 'dragleave', 'drop']) {
+      target.addEventListener(name, handleDrag, { signal: controller.signal });
+    }
+    return () => controller.abort();
+  }, [globalDrop, disabled]);
 
   const context: PromptInputContextValue = {
     icons,
@@ -564,16 +509,15 @@ function PromptInput({
     busy,
     disabled,
     maxLength,
-    files: files.files,
-    addFiles,
-    removeFile: files.remove,
-    retryFile: files.retry,
+    attachments,
     openFileDialog: () => inputRef.current?.click(),
     queue,
-    removeQueued: id => setQueue(list => list.filter(item => item.id !== id)),
+    removeQueued,
     sendQueuedNow,
+    queueError,
+    queueFailed,
     submit,
-    stop,
+    stop: onStop ? stop : undefined,
     dragging,
     globalDrop,
     announce,
@@ -586,50 +530,16 @@ function PromptInput({
   };
 
   return (
-    <PromptInputContext.Provider value={context}>
+    <PromptInputContext value={context}>
       <form
+        ref={formRef}
         data-slot="prompt-input"
         data-status={status}
-        className={cn(
-          'relative flex min-w-0 flex-col gap-2 [--composer-radius:var(--radius-xl)] [--composer-radius-inner:calc(var(--composer-radius)-1px)] [--composer-radius-outer:calc(var(--composer-radius)+--spacing(1.5))]',
-          className,
-        )}
+        className="relative flex min-w-0 flex-col gap-2 [--composer-radius:var(--radius-xl)] [--composer-radius-inner:calc(var(--composer-radius)-1px)] [--composer-radius-outer:calc(var(--composer-radius)+--spacing(1.5))]"
         onSubmit={event => {
           event.preventDefault();
           submit();
         }}
-        onDragEnter={event => {
-          if (globalDrop || disabled || !hasFiles(event)) {
-            return;
-          }
-          dragDepth.current++;
-          setDragging(true);
-        }}
-        onDragOver={event => {
-          if (!globalDrop && hasFiles(event)) {
-            event.preventDefault();
-          }
-        }}
-        onDragLeave={event => {
-          if (globalDrop || !hasFiles(event)) {
-            return;
-          }
-          dragDepth.current = Math.max(0, dragDepth.current - 1);
-          if (dragDepth.current === 0) {
-            setDragging(false);
-          }
-        }}
-        onDrop={event => {
-          if (globalDrop || disabled || !hasFiles(event)) {
-            return;
-          }
-          event.preventDefault();
-          dragDepth.current = 0;
-          setDragging(false);
-          addFiles(Array.from(event.dataTransfer.files));
-          textareaRef.current?.focus();
-        }}
-        {...props}
       >
         {children}
         <input
@@ -641,7 +551,7 @@ function PromptInput({
           aria-hidden="true"
           className="hidden"
           onChange={event => {
-            addFiles(Array.from(event.currentTarget.files ?? []));
+            attachments.add(Array.from(event.currentTarget.files ?? []));
             event.currentTarget.value = '';
             textareaRef.current?.focus();
           }}
@@ -666,33 +576,27 @@ function PromptInput({
           </div>
         ) : null}
       </form>
-    </PromptInputContext.Provider>
+    </PromptInputContext>
   );
 }
 
-function PromptInputBody({
+export function PromptInputBody({
   className,
   children,
-  onMouseDown,
-  ...props
-}: React.ComponentProps<'div'>) {
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
   const context = usePromptInput('PromptInputBody');
-  const { groupRef } = context;
-  const setRef = React.useCallback(
-    (node: HTMLDivElement | null) => {
-      groupRef.current = node;
-      const cleanup = node ? morphHeight(node) : undefined;
-      return () => {
-        groupRef.current = null;
-        cleanup?.();
-      };
-    },
+  const { groupRef, icons, textareaRef } = context;
+  useLayoutEffect(
+    () => (groupRef.current ? morphHeight(groupRef.current) : undefined),
     [groupRef],
   );
 
   return (
     <div
-      ref={setRef}
+      ref={groupRef}
       data-slot="prompt-input-body"
       data-disabled={context.disabled ? '' : undefined}
       className={cn(
@@ -700,10 +604,9 @@ function PromptInputBody({
         className,
       )}
       onMouseDown={event => {
-        onMouseDown?.(event);
-        const target = event.target as HTMLElement;
+        const target = event.target;
         if (
-          event.defaultPrevented ||
+          !(target instanceof Element) ||
           target.closest(
             'button, a, input, textarea, [role=button], [tabindex]',
           )
@@ -711,9 +614,8 @@ function PromptInputBody({
           return;
         }
         event.preventDefault();
-        context.textareaRef.current?.focus();
+        textareaRef.current?.focus();
       }}
-      {...props}
     >
       {children}
 
@@ -722,7 +624,7 @@ function PromptInputBody({
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-(--composer-radius) border-2 border-dashed border-ring bg-background/90 text-sm text-muted-foreground motion-safe:animate-in motion-safe:animation-duration-150 motion-safe:fade-in-0"
         >
-          <context.icons.PaperclipIcon className="size-4 text-foreground" />
+          <icons.PaperclipIcon className="size-4 text-foreground" />
           Drop files to attach
         </div>
       ) : null}
@@ -730,43 +632,35 @@ function PromptInputBody({
   );
 }
 
-function PromptInputTextarea({
+export function PromptInputTextarea({
   className,
   autoFocus,
-  onKeyDown,
-  onPaste,
-  ...props
-}: React.ComponentProps<'textarea'>) {
+  placeholder,
+}: Pick<
+  ComponentProps<'textarea'>,
+  'className' | 'autoFocus' | 'placeholder'
+>) {
   const context = usePromptInput('PromptInputTextarea');
   const { textareaRef, text, coarse } = context;
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (autoFocus && !readCoarse()) {
       textareaRef.current?.focus({ preventScroll: true });
     }
   }, [autoFocus, textareaRef]);
 
-  // The `/` menu: open while the message is a command name being typed, until Escape closes it.
-  const [highlight, setHighlight] = React.useState(0);
-  const [dismissed, setDismissed] = React.useState<string | null>(null);
-  const query = context.commands?.length
-    ? text.match(/^\/([\w-]*)$/)?.[1]
-    : undefined;
+  const [highlight, setHighlight] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const query =
+    dismissed !== text && text.startsWith('/')
+      ? text.slice(1).toLowerCase()
+      : null;
   const matches =
-    query === undefined || dismissed === text
+    query === null
       ? []
-      : context.commands!.filter(command =>
-          command.name.startsWith(query.toLowerCase()),
-        );
-  const active = matches[Math.min(highlight, matches.length - 1)];
-  const pick = (command: PromptCommand) => {
-    if (command.run && !command.argument) {
-      return context.runCommand(command, '');
-    }
-    context.setText(`/${command.name} `);
-    textareaRef.current?.focus();
-  };
-
+      : context.commands.filter(command => command.name.startsWith(query));
+  const index = Math.min(highlight, matches.length - 1);
+  const active = matches[index];
   return (
     <>
       {matches.length > 0 && (
@@ -775,25 +669,21 @@ function PromptInputTextarea({
           shouldFilter={false}
           className="absolute bottom-full left-0 z-20 mb-2 h-auto w-80 max-w-full rounded-lg border bg-popover p-1 shadow-md"
         >
-          <CommandList>
+          <CommandList className="max-h-[min(24rem,50dvh)]">
             <CommandGroup heading="Commands">
-              {matches.map(command => {
+              {matches.map((command, i) => {
                 const Icon = command.icon;
                 return (
                   <CommandItem
                     key={command.name}
                     value={command.name}
+                    className="cursor-pointer"
                     onMouseDown={event => event.preventDefault()}
-                    onMouseMove={() => setHighlight(matches.indexOf(command))}
-                    onSelect={() => pick(command)}
+                    onMouseMove={() => setHighlight(i)}
+                    onSelect={() => context.runCommand(command, '')}
                   >
-                    {Icon && <Icon />}
+                    <Icon />
                     <span className="shrink-0">/{command.name}</span>
-                    {command.argument && (
-                      <span className="shrink-0 text-muted-foreground">
-                        {command.argument}
-                      </span>
-                    )}
                     <span className="min-w-0 truncate text-xs text-muted-foreground">
                       {command.description}
                     </span>
@@ -816,13 +706,10 @@ function PromptInputTextarea({
         autoComplete="off"
         autoCapitalize="sentences"
         spellCheck
-        aria-label={props['aria-label'] ?? 'Message'}
+        aria-label="Message"
+        placeholder={placeholder}
         aria-describedby={context.hintId}
-        aria-invalid={
-          context.maxLength !== undefined && text.length > context.maxLength
-            ? true
-            : undefined
-        }
+        aria-invalid={text.length > context.maxLength}
         className={cn(
           'order-1 group-data-dictating/composer:invisible field-sizing-content max-h-52 min-h-9 min-w-0 flex-1 basis-full resize-none bg-transparent px-1.5 pt-1 pb-1.5 text-base text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed placeholder:line-clamp-1 placeholder:truncate',
           className,
@@ -833,65 +720,43 @@ function PromptInputTextarea({
           setDismissed(null);
         }}
         onKeyDown={event => {
-          if (matches.length > 0 && !isComposing(event.nativeEvent)) {
-            const step =
-              event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-            if (step) {
+          if (isComposing(event.nativeEvent)) {
+            return;
+          }
+          const { key, shiftKey, altKey, ctrlKey, metaKey } = event;
+          if (active) {
+            if (key === 'ArrowDown' || key === 'ArrowUp') {
               event.preventDefault();
-              setHighlight(
-                (Math.min(highlight, matches.length - 1) +
-                  step +
-                  matches.length) %
-                  matches.length,
-              );
+              const step = key === 'ArrowDown' ? 1 : -1;
+              setHighlight((index + step + matches.length) % matches.length);
               return;
             }
-            if (
-              (event.key === 'Enter' && !event.shiftKey) ||
-              event.key === 'Tab'
-            ) {
+            if ((key === 'Enter' && !shiftKey) || key === 'Tab') {
               event.preventDefault();
-              if (active) {
-                pick(active);
-              }
+              context.runCommand(active, '');
               return;
             }
-            if (event.key === 'Escape') {
+            if (key === 'Escape') {
               event.preventDefault();
               setDismissed(text);
               return;
             }
           }
-          onKeyDown?.(event);
-          if (event.defaultPrevented) {
-            return;
+          if (
+            key === 'Enter' &&
+            !shiftKey &&
+            !altKey &&
+            (!coarse || ctrlKey || metaKey)
+          ) {
+            event.preventDefault();
+            context.submit();
           }
-          if (isComposing(event.nativeEvent)) {
-            return;
-          }
-          const mod = event.metaKey || event.ctrlKey;
-          if (event.key === 'Enter') {
-            if (event.shiftKey || event.altKey) {
-              return;
-            }
-            const send = mod || !coarse;
-            if (send) {
-              event.preventDefault();
-              context.submit();
-            }
-            return;
-          }
-          if (event.key === 'Escape' && context.busy && context.stop) {
+          if (key === 'Escape' && context.busy && context.stop) {
             event.preventDefault();
             context.stop();
-            return;
           }
         }}
         onPaste={event => {
-          onPaste?.(event);
-          if (event.defaultPrevented) {
-            return;
-          }
           const data = event.clipboardData;
           const pasted = Array.from(data.files);
           const plain = data.getData('text/plain');
@@ -899,29 +764,26 @@ function PromptInputTextarea({
             if (!plain) {
               event.preventDefault();
             }
-            context.addFiles(pasted);
+            context.attachments.add(pasted);
             return;
           }
           if (plain.length > PASTE_LIMIT) {
             event.preventDefault();
-            context.addFiles(
+            context.attachments.add(
               [new File([plain], 'Pasted text.txt', { type: 'text/plain' })],
-              {
-                pasted: plain,
-              },
+              plain,
             );
           }
         }}
-        {...props}
       />
     </>
   );
 }
 
-function PromptInputTools({
+export function PromptInputTools({
   className,
   ...props
-}: React.ComponentProps<'div'>) {
+}: ComponentProps<'div'>) {
   return (
     <div
       data-slot="prompt-input-tools"
@@ -934,91 +796,69 @@ function PromptInputTools({
   );
 }
 
-function PromptInputActions({
-  className,
-  ...props
-}: React.ComponentProps<'div'>) {
+export function PromptInputActions({ children }: { children: ReactNode }) {
   return (
     <div
       data-slot="prompt-input-actions"
-      className={cn('order-3 ms-auto flex items-center gap-1', className)}
-      {...props}
-    />
+      className="order-3 ms-auto flex items-center gap-1"
+    >
+      {children}
+    </div>
   );
 }
 
-function PromptInputSubmit({ className }: { className?: string }) {
-  const context = usePromptInput('PromptInputSubmit');
-  const hasText = Boolean(context.text.trim()) || context.files.length > 0;
-  const stopping = context.busy && !hasText && Boolean(context.stop);
-  const queueing = context.busy && hasText && Boolean(context.stop);
-  const label = stopping ? 'Stop' : queueing ? 'Queue message' : 'Send message';
+export function PromptInputSubmit() {
+  const {
+    busy,
+    text,
+    attachments,
+    stop,
+    blockedReason,
+    canSubmit,
+    icons,
+    coarse,
+  } = usePromptInput('PromptInputSubmit');
+  const running = busy && !!stop;
+  const stopping = running && !text.trim() && !attachments.files.length;
+  const queueing = running && !stopping;
+  const stopHint = <Shortcut label="Stop" hotkey="escape" />;
+  const sendHint = (
+    <Shortcut
+      label={queueing ? 'Queue' : 'Send'}
+      hotkey={coarse ? 'mod+enter' : 'enter'}
+    />
+  );
 
   return (
-    <div className={cn('flex items-center gap-1', className)}>
-      {context.busy && hasText && context.stop ? (
-        <span className="flex motion-safe:animate-in motion-safe:animation-duration-150 motion-safe:fade-in-0 motion-safe:zoom-in-90">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="secondary"
-                  aria-label="Stop"
-                  onClick={context.stop}
-                  className="rounded-full"
-                />
-              }
-            >
-              <context.icons.SquareIcon className="fill-current" />
-            </TooltipTrigger>
-            <TooltipContent>
-              Stop <Keys hotkey="escape" />
-            </TooltipContent>
-          </Tooltip>
-        </span>
-      ) : null}
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type={stopping ? 'button' : 'submit'}
-              size="icon"
-              variant={stopping || context.canSubmit ? 'default' : 'secondary'}
-              aria-label={label}
-              aria-disabled={!stopping && !context.canSubmit ? true : undefined}
-              data-mode={stopping ? 'stop' : 'send'}
-              onClick={event => {
-                if (stopping) {
-                  event.preventDefault();
-                  context.stop?.();
-                }
-              }}
-              className="group/submit rounded-full"
-            />
-          }
+    <div className="flex items-center gap-1">
+      {queueing && (
+        <TooltipButton
+          size="icon"
+          variant="secondary"
+          label="Stop"
+          tooltip={stopHint}
+          onClick={stop}
+          className="rounded-full motion-safe:animate-in motion-safe:animation-duration-150 motion-safe:fade-in-0 motion-safe:zoom-in-90"
         >
-          <span className="grid *:col-start-1 *:row-start-1">
-            <context.icons.ArrowUpIcon className="transition duration-150 ease-out group-data-[mode=stop]/submit:scale-50 group-data-[mode=stop]/submit:opacity-0 motion-reduce:transition-none" />
-            <context.icons.SquareIcon className="fill-current scale-50 opacity-0 transition duration-150 ease-out group-data-[mode=stop]/submit:scale-100 group-data-[mode=stop]/submit:opacity-100 motion-reduce:transition-none" />
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>
-          {stopping ? (
-            <>
-              Stop <Keys hotkey="escape" />
-            </>
-          ) : context.blockedReason ? (
-            context.blockedReason
-          ) : (
-            <>
-              {queueing ? 'Queue' : 'Send'}{' '}
-              <Keys hotkey={context.coarse ? 'mod+enter' : 'enter'} />
-            </>
-          )}
-        </TooltipContent>
-      </Tooltip>
+          <icons.SquareIcon className="fill-current" />
+        </TooltipButton>
+      )}
+      <TooltipButton
+        type={stopping ? 'button' : 'submit'}
+        size="icon"
+        variant={stopping || canSubmit ? 'default' : 'secondary'}
+        label={stopping ? 'Stop' : queueing ? 'Queue message' : 'Send message'}
+        tooltip={stopping ? stopHint : (blockedReason ?? sendHint)}
+        aria-disabled={!stopping && !canSubmit}
+        data-mode={stopping ? 'stop' : 'send'}
+        onClick={stopping ? stop : undefined}
+        className="group/submit rounded-full"
+      >
+        <span className="grid *:col-start-1 *:row-start-1">
+          <icons.ArrowUpIcon className="transition duration-150 ease-out group-data-[mode=stop]/submit:scale-50 group-data-[mode=stop]/submit:opacity-0 motion-reduce:transition-none" />
+          <icons.SquareIcon className="fill-current scale-50 opacity-0 transition duration-150 ease-out group-data-[mode=stop]/submit:scale-100 group-data-[mode=stop]/submit:opacity-100 motion-reduce:transition-none" />
+        </span>
+      </TooltipButton>
     </div>
   );
 }
@@ -1038,21 +878,23 @@ function fileDescription(file: PromptFile) {
   return formatBytes(file.size);
 }
 
-function PromptInputAttachments({ className }: { className?: string }) {
-  const context = usePromptInput('PromptInputAttachments');
-  const [preview, setPreview] = React.useState<PromptFile | null>(null);
+export function PromptInputAttachments() {
+  const { attachments, icons, textareaRef } = usePromptInput(
+    'PromptInputAttachments',
+  );
+  const [preview, setPreview] = useState<PromptFile | null>(null);
 
-  if (context.files.length === 0) {
+  if (attachments.files.length === 0) {
     return null;
   }
 
   return (
     <div
       data-slot="prompt-input-attachments"
-      className={cn('order-first min-w-0 basis-full', className)}
+      className="order-first min-w-0 basis-full"
     >
       <AttachmentGroup className="w-full">
-        {context.files.map(file => (
+        {attachments.files.map(file => (
           <Attachment key={file.id} size="sm" state={file.state}>
             {file.pasted ? (
               <AttachmentTrigger
@@ -1073,11 +915,7 @@ function PromptInputAttachments({ className }: { className?: string }) {
               </AttachmentMedia>
             ) : (
               <AttachmentMedia>
-                {file.pasted ? (
-                  <context.icons.FileTextIcon />
-                ) : (
-                  <context.icons.PaperclipIcon />
-                )}
+                {file.pasted ? <icons.FileTextIcon /> : <icons.PaperclipIcon />}
               </AttachmentMedia>
             )}
             <AttachmentContent>
@@ -1090,19 +928,19 @@ function PromptInputAttachments({ className }: { className?: string }) {
               {file.state === 'error' && file.retryable ? (
                 <AttachmentAction
                   aria-label={`Retry ${file.name}`}
-                  onClick={() => context.retryFile(file.id)}
+                  onClick={() => attachments.retry(file.id)}
                 >
-                  <context.icons.RefreshCwIcon />
+                  <icons.RefreshCwIcon />
                 </AttachmentAction>
               ) : null}
               <AttachmentAction
                 aria-label={`Remove ${file.name}`}
                 onClick={() => {
-                  context.removeFile(file.id);
-                  context.textareaRef.current?.focus();
+                  attachments.remove(file.id);
+                  textareaRef.current?.focus();
                 }}
               >
-                <context.icons.XIcon />
+                <icons.XIcon />
               </AttachmentAction>
             </AttachmentActions>
           </Attachment>
@@ -1139,12 +977,12 @@ function PromptInputAttachments({ className }: { className?: string }) {
             </DialogClose>
             <Button
               onClick={() => {
-                const field = context.textareaRef.current;
+                const field = textareaRef.current;
                 if (!preview?.pasted || !field) {
                   return;
                 }
                 const text = preview.pasted.text;
-                context.removeFile(preview.id);
+                attachments.remove(preview.id);
                 setPreview(null);
                 requestAnimationFrame(() => insertText(field, text));
               }}
@@ -1158,64 +996,73 @@ function PromptInputAttachments({ className }: { className?: string }) {
   );
 }
 
-function PromptInputQueue({ className }: { className?: string }) {
-  const context = usePromptInput('PromptInputQueue');
-  if (context.queue.length === 0) {
+export function PromptInputQueue() {
+  const {
+    queue,
+    icons,
+    busy,
+    sendQueuedNow,
+    removeQueued,
+    queueError,
+    queueFailed,
+  } = usePromptInput('PromptInputQueue');
+  if (queue.length === 0) {
     return null;
   }
 
+  const retry = !busy && queueFailed;
+  const action = retry ? 'Retry' : 'Send now';
+  const groupAction = retry ? 'Retry all' : 'Send all now';
   return (
-    <ol
-      data-slot="prompt-input-queue"
-      aria-label="Queued messages"
-      className={cn('flex flex-col gap-1', className)}
-    >
-      {context.queue.map((item, index) => (
-        <li
-          key={item.id}
-          className="flex min-w-0 items-center gap-2 rounded-lg bg-muted/60 py-1 ps-3 pe-1 text-sm motion-safe:animate-in motion-safe:animation-duration-200 motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1"
-        >
-          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-            {index + 1}
-          </span>
-          <span className="min-w-0 flex-1 truncate">
-            {item.failed && (
-              <span className="text-destructive">Not sent · </span>
+    <>
+      <ol
+        data-slot="prompt-input-queue"
+        aria-label="Queued messages"
+        className="flex flex-col gap-1"
+      >
+        {queue.map((item, index) => (
+          <li
+            key={item.id}
+            className="flex min-w-0 items-center gap-2 rounded-lg bg-muted/60 py-1 ps-3 pe-1 text-sm motion-safe:animate-in motion-safe:animation-duration-200 motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1"
+          >
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+              {index + 1}
+            </span>
+            <span className="min-w-0 flex-1 truncate">
+              {item.failed && (
+                <span className="text-destructive">Not sent · </span>
+              )}
+              {item.text ||
+                `${item.files.length} ${item.files.length === 1 ? 'file' : 'files'}`}
+            </span>
+            {index === 0 && (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={!!queueError}
+                onClick={sendQueuedNow}
+              >
+                {queue.length === 1 ? action : groupAction}
+              </Button>
             )}
-            {item.text ||
-              `${item.files.length} ${item.files.length === 1 ? 'file' : 'files'}`}
-          </span>
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => context.sendQueuedNow(item.id)}
-          >
-            {item.failed && !context.busy ? 'Retry' : 'Send now'}
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Remove from queue"
-            onClick={() => context.removeQueued(item.id)}
-          >
-            <context.icons.XIcon />
-          </Button>
-        </li>
-      ))}
-    </ol>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              type="button"
+              aria-label="Remove from queue"
+              onClick={() => removeQueued(item.id)}
+            >
+              <icons.XIcon />
+            </Button>
+          </li>
+        ))}
+      </ol>
+      {queueError && (
+        <p role="alert" className="px-2 text-xs text-destructive">
+          {queueError}
+        </p>
+      )}
+    </>
   );
 }
-
-export {
-  PromptInput,
-  PromptInputAttachments,
-  PromptInputActions,
-  PromptInputBody,
-  PromptInputQueue,
-  PromptInputSubmit,
-  PromptInputTextarea,
-  PromptInputTools,
-  usePromptInput,
-  type PromptCommand,
-  type PromptMessage,
-};

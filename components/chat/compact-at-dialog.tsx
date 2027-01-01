@@ -24,18 +24,12 @@ import {
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 
-const grouped = (value: number) => value.toLocaleString('en-US');
+const grouped = new Intl.NumberFormat('en-US').format;
 
 type CompactAtScope =
-  /** A session's own threshold: it can also become the user's default. */
   | { kind: 'session'; onSaveAsDefault: (value: number) => void }
-  /** The user's default for sessions without their own. */
   | { kind: 'default' };
 
-/**
- * Edits a "Compact at" threshold: the context size at which the agent summarizes earlier work.
- * `onSave(null)` resets it (a session follows the user's default; the default goes back to built-in).
- */
 export function CompactAtDialog({
   open,
   onOpenChange,
@@ -47,32 +41,27 @@ export function CompactAtDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   value: number;
-  /** What resetting falls back to. */
   defaultValue: number;
   scope: CompactAtScope;
   onSave: (value: number | null) => void;
 }) {
-  const [draft, setDraft] = useState(grouped(value));
-  // Starts from the current value each time it opens.
-  const [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    if (open) {
-      setDraft(grouped(value));
-    }
-  }
-
-  const digits = draft.replace(/\D/g, '');
-  const parsed = digits ? Number(digits) : NaN;
+  const [draft, setDraft] = useState<string>();
+  const digits = draft ?? String(value);
+  const parsed = Number(digits);
   const valid = isValidCompactAt(parsed);
   const error =
     digits && !valid
       ? `Use a number from ${grouped(MIN_COMPACT_AT)} to ${grouped(MAX_COMPACT_AT)}.`
       : undefined;
-  const close = () => onOpenChange(false);
+  function changeOpen(next: boolean) {
+    if (!next) {
+      setDraft(undefined);
+    }
+    onOpenChange(next);
+  }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={changeOpen}>
       <DialogContent className="sm:max-w-md">
         <form
           className="flex flex-col gap-4"
@@ -83,7 +72,7 @@ export function CompactAtDialog({
               return;
             }
             onSave(parsed);
-            close();
+            changeOpen(false);
           }}
         >
           <DialogHeader>
@@ -105,11 +94,11 @@ export function CompactAtDialog({
               inputMode="numeric"
               autoComplete="off"
               autoFocus
-              value={draft}
+              value={digits ? grouped(parsed) : ''}
               aria-invalid={Boolean(error) || undefined}
               onChange={event => {
                 const next = event.target.value.replace(/\D/g, '').slice(0, 8);
-                setDraft(next ? grouped(Number(next)) : '');
+                setDraft(next);
               }}
             />
             {error ? (
@@ -128,13 +117,17 @@ export function CompactAtDialog({
               variant="ghost"
               onClick={() => {
                 onSave(null);
-                close();
+                changeOpen(false);
               }}
             >
               Reset to default
             </Button>
             <div className="flex flex-col-reverse gap-2 sm:flex-row">
-              <Button type="button" variant="ghost" onClick={close}>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => changeOpen(false)}
+              >
                 Cancel
               </Button>
               {scope.kind === 'session' && (
@@ -144,7 +137,7 @@ export function CompactAtDialog({
                   disabled={!valid}
                   onClick={() => {
                     scope.onSaveAsDefault(parsed);
-                    close();
+                    changeOpen(false);
                   }}
                 >
                   Save as my default

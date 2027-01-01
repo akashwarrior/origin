@@ -14,10 +14,7 @@ function clean(reply: string) {
     .slice(0, 80);
 }
 
-/**
- * Names a session from its first message, the way a person would label the task ("Fix checkout
- * flake", "Greeting"). Runs once, in the background, and only while the session is still untitled.
- */
+/** Only update the title if the user hasn't renamed the session while generation ran. */
 export async function titleSessionFromMessage(
   projectId: string,
   message: string,

@@ -4,7 +4,6 @@ import { useRef, useState } from 'react';
 
 import { DEFAULT_COMPACT_AT, MODEL_CONTEXT_WINDOW } from '@/ai/context/budget';
 import type { DataPart } from '@/ai/message/data-part';
-import { CompactAtDialog } from '@/components/chat/compact-at-dialog';
 import { Button } from '@/components/ui/button';
 import {
   Popover,
@@ -14,10 +13,11 @@ import {
 import { BRAND } from '@/lib/brand';
 import { cn } from '@/lib/utils';
 
-type ContextUsage = DataPart['context-usage'];
-type Composition = NonNullable<ContextUsage['composition']>;
+import { CompactAtDialog } from './compact-at-dialog';
 
-/** The parts of the context, in the order they're sent, each with its colour. */
+type ContextUsage = DataPart['context-usage'];
+type Composition = ContextUsage['composition'];
+
 const PARTS: Array<{
   key: keyof Composition;
   label: string;
@@ -35,15 +35,12 @@ const PARTS: Array<{
   { key: 'conversation', label: 'Conversation', className: 'bg-chart-5' },
 ];
 
-/** Where this session compacts, and how to change it (Settings holds the default). */
-type CompactionControl = {
-  /** This session's threshold, or null when it follows the default. */
+interface CompactionControl {
   value: number | null;
   defaultValue: number;
-  /** Saves this session's threshold; null follows the default again. */
   onChange: (value: number | null) => void;
   onSaveAsDefault: (value: number) => void;
-};
+}
 
 function formatTokens(tokens: number) {
   if (tokens < 1000) {
@@ -56,58 +53,8 @@ function formatTokens(tokens: number) {
   return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
 }
 
-const toPercent = (value: number) =>
-  `${Math.max(0, Math.min(100, value * 100))}%`;
+const CIRCUMFERENCE = 2 * Math.PI * 7;
 
-/** One bar, split into the parts of the context. */
-function ContextBar({
-  segments,
-}: {
-  segments: Array<{ key: string; share: number; className: string }>;
-}) {
-  const placed = segments.reduce<
-    Array<(typeof segments)[number] & { start: number }>
-  >(
-    (list, segment) => [
-      ...list,
-      {
-        ...segment,
-        start: (list.at(-1)?.start ?? 0) + (list.at(-1)?.share ?? 0),
-      },
-    ],
-    [],
-  );
-  const start = placed.reduce((total, segment) => total + segment.share, 0);
-  return (
-    <div
-      aria-hidden="true"
-      className="relative h-1.5 w-full overflow-hidden rounded-full"
-    >
-      {placed.map(segment => (
-        <span
-          key={segment.key}
-          style={{
-            insetInlineStart: toPercent(segment.start),
-            width: `calc(${toPercent(segment.share)} - 2px)`,
-          }}
-          className={cn(
-            'absolute inset-y-0 transition-all duration-300 ease-out motion-reduce:transition-none',
-            segment.className,
-          )}
-        />
-      ))}
-      <span
-        style={{ insetInlineStart: toPercent(start) }}
-        className="absolute inset-y-0 end-0 bg-muted transition-all duration-300 ease-out motion-reduce:transition-none forced-colors:border"
-      />
-    </div>
-  );
-}
-
-/**
- * How full the agent's context is, against the size at which this session compacts. The popover
- * breaks it down by what fills it and edits "Compact at".
- */
 export function ContextMeter({
   usage,
   compaction,
@@ -118,16 +65,13 @@ export function ContextMeter({
   const popupRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
-  // A step with no provider usage carries only the server's estimate: no reading until the first real step.
-  const used = usage?.breakdown ? usage.used : undefined;
+  const used = usage?.used;
   const contextWindow = usage?.window ?? MODEL_CONTEXT_WINDOW;
-  // The context never grows past the compaction threshold, so that's the scale: the session's current
-  // setting when known (a change applies from the next run), else what the run reported.
   const limit = compaction
     ? (compaction.value ?? compaction.defaultValue)
     : (usage?.limit ?? DEFAULT_COMPACT_AT);
   const share = used !== undefined && limit > 0 ? Math.min(1, used / limit) : 0;
-  const circumference = 2 * Math.PI * 7;
+  const percent = Math.round(share * 100);
   const tone =
     share >= 0.95
       ? 'text-destructive'
@@ -140,14 +84,9 @@ export function ContextMeter({
         row => row.tokens > 0,
       )
     : [];
-  const segments =
-    used !== undefined && rows.length
-      ? rows.map(row => ({
-          key: row.key,
-          share: Math.min(1, row.tokens / limit),
-          className: row.className,
-        }))
-      : [{ key: 'used', share, className: 'bg-chart-5' }];
+  const segments = rows.length
+    ? rows
+    : [{ key: 'used', tokens: used ?? 0, className: 'bg-chart-5' }];
   const threshold = (
     <span className="tabular-nums">
       <span className="font-medium text-foreground">{formatTokens(limit)}</span>
@@ -175,7 +114,7 @@ export function ContextMeter({
               )}
               aria-label={
                 used !== undefined
-                  ? `${Math.round(share * 100)}% of the way to compacting`
+                  ? `${percent}% of the way to compacting`
                   : 'Context usage'
               }
             />
@@ -205,15 +144,13 @@ export function ContextMeter({
                 r="7"
                 fill="none"
                 strokeWidth="2"
-                strokeDasharray={circumference}
-                strokeDashoffset={circumference * (1 - share)}
+                strokeDasharray={CIRCUMFERENCE}
+                strokeDashoffset={CIRCUMFERENCE * (1 - share)}
                 className="stroke-current transition-all duration-300 ease-out motion-reduce:transition-none"
               />
             )}
           </svg>
-          {used !== undefined && (
-            <span aria-hidden="true">{Math.round(share * 100)}%</span>
-          )}
+          {used !== undefined && <span aria-hidden="true">{percent}%</span>}
         </PopoverTrigger>
         <PopoverContent
           ref={popupRef}
@@ -228,11 +165,26 @@ export function ContextMeter({
               <span className="font-medium">Context</span>
               <span className="shrink-0 tabular-nums text-muted-foreground">
                 {used !== undefined
-                  ? `${formatTokens(used)} / ${formatTokens(limit)} used (${Math.round(share * 100)}%)`
+                  ? `${formatTokens(used)} / ${formatTokens(limit)} used (${percent}%)`
                   : `— / ${formatTokens(limit)}`}
               </span>
             </div>
-            <ContextBar segments={segments} />
+            <div
+              aria-hidden
+              className="flex h-1.5 overflow-hidden rounded-full"
+            >
+              {segments.map(segment => (
+                <span
+                  key={segment.key}
+                  style={{ width: `${(segment.tokens / limit) * 100}%` }}
+                  className={cn(
+                    'shrink-0 border-e-2 border-popover transition-[width] duration-300 motion-reduce:transition-none',
+                    segment.className,
+                  )}
+                />
+              ))}
+              <span className="flex-1 bg-muted forced-colors:border" />
+            </div>
             {rows.length > 0 ? (
               <table className="w-full border-separate border-spacing-0 tabular-nums">
                 <caption className="sr-only">
@@ -298,7 +250,7 @@ export function ContextMeter({
         <CompactAtDialog
           open={editing}
           onOpenChange={setEditing}
-          value={compaction.value ?? compaction.defaultValue}
+          value={limit}
           defaultValue={compaction.defaultValue}
           scope={{
             kind: 'session',

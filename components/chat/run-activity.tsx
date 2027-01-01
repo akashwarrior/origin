@@ -1,11 +1,13 @@
 'use client';
 
-import { useReducedMotionConfig } from 'motion/react';
 import { useQuery } from '@tanstack/react-query';
+import { TriangleAlertIcon } from 'lucide-react';
+import { useReducedMotionConfig } from 'motion/react';
 import { useEffect, useState, type ReactNode } from 'react';
 
-import { NumberFlow } from '@/components/ui/number-flow';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { NumberFlow } from '@/components/ui/number-flow';
 import {
   Trace,
   TraceCollapsible,
@@ -18,13 +20,12 @@ import {
 import type {
   ActivityMarker,
   ChatPart,
-  Segment,
+  RunSteps,
 } from '@/lib/project-chat/activity';
 import type { FailedChatRun } from '@/lib/project-chat/protocol';
 import { fetchJson, keys } from '@/lib/queries';
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 
-/** "12s" or "3m 4s", with each number rolling as it changes. */
 function Elapsed({ milliseconds }: { milliseconds: number }) {
   const reduceMotion = useReducedMotionConfig();
   const total = Math.max(0, Math.floor(milliseconds / 1000));
@@ -45,7 +46,6 @@ function Elapsed({ milliseconds }: { milliseconds: number }) {
   );
 }
 
-/** The time since `since`, ticking every second: only this re-renders, not the run's steps. */
 function LiveElapsed({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -55,110 +55,92 @@ function LiveElapsed({ since }: { since: number }) {
   return <Elapsed milliseconds={now - since} />;
 }
 
-/** A finished run's steps, by group; loaded once, when one of its groups is first opened. */
-function useRunGroups(projectId: string, runId: string, enabled: boolean) {
-  return useQuery({
+type RenderParts = (parts: ChatPart[]) => ReactNode;
+
+function SavedSteps({
+  projectId,
+  runId,
+  renderParts,
+}: {
+  projectId: string;
+  runId: string;
+  renderParts: RenderParts;
+}) {
+  const history = useQuery({
     queryKey: keys.agentSession(projectId, 'run', runId),
-    enabled,
+    // A saved run is immutable. Finish the fetch even if its panel closes.
     staleTime: Infinity,
-    queryFn: ({ signal }) =>
-      fetchJson<{ groups: ChatPart[][] }>(
+    queryFn: () =>
+      fetchJson<{ parts: ChatPart[] }>(
         `/api/projects/${projectId}/chat/runs/${runId}/activity`,
         'Couldn’t load run activity',
-        signal,
       ),
   });
+  if (history.isPending) {
+    return (
+      <TraceLine status="running">
+        <TraceTitle>Loading the steps</TraceTitle>
+      </TraceLine>
+    );
+  }
+  if (history.isError) {
+    return (
+      <Button
+        variant="ghost"
+        size="xs"
+        onClick={() => void history.refetch()}
+        className="w-fit"
+      >
+        <TraceLine status="error">
+          <TraceTitle>Couldn’t load the steps. Retry</TraceTitle>
+        </TraceLine>
+      </Button>
+    );
+  }
+  const { parts } = history.data;
+  return parts.length ? (
+    renderParts(parts)
+  ) : (
+    <TraceLine status="pending">
+      <TraceTitle>No saved steps</TraceTitle>
+    </TraceLine>
+  );
 }
 
-/**
- * Steps behind one trace disclosure. While they are live it is open and follows the newest step;
- * once done it closes, and the reader can toggle it either way.
- */
 function StepsDisclosure({
-  live,
   title,
   description,
   status,
-  parts,
-  loading,
-  failedToLoad,
-  onRetry,
-  onOpenChange,
-  leading,
-  renderParts,
+  children,
 }: {
-  live: boolean;
   title: string;
-  description?: ReactNode;
+  description: ReactNode;
   status?: 'running' | 'error';
-  parts?: ChatPart[];
-  loading?: boolean;
-  failedToLoad?: boolean;
-  onRetry?: () => void;
-  onOpenChange?: (open: boolean) => void;
-  leading?: ReactNode;
-  renderParts: (parts: ChatPart[]) => ReactNode;
+  children: ReactNode;
 }) {
-  const [open, setOpen] = useState<boolean>(false);
-
+  const [open, setOpen] = useState(false);
+  const live = status === 'running';
   return (
-    <TraceCollapsible
-      open={live || open}
-      onOpenChange={next => {
-        setOpen(next);
-        onOpenChange?.(next);
-      }}
-    >
+    <TraceCollapsible open={live || open} onOpenChange={setOpen}>
       <TraceCollapsibleTrigger>
         <TraceLine status={status}>
           <TraceTitle>{title}</TraceTitle>
-          {description && <TraceDescription>{description}</TraceDescription>}
+          <TraceDescription>{description}</TraceDescription>
         </TraceLine>
       </TraceCollapsibleTrigger>
-
       <TraceCollapsibleContent
         className={cn(
           'relative overflow-y-auto max-h-[40vh] flex scrollbar-thumb-accent',
           live ? 'flex-col-reverse' : 'flex-col scroll-fade',
         )}
       >
-        <Trace className="py-1 pr-2">
-          {leading}
-          {parts?.length ? (
-            renderParts(parts)
-          ) : failedToLoad ? (
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={onRetry}
-              className="w-fit"
-            >
-              <TraceLine status="error">
-                <TraceTitle>Couldn’t load the steps. Retry</TraceTitle>
-              </TraceLine>
-            </Button>
-          ) : leading && !live && !loading ? null : (
-            <TraceLine status={live || loading ? 'running' : 'pending'}>
-              <TraceTitle>
-                {live
-                  ? 'Getting started'
-                  : loading
-                    ? 'Loading the steps'
-                    : 'No saved steps'}
-              </TraceTitle>
-            </TraceLine>
-          )}
-        </Trace>
+        <Trace className="py-1 pr-2">{children}</Trace>
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );
 }
 
-/**
- * A run's steps, in one disclosure that says how long the run took. A run of a single step shows
- * that step.
- */
-export function WorkGroup({
+export function RunActivity({
   projectId,
   segment,
   run,
@@ -166,31 +148,19 @@ export function WorkGroup({
   leading,
 }: {
   projectId: string;
-  segment: Extract<Segment, { type: 'work' }>;
-  /** The run the group belongs to. */
+  segment: RunSteps;
   run?: ActivityMarker['data'];
-  renderParts: (parts: ChatPart[]) => ReactNode;
-  /** Shown before the group's own steps: the subagent reports that woke the run. */
+  renderParts: RenderParts;
   leading?: ReactNode;
 }) {
-  const [opened, setOpened] = useState(false);
-  const history = useRunGroups(
-    projectId,
-    segment.runId,
-    segment.lazy && opened,
-  );
   const live = run?.finishedAt === null;
-  if (!segment.lazy && segment.parts.length === 1 && !leading && !live) {
+  if (segment.parts?.length === 1 && !leading && !live) {
     return renderParts(segment.parts);
   }
-  const parts = segment.lazy
-    ? history.data?.groups[segment.group]
-    : segment.parts;
   const finished = run?.finishedAt ?? null;
-  const timed = segment.group === 0 && run && finished !== null;
+  const timed = run && finished !== null;
   return (
     <StepsDisclosure
-      live={live}
       title={live ? 'Working for' : timed ? 'Worked for' : 'Worked'}
       description={
         live ? (
@@ -202,18 +172,21 @@ export function WorkGroup({
         )
       }
       status={live ? 'running' : undefined}
-      parts={parts}
-      loading={segment.lazy && history.isPending}
-      failedToLoad={history.isError}
-      onRetry={() => void history.refetch()}
-      onOpenChange={open => open && setOpened(true)}
-      leading={leading}
-      renderParts={renderParts}
-    />
+    >
+      {leading}
+      {segment.parts === null ? (
+        <SavedSteps
+          projectId={projectId}
+          runId={segment.runId}
+          renderParts={renderParts}
+        />
+      ) : (
+        renderParts(segment.parts)
+      )}
+    </StepsDisclosure>
   );
 }
 
-/** A run that failed or was stopped: what it did, loaded when opened, behind "Failed after". */
 export function FailedRunActivity({
   projectId,
   run,
@@ -221,26 +194,34 @@ export function FailedRunActivity({
 }: {
   projectId: string;
   run: FailedChatRun;
-  renderParts: (parts: ChatPart[]) => ReactNode;
+  renderParts: RenderParts;
 }) {
-  const [opened, setOpened] = useState(false);
-  const history = useRunGroups(projectId, run.id, opened);
-  if (!run.steps) {
-    return null;
-  }
   const stopped = run.status === 'STOPPED';
   return (
-    <StepsDisclosure
-      live={false}
-      title={stopped ? 'Stopped after' : 'Failed after'}
-      description={<Elapsed milliseconds={run.finishedAt - run.startedAt} />}
-      status={stopped ? undefined : 'error'}
-      parts={history.data?.groups.flat()}
-      loading={history.isPending && opened}
-      failedToLoad={history.isError}
-      onRetry={() => void history.refetch()}
-      onOpenChange={open => open && setOpened(true)}
-      renderParts={renderParts}
-    />
+    <>
+      {run.steps > 0 && (
+        <div className="my-2">
+          <StepsDisclosure
+            title={stopped ? 'Stopped after' : 'Failed after'}
+            description={
+              <Elapsed milliseconds={run.finishedAt - run.startedAt} />
+            }
+            status={stopped ? undefined : 'error'}
+          >
+            <SavedSteps
+              projectId={projectId}
+              runId={run.id}
+              renderParts={renderParts}
+            />
+          </StepsDisclosure>
+        </div>
+      )}
+      {run.error && (
+        <Alert variant={stopped ? 'default' : 'destructive'} className="mb-2">
+          <TriangleAlertIcon />
+          <AlertDescription>{run.error}</AlertDescription>
+        </Alert>
+      )}
+    </>
   );
 }

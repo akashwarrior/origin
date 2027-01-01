@@ -2,6 +2,7 @@ import 'server-only';
 
 import prisma from '@/lib/prisma';
 import {
+  type ChatFilePart,
   getAssetIdFromUrl,
   getAssetUrl,
   MAX_CHAT_ATTACHMENTS,
@@ -9,32 +10,38 @@ import {
   isSupportedChatAttachmentType,
 } from '@/lib/assets';
 import { AssetStatus } from '@/generated/prisma/enums';
-import type { ProjectChatMessage } from '@/lib/project-chat/protocol';
+import { getMessageFiles } from './message';
+import type { ProjectChatMessage } from './protocol';
+
+function fileIds(files: ChatFilePart[]) {
+  const ids = files
+    .map(file => getAssetIdFromUrl(file.url))
+    .filter(id => id !== null);
+  return [...new Set(ids)];
+}
+
+export function messageAssetIds(messages: Pick<ProjectChatMessage, 'parts'>[]) {
+  return fileIds(messages.flatMap(getMessageFiles));
+}
 
 export async function normalizeSubmittedMessageAssets(
   projectId: string,
-  message: ProjectChatMessage,
-): Promise<ProjectChatMessage | null> {
-  const fileParts = message.parts.filter(part => part.type === 'file');
-  if (fileParts.length === 0) {
-    return message;
+  messages: ProjectChatMessage[],
+): Promise<ProjectChatMessage[] | null> {
+  const files = messages.flatMap(getMessageFiles);
+  if (!files.length) {
+    return messages;
   }
-  if (fileParts.length > MAX_CHAT_ATTACHMENTS) {
+  if (files.length > MAX_CHAT_ATTACHMENTS) {
     return null;
   }
-
-  const assetIds = fileParts.map(part => getAssetIdFromUrl(part.url));
-  if (
-    assetIds.some(assetId => !assetId) ||
-    new Set(assetIds).size !== assetIds.length
-  ) {
+  const ids = fileIds(files);
+  if (ids.length !== files.length) {
     return null;
   }
-
-  const trustedAssetIds = assetIds as string[];
   const assets = await prisma.asset.findMany({
     where: {
-      id: { in: trustedAssetIds },
+      id: { in: ids },
       projectId,
       status: AssetStatus.READY,
     },
@@ -47,7 +54,7 @@ export async function normalizeSubmittedMessageAssets(
   });
 
   if (
-    assets.length !== trustedAssetIds.length ||
+    assets.length !== ids.length ||
     assets.some(asset => !isSupportedChatAttachmentType(asset.mediaType)) ||
     assets.reduce((total, asset) => total + asset.size, 0) >
       MAX_CHAT_ATTACHMENTS_SIZE
@@ -55,23 +62,19 @@ export async function normalizeSubmittedMessageAssets(
     return null;
   }
 
-  const assetById = new Map(assets.map(asset => [asset.id, asset]));
-  return {
-    ...message,
-    parts: message.parts.map(part => {
-      if (part.type !== 'file') {
-        return part;
-      }
-
-      const assetId = getAssetIdFromUrl(part.url)!;
-      const asset = assetById.get(assetId)!;
-      return {
-        ...part,
-        url: getAssetUrl(asset.id),
-        filename: asset.filename,
-        mediaType: asset.mediaType,
-        size: asset.size,
-      };
+  const byUrl = new Map(
+    assets.map(({ id, filename, mediaType, size }) => {
+      const url = getAssetUrl(id);
+      return [
+        url.toLowerCase(),
+        { type: 'file' as const, url, filename, mediaType, size },
+      ];
     }),
-  };
+  );
+  return messages.map(message => ({
+    ...message,
+    parts: message.parts.map(part =>
+      part.type === 'file' ? byUrl.get(part.url.toLowerCase())! : part,
+    ),
+  }));
 }

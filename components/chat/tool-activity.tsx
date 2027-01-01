@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import {
   BotIcon,
   FilePenIcon,
@@ -14,14 +13,26 @@ import {
   SquareTerminalIcon,
   type LucideIcon,
 } from 'lucide-react';
+import Image from 'next/image';
+import Link from 'next/link';
 
 import {
-  parsePullRequestInput,
-  pullRequestPath,
-} from '@/lib/github/pull-request-review';
-import type { ChatPart } from '@/lib/project-chat/activity';
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+} from '@/components/ui/code-block';
+import {
+  TraceLine,
+  TraceIcon,
+  TraceTitle,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+} from '@/components/ui/trace';
+import { pullRequestPath } from '@/lib/github/pull-request-review';
+import { publishedPull, type ChatPart } from '@/lib/project-chat/activity';
 
-/** The agent's tools as a run's steps show them: an icon, and what the status line says while one runs. */
 export const TOOLS = {
   'tool-stopProcess': { icon: SquareIcon, doing: 'Stopping a process' },
   'tool-shell': { icon: SquareTerminalIcon, doing: 'Running a command' },
@@ -52,99 +63,106 @@ export function isToolActivityPart(part: ChatPart): part is ToolActivityPart {
   return Object.hasOwn(TOOLS, part.type);
 }
 
-function shortPath(path: unknown) {
-  return typeof path === 'string'
-    ? path.replace(/^\/workspace\//, '')
-    : 'a file';
+function shortPath(path?: string) {
+  return path?.replace(/^\/workspace\//, '') ?? 'a file';
 }
 
-export function getToolFailureMessage(part: ToolActivityPart) {
+function shortUrl(url?: string) {
+  return url?.replace(/^https?:\/\//, '').slice(0, 80) || 'a page';
+}
+
+function getToolFailureMessage(part: ToolActivityPart) {
   if (part.state === 'output-error') {
     return part.errorText;
   }
   if (part.state !== 'output-available') {
     return null;
   }
-  const output: unknown = part.output;
-  if (typeof output !== 'object' || output === null) {
-    return null;
+  const { output } = part;
+  if ('error' in output && output.error) {
+    return typeof output.error === 'string'
+      ? output.error
+      : output.error.message.split('\n').slice(-3).join('\n');
   }
-  if ('error' in output && typeof output.error === 'string') {
-    return output.error;
-  }
-  if (
-    part.type === 'tool-fetchUrl' &&
-    'status' in output &&
-    output.status === 'error' &&
-    'httpStatus' in output
-  ) {
+  if ('httpStatus' in output && output.status === 'error') {
     return `HTTP ${output.httpStatus}`;
   }
-  if (
-    'error' in output &&
-    typeof output.error === 'object' &&
-    output.error !== null &&
-    'message' in output.error &&
-    typeof output.error.message === 'string'
-  ) {
-    return output.error.message.split('\n').slice(-3).join('\n');
-  }
-  if (
-    part.type === 'tool-shell' &&
-    'exitCode' in output &&
-    output.exitCode !== 0
-  ) {
-    return 'timedOut' in output && output.timedOut
+  if ('exitCode' in output && output.exitCode !== 0) {
+    return output.timedOut
       ? 'Timed out'
-      : `Exited with code ${String(output.exitCode)}`;
+      : `Exited with code ${output.exitCode}`;
   }
   return null;
 }
 
-type StepState = 'loading' | 'complete' | 'error';
-
-/** "Reading" while it runs, "Read" once done, "Could not read" if it failed. */
-function verb(
-  state: StepState,
-  loading: string,
-  complete: string,
-  error: string,
-) {
-  return state === 'loading'
-    ? loading
-    : state === 'complete'
-      ? complete
-      : error;
+function labels(running: string, complete: string, error: string) {
+  return { running, complete, error };
 }
 
-function text(value: unknown, fallback: string) {
-  return typeof value === 'string' ? value : fallback;
-}
+const browserLabels = {
+  screenshot: labels(
+    'Taking a screenshot',
+    'Took a screenshot',
+    'Screenshot failed',
+  ),
+  snapshot: labels(
+    'Inspecting the page',
+    'Inspected the page',
+    'Could not inspect the page',
+  ),
+  run: labels(
+    'Running Playwright in the browser',
+    'Ran Playwright in the browser',
+    'Playwright script failed',
+  ),
+  console: labels(
+    'Checking browser console',
+    'Checked browser console',
+    'Could not read browser console',
+  ),
+  ports: labels(
+    'Checking active ports',
+    'Checked active ports',
+    'Could not check active ports',
+  ),
+  close: labels(
+    'Closing the browser',
+    'Closed the browser',
+    'Could not close the browser',
+  ),
+  preview: labels('Using the browser', 'Used the browser', 'Browser failed'),
+};
 
-export function getToolActivityLabel(part: ToolActivityPart, state: StepState) {
-  const input = part.input as Record<string, unknown> | undefined;
+type StepState = keyof ReturnType<typeof labels>;
+
+type InlineToolPart = Exclude<
+  ToolActivityPart,
+  { type: 'tool-subagent' | 'tool-messageSubagent' | 'tool-stopSubagent' }
+>;
+
+function getToolActivityLabel(part: InlineToolPart, state: StepState) {
+  function verb(running: string, complete: string, error: string) {
+    return labels(running, complete, error)[state];
+  }
   if (
     part.state === 'output-available' &&
     (part.type === 'tool-browser' || part.type === 'tool-readFile')
   ) {
-    const failure =
-      part.output && typeof part.output === 'object' && 'error' in part.output
-        ? part.output.error
-        : null;
+    const failure = 'error' in part.output ? part.output.error : null;
     if (typeof failure === 'object' && failure?.code === 'IMAGE_SAVE_FAILED') {
       return part.type === 'tool-browser'
         ? 'Could not save screenshot'
-        : `Could not save image ${shortPath(input?.path)}`;
+        : `Could not save image ${shortPath(part.input?.path)}`;
     }
   }
   switch (part.type) {
     case 'tool-stopProcess':
-      return `${verb(state, 'Stopping', 'Stopped', 'Could not stop')} ${text(input?.name, 'a process')}`;
+      return `${verb('Stopping', 'Stopped', 'Could not stop')} ${part.input?.name ?? 'a process'}`;
     case 'tool-shell': {
-      const command = text(input?.command, 'a command').split('\n')[0];
+      const command = part.input?.command?.split('\n', 1)[0] ?? 'a command';
       return (
         <>
-          {verb(state, 'Running', 'Ran', 'Ran')}{' '}
+          {verb('Running', 'Ran', 'Ran')}{' '}
           <code className="font-mono text-sm">
             {command.length > 120 ? `${command.slice(0, 120)}…` : command}
           </code>
@@ -152,118 +170,185 @@ export function getToolActivityLabel(part: ToolActivityPart, state: StepState) {
       );
     }
     case 'tool-readFile':
-      return `${verb(state, 'Reading', 'Read', 'Could not read')} ${shortPath(input?.path)}`;
+      return `${verb('Reading', 'Read', 'Could not read')} ${shortPath(part.input?.path)}`;
     case 'tool-editFile':
-      return `${verb(state, 'Editing', 'Edited', 'Could not edit')} ${shortPath(input?.path)}`;
+      return `${verb('Editing', 'Edited', 'Could not edit')} ${shortPath(part.input?.path)}`;
     case 'tool-writeFile':
-      return `${verb(state, 'Writing', 'Wrote', 'Could not write')} ${shortPath(input?.path)}`;
+      return `${verb('Writing', 'Wrote', 'Could not write')} ${shortPath(part.input?.path)}`;
     case 'tool-searchCode':
-      return `${verb(state, 'Searching for', 'Searched for', 'Search failed for')} ${typeof input?.pattern === 'string' ? `“${input.pattern}”` : 'code'}`;
+      return `${verb('Searching for', 'Searched for', 'Search failed for')} ${part.input?.pattern ? `“${part.input.pattern}”` : 'code'}`;
     case 'tool-findFiles':
-      return `${verb(state, 'Finding', 'Found', 'Could not find')} ${typeof input?.pattern === 'string' ? `“${input.pattern}”` : 'files'}`;
+      return `${verb('Finding', 'Found', 'Could not find')} ${part.input?.pattern ? `“${part.input.pattern}”` : 'files'}`;
     case 'tool-fetchUrl':
-      return `${verb(state, 'Reading', 'Read', 'Could not read')} ${typeof input?.url === 'string' ? input.url.replace(/^https?:\/\//, '').slice(0, 80) : 'a page'}`;
+      return `${verb('Reading', 'Read', 'Could not read')} ${shortUrl(part.input?.url)}`;
     case 'tool-remember':
-      return state === 'complete'
-        ? input?.action === 'delete'
-          ? 'Forgot a note'
-          : 'Saved a note'
-        : verb(state, 'Updating memory', '', 'Could not update memory');
+      return verb(
+        'Updating memory',
+        part.input?.action === 'delete' ? 'Forgot a note' : 'Saved a note',
+        'Could not update memory',
+      );
     case 'tool-updatePlan': {
       const progress =
-        part.state === 'output-available'
-          ? (part.output as { progress?: string } | undefined)?.progress
-          : undefined;
+        part.state === 'output-available' ? part.output.progress : undefined;
       return verb(
-        state,
         'Updating the plan',
         `Updated the plan${progress ? ` · ${progress}` : ''}`,
         'Could not update the plan',
       );
     }
     case 'tool-openPullRequest': {
-      const output =
-        part.state === 'output-available'
-          ? (part.output as { url?: string; number?: number; status?: string })
-          : null;
-      const pull =
-        state === 'complete' && output?.url
-          ? parsePullRequestInput(output.url)
-          : null;
+      const pull = publishedPull(part);
       if (pull) {
         return (
           <Link
             href={pullRequestPath(pull)}
             className="underline underline-offset-2"
           >
-            {output?.status === 'updated' ? 'Updated' : 'Opened'} pull request #
+            {pull.status === 'updated' ? 'Updated' : 'Opened'} pull request #
             {pull.number}
           </Link>
         );
       }
       return verb(
-        state,
         'Pushing and opening a pull request',
         'Published pull request',
         'Pull request failed',
       );
     }
     case 'tool-webSearch':
-      return `${verb(state, 'Searching the web for', 'Searched the web for', 'Web search failed for')} ${text(input?.query, 'the web')}`;
+      return `${verb('Searching the web for', 'Searched the web for', 'Web search failed for')} ${part.input?.query ?? 'the web'}`;
     case 'tool-browser': {
-      const action = text(input?.action, 'browse');
-      const url =
-        typeof input?.url === 'string'
-          ? input.url.replace(/^https?:\/\//, '').slice(0, 80)
-          : '';
-      switch (action) {
-        case 'open':
-          return `${verb(state, 'Opening', 'Opened', 'Could not open')} ${url || 'a page'}`;
-        case 'screenshot':
-          return verb(
-            state,
-            'Taking a screenshot',
-            'Took a screenshot',
-            'Screenshot failed',
-          );
-        case 'snapshot':
-          return verb(
-            state,
-            'Inspecting the page',
-            'Inspected the page',
-            'Could not inspect the page',
-          );
-        case 'run':
-          return verb(
-            state,
-            'Running Playwright in the browser',
-            'Ran Playwright in the browser',
-            'Playwright script failed',
-          );
-        case 'console':
-          return verb(
-            state,
-            'Checking browser console',
-            'Checked browser console',
-            'Could not read browser console',
-          );
-        case 'ports':
-          return verb(
-            state,
-            'Checking active ports',
-            'Checked active ports',
-            'Could not check active ports',
-          );
-        case 'close':
-          return verb(
-            state,
-            'Closing the browser',
-            'Closed the browser',
-            'Could not close the browser',
-          );
-        default:
-          return `${verb(state, 'Using', 'Used', 'Browser failed on')} browser (${action})`;
+      const action = part.input?.action;
+      if (action === 'open') {
+        return `${verb('Opening', 'Opened', 'Could not open')} ${shortUrl(part.input?.url)}`;
       }
+      return browserLabels[action ?? 'preview'][state];
     }
   }
+}
+
+function ShellOutput({
+  part,
+  error,
+}: {
+  part: Extract<ToolActivityPart, { type: 'tool-shell' }>;
+  error: string | null;
+}) {
+  const input = part.input;
+  const output = part.state === 'output-available' ? part.output : undefined;
+  const text = [
+    input?.command ? `$ ${input.command}` : '',
+    output && 'output' in output ? output.output.trim() : '',
+    error,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  return (
+    <CodeBlock
+      size="sm"
+      variant={error ? 'destructive' : 'default'}
+      className="max-h-72"
+    >
+      <CodeBlockActions>
+        <CodeBlockCopyButton
+          value={text}
+          aria-label="Copy shell output"
+          title="Copy shell output"
+        />
+      </CodeBlockActions>
+      <CodeBlockContent wrap className="text-xs">
+        {text}
+      </CodeBlockContent>
+    </CodeBlock>
+  );
+}
+
+function toolDetails(part: ToolActivityPart, error: string | null) {
+  if (
+    part.type === 'tool-shell' &&
+    (part.state === 'output-available' || part.state === 'output-error')
+  ) {
+    return <ShellOutput part={part} error={error} />;
+  }
+  if (error) {
+    return (
+      <div className="text-xs whitespace-pre-wrap text-destructive">
+        {error}
+      </div>
+    );
+  }
+  if (
+    part.state !== 'output-available' ||
+    (part.type !== 'tool-browser' && part.type !== 'tool-readFile')
+  ) {
+    return null;
+  }
+  const { output } = part;
+  if (!('imageUrl' in output) || !output.imageUrl) {
+    return null;
+  }
+  const alt =
+    part.type === 'tool-readFile'
+      ? `Image ${part.input.path}`
+      : 'url' in part.output && part.output.url
+        ? `Screenshot of ${part.output.url}`
+        : 'Browser screenshot';
+  return (
+    <a
+      href={output.imageUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="mt-1.5 block max-w-md overflow-hidden rounded-lg border border-border/80 bg-muted/20 shadow-xs"
+    >
+      <Image
+        src={output.imageUrl}
+        alt={alt}
+        width={
+          'width' in output && typeof output.width === 'number'
+            ? output.width
+            : 1280
+        }
+        height={
+          'height' in output && typeof output.height === 'number'
+            ? output.height
+            : 800
+        }
+        unoptimized
+        className="h-auto w-full object-contain"
+      />
+    </a>
+  );
+}
+
+export function ToolActivity({ part }: { part: InlineToolPart }) {
+  const error = getToolFailureMessage(part);
+  const state =
+    error !== null || part.state === 'output-denied'
+      ? 'error'
+      : part.state === 'output-available'
+        ? 'complete'
+        : 'running';
+  const Icon = TOOLS[part.type].icon;
+  const line = (
+    <TraceLine status={state === 'complete' ? undefined : state}>
+      <TraceIcon>
+        <Icon />
+      </TraceIcon>
+      <TraceTitle>{getToolActivityLabel(part, state)}</TraceTitle>
+    </TraceLine>
+  );
+  const details = toolDetails(part, error);
+  if (!details) {
+    return line;
+  }
+  return (
+    <TraceCollapsible>
+      <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
+      <TraceCollapsibleContent
+        className={error && part.type !== 'tool-shell' ? undefined : 'pl-3'}
+      >
+        {details}
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
+  );
 }

@@ -1,12 +1,14 @@
-import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
+import { useState } from 'react';
+
+import type { PublishedPullRequest } from '@/ai/message/data-part';
 import { ArrowUpRightIcon } from '@/components/common/contour';
 import { GitHubMark } from '@/components/common/github-mark';
 import { BrandMark } from '@/components/common/logo';
 import { PullRequestChip } from '@/components/common/pull-request-chip';
 import { CheckStatusIcon } from '@/components/review/pr-badges';
-import { buttonVariants } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { BRAND } from '@/lib/brand';
@@ -15,9 +17,8 @@ import {
   pullApiBase,
   pullRequestPath,
 } from '@/lib/github/pull-request-review';
-import { cn } from '@/lib/utils';
-import type { PublishedPullRequest } from '@/ai/message/data-part';
 import { fetchJson, keys } from '@/lib/queries';
+import { cn } from '@/lib/utils';
 
 const pullAction = cn(
   buttonVariants({ variant: 'outline', size: 'sm' }),
@@ -59,6 +60,7 @@ export function PublishedPull({ pull }: { pull: PublishedPullRequest }) {
     refetchOnWindowFocus: true,
   });
   const github = `https://github.com/${pull.owner}/${pull.repo}`;
+  const githubPull = `${github}/pull/${pull.number}`;
   return (
     <Collapsible
       open={open}
@@ -77,7 +79,7 @@ export function PublishedPull({ pull }: { pull: PublishedPullRequest }) {
           </Link>
           <a
             className={pullAction}
-            href={`${github}/pull/${pull.number}`}
+            href={githubPull}
             target="_blank"
             rel="noopener noreferrer"
           >
@@ -104,13 +106,15 @@ export function PublishedPull({ pull }: { pull: PublishedPullRequest }) {
           </div>
         ) : null}
         {isError ? (
-          <button
+          <Button
             type="button"
-            className="mt-2 text-primary"
+            variant="link"
+            size="xs"
+            className="mt-2 h-auto p-0"
             onClick={() => void refetch()}
           >
             Couldn’t load checks. Retry
-          </button>
+          </Button>
         ) : current?.checks.length ? (
           <ScrollArea viewportProps={{ className: 'max-h-56' }}>
             {current.checks.map(({ status, conclusion, url, name }, index) => (
@@ -141,7 +145,7 @@ export function PublishedPull({ pull }: { pull: PublishedPullRequest }) {
             ))}
             {current.checkCount > current.checks.length && (
               <a
-                href={`${github}/pull/${pull.number}/checks`}
+                href={`${githubPull}/checks`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-primary hover:underline"

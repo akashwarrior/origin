@@ -21,7 +21,7 @@ import {
   type MachineConfig,
 } from '@/lib/sessions/machines';
 
-const sizes = Object.entries(MACHINE_PRESETS).map(([label, value]) => ({
+const SIZES = Object.entries(MACHINE_PRESETS).map(([label, value]) => ({
   label,
   value,
 }));
@@ -31,7 +31,6 @@ function sizeLabel(machine: MachineConfig) {
   return `${machine.cpus} CPU / ${machine.memoryGb} GB`;
 }
 
-/** Only use saved sizes that are offered in the picker. */
 export function useMachineChoice() {
   const [stored, setMachine] = useAtom(machineAtom);
   return [machinePreset(stored) ?? DEFAULT_MACHINE, setMachine] as const;
@@ -50,9 +49,13 @@ export function CloudMachinePicker({
 }) {
   return (
     <Select
-      value={sizes.find(size => size.value === machine)}
-      onValueChange={next => next && onMachineChange(next.value)}
+      value={SIZES.find(size => size.value === machine)}
       itemToStringValue={size => size.label}
+      onValueChange={next => {
+        if (next) {
+          onMachineChange(next.value);
+        }
+      }}
     >
       <SelectTrigger
         size="sm"
@@ -78,7 +81,7 @@ export function CloudMachinePicker({
       >
         <SelectGroup>
           <SelectLabel>Cloud machine</SelectLabel>
-          {sizes.map(size => (
+          {SIZES.map(size => (
             <SelectItem
               key={size.label}
               value={size}

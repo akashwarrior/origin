@@ -4,7 +4,6 @@ import type {
   SubagentDelivery,
   SubagentHandle,
   SubagentHost,
-  SubagentKind,
 } from '@/ai/environment';
 import { toolFailure } from './failure';
 import { tool } from './tool';
@@ -21,15 +20,13 @@ import { tool } from './tool';
 type SubagentStarted = SubagentHandle & { note: string };
 
 /** The thread link is only for the UI. The model addresses subagents by id. */
-function subagentOutput({
-  output,
-}: {
+function subagentOutput(
   output:
     | SubagentHandle
     | SubagentStarted
     | SubagentMessaged
-    | ReturnType<typeof toolFailure>;
-}) {
+    | ReturnType<typeof toolFailure>,
+) {
   if ('error' in output) {
     return { type: 'json' as const, value: output };
   }
@@ -50,7 +47,7 @@ const NOTE =
   "Its report will arrive as a message. Don't wait on it with sleep or polling, or redo its work: continue with other work, or tell the user in a sentence what you started and end your turn; the report wakes you.";
 
 export const subagent = (host: SubagentHost) => {
-  const kinds = host.kinds as [SubagentKind, ...SubagentKind[]];
+  const { kinds } = host;
   return tool({
     description:
       'Start a subagent on a task in the background, in its own context; its report arrives as a message when it finishes. ' +
@@ -132,14 +129,9 @@ export const messageSubagent = (host: SubagentHost) =>
       message: z.string().min(1).max(8_000),
       interrupt: z.boolean().default(false),
     }),
-    execute: async ({ id, message, interrupt }, { toolCallId }) => {
+    execute: async input => {
       try {
-        const handle = await host.message({
-          id,
-          message,
-          interrupt,
-          toolCallId,
-        });
+        const handle = await host.message(input);
         return {
           ...handle,
           note: `${DELIVERY_NOTE[handle.delivery]} ${NOTE}`,

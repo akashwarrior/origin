@@ -1,13 +1,21 @@
 import { z } from 'zod';
 import { randomUuid } from '@/lib/utils';
-import type { ChatFilePart } from '@/lib/assets';
+import { filePartSchema, type ChatFilePart } from '@/lib/assets';
 
 /** A message waiting to be sent when a chat opens: the text, and any files already uploaded for it. */
-export type PendingMessage = {
+export interface PendingMessage {
   text: string;
   files?: ChatFilePart[];
   requestId?: string;
-};
+}
+
+const storedPrompt = z.object({
+  requestId: z.uuid(),
+  text: z.string(),
+  files: z
+    .array(filePartSchema.extend({ size: z.number().optional() }))
+    .optional(),
+});
 
 /** The home composer hands a new session its first message through sessionStorage under this key. */
 function firstPromptKey(sessionId: string) {
@@ -26,20 +34,7 @@ export function readFirstPrompt(sessionId: string): PendingMessage | undefined {
   const key = firstPromptKey(sessionId);
   try {
     const stored = sessionStorage.getItem(key);
-    if (!stored) {
-      return undefined;
-    }
-    const pending = JSON.parse(stored) as PendingMessage;
-    if (
-      typeof pending.text !== 'string' ||
-      !z.uuid().safeParse(pending.requestId).success
-    ) {
-      return;
-    }
-    if (pending.files !== undefined && !Array.isArray(pending.files)) {
-      return;
-    }
-    return pending;
+    return stored ? storedPrompt.safeParse(JSON.parse(stored)).data : undefined;
   } catch {
     return undefined;
   }

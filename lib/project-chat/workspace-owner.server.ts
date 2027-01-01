@@ -7,7 +7,7 @@ import { deleteBackups } from '@/lib/sessions/backup.server';
 import { usesDaytona } from '@/lib/sessions/machine-runtime';
 import { removeMachine, sleepMachine } from '@/lib/sessions/machine.server';
 import { deleteStoredObjects, UPLOAD_RECHECK_MS } from '@/lib/storage';
-import { liveRun } from './runs.server';
+import { liveRun, sessionBusy } from './runs.server';
 import { errorResponse, HttpError } from '@/lib/http.server';
 
 /** Serialize short changes to the session's run tree, including deletion, across app processes. */
@@ -75,11 +75,7 @@ export async function sleepOverBudgetMachines(userId: string) {
 export async function deleteWorkspace(projectId: string) {
   const job = await prisma.$transaction(async tx => {
     await lockWorkspace(tx, projectId);
-    const busy = await tx.chatRun.findFirst({
-      where: { thread: { projectId }, ...liveRun() },
-      select: { id: true },
-    });
-    if (busy) {
+    if (await sessionBusy(projectId, tx)) {
       return null;
     }
     const assets = await tx.asset.findMany({

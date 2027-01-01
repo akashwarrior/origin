@@ -1,12 +1,18 @@
 import { z } from 'zod';
 
 import {
+  decimalParam,
   HttpError,
   parseJson,
   parseSearchParams,
+  privateJson,
+  requireUserId,
   route,
 } from '@/lib/http.server';
-import { getChatSnapshot } from '@/lib/project-chat/messages.server';
+import {
+  getChatHistory,
+  getChatSnapshot,
+} from '@/lib/project-chat/messages.server';
 import {
   chatRequestSchema,
   startProjectChat,
@@ -16,43 +22,56 @@ import { recoverSubagents } from '@/lib/project-chat/subagents.server';
 import {
   isSubagent,
   requireThread,
-  threadParam,
+  threadQuery,
 } from '@/lib/project-chat/threads.server';
-import { requireProject } from '@/lib/projects/access.server';
 
 export const maxDuration = 300;
 
-const cursorSchema = z.object({
-  after: z.string().max(100).optional(),
-  updatedAt: z.coerce.number().int().nonnegative().max(8.64e15).optional(),
-});
+const cursorSchema = threadQuery
+  .extend({
+    before: z.string().min(1).max(100).optional(),
+    after: z.string().min(1).max(100).optional(),
+    updatedAt: decimalParam.pipe(z.int().nonnegative().max(8.64e15)).optional(),
+  })
+  .refine(({ before, after, updatedAt }) =>
+    after ? !before && updatedAt !== undefined : updatedAt === undefined,
+  );
 
 export const GET = route(
   async (request, { params }: RouteContext<'/api/projects/[id]/chat'>) => {
-    const { project: { id } } = await requireProject(request, (await params).id);
-    const cursor = parseSearchParams(request, cursorSchema);
-    const [recovered, thread] = await Promise.all([
-      recoverInterruptedRuns(id),
-      requireThread(id, threadParam(request)),
-    ]);
-    if (recovered) {
+    const { id } = await params;
+    const userId = await requireUserId(request);
+    const { thread: threadId, ...cursor } = parseSearchParams(
+      request,
+      cursorSchema,
+    );
+    if (cursor.before) {
+      const history = await getChatHistory(
+        userId,
+        id,
+        threadId ?? null,
+        cursor.before,
+      );
+      return privateJson(history);
+    }
+    const thread = await requireThread(userId, id, threadId);
+    if (await recoverInterruptedRuns(id)) {
       await recoverSubagents(id);
     }
     const snapshot = await getChatSnapshot(thread, cursor);
-    return Response.json(snapshot, {
-      headers: { 'Cache-Control': 'no-store' },
-    });
+    return privateJson(snapshot);
   },
 );
 
 export const POST = route(
   async (request, { params }: RouteContext<'/api/projects/[id]/chat'>) => {
-    const { project: { id } } = await requireProject(request, (await params).id);
+    const userId = await requireUserId(request);
     const body = await parseJson(request, chatRequestSchema, 'Invalid message');
-    const thread = await requireThread(id, threadParam(request));
+    const { thread: threadId } = parseSearchParams(request, threadQuery);
+    const thread = await requireThread(userId, (await params).id, threadId);
     if (isSubagent(thread)) {
       throw new HttpError(400, "This conversation doesn't take messages.");
     }
-    return startProjectChat(thread, body, request.signal);
+    return startProjectChat(userId, thread, body, request.signal);
   },
 );

@@ -1,11 +1,10 @@
-import { route } from '@/lib/http.server';
+import { parseSearchParams, requireUserId, route } from '@/lib/http.server';
 import { getActiveChatRunId } from '@/lib/project-chat/runs.server';
 import {
   chatUnavailable,
   resumeChatStream,
 } from '@/lib/project-chat/streams.server';
-import { requireThread, threadParam } from '@/lib/project-chat/threads.server';
-import { requireProject } from '@/lib/projects/access.server';
+import { requireThread, threadQuery } from '@/lib/project-chat/threads.server';
 
 /** Resume a user or background turn from any app process. */
 export const GET = route(
@@ -13,8 +12,9 @@ export const GET = route(
     request,
     { params }: RouteContext<'/api/projects/[id]/chat/stream'>,
   ) => {
-    const { project } = await requireProject(request, (await params).id);
-    const thread = await requireThread(project.id, threadParam(request));
+    const userId = await requireUserId(request);
+    const { thread: threadId } = parseSearchParams(request, threadQuery);
+    const thread = await requireThread(userId, (await params).id, threadId);
     const run = await getActiveChatRunId(thread.id);
     if (!run) {
       return new Response(null, { status: 204 });

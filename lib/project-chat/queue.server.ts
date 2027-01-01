@@ -1,20 +1,28 @@
 import 'server-only';
-import { gzip, gunzip } from 'node:zlib';
-import { promisify } from 'node:util';
+
+import { commandOptions } from 'redis';
 import { send } from '@vercel/queue';
+
+import type { Inbox } from '@/ai/loop';
+import { compressJson, decompressJson } from './compression';
 import { chatStreams } from './streams.server';
 import type { RunCheckpoint } from './run.server';
 
 export const queuedRuns =
   process.env.NODE_ENV === 'production' && process.env.VERCEL === '1';
-type Job = { runId: string; checkpoint?: RunCheckpoint };
-const compress = promisify(gzip);
-const decompress = promisify(gunzip);
-const key = (ticket: string) => 'origin:agent:job:' + ticket;
-const retentionSeconds = 30 * 60;
+
+interface Job {
+  runId: string;
+  continuation: boolean;
+  checkpoint?: RunCheckpoint;
+}
+
+const jobKey = (ticket: string) => 'origin:agent:job:' + ticket;
+const inboxKey = (runId: string) => 'origin:agent:inbox:' + runId;
+const RETENTION_SECONDS = 30 * 60;
 // Allow for the time between reserving a run, publishing the ticket and delivery.
-const ticketSeconds = retentionSeconds + 60;
-export const queueLease = () => new Date(Date.now() + ticketSeconds * 1000);
+const TICKET_SECONDS = RETENTION_SECONDS + 60;
+export const queueLease = () => new Date(Date.now() + TICKET_SECONDS * 1000);
 
 // Keep model context out of queue messages. A ticket is single-use even on duplicate delivery.
 // Replaying an interrupted shell command or PR operation could cause duplicate side effects.
@@ -22,20 +30,20 @@ export async function enqueue(job: Job) {
   const ticket = crypto.randomUUID();
   const [{ redis }, payload] = await Promise.all([
     chatStreams(),
-    compress(JSON.stringify(job)),
+    compressJson(job),
   ]);
-  await redis.set(key(ticket), payload.toString('base64'), {
-    EX: ticketSeconds,
+  await redis.set(jobKey(ticket), payload, {
+    EX: TICKET_SECONDS,
   });
   try {
     await send(
       'origin-agent',
       { ticket },
-      { idempotencyKey: ticket, retentionSeconds },
+      { idempotencyKey: ticket, retentionSeconds: RETENTION_SECONDS },
     );
   } catch (error) {
     // A network timeout can occur after delivery. Only fail a run we still own.
-    if (await redis.del(key(ticket))) {
+    if (await redis.del(jobKey(ticket))) {
       throw error;
     }
   }
@@ -43,12 +51,11 @@ export async function enqueue(job: Job) {
 
 export async function claim(ticket: string): Promise<Job | null> {
   const { redis } = await chatStreams();
-  const raw = await redis.getDel(key(ticket));
-  if (!raw) {
-    return null;
-  }
-  const data = await decompress(Buffer.from(raw, 'base64'));
-  return JSON.parse(data.toString());
+  const raw = await redis.getDel(
+    commandOptions({ returnBuffers: true }),
+    jobKey(ticket),
+  );
+  return raw ? ((await decompressJson(raw)) as Job) : null;
 }
 
 // The brief/report remains in Postgres until the receiving turn commits. Redis lets a
@@ -56,23 +63,20 @@ export async function claim(ticket: string): Promise<Job | null> {
 export async function sendSteering(runId: string, id: string, content: string) {
   const { redis } = await chatStreams();
   await redis.eval(
-    "redis.call('RPUSH',KEYS[1],ARGV[1]);return redis.call('EXPIRE',KEYS[1],1800)",
+    "redis.call('RPUSH',KEYS[1],ARGV[1]);return redis.call('EXPIRE',KEYS[1],ARGV[2])",
     {
-      keys: ['origin:agent:inbox:' + runId],
-      arguments: [JSON.stringify({ id, content })],
+      keys: [inboxKey(runId)],
+      arguments: [JSON.stringify({ id, content }), String(RETENTION_SECONDS)],
     },
   );
 }
 
-export async function receiveSteering(
-  runId: string,
-  inbox: import('@/ai/loop').Inbox,
-) {
+export async function receiveSteering(runId: string, inbox: Inbox) {
   const { redis } = await chatStreams();
   const entries = (await redis.eval(
     "local values=redis.call('LRANGE',KEYS[1],0,-1);redis.call('DEL',KEYS[1]);return values",
     {
-      keys: ['origin:agent:inbox:' + runId],
+      keys: [inboxKey(runId)],
     },
   )) as string[];
   for (const raw of entries) {

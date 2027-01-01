@@ -9,6 +9,7 @@ import type { AgentEnvironment } from '@/ai/environment';
 import { generate, type LoopOptions } from '@/ai/loop';
 import {
   messageText,
+  storedAttachments,
   type FilePart,
   type ModelMessage,
 } from '@/ai/model/messages';
@@ -21,41 +22,29 @@ import { FILE_CHANGE_TOOLS, FILE_READ_TOOLS } from '@/ai/tools/machine';
 import type { TraceLogger } from '@/ai/trace-logger';
 import { errorMessage } from '@/lib/utils';
 
-/**
- * Stage 2 of keeping a run within budget. Everything but the newest
- * part of the conversation is replaced by one checkpoint message:
- * - a model-written summary of progress, decisions and next steps, updated from the previous
- *   checkpoint's summary rather than rewritten, so early decisions survive repeated compactions;
- * - built without the model: every user message verbatim, their attachments, the files read and
- *   changed, and the machine's git state read fresh.
- * If the summary call fails, the checkpoint is built from the rest and the run carries on.
- */
-
-/** Each tool input or output shown to the summary call; enough to see what happened. */
+// Keep recent steps verbatim and summarize older work alongside the original user requests.
 const TRANSCRIPT_ITEM_CHARACTERS = 6_000;
 /** The whole transcript handed to the summary call (about 200k tokens); older entries go first. */
 const TRANSCRIPT_CHARACTERS = 600_000;
 const MACHINE_STATE_CHARACTERS = 8_000;
 
-type CompactionResult = {
+interface CompactionResult {
   messages: ModelMessage[];
-  sourceTokens: number;
-  compactedTokens: number;
-  /** False when the summary call failed and the checkpoint has no summary. */
   summarized: boolean;
-};
+}
 
-type CompactOptions = {
+interface CompactOptions {
   messages: ModelMessage[];
   env: Pick<AgentEnvironment, 'workspace' | 'inspect'>;
   /** Attachments the checkpoint must keep, ahead of the newest others. */
   requiredAssetIds?: readonly string[];
   signal?: AbortSignal;
-  logger?: TraceLogger;
+  logger?: Pick<TraceLogger, 'write'>;
   onUsage?: LoopOptions['onUsage'];
   keepRecentTokens?: number;
   textAttachmentBytes?: number;
-};
+  sourceTokens?: number;
+}
 
 export async function compactContext({
   messages,
@@ -65,9 +54,9 @@ export async function compactContext({
   logger,
   onUsage,
   textAttachmentBytes,
+  sourceTokens = estimateTokens(messages, textAttachmentBytes),
   keepRecentTokens = CONTEXT_BUDGET.keepRecentTokens,
 }: CompactOptions): Promise<CompactionResult> {
-  const sourceTokens = estimateTokens(messages, textAttachmentBytes);
   const cut = recentTailStart(messages, keepRecentTokens, textAttachmentBytes);
   const head = messages.slice(0, cut);
   const tail = messages.slice(cut);
@@ -101,7 +90,8 @@ export async function compactContext({
     content: [
       {
         type: 'checkpoint',
-        summary,
+        // Losing a later summary must not discard decisions made before this transcript.
+        summary: summary ?? previous?.summary ?? null,
         machine,
         userMessages: kept,
         omittedUserMessages:
@@ -113,19 +103,13 @@ export async function compactContext({
     ],
   };
   const compacted = [checkpoint, ...tail];
-  const compactedTokens = estimateTokens(compacted, textAttachmentBytes);
   await logger?.write('context.compacted', {
     sourceTokenCount: sourceTokens,
-    estimatedTokens: compactedTokens,
+    estimatedTokens: estimateTokens(compacted, textAttachmentBytes),
     messageCount: compacted.length,
     status: summary ? 'success' : 'error',
   });
-  return {
-    messages: compacted,
-    sourceTokens,
-    compactedTokens,
-    summarized: Boolean(summary),
-  };
+  return { messages: compacted, summarized: Boolean(summary) };
 }
 
 function checkpointPart(message: ModelMessage) {
@@ -228,28 +212,18 @@ function retainedAttachments(
   messages: ModelMessage[],
   requiredAssetIds: readonly string[],
 ) {
-  const parts = new Map<string, FilePart>();
-  for (const message of messages) {
-    if (message.role !== 'user' || typeof message.content === 'string') {
-      continue;
-    }
-    for (const part of message.content) {
-      if (part.type === 'file' && part.assetId) {
-        parts.delete(part.assetId);
-        parts.set(part.assetId, part);
-      }
+  const requiredSet = new Set(requiredAssetIds);
+  const required: FilePart[] = [];
+  const others: FilePart[] = [];
+  for (const [id, part] of storedAttachments(messages)) {
+    if (requiredSet.has(id)) {
+      required.push(part);
+    } else {
+      others.push(part);
     }
   }
-  const all = [...parts.values()];
-  const requiredSet = new Set(requiredAssetIds);
-  const required = all.filter(part =>
-    Boolean(part.assetId && requiredSet.has(part.assetId)),
-  );
-  const others = all.filter(
-    part => !(part.assetId && requiredSet.has(part.assetId)),
-  );
   const room = Math.max(0, CONTEXT_BUDGET.attachments - required.length);
-  return [...required, ...(room > 0 ? others.slice(-room) : [])];
+  return room ? required.concat(others.slice(-room)) : required;
 }
 
 function clip(text: string, limit: number) {

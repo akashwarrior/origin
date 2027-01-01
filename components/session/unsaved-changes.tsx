@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+
 import { DiscardChangesDialog } from './discard-changes-dialog';
 
 type Leave = () => void;
@@ -19,7 +20,6 @@ export function confirmLeave(action: Leave) {
 
 function warn(event: BeforeUnloadEvent) {
   event.preventDefault();
-  event.returnValue = true;
 }
 
 // Logout already asked for confirmation before ending the session.
@@ -28,7 +28,6 @@ export function redirectAfterLogout() {
   window.location.replace('/');
 }
 
-/** Mounted only while at least one editor tab has unsaved changes. */
 export function UnsavedChangesWarning() {
   const router = useRouter();
   const [pending, setPending] = useState<{ leave: Leave } | null>(null);

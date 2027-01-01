@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { POST as deliver } from '@/app/api/webhooks/github/route';
 import { GET as checks } from '@/app/api/github/pulls/[owner]/[repo]/[number]/checks/route';
 import { POST as read } from '@/app/api/projects/[id]/read/route';
+import { splitReply, type ChatPart } from '@/lib/project-chat/activity';
 import { withSessionLink } from '@/lib/sessions/pr-body';
 import { existingSessionPull } from './repositories.server';
 
@@ -66,7 +67,10 @@ beforeEach(() => {
     publish(3),
   ];
   mocks.open.mockResolvedValue([{ id: 'mine' }]);
-  mocks.latest.mockResolvedValue({ id: 'latest', responseMessage: { parts } });
+  mocks.latest.mockResolvedValue({
+    id: 'latest',
+    responseMessage: { parts: splitReply(parts as ChatPart[]).summary },
+  });
 });
 afterEach(() => {
   vi.resetAllMocks();

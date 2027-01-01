@@ -27,7 +27,7 @@ On Vercel, the [queue consumer](app/jobs/agent/route.ts) runs the [agent loop](a
 
 The terminal list contains only shells you open. Closing a tab detaches the shell. The trash button stops it. Next.js checks ownership and signs a short-lived connection to a Daytona PTY. The terminal sends keystrokes directly to Daytona. In development, Next.js connects to Docker’s native PTYs through the Sandboxes SDK. The [workspace server](lib/sessions/workspace/server.ts) handles browser automation and forwards local previews to apps listening on the sandbox’s loopback interface.
 
-PostgreSQL stores session history, Redis holds live streams and short-lived checkpoints, and S3 stores attachments and workspace backups.
+PostgreSQL stores visible replies and activity summaries in `ChatMessage`. Expanding a run loads its steps from `ChatRun`. Origin compresses model history and context checkpoints with Brotli. Redis holds live streams and short-lived binary checkpoints for worker handoffs. S3 stores attachments and workspace backups.
 
 Daytona gets read-only access to the selected repository. When you explicitly ask for a pull request, the worker checks your permissions, [pushes the commits](lib/sessions/git.server.ts) to a separate branch and opens or updates the pull request. GitHub write credentials stay on the server. Expanding a PR in chat loads its current status and checks from GitHub. The [GitHub webhook](app/api/webhooks/github/route.ts) marks an open PR as merged in the sidebar only if it matches the latest main run’s published PR. Keep the Origin session link in the PR description so the webhook can find it.
 
@@ -78,6 +78,18 @@ Each new development session runs in a Docker Sandbox with its own filesystem, D
 
 - **GitHub** — For private repositories and pull requests, configure a GitHub App using the URLs and events in [`.env.example`](.env.example). Restart Origin and connect it under **Settings → GitHub**.
 - **File uploads** — Create a `project-assets` bucket in MinIO or another S3-compatible service. Set the `S3_*` variables and allow uploads from `http://localhost:3000`.
+
+### Upgrading existing chat history
+
+Skip this step for fresh installs. For an existing database, stop accepting new runs, let queued and active runs finish, then stop the app and back up the database. Export `DIRECT_URL` for the target database. Run each preparation script only if its migration is pending, then apply the migrations before restarting Origin.
+
+```sh
+pnpm exec prisma generate
+pnpm exec prisma migrate status
+node prisma/migrations/20270101161939_compress_model_messages/prepare.ts
+node prisma/migrations/20270101175345_store_run_activity/prepare.ts
+pnpm exec prisma migrate deploy
+```
 
 ## Hosting on Vercel
 

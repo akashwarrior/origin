@@ -2,21 +2,23 @@ import { z } from 'zod';
 
 import { isRepositoryName } from '@/lib/github/repository-name';
 import {
+  decimalParam,
   parseJson,
   parseSearchParams,
+  privateJson,
   requireUserId,
   route,
 } from '@/lib/http.server';
-import { checkFrequency } from '@/lib/sessions/limits.server';
-import { checkUsageLimit } from '@/lib/sessions/usage.server';
-import { DEFAULT_MACHINE, machineConfigSchema } from '@/lib/sessions/machines';
 import { createSession } from '@/lib/project-chat/run.server';
-import { listAgentSessions } from '@/lib/sessions/sessions.server';
+import { checkFrequency } from '@/lib/sessions/limits.server';
+import { DEFAULT_MACHINE, machineConfigSchema } from '@/lib/sessions/machines';
 import { UNTITLED_SESSION } from '@/lib/sessions/session-title.server';
+import { listAgentSessions } from '@/lib/sessions/sessions.server';
+import { checkUsageLimit } from '@/lib/sessions/usage.server';
 
 const listSchema = z.object({
   cursor: z.string().max(64).optional(),
-  limit: z.coerce.number().int().min(1).max(50).default(30),
+  limit: decimalParam.pipe(z.int().min(1).max(50)).optional(),
   query: z.string().trim().max(120).default(''),
 });
 
@@ -51,19 +53,20 @@ export const GET = route(async request => {
     listSchema,
     'Invalid query parameters',
   );
-  return Response.json(await listAgentSessions(userId, options));
+  return privateJson(await listAgentSessions(userId, options));
 });
 
 export const POST = route(async request => {
   const start = performance.now();
   const userId = await requireUserId(request);
+  const authenticated = performance.now();
   const {
     title = UNTITLED_SESSION,
     machine,
     repository,
     prompt,
   } = await parseJson(request, createSchema);
-  const authenticated = performance.now();
+  const validated = performance.now();
   await checkFrequency(userId, 'sessions');
   await Promise.all([
     checkUsageLimit(userId),
@@ -80,9 +83,11 @@ export const POST = route(async request => {
   return Response.json(session, {
     status: 201,
     headers: {
+      'Cache-Control': 'private, no-store',
       'Server-Timing': [
         `auth;dur=${Math.round(authenticated - start)}`,
-        `limits;dur=${Math.round(admitted - authenticated)}`,
+        `parse;dur=${Math.round(validated - authenticated)}`,
+        `limits;dur=${Math.round(admitted - validated)}`,
         `create;dur=${Math.round(performance.now() - admitted)}`,
       ].join(', '),
     },

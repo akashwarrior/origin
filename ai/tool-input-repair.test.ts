@@ -65,3 +65,19 @@ it('requires an explicit replacement and preserves JSON source as text', () => {
     });
   }
 });
+
+it('repairs parsed arguments without mutating the original tool call', () => {
+  const input = {
+    path: 'a',
+    edits: '[{"oldString":"a","newString":"b"}]',
+    extra: true,
+  };
+  expect(
+    repairToolInput(input, { path: {}, edits: { type: 'array' } }),
+  ).toEqual({
+    path: 'a',
+    edits: [{ oldString: 'a', newString: 'b' }],
+  });
+  expect(input.extra).toBe(true);
+  expect(typeof input.edits).toBe('string');
+});

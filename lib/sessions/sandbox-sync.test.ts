@@ -312,9 +312,23 @@ it('rechecks the current state after a status change and invalidates cached read
   expect(db.invalidate).toHaveBeenCalledOnce();
 });
 
+it('does not expose session details or schedule recovery for someone else’s project', async () => {
+  db.project.findUnique.mockResolvedValue(null);
+  db.$queryRaw.mockResolvedValue([]);
+  await expect(
+    getAgentSessionDetails('other', project.id, { opening: true }),
+  ).rejects.toMatchObject({ status: 404 });
+  expect(db.project.findUnique).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: { id: project.id, userId: 'other' },
+    }),
+  );
+  expect(db.after).not.toHaveBeenCalled();
+});
+
 it('repairs a missed sleep on session open without polling Daytona on detail refreshes', async () => {
   db.$queryRaw.mockResolvedValue([]);
-  db.project.findUniqueOrThrow.mockResolvedValue({
+  db.project.findUnique.mockResolvedValue({
     ...project,
     updatedAt: new Date(),
     user: { compactAt: null },
@@ -322,9 +336,9 @@ it('repairs a missed sleep on session open without polling Daytona on detail ref
     memoryGb: 4,
   });
   api.mockResolvedValueOnce(sandbox('stopped'));
-  await getAgentSessionDetails(project.id);
+  await getAgentSessionDetails('owner', project.id);
   expect(db.after).not.toHaveBeenCalled();
-  await getAgentSessionDetails(project.id, { opening: true });
+  await getAgentSessionDetails('owner', project.id, { opening: true });
   expect(api).not.toHaveBeenCalled();
   await db.after.mock.calls[0][0]();
   expect(api).toHaveBeenCalledExactlyOnceWith(project.sandboxId);

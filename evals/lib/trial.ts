@@ -6,8 +6,6 @@ import { runAgent, type HarnessFeatures, type Scorecard } from '@/ai/agent';
 import { Inbox } from '@/ai/loop';
 import { LocalSubagents } from '@/ai/subagents';
 import { agentInstructions, turnContext } from '@/ai/context/instructions';
-import { FILE_CHANGE_TOOLS } from '@/ai/tools/machine';
-import type { TraceLogger } from '@/ai/trace-logger';
 import { startMachine } from './machine';
 import { parseChecks, type Task } from './tasks';
 import { errorMessage } from '@/lib/utils';
@@ -30,10 +28,8 @@ export type TrialResult = {
   peakInputTokens?: number;
   compactions: number;
   prunes: number;
-  /** Harness messages delivered (completion check, images, loop warnings, continuations). */
+  /** Harness messages delivered (images, loop warnings, continuations). */
   steered: string[];
-  /** Files the agent changed after its completion check: what the check bought. */
-  changesAfterCheck: number;
   /** Time spent running tools, summed (they can overlap). */
   toolMs: number;
   /** Each model call's input and how much of it the provider served from its cache. */
@@ -56,11 +52,7 @@ const TRIAL_TIMEOUT_MS = 20 * 60_000;
 const SESSION = `# This session
 An evaluation machine without network access. Nobody will answer questions, so make reasonable choices yourself and finish the task.`;
 
-type Event = {
-  afterCheck: boolean;
-  event: string;
-  data: Record<string, unknown>;
-};
+type Event = { event: string; data: Record<string, unknown> };
 
 /** Reports from subagents can wake the agent this many times per turn, at most. */
 const MAX_WAKES = 8;
@@ -75,22 +67,11 @@ export async function runTrial(
 ): Promise<TrialResult> {
   const started = Date.now();
   const events: Event[] = [];
-  function trialLogger(mainRun: boolean) {
-    let afterCheck = false;
-    return {
-      write: async (event: string, payload: unknown) => {
-        const data = (payload ?? {}) as Record<string, unknown>;
-        if (
-          mainRun &&
-          event === 'generation.steered' &&
-          data.detail === 'completion-check'
-        ) {
-          afterCheck = true;
-        }
-        events.push({ event, data, afterCheck });
-      },
-    } as unknown as TraceLogger;
-  }
+  const logger = {
+    write: async (event: string, payload: unknown) => {
+      events.push({ event, data: (payload ?? {}) as Record<string, unknown> });
+    },
+  };
   let machine: Awaited<ReturnType<typeof startMachine>> | undefined;
   const result: TrialResult = {
     task: task.id,
@@ -104,7 +85,6 @@ export async function runTrial(
     compactions: 0,
     prunes: 0,
     steered: [],
-    changesAfterCheck: 0,
     toolMs: 0,
     wallMs: 0,
     stepUsage: [],
@@ -139,7 +119,7 @@ export async function runTrial(
       const subagents = withSubagents
         ? new LocalSubagents({
             env: machine.env,
-            logger: trialLogger(false),
+            logger,
             signal,
             promptCacheKey,
             onUsage: card =>
@@ -166,7 +146,7 @@ export async function runTrial(
             instructions,
             turnContext: wake === 0 ? turnContext(SESSION) : undefined,
             signal,
-            logger: trialLogger(true),
+            logger,
             features: harness,
             inbox: subagents?.inbox,
             promptCacheKey,
@@ -246,13 +226,6 @@ export async function runTrial(
     }
     if (e.event === 'tool.execution_finished') {
       result.toolMs += Number(e.data.durationMs ?? 0);
-      if (
-        e.afterCheck &&
-        e.data.status === 'success' &&
-        FILE_CHANGE_TOOLS.has(String(e.data.toolName))
-      ) {
-        result.changesAfterCheck += 1;
-      }
     }
   }
   result.wallMs = Date.now() - started;

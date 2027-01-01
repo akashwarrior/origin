@@ -14,7 +14,7 @@ import { VARIANTS } from './lib/variants';
 /**
  * Runs every (variant, task, run) trial and writes evals/results/<time>/{trials.jsonl,report.md}.
  * Settings come from the environment, e.g.
- *   EVAL_VARIANTS=full,no-completion-check EVAL_RUNS=3 EVAL_CONCURRENCY=3 pnpm eval
+ *   EVAL_VARIANTS=full,no-loop-warning EVAL_RUNS=3 EVAL_CONCURRENCY=3 pnpm eval
  */
 const names = z
   .string()

@@ -39,31 +39,27 @@ function metadataOnly(data: unknown) {
   if (!data || typeof data !== 'object') {
     return {};
   }
-  return Object.fromEntries(
-    Object.entries(data).flatMap(([key, value]) => {
-      if (key === 'error' && value instanceof Error) {
-        return [
-          [
-            'errorType',
-            /^[A-Za-z]+Error$/.test(value.name) ? value.name : 'Error',
-          ],
-        ];
-      }
-      if (
-        key === 'errorCode' &&
-        !/^[A-Z][A-Z0-9_]{0,79}$/.test(String(value))
-      ) {
-        return [];
-      }
-      if (
-        !metadataFields.has(key) ||
-        !['number', 'boolean', 'string'].includes(typeof value)
-      ) {
-        return [];
-      }
-      return [[key, typeof value === 'string' ? value.slice(0, 128) : value]];
-    }),
-  );
+  const metadata: Record<string, string | number | boolean> = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (key === 'error' && value instanceof Error) {
+      metadata.errorType = /^[A-Za-z]+Error$/.test(value.name)
+        ? value.name
+        : 'Error';
+      continue;
+    }
+    if (!metadataFields.has(key)) {
+      continue;
+    }
+    if (key === 'errorCode' && !/^[A-Z][A-Z0-9_]{0,79}$/.test(String(value))) {
+      continue;
+    }
+    if (typeof value === 'string') {
+      metadata[key] = value.slice(0, 128);
+    } else if (typeof value === 'boolean' || typeof value === 'number') {
+      metadata[key] = value;
+    }
+  }
+  return metadata;
 }
 
 export class TraceLogger {

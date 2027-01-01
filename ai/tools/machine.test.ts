@@ -7,10 +7,11 @@ import {
   readFile,
   searchCode,
   shell,
+  writeFile,
 } from '@/ai/tools/machine';
 import { cleanOutput, headTail } from '@/ai/tools/output';
 
-const options = { toolCallId: 'call_1', messages: [], context: {} } as never;
+const options = { toolCallId: 'call_1' };
 const signal = new AbortController().signal;
 
 describe('command output', () => {
@@ -46,15 +47,38 @@ describe('shell', () => {
         timedOut: false,
       };
     };
-    const result = (await shell(env, signal).execute!(
+    const result = await shell(env, signal).execute!(
       { command: 'npm test', timeoutSeconds: 60 },
       options,
-    )) as { status: string; output: string };
+    );
+    if (!('output' in result)) {
+      throw new Error(result.error.message);
+    }
     expect(logFile).toBe('/tmp/agent/output/call_1.log');
     expect(result.status).toBe('error');
     expect(result.output.endsWith('Error: boom')).toBe(true);
     expect(result.output).toContain('/tmp/agent/output/call_1.log');
     expect(result.output.length).toBeLessThan(17_000);
+  });
+
+  it('distinguishes a timeout from a command that exits with code 124', async () => {
+    const env = fakeEnv();
+    env.run = async command => ({
+      output: '',
+      exitCode: 124,
+      timedOut: command === 'sleep 10',
+    });
+    const run = shell(env, signal).execute!;
+    const timeout = await run(
+      { command: 'sleep 10', timeoutSeconds: 1 },
+      options,
+    );
+    const exited = await run(
+      { command: 'exit 124', timeoutSeconds: 1 },
+      options,
+    );
+    expect(timeout).toMatchObject({ exitCode: 124, timedOut: true });
+    expect(exited).toEqual({ exitCode: 124, status: 'error', output: '' });
   });
 });
 
@@ -73,7 +97,6 @@ describe('readFile', () => {
     const result = await readFile(env, signal, image => attached.push(image))
       .execute!({ path: 'shot.png', limit: 10 }, options);
     expect(result).toMatchObject({
-      attached: true,
       error: { code: 'IMAGE_SAVE_FAILED' },
     });
     expect(JSON.stringify(result)).not.toContain('private storage detail');
@@ -101,7 +124,27 @@ describe('readFile', () => {
   });
 });
 
-describe('editFile', () => {
+describe('file changes', () => {
+  it('reports final file lines after a write and repeated replacements without extra reads', async () => {
+    const env = fakeEnv();
+    const path = '/w/a.ts';
+    const written = await writeFile(env, signal).execute!(
+      { path, content: 'a\r\nb\r\na' },
+      options,
+    );
+    expect(written).toEqual({ status: 'success', path, lines: 3 });
+    const edited = await editFile(env, signal).execute!(
+      {
+        path,
+        edits: [{ oldString: 'a', newString: 'x\ny', replaceAll: true }],
+      },
+      options,
+    );
+    expect(edited).toEqual({ status: 'success', path, lines: 5 });
+    expect(env.files.get(path)).toBe('x\r\ny\r\nb\r\nx\r\ny');
+    expect(env.log).toEqual([`write:${path}`, `read:${path}`, `write:${path}`]);
+  });
+
   it('applies several edits in one call, or none', async () => {
     const env = fakeEnv({
       files: { '/w/a.ts': 'const a = 1;\nconst b = 2;\n' },
@@ -120,7 +163,7 @@ describe('editFile', () => {
       ),
     ).toMatchObject({
       status: 'success',
-      changed: 'Replaced 2 block(s) at line 1, 2.',
+      lines: 3,
     });
     expect(env.files.get('/w/a.ts')).toBe('const a = 10;\nconst b = 20;\n');
 
@@ -153,15 +196,21 @@ describe('readFile limits', () => {
         ).join('\n'),
       },
     });
-    const result = (await readFile(env, signal).execute!(
-      { path: '/w/big.txt', limit: 2_000 },
+    const path = '/w/big.txt';
+    const read = readFile(env, signal).execute!;
+    const first = await read({ path, limit: 2_000 }, options);
+    if (!('content' in first) || !first.nextOffset) {
+      throw new Error('Expected a partial page');
+    }
+    expect(first.content.length).toBeLessThanOrEqual(50_000);
+    expect(first.nextOffset).toBe(first.content.split('\n').length + 1);
+    const next = await read(
+      { path, limit: 1, offset: first.nextOffset },
       options,
-    )) as {
-      content: string;
-      more: string;
-    };
-    expect(result.content.length).toBeLessThanOrEqual(50_000);
-    expect(result.more).toMatch(/read again with offset \d+/);
+    );
+    expect(next).toMatchObject({
+      content: `${first.nextOffset}\t${first.nextOffset - 1} ${'z'.repeat(60)}`,
+    });
   });
 
   it('attaches images instead of returning text and returns a shareable URL when asset storage is available', async () => {
@@ -207,7 +256,7 @@ describe('searchCode', () => {
     const env = fakeEnv();
     env.inspect = async (script, opts) => {
       scripts.push({ script, env: opts?.env });
-      return { exitCode: 0, stdout: 'a.ts:1:x\n'.repeat(200), stderr: '' };
+      return { exitCode: 0, stdout: 'a.ts:1:x\n'.repeat(201), stderr: '' };
     };
     const result = await searchCode(env, signal).execute!(
       {
@@ -223,7 +272,8 @@ describe('searchCode', () => {
     expect(scripts[0].script).toContain('-C2');
     expect(scripts[0].env?.SEARCH_PATTERN).toBe('foo(');
     expect(result).toMatchObject({
-      more: expect.stringContaining('first 200 lines'),
+      results: 'a.ts:1:x\n'.repeat(200).trimEnd(),
+      truncated: true,
     });
   });
 });
@@ -239,13 +289,32 @@ describe('readFile on a directory', () => {
       options,
     );
     expect(result).toMatchObject({
-      directory: true,
       entries: 'src/\npackage.json',
     });
   });
 });
 
 describe('searchCode errors', () => {
+  it('distinguishes a failed search without stderr from an empty search', async () => {
+    const env = fakeEnv();
+    const search = searchCode(env, signal).execute!;
+    const input = {
+      pattern: 'test',
+      literal: true,
+      caseInsensitive: false,
+      filesOnly: false,
+      context: 0,
+    };
+    env.inspect = async () => ({ exitCode: 2, stdout: '', stderr: '' });
+    expect(await search(input, options)).toMatchObject({
+      error: { code: 'SEARCH_FAILED' },
+    });
+    env.inspect = async () => ({ exitCode: 1, stdout: '', stderr: '' });
+    expect(await search(input, options)).toMatchObject({
+      results: 'No matches.',
+    });
+  });
+
   it("reports rg's error instead of no matches", async () => {
     const env = fakeEnv();
     env.inspect = async () => ({
@@ -291,16 +360,20 @@ describe('findFiles', () => {
     });
     env.inspect = async () => ({ exitCode: 1, stdout: '', stderr: '' });
     expect(await find({ pattern: '*.lua' }, options)).toMatchObject({
-      count: 0,
-      files: 'No files match.',
+      results: 'No matches.',
+    });
+    const page = 'file\n'.repeat(500);
+    env.inspect = async () => ({ exitCode: 0, stdout: page, stderr: '' });
+    expect(await find({ pattern: '*' }, options)).toEqual({
+      results: page.trimEnd(),
     });
     env.inspect = async () => ({
       exitCode: 141,
-      stdout: 'file\n'.repeat(500),
+      stdout: page + 'extra\n',
       stderr: '',
     });
     expect(await find({ pattern: '*' }, options)).toMatchObject({
-      count: 500,
+      results: page.trimEnd(),
       truncated: true,
     });
   });

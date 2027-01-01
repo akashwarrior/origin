@@ -2,9 +2,10 @@ import 'server-only';
 
 import { Inbox } from '@/ai/loop';
 import type { Prisma } from '@/generated/prisma/client';
+import type { ChatRunStatus } from '@/generated/prisma/enums';
 import prisma from '@/lib/prisma';
 
-const heartbeatMs = 5_000;
+const HEARTBEAT_MS = 5_000;
 export const RUN_LEASE_MS = 90_000;
 
 export const latestRunOrder = [
@@ -13,7 +14,7 @@ export const latestRunOrder = [
 ] satisfies Prisma.ChatRunOrderByWithRelationInput[];
 
 export function canRetryRun(run: {
-  status: string;
+  status: ChatRunStatus;
   targetMessageId: string | null;
   submission: unknown;
 }) {
@@ -34,21 +35,22 @@ export const liveRun = () => ({
   leaseExpiresAt: { gt: new Date() },
 });
 
-export type ActiveRun = {
+export interface ActiveRun {
   controller: AbortController;
   id?: string;
   /** Messages for the run's agent while it works: subagents' reports, follow-up briefs. */
   inbox: Inbox;
   startHeartbeat: (runId: string, expiresAt: Date) => void;
-};
+}
 
 const local = globalThis as typeof globalThis & {
   activeRuns?: Map<string, ActiveRun>;
   recoveredAt?: Map<string, number>;
 };
 
-const activeRuns = (local.activeRuns ??= new Map());
-const recoveredAt = (local.recoveredAt ??= new Map());
+local.activeRuns ??= new Map();
+local.recoveredAt ??= new Map();
+const { activeRuns, recoveredAt } = local;
 
 /** The run working on a thread in this process, if any. */
 export function activeChatRun(threadId: string): ActiveRun | undefined {
@@ -97,10 +99,10 @@ export function registerChatRun(threadId: string) {
           }
         }
         if (!finished) {
-          timer = setTimeout(heartbeat, heartbeatMs);
+          timer = setTimeout(heartbeat, HEARTBEAT_MS);
         }
       };
-      timer = setTimeout(heartbeat, heartbeatMs);
+      timer = setTimeout(heartbeat, HEARTBEAT_MS);
     },
   };
   activeRuns.set(threadId, run);
@@ -121,10 +123,9 @@ function endRuns(where: Prisma.ChatRunWhereInput, error: string) {
   const finishedAt = new Date();
   return prisma.$transaction(async tx => {
     // Lock in the same order as new turns and stops, before touching the run.
-    const [main] = await tx.chatRun.findMany({
+    const main = await tx.chatRun.findFirst({
       where: { AND: [where, { thread: { kind: 'MAIN' } }] },
       orderBy: latestRunOrder,
-      take: 1,
       select: {
         id: true,
         threadId: true,
@@ -187,10 +188,7 @@ export function expiredRun(now = Date.now()): Prisma.ChatRunWhereInput {
   };
 }
 
-/**
- * Runs of the session whose lease ran out (the server stopped mid-run) end as failed or stopped.
- * A lease lasts 90s, so checking a session more than every 15s finds nothing new.
- */
+/** A completed check also lets the caller recover stranded threads. */
 export async function recoverInterruptedRuns(projectId: string) {
   const now = Date.now();
   if (now - (recoveredAt.get(projectId) ?? 0) < 15_000) {
@@ -205,10 +203,14 @@ export async function recoverInterruptedRuns(projectId: string) {
     }
   }
   try {
-    await endRuns(
-      { thread: { projectId }, ...expiredRun(now) },
-      'The run was interrupted. You can retry.',
-    );
+    const where = { thread: { projectId }, ...expiredRun(now) };
+    const expired = await prisma.chatRun.findFirst({
+      where,
+      select: { id: true },
+    });
+    if (expired) {
+      await endRuns(where, 'The run was interrupted. You can retry.');
+    }
     return true;
   } catch (error) {
     recoveredAt.delete(projectId);
@@ -227,15 +229,18 @@ export function getActiveChatRunId(
 }
 
 /** Whether anything runs in the session: its chat or any subagent. */
-export async function sessionBusy(projectId: string) {
+export async function sessionBusy(
+  projectId: string,
+  db: Prisma.TransactionClient = prisma,
+) {
   return Boolean(
-    await prisma.chatRun.findFirst({
+    await db.chatRun.findFirst({
       where: { thread: { projectId }, ...liveRun() },
       select: { id: true },
     }),
   );
 }
 
-export async function settleFailedRun(runId: string, error: string) {
-  await endRuns({ id: runId, ...liveRun() }, error);
+export function settleFailedRun(runId: string, error: string) {
+  return endRuns({ id: runId, ...liveRun() }, error);
 }

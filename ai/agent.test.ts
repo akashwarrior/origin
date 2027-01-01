@@ -4,7 +4,8 @@ import { emptyScorecard, runAgent, type AgentRunOptions } from '@/ai/agent';
 import { PRICE_PER_MILLION, type ModelRequest } from '@/ai/config';
 import { budgetFor } from '@/ai/context/budget';
 import { Inbox } from '@/ai/loop';
-import { COMPLETION_CHECK, stuckMessage } from '@/ai/prompts/completion-check';
+import type { DataPart } from '@/ai/message/data-part';
+import { stuckMessage } from '@/ai/prompts/steering';
 import { EXPLORE_PROMPT, WORKER_PROMPT } from '@/ai/prompts/subagent';
 import type { ModelMessage } from '@/ai/model/messages';
 import { LocalSubagents } from '@/ai/subagents';
@@ -18,13 +19,9 @@ import {
   toolStep,
   type Reply,
 } from '@/ai/test/fakes';
-import type { TraceLogger } from '@/ai/trace-logger';
 import type { UIChunk } from '@/ai/ui-stream';
 
-const logger = {
-  write: async () => {},
-  flush: async () => {},
-} as unknown as TraceLogger;
+const logger = { write: async () => {} };
 const env = {
   ...fakeEnv({
     files: { '/workspace/a.ts': 'export const a = 1;\n' },
@@ -34,15 +31,13 @@ const env = {
 };
 const signal = new AbortController().signal;
 
-function run(messages: ModelMessage[], options: Partial<AgentRunOptions> = {}) {
-  return runAgent({
-    env,
-    messages,
-    instructions: 'You are a test agent.',
-    signal,
-    logger,
-    ...options,
-  });
+const defaults = { env, instructions: 'You are a test agent.', signal, logger };
+
+function run(
+  messages: ModelMessage[],
+  options: Partial<Omit<AgentRunOptions, 'messages' | 'checkpoint'>> = {},
+) {
+  return runAgent({ ...defaults, messages, ...options });
 }
 const instructionsOf = (request: ModelRequest) =>
   JSON.stringify(
@@ -220,7 +215,7 @@ describe('runAgent requests', () => {
   });
 
   it('streams the run as chat chunks', async () => {
-    mockModel([
+    const model = mockModel([
       streamed({ toolName: 'readFile', input: { path: '/workspace/a.ts' } }),
       streamed({ text: 'Done.' }),
     ]);
@@ -243,17 +238,28 @@ describe('runAgent requests', () => {
       'text-end',
       'finish-step',
     ]);
+    expect(sent(model.calls[1])).toContain('export const a = 1;');
+    expect(JSON.stringify(chunks)).not.toContain('export const a = 1;');
+    expect(chunks).toContainEqual(
+      expect.objectContaining({
+        type: 'tool-input-available',
+        input: { path: '/workspace/a.ts' },
+      }),
+    );
   });
 
   it('rejects invalid input without running the tool, and tells the model why', async () => {
     const fake = mockModel([
-      streamed({ toolName: 'readFile', input: { nope: 1 } }),
+      streamed({ toolName: 'readFile', input: { nope: 'invalid payload' } }),
       streamed({ text: 'Sorry.' }),
     ]);
     const machine = fakeEnv();
+    const chunks: UIChunk[] = [];
     const outcome = await run([{ role: 'user', content: 'Read' }], {
       env: machine,
+      write: chunk => chunks.push(chunk),
     });
+    expect(JSON.stringify(chunks)).not.toContain('invalid payload');
     expect(machine.log).toEqual([]);
     expect(sent(fake.calls[1])).toContain('Invalid input for readFile');
     expect(outcome.scorecard.toolErrors).toBe(1);
@@ -282,38 +288,81 @@ describe('runAgent requests', () => {
   });
 });
 
-describe('runAgent completion check', () => {
-  it('asks once for a review after the agent changed files, then takes the next answer as final', async () => {
+describe('runAgent file edits', () => {
+  it('keeps file contents in model history and streams the change receipts', async () => {
+    const path = '/workspace/notes.txt';
+    const model = mockModel([
+      streamed({
+        calls: [
+          {
+            toolName: 'writeFile',
+            toolCallId: 'write',
+            input: { path, content: 'original text' },
+          },
+          {
+            toolName: 'editFile',
+            toolCallId: 'edit',
+            input: {
+              path,
+              edits: [
+                { oldString: 'original text', newString: 'replacement\ntext' },
+              ],
+            },
+          },
+        ],
+      }),
+      streamed({ text: 'Done.' }),
+    ]);
+    const chunks: UIChunk[] = [];
+    const machine = fakeEnv();
+    await run([{ role: 'user', content: 'Update notes' }], {
+      env: machine,
+      write: chunk => chunks.push(chunk),
+    });
+    expect(machine.files.get(path)).toBe('replacement\ntext');
+    expect(sent(model.calls[1])).toContain('original text');
+    expect(sent(model.calls[1])).toContain('replacement');
+    expect(JSON.stringify(chunks)).not.toMatch(/original text|replacement/);
+    expect(
+      chunks.filter(chunk => chunk.type === 'tool-output-available'),
+    ).toEqual([
+      {
+        type: 'tool-output-available',
+        toolCallId: 'write',
+        output: { status: 'success', path, lines: 1 },
+      },
+      {
+        type: 'tool-output-available',
+        toolCallId: 'edit',
+        output: { status: 'success', path, lines: 2 },
+      },
+    ]);
+  });
+
+  it('returns the verified result of an edit in the same turn', async () => {
+    const machine = fakeEnv();
     const fake = mockModel([
       streamed({
         toolName: 'writeFile',
         input: { path: '/workspace/b.ts', content: 'export const b = 2;' },
       }),
-      streamed({ text: 'Done.' }),
       streamed({
-        toolName: 'readFile',
-        input: { path: '/workspace/b.ts' },
-        toolCallId: 'call-2',
+        toolName: 'shell',
+        input: { command: 'pnpm test' },
+        toolCallId: 'test',
       }),
-      streamed({ text: 'Checked edge cases; done.' }),
+      streamed({ text: 'Created b.ts and ran the tests.' }),
     ]);
-    const outcome = await run([{ role: 'user', content: 'Write b.ts' }]);
-    expect(outcome.checkedWork).toBe(true);
-    expect(outcome.responseMessages).toContainEqual({
-      role: 'user',
-      origin: 'steering',
-      content: COMPLETION_CHECK,
-    });
-    expect(fake.calls).toHaveLength(4);
-    const calls = fake.calls.map(sent);
-    const check = encoded(COMPLETION_CHECK);
-    expect(calls[1]).not.toContain(check);
-    expect(calls[2]).toContain(check);
-    expect(calls[3].split(check).length - 1).toBe(1);
-    expect(outcome.text).toBe('Checked edge cases; done.');
+    const outcome = await run(
+      [{ role: 'user', content: 'Write b.ts and run the tests' }],
+      { env: machine },
+    );
+    expect(machine.log).toEqual(['write:/workspace/b.ts', 'run:pnpm test']);
+    expect(fake.calls).toHaveLength(3);
+    expect(outcome.text).toBe('Created b.ts and ran the tests.');
   });
 
-  it('rejects missing replacements and skips the review after unsuccessful edits', async () => {
+  it('rejects missing replacements and leaves the file unchanged', async () => {
     const machine = fakeEnv({ files: { 'file.txt': 'keep' } });
     const fake = mockModel([
       streamed({
@@ -336,75 +385,7 @@ describe('runAgent completion check', () => {
     expect(outcome.scorecard.toolErrors).toBe(3);
     expect(machine.log).toEqual(['read:file.txt']);
     expect(machine.files.get('file.txt')).toBe('keep');
-    expect(outcome.checkedWork).toBe(false);
     expect(fake.calls).toHaveLength(4);
-  });
-
-  it('asks for a review after the code changed through the shell', async () => {
-    let edited = false;
-    const shellEnv = {
-      ...env,
-      run: async () => {
-        edited = true;
-        return { exitCode: 0, output: '', timedOut: false };
-      },
-      inspect: async (script: string) => ({
-        exitCode: 0,
-        stdout: script.includes('md5sum')
-          ? edited
-            ? '/workspace/app abc 2'
-            : '/workspace/app abc 1'
-          : '',
-        stderr: '',
-      }),
-    };
-    const fake = mockModel([
-      streamed({ toolName: 'shell', input: { command: 'sed -i s/1/2/ a.ts' } }),
-      streamed({ text: 'Done.' }),
-      streamed({ text: 'Checked; done.' }),
-    ]);
-    const outcome = await run([{ role: 'user', content: 'Change a' }], {
-      env: shellEnv,
-    });
-    expect(outcome.checkedWork).toBe(true);
-    expect(sent(fake.calls[2])).toContain(encoded(COMPLETION_CHECK));
-  });
-
-  it('does not repeat setup checks for a fresh clean clone', async () => {
-    let cloned = false;
-    const machine = fakeEnv();
-    machine.run = async () => {
-      cloned = true;
-      return { exitCode: 0, output: '', timedOut: false };
-    };
-    machine.inspect = async () => ({
-      exitCode: 0,
-      stdout: cloned ? '/workspace/app\tclean\tabc\t\n' : '',
-      stderr: '',
-    });
-    mockModel([
-      streamed({
-        toolName: 'shell',
-        input: { command: 'git clone example app' },
-      }),
-      streamed({ text: 'Ready.' }),
-    ]);
-    const outcome = await run([{ role: 'user', content: 'Set up the repo' }], {
-      env: machine,
-    });
-    expect(outcome.checkedWork).toBe(false);
-  });
-
-  it('does not ask when the run only read', async () => {
-    const fake = mockModel([
-      streamed({ toolName: 'readFile', input: { path: '/workspace/a.ts' } }),
-      streamed({ text: 'It exports a.' }),
-    ]);
-    const outcome = await run([
-      { role: 'user', content: 'What does a.ts export?' },
-    ]);
-    expect(outcome.checkedWork).toBe(false);
-    expect(fake.calls).toHaveLength(2);
   });
 });
 
@@ -467,35 +448,43 @@ describe('runAgent steering', () => {
     expect(lastUser).toContain('data:image/png;base64,iVBORw0KGgo=');
   });
 
-  it('delivers a message steered in while the agent works before its next step', async () => {
-    const inbox = new Inbox();
-    const fake = mockModel([
-      () => {
-        inbox.steer('note', { role: 'user', content: 'A note from outside.' });
-        return streamed({
-          toolName: 'readFile',
-          input: { path: '/workspace/a.ts' },
-        });
-      },
-      streamed({ text: 'Done.' }),
-    ]);
-    const chunks: UIChunk[] = [];
-    const outcome = await run([{ role: 'user', content: 'Read a.ts' }], {
-      inbox,
-      write: chunk => chunks.push(chunk),
-    });
-    expect(sent(fake.calls[1])).toContain('A note from outside.');
-    expect(chunks).toContainEqual({
-      type: 'steering-message',
-      id: 'note',
-      parts: [{ type: 'text', text: 'A note from outside.' }],
-    });
-    expect(outcome.responseMessages).toContainEqual({
-      role: 'user',
-      origin: 'steering',
-      content: 'A note from outside.',
-    });
-  });
+  it.each([
+    ['incomplete-plan:1', 'steering'],
+    ['brief:1', 'brief'],
+    ['subagent:1:report', 'report'],
+  ])(
+    'delivers %s to the model and shows only user-facing text in chat',
+    async (id, origin) => {
+      const inbox = new Inbox();
+      const content = 'A note from outside.';
+      const fake = mockModel([
+        () => {
+          inbox.steer(id, { role: 'user', content });
+          return streamed({
+            toolName: 'readFile',
+            input: { path: '/workspace/a.ts' },
+          });
+        },
+        streamed({ text: 'Done.' }),
+      ]);
+      const chunks: UIChunk[] = [];
+      const outcome = await run([{ role: 'user', content: 'Read a.ts' }], {
+        inbox,
+        write: chunk => chunks.push(chunk),
+      });
+      expect(sent(fake.calls[1])).toContain(content);
+      expect(chunks).toContainEqual({
+        type: 'steering-message',
+        id,
+        parts: origin === 'steering' ? [] : [{ type: 'text', text: content }],
+      });
+      expect(outcome.responseMessages).toContainEqual({
+        role: 'user',
+        origin,
+        content,
+      });
+    },
+  );
 
   it('keeps a scorecard of steps, tools and tokens', async () => {
     mockModel([
@@ -626,7 +615,6 @@ describe('runAgent subagents', () => {
       id: child.handle.id,
       message: 'Resume now',
       interrupt: false,
-      toolCallId: 'resume',
     });
     await host.settled();
     expect(host.takeUndelivered()).toEqual([
@@ -742,7 +730,6 @@ describe('runAgent subagents', () => {
       id: 'subagent-1',
       message: 'And where is it used?',
       interrupt: false,
-      toolCallId: 's2',
     });
     expect(handle.delivery).toBe('resumed');
     await host.settled();
@@ -775,7 +762,6 @@ describe('runAgent subagents', () => {
       id: 'subagent-1',
       message: 'And where is it used?',
       interrupt: false,
-      toolCallId: 's2',
     });
     expect(handle.delivery).toBe('after-turn');
     release();
@@ -816,7 +802,6 @@ describe('runAgent subagents', () => {
       id: 'subagent-1',
       message: 'Also find where it is used.',
       interrupt: true,
-      toolCallId: 's2',
     });
     expect(handle.delivery).toBe('now');
     release();
@@ -856,7 +841,6 @@ describe('runAgent subagents', () => {
       id: 'subagent-2',
       message: 'Only the src folder.',
       interrupt: true,
-      toolCallId: 's3',
     });
     expect(handle.delivery).toBe('on-start');
     release();
@@ -1006,7 +990,7 @@ describe('runAgent subagents', () => {
 describe('runAgent context report', () => {
   it('measures against the compaction threshold and breaks the context down', async () => {
     mockModel([streamed({ text: 'Done.' })]);
-    const reports: unknown[] = [];
+    const reports: DataPart['context-usage'][] = [];
     await runAgent({
       env,
       messages: [{ role: 'user', content: 'Hello' }],
@@ -1017,19 +1001,13 @@ describe('runAgent context report', () => {
         'You are a test agent.\n\n# Memory\n\nNotes: prefers tabs.\n\n# Repository guidance\n\nUse pnpm.',
       turnContext: '<turn-context>\nToday\n</turn-context>',
       write: chunk => {
-        if (
-          chunk.type === 'data-context-usage' &&
-          !('transient' in chunk && chunk.transient)
-        ) {
-          reports.push((chunk as { data: unknown }).data);
+        if (chunk.type === 'data-context-usage' && !chunk.transient) {
+          reports.push(chunk.data);
         }
       },
     });
-    const report = reports.at(-1) as {
-      limit: number;
-      window: number;
-      composition: Record<string, number>;
-    };
+    const [report] = reports;
+    expect(report.used).toBe(110);
     expect(report.limit).toBe(100_000);
     expect(report.window).toBe(1_048_576);
     expect(Object.keys(report.composition)).toEqual([
@@ -1118,22 +1096,6 @@ describe('plan completion guard', () => {
       env: planned,
     });
     expect(answering.calls).toHaveLength(1);
-  });
-
-  it('skips completion-check when only local .env setup files are written', async () => {
-    const fake = mockModel([
-      streamed({
-        toolName: 'writeFile',
-        input: {
-          path: '/workspace/app/.env',
-          content: 'DATABASE_URL=postgres://...',
-        },
-      }),
-      streamed({ text: 'Repo is set up.' }),
-    ]);
-    const outcome = await run([{ role: 'user', content: 'Set up the repo' }]);
-    expect(outcome.checkedWork).toBe(false);
-    expect(fake.calls).toHaveLength(2);
   });
 });
 
@@ -1252,9 +1214,10 @@ it('resumes between steps without repeating tools or losing results and usage', 
         }
       },
     });
-    expect(first.paused?.progress.steps).toHaveLength(1);
+    expect(first.paused?.progress.stepCount).toBe(1);
     expect(model.calls).toHaveLength(1);
-    const resumed = await run([], {
+    const resumed = await runAgent({
+      ...defaults,
       checkpoint: JSON.parse(JSON.stringify(first.paused)),
     });
     expect(resumed.text).toBe('Done.');
@@ -1295,7 +1258,8 @@ it('hands off mid-batch without repeating completed commands or billing the mode
     });
     expect(machine.log).toEqual([expect.stringContaining('echo hello')]);
     expect(first.paused?.scorecard).toMatchObject({ steps: 1, toolCalls: 1 });
-    const resumed = await run([], {
+    const resumed = await runAgent({
+      ...defaults,
       env: machine,
       checkpoint: JSON.parse(JSON.stringify(first.paused)),
     });

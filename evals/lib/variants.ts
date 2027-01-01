@@ -12,10 +12,6 @@ export const VARIANTS: Record<
   }
 > = {
   full: { description: 'The harness as shipped', features: {} },
-  'no-completion-check': {
-    description: 'No review request after file changes',
-    features: { completionCheck: false },
-  },
   'no-subagents': {
     description: 'No subagents',
     features: { subagents: false },

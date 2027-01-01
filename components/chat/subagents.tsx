@@ -1,17 +1,16 @@
 'use client';
 
-import { createContext, Fragment, use, useMemo, useState } from 'react';
 import {
   BotIcon,
   MessageSquareIcon,
   PanelRightOpenIcon,
   SquareIcon,
 } from 'lucide-react';
+import { createContext, Fragment, use, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
-import { parseSubagentReport } from '@/ai/subagent-report';
-import { Markdown } from '@/components/chat/markdown';
-
+import type { SubagentDelivery } from '@/ai/environment';
+import type { parseSubagentReport } from '@/ai/subagent-report';
 import {
   DitherOrb,
   DoneDots,
@@ -45,33 +44,22 @@ import {
   TraceLine,
   TraceTitle,
 } from '@/components/ui/trace';
-import type { SubagentDelivery } from '@/ai/environment';
-import type { toolFailure } from '@/ai/tools/failure';
 import type { ChatPart } from '@/lib/project-chat/activity';
 import { sendJson } from '@/lib/queries';
 import type { SubagentSummary } from '@/lib/sessions/session-types';
-import { cn, errorMessage } from '@/lib/utils';
+import { errorMessage } from '@/lib/utils';
 
-/**
- * Subagents in the chat: a line with a link where one started, a line when it reports, "Waiting on …"
- * while they work, and a chip above the composer. The link opens the subagent's own conversation in a
- * tab of the side pane.
- */
+import { Markdown } from './markdown';
 
-type Subagents = {
+interface Subagents {
   projectId: string;
   byThread: Map<string, SubagentSummary>;
   byToolCall: Map<string, SubagentSummary>;
-  /** Subagents still at work, by the thread that started them. */
-  workingByParent: Map<string, SubagentSummary[]>;
+  workingByParent: Map<string | null, SubagentSummary[]>;
   working: SubagentSummary[];
-  /** Opens the subagent's conversation in a tab. */
   open: (subagent: Pick<SubagentSummary, 'threadId' | 'name'>) => void;
-};
+}
 
-const NONE: SubagentSummary[] = [];
-
-/** The session's subagents with the lookups the chat needs, rebuilt only when the list changes. */
 export function useSubagentsValue(
   projectId: string,
   subagents: SubagentSummary[],
@@ -80,43 +68,31 @@ export function useSubagentsValue(
   return useMemo(() => {
     const byThread = new Map<string, SubagentSummary>();
     const byToolCall = new Map<string, SubagentSummary>();
-    const workingByParent = new Map<string, SubagentSummary[]>();
     const working: SubagentSummary[] = [];
     for (const subagent of subagents) {
       byThread.set(subagent.threadId, subagent);
       if (subagent.toolCallId) {
         byToolCall.set(subagent.toolCallId, subagent);
       }
-      if (!isActive(subagent)) {
-        continue;
-      }
-      working.push(subagent);
-      const parent = subagent.parentThreadId;
-      if (parent) {
-        workingByParent.set(parent, [
-          ...(workingByParent.get(parent) ?? []),
-          subagent,
-        ]);
+      if (isActive(subagent)) {
+        working.push(subagent);
       }
     }
+    const workingByParent = Map.groupBy(working, agent => agent.parentThreadId);
     return { projectId, byThread, byToolCall, workingByParent, working, open };
   }, [projectId, subagents, open]);
 }
 
-const SubagentsContext = createContext<Subagents | null>(null);
-export const SubagentsProvider = SubagentsContext.Provider;
-
-export function useSubagents() {
-  return use(SubagentsContext);
-}
+export const SubagentsProvider = createContext<Subagents | null>(null);
 
 type Status = SubagentSummary['status'];
 
 const ACTIVE = new Set<Status>(['running', 'queued', 'waiting']);
-export const isActive = (subagent: Pick<SubagentSummary, 'status'>) =>
-  ACTIVE.has(subagent.status);
+export function isActive(subagent: SubagentSummary) {
+  return ACTIVE.has(subagent.status);
+}
 
-export const SUBAGENT_STATUS_LABEL: Record<Status, string> = {
+const SUBAGENT_STATUS_LABEL: Record<Status, string> = {
   running: 'Working',
   queued: 'Queued',
   waiting: 'Waiting on its subagents',
@@ -125,56 +101,35 @@ export const SUBAGENT_STATUS_LABEL: Record<Status, string> = {
   failed: 'Failed',
 };
 
-/**
- * A subagent's state as a glyph: while it runs, its own dithered orb (one colour per subagent, from its
- * thread id); while it waits or is queued, its own dot shape (pulsing, or faint); once it ends, the
- * session's status dots (a subagent you stopped sleeps, like a session).
- */
 function SubagentStatusIcon({
   status,
   threadId,
-  className,
-  ...props
-}: { status: Status; threadId?: string } & Omit<
-  React.ComponentProps<'svg'>,
-  'seed'
->) {
-  const seed = orbSeed(threadId);
-  if (status === 'running') {
-    return <DitherOrb seed={seed} className={className} {...props} />;
+}: {
+  status: Status;
+  threadId?: string;
+}) {
+  switch (status) {
+    case 'running':
+      return <DitherOrb seed={orbSeed(threadId)} />;
+    case 'waiting':
+    case 'queued':
+      return (
+        <SubagentDots
+          seed={orbSeed(threadId)}
+          pace={status === 'waiting' ? 'wait' : 'queued'}
+        />
+      );
+    case 'done':
+      return <DoneDots className="text-chart-2" />;
+    case 'stopped':
+      return <IdleDots className="text-muted-foreground" />;
+    case 'failed':
+      return <FailedDots className="text-destructive" />;
   }
-  if (status === 'waiting') {
-    return (
-      <SubagentDots seed={seed} pace="wait" className={className} {...props} />
-    );
-  }
-  if (status === 'queued') {
-    return (
-      <SubagentDots
-        seed={seed}
-        pace="queued"
-        className={className}
-        {...props}
-      />
-    );
-  }
-  if (status === 'done') {
-    return <DoneDots className={cn('text-chart-2', className)} {...props} />;
-  }
-
-  if (status === 'stopped') {
-    return (
-      <IdleDots className={cn('text-muted-foreground', className)} {...props} />
-    );
-  }
-  return (
-    <FailedDots className={cn('text-destructive', className)} {...props} />
-  );
 }
 
-/** A subagent's name as a link that opens its conversation in the side pane. */
 function SubagentLink({ threadId, name }: { threadId?: string; name: string }) {
-  const context = useSubagents();
+  const context = use(SubagentsProvider);
   if (!context || !threadId) {
     return <span className="font-medium text-foreground">{name}</span>;
   }
@@ -193,39 +148,16 @@ function SubagentLink({ threadId, name }: { threadId?: string; name: string }) {
 }
 
 type SubagentCallPart = Extract<ChatPart, { type: 'tool-subagent' }>;
-type MessageSubagentPart = Extract<ChatPart, { type: 'tool-messageSubagent' }>;
-type StopSubagentPart = Extract<ChatPart, { type: 'tool-stopSubagent' }>;
-
-function subagentResult<T extends { name: string }>(
-  output: T | ReturnType<typeof toolFailure> | undefined,
-) {
-  if (output && 'error' in output) {
-    return { error: output.error.message };
-  }
-  return { output };
-}
-
-/**
- * Where the agent started a subagent: a step like any tool call, naming the subagent with a link to
- * its conversation. How it ends shows where it reports back.
- */
 export function SubagentCall({ part }: { part: SubagentCallPart }) {
-  const context = useSubagents();
-  const { output, error } = subagentResult(part.output);
-  const summary =
-    (output?.threadId && context?.byThread.get(output.threadId)) ||
-    context?.byToolCall.get(part.toolCallId);
-  const failure = error ?? part.errorText;
-  const name = summary?.name ?? output?.name ?? 'a subagent';
-  const title =
-    summary?.title ??
-    (typeof part.input?.title === 'string' ? part.input.title : '');
-  const started = part.state === 'output-available';
+  const context = use(SubagentsProvider);
+  const { output } = part;
   if (
-    failure ||
     part.state === 'output-error' ||
-    part.state === 'output-denied'
+    part.state === 'output-denied' ||
+    (output && 'error' in output)
   ) {
+    const failure =
+      output && 'error' in output ? output.error.message : part.errorText;
     return (
       <TraceLine status="error">
         <TraceIcon>
@@ -238,6 +170,12 @@ export function SubagentCall({ part }: { part: SubagentCallPart }) {
       </TraceLine>
     );
   }
+  const summary =
+    (output?.threadId && context?.byThread.get(output.threadId)) ||
+    context?.byToolCall.get(part.toolCallId);
+  const name = summary?.name ?? output?.name ?? 'a subagent';
+  const title = summary?.title ?? part.input?.title;
+  const started = part.state === 'output-available';
   const threadId = summary?.threadId ?? output?.threadId ?? undefined;
   return (
     <TraceLine status={started ? undefined : 'running'}>
@@ -260,39 +198,51 @@ const DELIVERED: Record<SubagentDelivery, string> = {
   resumed: 'Resumed',
 };
 
-/** A subagent found by the id the agent used ("subagent-2"), for steps saved without its thread. */
-function useSubagentById(id: unknown) {
-  const context = useSubagents();
-  const name =
-    typeof id === 'string'
-      ? id.replace(/^subagent-/, 'Subagent ')
-      : 'a subagent';
-  const known = [...(context?.byThread.values() ?? [])].find(
-    subagent => subagent.name === name,
-  );
-  return { name, threadId: known?.threadId };
-}
-
-/**
- * Where the agent sent one of its subagents a message, instead of starting another: how it reached
- * it (interrupting it, queued after its turn, or resuming a finished one), opening to the message.
- */
-export function SubagentMessageCall({ part }: { part: MessageSubagentPart }) {
-  const known = useSubagentById(part.input?.id);
-  const { output, error } = subagentResult(part.output);
-  const name = output?.name ?? known.name;
-  const threadId = output?.threadId ?? known.threadId;
+export function SubagentAction({
+  part,
+}: {
+  part: Extract<
+    ChatPart,
+    { type: 'tool-messageSubagent' | 'tool-stopSubagent' }
+  >;
+}) {
+  const context = use(SubagentsProvider);
+  const output =
+    part.output && !('error' in part.output) ? part.output : undefined;
   const failed =
     part.state === 'output-error' ||
     part.state === 'output-denied' ||
-    Boolean(error);
+    (part.output && 'error' in part.output);
+  const name =
+    output?.name ??
+    part.input?.id?.replace(/^subagent-/, 'Subagent ') ??
+    'a subagent';
+  const threadId =
+    output?.threadId ??
+    context?.byThread.values().find(agent => agent.name === name)?.threadId;
+  const link = <SubagentLink threadId={threadId} name={name} />;
+  const status = failed ? 'error' : output ? undefined : 'running';
+
+  if (part.type === 'tool-stopSubagent') {
+    return (
+      <TraceLine status={status}>
+        <TraceIcon>
+          <SquareIcon />
+        </TraceIcon>
+        <TraceTitle>
+          {failed ? 'Could not stop' : output ? 'Stopped' : 'Stopping'} {link}
+        </TraceTitle>
+      </TraceLine>
+    );
+  }
+
   const verb = failed
     ? 'Could not message'
-    : output
-      ? DELIVERED[output.delivery]
+    : part.output && 'delivery' in part.output
+      ? DELIVERED[part.output.delivery]
       : 'Messaging';
   const label = (
-    <TraceLine status={failed ? 'error' : output ? undefined : 'running'}>
+    <TraceLine status={status}>
       <TraceIcon>
         {threadId ? (
           <SubagentDots seed={orbSeed(threadId)} />
@@ -303,8 +253,7 @@ export function SubagentMessageCall({ part }: { part: MessageSubagentPart }) {
       <TraceTitle>{verb}</TraceTitle>
     </TraceLine>
   );
-  const message = part.input?.message;
-  const details = typeof message === 'string' && message;
+  const details = part.input?.message;
   const line = (
     <div className="flex items-center gap-1">
       {details ? (
@@ -314,7 +263,7 @@ export function SubagentMessageCall({ part }: { part: MessageSubagentPart }) {
       ) : (
         label
       )}
-      <SubagentLink threadId={threadId} name={name} />
+      {link}
     </div>
   );
   if (!details) {
@@ -330,7 +279,6 @@ export function SubagentMessageCall({ part }: { part: MessageSubagentPart }) {
   );
 }
 
-/** In a subagent's own thread: a message from its agent that reached it mid-turn. */
 export function SubagentInterrupt({ text }: { text: string }) {
   return (
     <TraceCollapsible>
@@ -351,63 +299,41 @@ export function SubagentInterrupt({ text }: { text: string }) {
   );
 }
 
-/** Where the agent stopped a subagent: the step, naming it with a link to its conversation. */
-export function SubagentStopCall({ part }: { part: StopSubagentPart }) {
-  const known = useSubagentById(part.input?.id);
-  const { output, error } = subagentResult(part.output);
-  const name = output?.name ?? known.name;
-  const threadId = output?.threadId ?? known.threadId;
-  const failed =
-    part.state === 'output-error' ||
-    part.state === 'output-denied' ||
-    Boolean(error);
-  const done = Boolean(output);
-  return (
-    <TraceLine status={failed ? 'error' : done ? undefined : 'running'}>
-      <TraceIcon>
-        <SquareIcon />
-      </TraceIcon>
-      <TraceTitle>
-        {failed ? 'Could not stop' : done ? 'Stopped' : 'Stopping'}{' '}
-        <SubagentLink threadId={threadId} name={name} />
-      </TraceTitle>
-    </TraceLine>
-  );
-}
-
-/**
- * A subagent's report reaching its parent, whether into a running turn or as the message that wakes
- * it: "… finished", opening to what it returned, or "… failed", opening to its error.
- */
 export function SubagentFinished({
   threadId,
-  text,
+  report,
   className,
 }: {
   threadId?: string;
-  text: string;
+  report: ReturnType<typeof parseSubagentReport>;
   className?: string;
 }) {
-  const report = parseSubagentReport(text);
   // A stopped subagent's end is the "Stopped …" step itself.
   if (!report || report.status === 'stopped') {
     return null;
   }
-  const verb = report.status === 'done' ? 'finished' : 'failed';
+  const description = (
+    <TraceTitle>
+      {report.status === 'done' ? 'finished' : 'failed'}
+      {report.title && ` · ${report.title}`}
+    </TraceTitle>
+  );
 
   const line = (
     <TraceLine
       status={report.status === 'failed' ? 'error' : undefined}
-      className={className}
+      className={report.returned ? 'gap-1' : className}
     >
       <TraceIcon>
         <SubagentStatusIcon status={report.status} threadId={threadId} />
       </TraceIcon>
 
-      <TraceTitle>
-        <SubagentLink threadId={threadId} name={report.name} /> {verb}
-        {report.title && <> · {report.title}</>}
-      </TraceTitle>
+      <SubagentLink threadId={threadId} name={report.name} />
+      {report.returned ? (
+        <TraceCollapsibleTrigger>{description}</TraceCollapsibleTrigger>
+      ) : (
+        description
+      )}
     </TraceLine>
   );
 
@@ -417,7 +343,7 @@ export function SubagentFinished({
 
   return (
     <TraceCollapsible className={className}>
-      <TraceCollapsibleTrigger nativeButton={false} render={line} />
+      {line}
       <TraceCollapsibleContent className="pl-6">
         {report.status === 'done' ? (
           <Markdown mode="static">{report.returned}</Markdown>
@@ -429,13 +355,20 @@ export function SubagentFinished({
   );
 }
 
-/** The subagents of `threadId` still at work, for "Waiting on …". */
-export function useWorkingSubagents(threadId: string | undefined) {
-  const context = useSubagents();
-  return (threadId && context?.workingByParent.get(threadId)) || NONE;
+export function useThreadStatus(threadId?: string) {
+  const context = use(SubagentsProvider);
+  if (!context || !threadId) {
+    return {};
+  }
+  const status = context.byThread.get(threadId)?.status;
+  return {
+    working: context.workingByParent.get(threadId),
+    label:
+      status &&
+      (ACTIVE.has(status) ? 'Waiting' : SUBAGENT_STATUS_LABEL[status]),
+  };
 }
 
-/** "Waiting on Subagent 1 and Subagent 2", once the agent's turn has ended with subagents at work. */
 export function WaitingOnSubagents({
   subagents,
 }: {
@@ -472,29 +405,6 @@ async function stopSubagent(projectId: string, threadId: string) {
   }
 }
 
-/** Stops a subagent (and any it started). */
-function StopSubagentButton({
-  projectId,
-  subagent,
-}: {
-  projectId: string;
-  subagent: Pick<SubagentSummary, 'threadId' | 'name'>;
-}) {
-  return (
-    <TooltipButton
-      size="icon-xs"
-      label={`Stop ${subagent.name}`}
-      onClick={() => void stopSubagent(projectId, subagent.threadId)}
-    >
-      <SquareIcon />
-    </TooltipButton>
-  );
-}
-
-/**
- * How many subagents are at work, and a list of them to open or stop: every one in the session's
- * chat (`all`), a subagent's own in its tab.
- */
 export function SubagentChip({
   threadId,
   all = false,
@@ -502,13 +412,13 @@ export function SubagentChip({
   threadId: string | undefined;
   all?: boolean;
 }) {
-  const context = useSubagents();
+  const context = use(SubagentsProvider);
   const [open, setOpen] = useState(false);
-  const working =
-    (all
-      ? context?.working
-      : threadId && context?.workingByParent.get(threadId)) || NONE;
-  if (!context || !threadId || !working.length) {
+  if (!context || !threadId) {
+    return null;
+  }
+  const working = all ? context.working : context.workingByParent.get(threadId);
+  if (!working?.length) {
     return null;
   }
   return (
@@ -560,10 +470,15 @@ export function SubagentChip({
                 >
                   <PanelRightOpenIcon />
                 </TooltipButton>
-                <StopSubagentButton
-                  projectId={context.projectId}
-                  subagent={subagent}
-                />
+                <TooltipButton
+                  size="icon-xs"
+                  label={`Stop ${subagent.name}`}
+                  onClick={() =>
+                    void stopSubagent(context.projectId, subagent.threadId)
+                  }
+                >
+                  <SquareIcon />
+                </TooltipButton>
               </ItemActions>
             </Item>
           ))}

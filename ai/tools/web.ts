@@ -5,12 +5,12 @@ import { tool } from '@/ai/tools/tool';
 /** Each result's page text: enough to judge it; fetchUrl reads the whole page. */
 const RESULT_TEXT_CHARACTERS = 2_000;
 
-type ExaResult = {
+interface ExaResult {
   title?: string | null;
   url?: string;
   publishedDate?: string | null;
   text?: string | null;
-};
+}
 
 /** Web search through Exa (needs EXA_API_KEY). Shared by the agent and its subagents. */
 export const webSearch = tool({

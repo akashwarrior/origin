@@ -1,4 +1,3 @@
-import { basename } from 'node:path';
 import { PRICE_PER_MILLION, type ReasoningEffort } from '@/ai/config';
 import {
   CONTEXT_BUDGET,
@@ -6,7 +5,7 @@ import {
   type ContextBudget,
 } from '@/ai/context/budget';
 import { compactContext } from '@/ai/context/compact';
-import { estimateTokens } from '@/ai/context/estimate';
+import { estimateTokens, isRecord } from '@/ai/context/estimate';
 import { instructionSections } from '@/ai/context/instructions';
 import { pruneToolOutputs } from '@/ai/context/prune';
 import type { AgentEnvironment, PlanItem } from '@/ai/environment';
@@ -17,19 +16,16 @@ import {
   type LoopProgress,
   type StepUsage,
 } from '@/ai/loop';
-import type { DataPart } from '@/ai/message/data-part';
 import type { ModelMessage } from '@/ai/model/messages';
 import { responsesTools } from '@/ai/model/responses';
 import {
-  COMPLETION_CHECK,
   CONTINUE_CUT_OFF,
   incompletePlanMessage,
   stuckMessage,
-} from '@/ai/prompts/completion-check';
+} from '@/ai/prompts/steering';
 import { replayableReasoning } from '@/ai/reasoning-replay';
 import { repairToolInput } from '@/ai/tool-input-repair';
 import { agentTools, type AgentRole } from '@/ai/tools';
-import { FILE_CHANGE_TOOLS } from '@/ai/tools/machine';
 import { toolParameters, type ToolSet } from '@/ai/tools/tool';
 import type { TraceLogger } from '@/ai/trace-logger';
 import type { UIChunk } from '@/ai/ui-stream';
@@ -51,9 +47,7 @@ const STUCK_REPEATS = 3;
  * Parts of the harness that can be switched off, so an eval can measure what each one is worth
  * (evals/). Everything is on by default.
  */
-export type HarnessFeatures = {
-  /** One review request after the run changed files (the session's agent only). */
-  completionCheck: boolean;
+export interface HarnessFeatures {
   /** A warning after the same call failed several times in a row. */
   loopWarning: boolean;
   /** Carry on after a reply cut off at the output limit. */
@@ -65,10 +59,9 @@ export type HarnessFeatures = {
   replayEarlierReasoning: boolean;
   /** Context thresholds (ai/context/budget.ts). */
   budget: ContextBudget;
-};
+}
 
 export const DEFAULT_FEATURES: HarnessFeatures = {
-  completionCheck: true,
   loopWarning: true,
   continueCutOff: true,
   replayEarlierReasoning: true,
@@ -76,27 +69,14 @@ export const DEFAULT_FEATURES: HarnessFeatures = {
 };
 
 /** Run costs and activity counters shared by the app and evals. */
-export type Scorecard = {
-  steps: number;
-  toolCalls: number;
-  /** Calls the harness failed or rejected: wasted steps it can fix. */
-  toolErrors: number;
-  /** Shell commands that ran and exited non-zero (a failing test, grep finding nothing): normal work. */
-  commandFailures: number;
-  /** Subagents this run started (their own runs keep their own scorecards). */
-  subagentRuns: number;
-  inputTokens: number;
-  cachedInputTokens: number;
-  outputTokens: number;
-  reasoningTokens: number;
-  costUsd: number;
-  durationMs: number;
-};
+export type Scorecard = ReturnType<typeof emptyScorecard>;
 
-export const emptyScorecard = (): Scorecard => ({
+export const emptyScorecard = () => ({
   steps: 0,
   toolCalls: 0,
+  /** Calls the harness failed or rejected. */
   toolErrors: 0,
+  /** Non-zero shell exits, including expected ones such as grep misses. */
   commandFailures: 0,
   subagentRuns: 0,
   inputTokens: 0,
@@ -106,6 +86,24 @@ export const emptyScorecard = (): Scorecard => ({
   costUsd: 0,
   durationMs: 0,
 });
+
+function toolStatus(
+  output: Record<string, unknown> | undefined,
+  error?: string,
+) {
+  if (error || output?.error) {
+    return 'error';
+  }
+  if (
+    output?.timedOut === true ||
+    (typeof output?.exitCode === 'number' && output.exitCode !== 0)
+  ) {
+    return 'command_failed';
+  }
+  return output?.status === 'error' || output?.status === 'failed'
+    ? 'error'
+    : 'success';
+}
 
 function costOf(
   card: Pick<Scorecard, 'inputTokens' | 'cachedInputTokens' | 'outputTokens'>,
@@ -127,24 +125,21 @@ export function addStepUsage(card: Scorecard, usage: StepUsage) {
   card.costUsd = costOf(card);
 }
 
-export type AgentCheckpoint = {
+export interface AgentCheckpoint {
   progress: LoopProgress;
   inbox: ReturnType<Inbox['snapshot']>;
   scorecard: Scorecard;
   compacted: boolean;
-  checkedWork: boolean;
   lastFailure: { signature: string; count: number };
   warnedLoops: string[];
   latestPlan: PlanItem[] | null;
   calledTools: boolean;
-  usedShell: boolean;
-  startState: string | null;
   planReminders: number;
   lastRemindedPlan: string;
-};
+}
 
 /** What a run did. */
-export type AgentOutcome = {
+export interface AgentOutcome {
   paused?: AgentCheckpoint;
   /** The model or the stream failed (not a stop). */
   generationFailed: boolean;
@@ -154,29 +149,30 @@ export type AgentOutcome = {
   /** Everything the run added to the conversation, in order: stored and replayed as the turn. */
   responseMessages: ModelMessage[];
   compacted: boolean;
-  /** The agent changed files and was asked to check its work before finishing. */
-  checkedWork: boolean;
   /** The run stopped on a question to the user. */
   awaitingUserInput: boolean;
   /** The reply: the last step's text. */
   text: string;
   scorecard: Scorecard;
   finishReason?: FinishReason;
-};
+}
 
-export type AgentRunOptions = {
-  checkpoint?: AgentCheckpoint;
+export type AgentRunOptions = AgentOptions &
+  (
+    | { messages: ModelMessage[]; checkpoint?: never }
+    | { checkpoint: AgentCheckpoint; messages?: never }
+  );
+
+interface AgentOptions {
   pauseAt?: number;
   env: AgentEnvironment;
   role?: AgentRole;
-  /** The conversation so far, ending with the message to act on. */
-  messages: ModelMessage[];
   /** Everything before the conversation: prompt, memory, guidance (`agentInstructions`). */
   instructions: string;
   /** This turn's facts (`turnContext`), sent just before the latest message so the history stays cached. */
   turnContext?: string;
   signal: AbortSignal;
-  logger: TraceLogger;
+  logger: Pick<TraceLogger, 'write'>;
   /** Updated in place so callers retain usage when the run aborts. */
   scorecard?: Scorecard;
   checkBudget?: () => Promise<void>;
@@ -192,49 +188,6 @@ export type AgentRunOptions = {
   inbox?: Inbox;
   /** Switch parts of the harness off, for evals. */
   features?: Partial<HarnessFeatures>;
-};
-
-/** Returns true for local `.env*` config writes so setup-only tasks don't trigger code-change audits. */
-function isSetupOnlyWrite(path: string): boolean {
-  const base = basename(path);
-  return base === '.env' || base.startsWith('.env.');
-}
-
-/**
- * Each repository's HEAD and a hash of its changes. Different at the end of a run means the run
- * changed code, including through the shell (sed, git apply, codegen). Null when it can't be read.
- */
-async function workspaceState(env: AgentEnvironment, signal: AbortSignal) {
-  const script = `find "$WORKSPACE" -maxdepth 3 -name .git -prune -printf '%h\\n' 2>/dev/null | sort | while IFS= read -r d; do
-  head=$(git -C "$d" rev-parse --verify HEAD 2>/dev/null)
-  state=changed
-  if [ -n "$head" ] && [ "$head" = "$(git -C "$d" rev-parse --verify '@{upstream}' 2>/dev/null)" ] && [ -z "$(git -C "$d" status --porcelain)" ]; then
-    state=clean
-    hash=""
-  else
-    hash=$({ git -C "$d" status --porcelain; git -C "$d" diff HEAD; } 2>/dev/null | md5sum)
-  fi
-  printf '%s\\t%s\\t%s\\t%s\\n' "$d" "$state" "$head" "$hash"
-done`;
-  try {
-    const { stdout } = await env.inspect(script, {
-      signal,
-      env: { WORKSPACE: env.workspace },
-    });
-    return stdout;
-  } catch {
-    return null;
-  }
-}
-
-// A fresh checkout at its upstream commit is setup. Keep checking edits, new commits and deletions.
-function changedCode(before: string, after: string) {
-  const previous = new Set(before.split('\n').map(line => line.split('\t')[0]));
-  const relevant = after.split('\n').filter(line => {
-    const [path, state] = line.split('\t');
-    return state !== 'clean' || previous.has(path);
-  });
-  return before.trimEnd() !== relevant.join('\n').trimEnd();
 }
 
 export async function runAgent({
@@ -262,19 +215,16 @@ export async function runAgent({
   const features = { ...DEFAULT_FEATURES, ...overrides };
   const budget = features.budget;
   const stepLimit = STEP_LIMITS[role];
-  const steer = (id: string, message: ModelMessage, queued = false) => {
-    if (queued) {
-      inbox.queue(id, message);
-    } else {
-      inbox.steer(id, message);
-    }
-    void logger.write('generation.steered', { detail: id.split(':')[0] });
+  const steer = (id: string, message: ModelMessage) => {
+    inbox.steer(id, message);
+    void logger.write('generation.steered');
   };
   // Reuse captured bytes for this run and replay saved images by ID on later turns.
   const assetCache = new Map<string, string>();
-  const tools = agentTools(env, signal, role, {
+  const { assets } = env;
+  const tools: ToolSet = agentTools(env, signal, role, {
     attachImage: ({ path, mediaType, base64, assetId }) => {
-      if (assetId) {
+      if (assetId && assets) {
         assetCache.set(assetId, base64);
       }
       steer(`image:${path}:${Date.now()}`, {
@@ -284,73 +234,52 @@ export async function runAgent({
           {
             type: 'file',
             mediaType,
-            ...(assetId && env.assets ? { assetId } : { data: base64 }),
+            ...(assetId && assets ? { assetId } : { data: base64 }),
           },
         ],
       });
     },
   });
-  const replayable = replayableReasoning(history, {
-    earlierTurns: features.replayEarlierReasoning,
-  });
-  const messages: ModelMessage[] = turnContext
-    ? [
-        ...replayable.slice(0, -1),
-        { role: 'user', origin: 'context', content: turnContext },
-        ...replayable.slice(-1),
-      ]
-    : replayable;
+  const messages = checkpoint
+    ? checkpoint.progress.messages
+    : replayableReasoning(history, {
+        earlierTurns: features.replayEarlierReasoning,
+      });
+  if (!checkpoint && turnContext) {
+    messages.splice(-1, 0, {
+      role: 'user',
+      origin: 'context',
+      content: turnContext,
+    });
+  }
+  const messageLengths = new WeakMap<ModelMessage, number>();
+  const estimate = (messages: ModelMessage[]) =>
+    estimateTokens(messages, budget.textAttachmentBytes, messageLengths);
   const outcome: AgentOutcome = {
     generationFailed: false,
     finalMessages: messages,
     responseMessages: [],
     compacted: checkpoint?.compacted ?? false,
-    checkedWork: checkpoint?.checkedWork ?? false,
     awaitingUserInput: false,
     text: '',
     scorecard,
   };
   const startedAt = Date.now() - scorecard.durationMs;
   const preamble = measurePreamble(instructions, turnContext, tools);
-  // Once the run has changed files, its first final answer is followed by one review pass:
-  // agents tend to stop at their own happy-path tests.
-  const queueCompletionCheck = () => {
-    if (outcome.checkedWork || role !== 'main' || !features.completionCheck) {
-      return;
-    }
-    outcome.checkedWork = true;
-    steer(
-      'completion-check',
-      { role: 'user', content: COMPLETION_CHECK },
-      true,
-    );
-  };
   // The same failing call again and again: say so once, instead of letting it burn the run.
   let lastFailure = checkpoint?.lastFailure ?? { signature: '', count: 0 };
   const warnedLoops = new Set<string>(checkpoint?.warnedLoops);
   // The plan set in this run; until then, the one left from an earlier turn counts once the run works.
   let latestPlan: PlanItem[] | null = checkpoint?.latestPlan ?? null;
-  const earlierPlan =
-    role === 'main' && env.readPlan
-      ? env.readPlan().catch(() => [])
-      : Promise.resolve([]);
   let calledTools = checkpoint?.calledTools ?? false;
-  // Edits through the shell don't show up as editFile/writeFile calls: compare the repositories instead.
-  const startState = checkpoint
-    ? Promise.resolve(checkpoint.startState)
-    : role === 'main' && features.completionCheck
-      ? workspaceState(env, signal)
-      : null;
-  let usedShell = checkpoint?.usedShell ?? false;
+  let earlierPlan: Promise<PlanItem[]> | undefined;
+  const readPlan = () =>
+    (earlierPlan ??= env.readPlan?.().catch(() => []) ?? Promise.resolve([]));
   let planReminders = checkpoint?.planReminders ?? 0;
   let lastRemindedPlan = checkpoint?.lastRemindedPlan ?? '';
-  // One part per reply, replaced after each step: the provider's count for the latest step.
-  const usage = (data: DataPart['context-usage']) =>
-    write({ type: 'data-context-usage', id: 'context-usage', data });
 
   void logger.write('generation.started', {
     messageCount: messages.length,
-    detail: role,
   });
   try {
     const result = await runLoop({
@@ -369,13 +298,13 @@ export async function runAgent({
       inbox,
       assetCache,
       textAttachmentBytes: budget.textAttachmentBytes,
-      readAsset: env.assets ? id => env.assets!.read(id) : undefined,
+      readAsset: assets ? id => assets.read(id) : undefined,
       // A large call sometimes arrives with a nested array as a JSON string, raw line breaks in a string,
       // or a key the tool does not take; mend it instead of rejecting a whole page of source.
       repairInput: (toolName, input) => {
         const repaired = repairToolInput(
-          typeof input === 'string' ? input : JSON.stringify(input),
-          toolProperties(tools, toolName),
+          input,
+          toolParameters(tools[toolName].inputSchema).properties ?? null,
         );
         if (repaired) {
           void logger.write('tool.call_repaired', { toolName });
@@ -383,22 +312,19 @@ export async function runAgent({
         return repaired;
       },
 
-      prepareStep: async ({ messages: stepMessages, steps }) => {
+      prepareStep: async ({
+        messages: stepMessages,
+        stepNumber,
+        reportedInputTokens,
+      }) => {
         await checkBudget?.();
         let prepared = stepMessages;
-        const stepsLeft = stepLimit - steps.length;
-        const estimatedTokens = estimateTokens(
-          prepared,
-          budget.textAttachmentBytes,
-        );
-        const previous = steps.at(-1);
-        const reportedInputTokens = previous
-          ? previous.usage.inputTokens + previous.usage.cachedInputTokens
-          : 0;
+        const stepsLeft = stepLimit - stepNumber;
+        const estimatedTokens = estimate(prepared);
         // The provider's count covers the last step; the estimate also covers its new tool results.
         const sourceTokenCount = Math.max(estimatedTokens, reportedInputTokens);
         await logger.write('context.token_check', {
-          stepNumber: steps.length,
+          stepNumber,
           estimatedTokens,
           reportedInputTokens,
           sourceTokenCount,
@@ -410,6 +336,7 @@ export async function runAgent({
             const compacted = await compactContext({
               onUsage: usage => addStepUsage(scorecard, usage),
               messages: prepared,
+              sourceTokens: sourceTokenCount,
               env,
               requiredAssetIds,
               signal,
@@ -419,13 +346,7 @@ export async function runAgent({
             });
             prepared = compacted.messages;
             outcome.compacted = true;
-            write({
-              type: 'data-context-compaction',
-              data: {
-                sourceTokenCount: compacted.sourceTokens,
-                compactedTokenCount: compacted.compactedTokens,
-              },
-            });
+            write({ type: 'data-context-compaction', data: null });
           } catch (error) {
             if (signal.aborted) {
               throw error;
@@ -444,10 +365,7 @@ export async function runAgent({
             prepared = pruned.messages;
             await logger.write('context.pruned', {
               sourceTokenCount,
-              estimatedTokens: estimateTokens(
-                prepared,
-                budget.textAttachmentBytes,
-              ),
+              estimatedTokens: estimate(prepared),
               messageCount: pruned.clearedCount,
             });
           }
@@ -475,28 +393,19 @@ export async function runAgent({
 
       onUsage: usage => addStepUsage(scorecard, usage),
       onStepEnd: async step => {
-        const {
-          inputTokens,
-          cachedInputTokens,
-          outputTokens,
-          reasoningTokens,
-        } = step.usage;
+        const { inputTokens, cachedInputTokens, outputTokens } = step.usage;
         const used = inputTokens + cachedInputTokens + outputTokens;
-        usage({
-          model: step.modelId,
-          used,
-          limit: budget.compactAt,
-          window: MODEL_CONTEXT_WINDOW,
-          composition: compositionOf(preamble, used),
-          breakdown: {
-            input: inputTokens,
-            cached: cachedInputTokens,
-            output: Math.max(0, outputTokens - reasoningTokens),
-            reasoning: reasoningTokens,
+        write({
+          type: 'data-context-usage',
+          id: 'context-usage',
+          data: {
+            used,
+            limit: budget.compactAt,
+            window: MODEL_CONTEXT_WINDOW,
+            composition: compositionOf(preamble, used),
           },
         });
-        const card = outcome.scorecard;
-        card.durationMs = Date.now() - startedAt;
+        scorecard.durationMs = Date.now() - startedAt;
         // A reply cut off at the output limit loses the task unless the run carries on.
         if (step.finishReason === 'length' && features.continueCutOff) {
           steer(`continue:${step.stepNumber}`, {
@@ -507,19 +416,8 @@ export async function runAgent({
         const toolCalls = step.content.filter(
           part => part.type === 'tool-call',
         ).length;
-        if (toolCalls) {
-          calledTools = true;
-        }
+        calledTools ||= toolCalls > 0;
         const finalAnswer = step.finishReason === 'stop' && toolCalls === 0;
-        if (finalAnswer && startState && usedShell && !outcome.checkedWork) {
-          const [before, after] = await Promise.all([
-            startState,
-            workspaceState(env, signal),
-          ]);
-          if (before !== null && after !== null && changedCode(before, after)) {
-            queueCompletionCheck();
-          }
-        }
         // If the agent stops without tool calls (and isn't asking a question) while its own plan
         // still has unfinished steps, steer it to complete or close them out.
         if (
@@ -527,8 +425,10 @@ export async function runAgent({
           !step.text.trim().endsWith('?') &&
           planReminders < 2
         ) {
-          const plan = latestPlan ?? (calledTools ? await earlierPlan : []);
-          const remaining = plan
+          if (!latestPlan && calledTools && role === 'main') {
+            latestPlan = await readPlan();
+          }
+          const remaining = (latestPlan ?? [])
             .filter(item => item.status !== 'done')
             .map(item => item.title);
           const planKey = remaining.join('\n');
@@ -554,15 +454,15 @@ export async function runAgent({
         });
       },
 
-      onToolStart: toolCall =>
-        void logger.write('tool.execution_started', {
-          toolCallId: toolCall.toolCallId,
-          toolName: toolCall.toolName,
-        }),
+      onToolStart: ({ toolName, toolCallId }) => {
+        if (role === 'main' && !latestPlan && toolName !== 'updatePlan') {
+          void readPlan();
+        }
+        void logger.write('tool.execution_started', { toolCallId, toolName });
+      },
       onToolEnd: async ({ toolCall, executed, output, error, durationMs }) => {
-        const card = outcome.scorecard;
         if (!executed) {
-          card.toolErrors += 1;
+          scorecard.toolErrors += 1;
           await logger.write('tool.call_rejected', {
             toolCallId: toolCall.toolCallId,
             toolName: toolCall.toolName,
@@ -570,44 +470,23 @@ export async function runAgent({
           });
           return;
         }
-        if (toolCall.toolName === 'shell') {
-          usedShell = true;
-        }
-        const object =
-          output && typeof output === 'object'
-            ? (output as Record<string, unknown>)
-            : null;
+        const object = isRecord(output) ? output : undefined;
         if (toolCall.toolName === 'subagent' && object && 'note' in object) {
-          card.subagentRuns += 1;
+          scorecard.subagentRuns += 1;
         }
         const failure = object?.error;
-        const exitCode = object?.exitCode;
-        const commandFailed =
-          !error && !failure && typeof exitCode === 'number' && exitCode !== 0;
-        const failed =
-          !commandFailed &&
-          (Boolean(error) ||
-            Boolean(failure) ||
-            object?.status === 'error' ||
-            object?.status === 'failed');
-        if (toolCall.toolName === 'updatePlan' && !failed) {
+        const status = toolStatus(object, error);
+        if (toolCall.toolName === 'updatePlan' && status === 'success') {
           latestPlan = (toolCall.input as { items: PlanItem[] }).items;
         }
-        if (
-          FILE_CHANGE_TOOLS.has(toolCall.toolName) &&
-          object?.status === 'success' &&
-          !isSetupOnlyWrite((toolCall.input as { path: string }).path)
-        ) {
-          queueCompletionCheck();
+        scorecard.toolCalls += 1;
+        if (status === 'command_failed') {
+          scorecard.commandFailures += 1;
         }
-        card.toolCalls += 1;
-        if (commandFailed) {
-          card.commandFailures += 1;
+        if (status === 'error') {
+          scorecard.toolErrors += 1;
         }
-        if (failed) {
-          card.toolErrors += 1;
-        }
-        if (failed || commandFailed) {
+        if (status !== 'success') {
           const signature = `${toolCall.toolName}:${JSON.stringify(toolCall.input)}`;
           lastFailure = {
             signature,
@@ -628,23 +507,16 @@ export async function runAgent({
         } else {
           lastFailure = { signature: '', count: 0 };
         }
-        const code =
-          failure && typeof failure === 'object' && 'code' in failure
-            ? (failure as { code: unknown }).code
-            : undefined;
+        const code = isRecord(failure) ? failure.code : undefined;
         await logger.write('tool.execution_finished', {
           toolCallId: toolCall.toolCallId,
           toolName: toolCall.toolName,
           durationMs,
-          status: failed
-            ? 'error'
-            : commandFailed
-              ? 'command_failed'
-              : 'success',
+          status,
           errorCode:
             typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(code)
               ? code
-              : failed
+              : status === 'error'
                 ? 'FAILED'
                 : undefined,
         });
@@ -655,19 +527,17 @@ export async function runAgent({
         progress: {
           messages: result.messages,
           responseMessages: result.responseMessages,
-          steps: result.steps,
+          stepCount: result.stepCount,
+          reportedInputTokens: result.reportedInputTokens,
           pending: result.pending,
         },
         inbox: inbox.snapshot(),
         scorecard,
-        checkedWork: outcome.checkedWork,
         compacted: outcome.compacted,
         lastFailure,
         warnedLoops: [...warnedLoops],
         latestPlan,
         calledTools,
-        usedShell,
-        startState: await startState,
         planReminders,
         lastRemindedPlan,
       };
@@ -685,7 +555,7 @@ export async function runAgent({
     outcome.error = errorMessage(error, String(error));
     await logger.write('generation.source_error', { error });
   } finally {
-    outcome.scorecard.durationMs = Date.now() - startedAt;
+    scorecard.durationMs = Date.now() - startedAt;
     await logger.write('generation.scorecard', outcome.scorecard);
     await logger.write(
       outcome.paused ? 'generation.paused' : 'generation.finished',
@@ -696,15 +566,6 @@ export async function runAgent({
     );
   }
   return outcome;
-}
-
-function toolProperties(tools: ToolSet, toolName: string) {
-  const tool = tools[toolName];
-  return (
-    (toolParameters(tool.inputSchema).properties as Parameters<
-      typeof repairToolInput
-    >[1]) ?? null
-  );
 }
 
 /** About 4 characters per token: a display estimate (the budget's own estimate errs high). */

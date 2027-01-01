@@ -1,8 +1,8 @@
 import { formatCheckpoint, type CheckpointPart } from '@/ai/prompts/compaction';
 
 /**
- * The conversation as the agent keeps it: provider-neutral, plain JSON (stored as is for replay and
- * in checkpoints). `ai/model/responses.ts` turns it into the Responses API's input items.
+ * The agent keeps provider-neutral JSON messages for replay and checkpoints.
+ * `ai/model/responses.ts` turns them into the Responses API's input items.
  *
  * Attachments are references: a stored asset by id, or (for an image a tool just read) inline
  * base64. Bytes are fetched only when a request is built.
@@ -65,7 +65,23 @@ export type ModelMessage = UserMessage | AssistantMessage | ToolMessage;
 
 export type AssistantPart = AssistantMessage['content'][number];
 
-/** The text of a message's text parts. */
+// Repeated attachments take their most recent position for compaction.
+export function storedAttachments(messages: ModelMessage[]) {
+  const parts = new Map<string, FilePart>();
+  for (const message of messages) {
+    if (message.role !== 'user' || typeof message.content === 'string') {
+      continue;
+    }
+    for (const part of message.content) {
+      if (part.type === 'file' && part.assetId) {
+        parts.delete(part.assetId);
+        parts.set(part.assetId, part);
+      }
+    }
+  }
+  return parts;
+}
+
 export function messageText(message: ModelMessage) {
   if (typeof message.content === 'string') {
     return message.content;

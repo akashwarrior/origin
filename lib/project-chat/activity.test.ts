@@ -2,9 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   failedRunActivity,
-  replyParts,
-  stepCount,
-  workGroups,
+  lastPublishedPull,
+  splitReply,
   type ChatPart,
 } from '@/lib/project-chat/activity';
 
@@ -12,7 +11,7 @@ const activity = (runId: string, finishedAt: number | null = null) =>
   ({
     type: 'data-activity',
     id: runId,
-    data: { runId, startedAt: 0, finishedAt, steps: 0 },
+    data: { runId, startedAt: 0, finishedAt },
   }) as ChatPart;
 const text = (value: string) => ({ type: 'text', text: value }) as ChatPart;
 const shell = (id: string) =>
@@ -50,12 +49,14 @@ it("isolates each run's activity when loading a saved thread", () => {
     step,
     text('Done.'),
   ];
-  expect(workGroups(parts, 'r1')).toEqual([first]);
-  expect(workGroups(parts, 'r2')).toEqual([[second]]);
+  const { summary, activityByRun } = splitReply(parts);
+  expect(activityByRun.get('r1')).toEqual(first);
+  expect(activityByRun.get('r2')).toEqual([second]);
+  expect(splitReply(summary).summary).toEqual(summary);
 });
 
 describe('saved replies', () => {
-  it('keeps the reply, a one-step group as its step, and a placeholder for a larger group', () => {
+  it('keeps the reply, one step inline, and a placeholder for longer runs', () => {
     const parts = [
       activity('r1', 1),
       step,
@@ -70,36 +71,48 @@ describe('saved replies', () => {
       text('Fixed.'),
       usage,
     ];
-    const saved = replyParts(parts);
+    const { summary: saved } = splitReply(parts);
     expect(
       saved.filter(part => part.type !== 'step-start').map(part => part.type),
     ).toEqual(['data-activity', 'data-steps', 'text', 'data-context-usage']);
     expect(saved.find(part => part.type === 'data-steps')).toMatchObject({
-      data: { runId: 'r1', group: 0, count: 4 },
+      data: { runId: 'r1', count: 4 },
     });
     expect(
-      replyParts([activity('r2', 1), step, shell('a'), step, text('Done.')])
-        .filter(part => part.type !== 'step-start')
+      splitReply([activity('r2', 1), step, shell('a'), step, text('Done.')])
+        .summary.filter(part => part.type !== 'step-start')
         .map(part => part.type),
     ).toEqual(['data-activity', 'tool-shell', 'text']);
     expect(saved).toContainEqual(text('Fixed.'));
   });
 
-  it('keeps what a failed run said along with its steps', () => {
-    expect(
-      failedRunActivity(
-        [
-          activity('r1'),
-          step,
-          shell('a'),
-          step,
-          text('Halfway.'),
-          step,
-          shell('b'),
-        ],
-        'r1',
-      ).map(part => part.type),
-    ).toEqual(['tool-shell', 'text', 'tool-shell']);
+  it('preserves interleaved files and steps in a failed run, excluding earlier runs', () => {
+    const file: ChatPart = {
+      type: 'file',
+      url: '/result',
+      mediaType: 'text/plain',
+    };
+    const parts = [
+      activity('r1'),
+      shell('old'),
+      activity('r2'),
+      step,
+      shell('a'),
+      file,
+      usage,
+      step,
+      text('Halfway.'),
+      step,
+      shell('b'),
+      activity('r3'),
+      shell('next'),
+    ];
+    expect(failedRunActivity(parts, 'r2')).toEqual([
+      shell('a'),
+      file,
+      text('Halfway.'),
+      shell('b'),
+    ]);
   });
 });
 
@@ -108,19 +121,25 @@ describe('published pull requests', () => {
     type: 'tool-openPullRequest',
     state: 'output-available',
     toolCallId: 'publish',
-    input: {
-      repoPath: '/workspace/web',
-      title: 'Fix exports',
-      body: 'Full PR description',
-      draft: false,
-    },
+    input: { title: 'Fix exports' },
     output: {
-      repository: 'acme/web',
       url: 'https://github.com/acme/web/pull/7',
       number: 7,
       status,
       state: 'OPEN',
     },
+  });
+
+  it('finds the latest publication without changing the saved reply order', () => {
+    const parts = [
+      activity('run'),
+      publish('opened'),
+      publish('updated'),
+      text('Done'),
+    ];
+    const original = [...parts];
+    expect(lastPublishedPull(parts, 'run')?.status).toBe('updated');
+    expect(parts).toEqual(original);
   });
 
   it('saves PR metadata without sending the full tool history', () => {
@@ -134,17 +153,18 @@ describe('published pull requests', () => {
         step,
         text('Ready.'),
       ];
-      const saved = replyParts(parts);
-      expect(stepCount(parts, 'run')).toBe(2);
+      const { summary: saved, activityByRun } = splitReply(parts);
+      expect(activityByRun.get('run')).toHaveLength(2);
+      expect(lastPublishedPull(saved, 'run')).toEqual(
+        lastPublishedPull(parts, 'run'),
+      );
       expect(saved.some(part => part.type === 'tool-openPullRequest')).toBe(
         false,
       );
-      expect(JSON.stringify(saved)).not.toContain('Full PR description');
       expect(saved.find(part => part.type === 'data-steps')).toEqual({
         type: 'data-steps',
         data: {
           runId: 'run',
-          group: 0,
           count: 2,
           pullRequests: [
             {
@@ -183,8 +203,9 @@ describe('published pull requests', () => {
         },
       },
     ] as ChatPart[];
-    expect(stepCount(parts, 'failed')).toBe(4);
-    const saved = replyParts(parts).find(part => part.type === 'data-steps');
-    expect(saved?.data).toEqual({ runId: 'failed', group: 0, count: 4 });
+    const { summary, activityByRun } = splitReply(parts);
+    expect(activityByRun.get('failed')).toHaveLength(4);
+    const saved = summary.find(part => part.type === 'data-steps');
+    expect(saved?.data).toEqual({ runId: 'failed', count: 4 });
   });
 });

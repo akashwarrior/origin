@@ -1,19 +1,20 @@
 import { tool } from '@/ai/tools/tool';
 import { z } from 'zod';
 
-const questionIdSchema = z
-  .string()
-  .regex(/^[a-z][a-z0-9_]{0,47}$/)
-  .describe('Stable snake_case identifier for this question.');
+const identifier = z.string().regex(/^[a-z][a-z0-9_]{0,47}$/);
+const questionIdSchema = identifier.describe(
+  'Stable snake_case identifier for this question.',
+);
 
 const optionSchema = z.strictObject({
-  id: z
-    .string()
-    .regex(/^[a-z][a-z0-9_]{0,47}$/)
-    .describe('Stable snake_case option identifier.'),
+  id: identifier.describe('Stable snake_case option identifier.'),
   label: z.string().min(1).max(80),
   description: z.string().min(1).max(240).optional(),
 });
+
+function uniqueIds(items: { id: string }[]) {
+  return new Set(items.map(item => item.id)).size === items.length;
+}
 
 const questionSchema = z
   .strictObject({
@@ -24,6 +25,7 @@ const questionSchema = z
       .array(optionSchema)
       .min(2)
       .max(4)
+      .refine(uniqueIds, 'Option IDs must be unique')
       .optional()
       .describe('Mutually exclusive choices. Omit for a free-text question.'),
     allowFreeText: z
@@ -33,35 +35,19 @@ const questionSchema = z
         'Whether the user may provide an answer outside the listed choices.',
       ),
   })
-  .superRefine((question, ctx) => {
-    if (!question.options && !question.allowFreeText) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'A question without options must allow free-text answers',
-      });
-    }
-    const optionIds = question.options?.map(option => option.id) ?? [];
-    if (new Set(optionIds).size !== optionIds.length) {
-      ctx.addIssue({ code: 'custom', message: 'Option IDs must be unique' });
-    }
-  });
+  .refine(
+    ({ options, allowFreeText }) => Boolean(options) || allowFreeText,
+    'A question without options must allow free-text answers',
+  );
 
-const userInputRequestSchema = z
-  .strictObject({
-    questions: z
-      .array(questionSchema)
-      .min(1)
-      .max(3)
-      .describe(
-        'Only questions that block a materially correct implementation.',
-      ),
-  })
-  .superRefine(({ questions }, ctx) => {
-    const ids = questions.map(question => question.id);
-    if (new Set(ids).size !== ids.length) {
-      ctx.addIssue({ code: 'custom', message: 'Question IDs must be unique' });
-    }
-  });
+const userInputRequestSchema = z.strictObject({
+  questions: z
+    .array(questionSchema)
+    .min(1)
+    .max(3)
+    .refine(uniqueIds, 'Question IDs must be unique')
+    .describe('Only questions that block a materially correct implementation.'),
+});
 
 const answerSchema = z
   .strictObject({

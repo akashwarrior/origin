@@ -12,7 +12,11 @@ import type { ModelMessage } from '@/ai/model/messages';
 
 /** Test doubles for the agent core: a machine in memory and canned model responses. */
 
-type Usage = { input?: number; cached?: number; output?: number };
+interface Usage {
+  input?: number;
+  cached?: number;
+  output?: number;
+}
 
 /** One streamed response, as the Responses API sends it: a reply, or tool calls. */
 export function streamed(
@@ -118,6 +122,12 @@ export function streamed(
           type: 'response.output_item.added',
           item: { ...item, arguments: '' },
           output_index: index,
+        },
+        {
+          type: 'response.function_call_arguments.delta',
+          item_id: item.id,
+          output_index: index,
+          delta: item.arguments,
         },
         { type: 'response.output_item.done', item, output_index: index },
       );

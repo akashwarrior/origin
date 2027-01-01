@@ -1,6 +1,5 @@
 import 'server-only';
 
-import { UI_STREAM_HEADERS } from '@/ai/ui-stream';
 import { createClient } from 'redis';
 import {
   createResumableStreamContext,
@@ -8,18 +7,19 @@ import {
   type Subscriber,
 } from 'resumable-stream';
 
+import { UI_STREAM_HEADERS } from '@/ai/ui-stream';
 import prisma from '@/lib/prisma';
 import { liveRun } from './runs.server';
 import { observeResumedStream } from './resumed-stream';
 
-type StreamConnection = {
+interface StreamConnection {
   redis: Pick<
     ReturnType<typeof createClient>,
     'eval' | 'set' | 'get' | 'getDel' | 'del'
   >;
   context: ReturnType<typeof createResumableStreamContext>;
   signal: AbortSignal;
-};
+}
 
 const local = globalThis as typeof globalThis & {
   streamConnection?: Promise<StreamConnection>;
@@ -78,6 +78,7 @@ async function connectStreams(
             if (value !== 'DONE') {
               throw error;
             }
+            return undefined;
           }
         },
         publish: (channel, message) =>
@@ -119,16 +120,22 @@ export function chatStreams() {
 
 export function streamResponse(stream: ReadableStream<string>) {
   return new Response(stream.pipeThrough(new TextEncoderStream()), {
-    headers: { ...UI_STREAM_HEADERS, 'Cache-Control': 'no-store' },
+    headers: UI_STREAM_HEADERS,
   });
 }
+
+export const streamKey = (runId: string) => 'origin:agent:stream:' + runId;
 
 export async function resumeChatStream(
   runId: string,
   requestSignal: AbortSignal,
 ) {
   const { context, signal, redis } = await chatStreams();
-  const streamId = (await redis.get('origin:agent:stream:' + runId)) ?? runId;
+  // Only a queued worker can replace the stream ID during a handoff.
+  const streamId =
+    process.env.NODE_ENV === 'production'
+      ? ((await redis.get(streamKey(runId))) ?? runId)
+      : runId;
   const stream = await observeResumedStream(
     context.resumeExistingStream(streamId),
     AbortSignal.any([signal, requestSignal]),

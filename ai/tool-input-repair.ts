@@ -1,12 +1,5 @@
-/**
- * Repairs for tool input a model got almost right. A whole page of source is
- * not worth rejecting over a field sent as a JSON string or one extra key.
- */
+import { isRecord } from '@/ai/context/estimate';
 
-/**
- * JSON with raw line breaks or tabs inside its strings, as a model writes when the value is code:
- * escaped, so it parses.
- */
 function escapeControlCharacters(value: string) {
   let out = '';
   let inString = false;
@@ -61,103 +54,75 @@ function parseNested(value: string): unknown {
   }
 }
 
-function parseObject(
-  input: string,
-): { parsed: Record<string, unknown>; escaped: boolean } | null {
-  try {
-    const value = JSON.parse(input) as unknown;
-    return value && typeof value === 'object' && !Array.isArray(value)
-      ? { parsed: value as Record<string, unknown>, escaped: false }
-      : null;
-  } catch {
+type PropertySchema =
+  boolean | { minimum?: number; maximum?: number; type?: unknown };
+
+/** Only repair a failed parse. The caller validates the result against the tool schema again. */
+export function repairToolInput(
+  input: unknown,
+  properties: Record<string, PropertySchema> | null,
+) {
+  let changed = false;
+  if (typeof input === 'string') {
+    const escaped = escapeControlCharacters(input);
+    changed = escaped !== input;
     try {
-      const value = JSON.parse(escapeControlCharacters(input)) as unknown;
-      return value && typeof value === 'object' && !Array.isArray(value)
-        ? { parsed: value as Record<string, unknown>, escaped: true }
-        : null;
+      input = JSON.parse(escaped);
     } catch {
       return null;
     }
   }
-}
-
-/**
- * The tool input with stringified fields unwrapped and keys the tool does not
- * take removed, or null when neither applies. `properties` are the top-level
- * properties of the tool's input schema.
- */
-type PropertySchema = { minimum?: number; maximum?: number; type?: unknown };
-
-export function repairToolInput(
-  input: string,
-  properties: Record<string, PropertySchema> | null,
-) {
-  const result = parseObject(input);
-  if (!result) {
+  if (!isRecord(input)) {
     return null;
   }
-  const { parsed } = result;
-  let changed = result.escaped;
+  const parsed = { ...input };
+  if (!properties) {
+    return changed ? parsed : null;
+  }
 
-  for (const [key, value] of Object.entries(parsed)) {
-    const type = properties?.[key]?.type;
-    if (type !== 'array' && type !== 'object') {
-      continue;
+  // A single edit may have arrived as top-level fields. Never infer a deletion.
+  if (
+    Object.hasOwn(properties, 'edits') &&
+    !('edits' in parsed) &&
+    typeof parsed.oldString === 'string'
+  ) {
+    if (typeof parsed.newString !== 'string') {
+      return null;
     }
-    if (typeof value !== 'string' || !/^\s*[{[]/.test(value)) {
-      continue;
-    }
-    const unwrapped = parseNested(value);
-    if (!unwrapped || typeof unwrapped !== 'object') {
-      continue;
-    }
-    parsed[key] = unwrapped;
+    const { oldString, newString, replaceAll = false } = parsed;
+    parsed.edits = [{ oldString, newString, replaceAll }];
     changed = true;
   }
-
-  if (properties) {
-    // One edit sent the common way (oldString/newString at the top level) to a tool that takes a list.
-    if (
-      Object.hasOwn(properties, 'edits') &&
-      !('edits' in parsed) &&
-      typeof parsed.oldString === 'string'
-    ) {
-      if (typeof parsed.newString !== 'string') {
-        return null;
-      }
-      parsed.edits = [
-        {
-          oldString: parsed.oldString,
-          newString: parsed.newString,
-          replaceAll: parsed.replaceAll ?? false,
-        },
-      ];
-      delete parsed.oldString;
-      delete parsed.newString;
-      delete parsed.replaceAll;
+  for (const [key, value] of Object.entries(parsed)) {
+    if (!Object.hasOwn(properties, key)) {
+      delete parsed[key];
       changed = true;
+      continue;
     }
-    // A number just past its limit (15 lines of context where 10 is the most): use the limit.
-    for (const [key, schema] of Object.entries(properties)) {
-      const value = parsed[key];
-      if (typeof value !== 'number') {
-        continue;
-      }
-      if (typeof schema.maximum === 'number' && value > schema.maximum) {
-        parsed[key] = schema.maximum;
-        changed = true;
-      } else if (typeof schema.minimum === 'number' && value < schema.minimum) {
-        parsed[key] = schema.minimum;
-        changed = true;
-      }
+    const schema = properties[key];
+    if (typeof schema === 'boolean') {
+      continue;
     }
-    for (const key of Object.keys(parsed)) {
-      if (!Object.hasOwn(properties, key)) {
-        delete parsed[key];
+    const { type, minimum, maximum } = schema;
+    if (typeof value === 'number') {
+      if (maximum !== undefined && value > maximum) {
+        parsed[key] = maximum;
+        changed = true;
+      } else if (minimum !== undefined && value < minimum) {
+        parsed[key] = minimum;
+        changed = true;
+      }
+    } else if (
+      (type === 'array' || type === 'object') &&
+      typeof value === 'string' &&
+      /^\s*[{[]/.test(value)
+    ) {
+      const unwrapped = parseNested(value);
+      if (unwrapped && typeof unwrapped === 'object') {
+        parsed[key] = unwrapped;
         changed = true;
       }
     }
   }
-
   return changed ? parsed : null;
 }

@@ -4,20 +4,16 @@ import { FILE_CHANGE_TOOLS } from '@/ai/tools/machine';
 import { CONTEXT_BUDGET } from '@/ai/context/budget';
 import { estimateTextTokens, readableJson } from '@/ai/context/estimate';
 
-/**
- * Stage 1 of keeping a run within budget: old tool output (file contents, command logs, search
- * hits) is most of a long context and is rarely needed again, so it is replaced by a short note
- * the agent can act on. The model's replayed reasoning from those same old steps goes too. The newest tool output, user messages, the model's own text and the user's
- * answers to questions are never touched. No model call.
- */
-
 export const CLEARED_TOOL_OUTPUT =
   '[Output cleared to save context. Run the tool again if you need it.]';
 
 /** Keep user answers and the small write receipts compaction uses to verify file changes. */
 const KEPT_TOOLS = new Set(['requestUserInput', ...FILE_CHANGE_TOOLS]);
 
-type Options = { keepTokens?: number; minGain?: number };
+interface Options {
+  keepTokens?: number;
+  minGain?: number;
+}
 
 export function pruneToolOutputs(
   messages: ModelMessage[],
@@ -43,7 +39,7 @@ export function pruneToolOutputs(
     }
     for (let p = message.content.length - 1; p >= 0; p--) {
       const part = message.content[p];
-      if (part.type !== 'tool-result' || KEPT_TOOLS.has(part.toolName)) {
+      if (KEPT_TOOLS.has(part.toolName)) {
         continue;
       }
       if (
@@ -65,31 +61,33 @@ export function pruneToolOutputs(
     }
   }
   // Old reasoning goes too, but isn't counted: its encrypted form says little about its token count.
-  if (gain < minGain) {
+  if (!cleared.size || gain < minGain) {
     return { messages, clearedCount: 0 };
   }
 
   return {
     clearedCount: cleared.size,
     messages: messages.flatMap((message, m): ModelMessage[] => {
-      if (
-        message.role === 'assistant' &&
-        m < oldBefore &&
-        typeof message.content !== 'string'
-      ) {
+      if (message.role === 'assistant' && m < oldBefore) {
         const content = message.content.filter(
           part => part.type !== 'reasoning',
         );
+        if (content.length === message.content.length) {
+          return [message];
+        }
         return content.length ? [{ ...message, content }] : [];
       }
-      if (message.role !== 'tool') {
+      if (
+        message.role !== 'tool' ||
+        !message.content.some(part => cleared.has(part))
+      ) {
         return [message];
       }
       return [
         {
           ...message,
           content: message.content.map(part =>
-            part.type === 'tool-result' && cleared.has(part)
+            cleared.has(part)
               ? {
                   ...part,
                   output: { type: 'text' as const, value: CLEARED_TOOL_OUTPUT },

@@ -1,57 +1,63 @@
 import 'server-only';
 
+import { isStaticToolUIPart } from 'ai';
+import type { ChatMessageRole } from '@/generated/prisma/enums';
+import type { ChatPart } from '@/lib/project-chat/activity';
 import prisma from '@/lib/prisma';
 import { BRAND } from '@/lib/brand';
 
 const TRANSCRIPT_LIMIT = 40_000;
+const PAGE_SIZE = 20;
 
-type Part = {
-  type: string;
-  text?: string;
-  input?: Record<string, unknown>;
-  output?: Record<string, unknown>;
-  state?: string;
-};
+function firstLine(value: string) {
+  return value.slice(0, 200).split('\n', 1)[0];
+}
 
-function describePart(part: Part): string | null {
-  const input = part.input ?? {};
-  const first = (value: unknown) =>
-    typeof value === 'string' ? value.split('\n')[0].slice(0, 200) : '';
-  if (part.type.startsWith('tool-')) {
-    if (part.state === 'output-error' || part.output?.status === 'error') {
-      return `  ${part.type.slice(5)} failed${input.path ? ' for ' + first(input.path) : ''}`;
-    }
-    if (part.state !== 'output-available') {
-      return null;
-    }
+function describePart(part: ChatPart): string | null {
+  if (part.type === 'text') {
+    const text = part.text.trim();
+    return text ? `Agent: ${text}` : null;
+  }
+  if (!isStaticToolUIPart(part)) {
+    return null;
+  }
+  if (
+    part.state === 'output-error' ||
+    (part.output &&
+      typeof part.output === 'object' &&
+      'status' in part.output &&
+      part.output.status === 'error')
+  ) {
+    const path =
+      part.input && typeof part.input === 'object' && 'path' in part.input
+        ? part.input.path
+        : null;
+    return `  ${part.type.slice(5)} failed${typeof path === 'string' ? ' for ' + firstLine(path) : ''}`;
+  }
+  if (part.state !== 'output-available') {
+    return null;
   }
   switch (part.type) {
-    case 'text':
-      return part.text?.trim() ? `Agent: ${part.text.trim()}` : null;
     case 'tool-stopProcess':
-      return `  stopped process: ${first(input.name)}`;
+      return `  stopped process: ${firstLine(part.input.name)}`;
     case 'tool-shell':
-      return `  ran: ${first(input.command)}${part.output && 'exitCode' in part.output ? ` (exit ${String(part.output.exitCode)})` : ''}`;
+      return `  ran: ${firstLine(part.input.command)}${'exitCode' in part.output ? ` (exit ${part.output.exitCode})` : ''}`;
     case 'tool-readFile':
-      return `  read ${first(input.path)}`;
+      return `  read ${firstLine(part.input.path)}`;
     case 'tool-editFile':
-      return `  edited ${first(input.path)}`;
+      return `  edited ${firstLine(part.input.path)}`;
     case 'tool-writeFile':
-      return `  wrote ${first(input.path)}`;
+      return `  wrote ${firstLine(part.input.path)}`;
     case 'tool-searchCode':
-      return `  searched for ${first(input.pattern)}`;
+      return `  searched for ${firstLine(part.input.pattern)}`;
     case 'tool-webSearch':
-      return `  searched the web for ${first(input.query)}`;
-    case 'tool-updatePlan': {
-      const items = Array.isArray(input.items)
-        ? (input.items as Array<{ title?: string; status?: string }>)
-        : [];
-      return `  plan: ${items.map(item => `[${item.status}] ${item.title}`).join('; ')}`;
-    }
+      return `  searched the web for ${firstLine(part.input.query)}`;
+    case 'tool-updatePlan':
+      return `  plan: ${part.input.items.map(item => `[${item.status}] ${item.title}`).join('; ')}`;
     case 'tool-openPullRequest': {
-      const status = part.output?.status;
+      const { status } = part.output;
       return status === 'opened' || status === 'updated'
-        ? `  ${status} pull request ${first(part.output?.url)}`
+        ? `  ${status} pull request ${firstLine(part.output.url)}`
         : null;
     }
     default:
@@ -59,42 +65,63 @@ function describePart(part: Part): string | null {
   }
 }
 
-/** A plain-text account of the main session, most recent last, trimmed from the front to fit. */
+function describeMessage(id: string, role: ChatMessageRole, parts: ChatPart[]) {
+  const label = `[message ${id}]`;
+  if (role === 'USER') {
+    const text = parts
+      .filter(part => part.type === 'text')
+      .map(part => part.text)
+      .join('\n')
+      .trim();
+    return text ? `\n${label} User: ${text}` : '';
+  }
+  return [label, ...parts.map(describePart)].filter(Boolean).join('\n');
+}
+
+// Tool results can dwarf the transcript. Stop reading older pages as soon as the context is full.
 async function sessionTranscript(projectId: string) {
-  const rows = await prisma.chatMessage.findMany({
-    where: {
-      thread: { projectId, kind: 'MAIN' },
-      role: { in: ['USER', 'ASSISTANT'] },
-    },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    select: { id: true, role: true, parts: true },
-  });
-  const lines: string[] = [];
-  for (const row of rows) {
-    const parts = (row.parts ?? []) as Part[];
-    if (row.role === 'USER') {
-      const text = parts
-        .filter(part => part.type === 'text')
-        .map(part => part.text)
-        .join('\n')
-        .trim();
-      if (text) {
-        lines.push(`\n[message ${row.id}] User: ${text}`);
-      }
-    } else {
-      lines.push(`[message ${row.id}]`);
-      for (const part of parts) {
-        const line = describePart(part);
-        if (line) {
-          lines.push(line);
+  let cursor: string | undefined;
+  const messages: string[] = [];
+  let length = 0;
+  for (;;) {
+    const rows = await prisma.chatMessage.findMany({
+      where: {
+        thread: { projectId, kind: 'MAIN' },
+        role: { in: ['USER', 'ASSISTANT'] },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        role: true,
+        parts: true,
+        responseOf: { select: { id: true, activity: true } },
+      },
+      take: PAGE_SIZE,
+      ...(cursor && { cursor: { id: cursor }, skip: 1 }),
+    });
+    for (const row of rows) {
+      const parts = (row.parts as ChatPart[]).flatMap(part => {
+        if (part.type !== 'data-steps') {
+          return [part];
         }
+        const run = row.responseOf.find(run => run.id === part.data.runId);
+        return (run?.activity ?? []) as ChatPart[];
+      });
+      const message = describeMessage(row.id, row.role, parts);
+      if (!message) {
+        continue;
+      }
+      length += message.length + (messages.length ? 1 : 0);
+      messages.push(message);
+      if (length > TRANSCRIPT_LIMIT) {
+        return `…(earlier part omitted)\n${messages.reverse().join('\n').slice(-TRANSCRIPT_LIMIT)}`;
       }
     }
+    if (rows.length < PAGE_SIZE) {
+      return messages.reverse().join('\n');
+    }
+    cursor = rows.at(-1)?.id;
   }
-  const transcript = lines.join('\n');
-  return transcript.length > TRANSCRIPT_LIMIT
-    ? `…(earlier part omitted)\n${transcript.slice(-TRANSCRIPT_LIMIT)}`
-    : transcript;
 }
 
 export async function sideChatInstructions(

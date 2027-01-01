@@ -5,7 +5,9 @@ import { resolveCompactAt } from '@/ai/context/budget';
 import { subagentName } from '@/ai/subagents';
 import type { Prisma, Thread } from '@/generated/prisma/client';
 import type { ThreadStatus } from '@/generated/prisma/enums';
-import { isSubagent } from '@/lib/project-chat/threads.server';
+import { HttpError } from '@/lib/http.server';
+import { recoverInterruptedRuns } from '@/lib/project-chat/runs.server';
+import { ACTIVE_STATUSES, isSubagent } from '@/lib/project-chat/threads.server';
 import prisma from '@/lib/prisma';
 
 import { capMachineSize } from './machines';
@@ -17,8 +19,6 @@ import type {
   SessionSummary,
   SubagentSummary,
 } from './session-types';
-
-/** Reads for sessions, shared by the API routes and by server components that prefetch them. */
 
 /** A subagent thread idle without a report is waiting on its own subagents. */
 const SUBAGENT_STATUS = {
@@ -52,6 +52,7 @@ type SessionThread = Pick<
   'id' | 'parentId' | 'path' | 'title' | 'kind' | 'status' | 'parentToolCallId'
 > & {
   runId: string | null;
+  pendingReport: boolean;
 };
 
 function toSummary(row: SummaryRow): SessionSummary {
@@ -71,7 +72,6 @@ function toSummary(row: SummaryRow): SessionSummary {
   };
 }
 
-/** The user's sessions, most recently active first, one page at a time. */
 export async function listAgentSessions(
   userId: string,
   {
@@ -103,16 +103,17 @@ export async function listAgentSessions(
   const page = rows.slice(0, limit);
   return {
     sessions: page.map(toSummary),
-    nextCursor: rows.length > limit ? page.at(-1)!.id : null,
+    nextCursor: rows.length > limit ? page[limit - 1].id : null,
   };
 }
 
 export async function getAgentSessionDetails(
+  userId: string,
   id: string,
   { opening = false } = {},
 ): Promise<SessionDetails> {
-  const rowQuery = prisma.project.findUniqueOrThrow({
-    where: { id },
+  const rowQuery = prisma.project.findUnique({
+    where: { id, userId },
     select: {
       ...summarySelect,
       ...syncFields,
@@ -127,21 +128,36 @@ export async function getAgentSessionDetails(
   // Limit each lookup in Postgres. Prisma’s nested take fetches the full run history.
   const threadsQuery = prisma.$queryRaw<SessionThread[]>`
     SELECT t.id, t."parentId", t.path, t.title, t.kind::text, t.status::text, t."parentToolCallId",
+           (t.report IS NOT NULL AND t."reportDeliveredAt" IS NULL) AS "pendingReport",
            (SELECT id FROM "ChatRun" WHERE "threadId" = t.id
             ORDER BY "createdAt" DESC, id DESC LIMIT 1) AS "runId"
-    FROM "Thread" t
-    WHERE t."projectId" = ${id}
+    FROM "Thread" t JOIN "Project" p ON p.id = t."projectId"
+    WHERE p.id = ${id} AND p."userId" = ${userId}
     ORDER BY t."createdAt", t.id
   `;
   const [row, threads] = await Promise.all([rowQuery, threadsQuery]);
+  if (!row) {
+    throw new HttpError(404, 'Project not found');
+  }
+  // A background thread may need recovery even when its chat tab is closed.
+  if (
+    opening &&
+    threads.some(
+      t =>
+        t.pendingReport ||
+        (t.kind !== 'MAIN' && ACTIVE_STATUSES.includes(t.status)),
+    )
+  ) {
+    after(async () => {
+      if (await recoverInterruptedRuns(id)) {
+        const { recoverSubagents } =
+          await import('@/lib/project-chat/subagents.server');
+        await recoverSubagents(id);
+      }
+    });
+  }
   // Repair missed events on open. Regular detail refreshes only recover stuck transitions.
-  const {
-    machineState,
-    sandboxId,
-    bootStartedAt,
-    machineCheckedAt,
-    restorePending,
-  } = row;
+  const { machineState, sandboxId, machineCheckedAt } = row;
   const transitioning =
     machineState === 'BOOTING' || machineState === 'STOPPING';
   if (
@@ -150,14 +166,7 @@ export async function getAgentSessionDetails(
     (!machineCheckedAt || Date.now() - machineCheckedAt.getTime() >= 60_000)
   ) {
     after(async () => {
-      await syncSandbox({
-        id,
-        machineState,
-        sandboxId,
-        bootStartedAt,
-        machineCheckedAt,
-        restorePending,
-      });
+      await syncSandbox(row);
     });
   }
   const latestRuns: Record<string, string> = {};

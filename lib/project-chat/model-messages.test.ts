@@ -1,11 +1,14 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { requestsPullRequest } from '@/lib/project-chat/message';
 import {
   answeredQuestions,
+  checkpointMessages,
   rowModelMessages,
 } from '@/lib/project-chat/model-messages';
 import type { ProjectChatMessage } from '@/lib/project-chat/protocol';
+
+import { compressMessages } from './compression';
 
 const parts = (value: unknown) => value as ProjectChatMessage['parts'];
 
@@ -31,10 +34,9 @@ it('keeps publishing out of edit, push, review and informational requests', () =
   );
 });
 
-it("puts a user message's stored turn context just before it, and keeps attachments as references", () => {
-  const messages = rowModelMessages({
+it("puts a user message's stored turn context just before it, and keeps attachments as references", async () => {
+  const messages = await rowModelMessages({
     role: 'USER',
-    modelParts: null,
     modelContext: '<turn-context>1</turn-context>',
     parts: parts([
       { type: 'text', text: 'Match this' },
@@ -69,30 +71,18 @@ it("puts a user message's stored turn context just before it, and keeps attachme
   ]);
 });
 
-it('replays stored model messages instead of the rendered assistant reply', () => {
-  const modelParts = [
-    {
-      role: 'assistant',
-      content: [{ type: 'reasoning', id: 'rs', encrypted: 'E' }],
-    },
-  ];
-  const parts = [{ type: 'text', text: 'Hi' }];
-  expect(
-    rowModelMessages({
-      role: 'ASSISTANT',
-      parts,
-      modelParts,
-      modelContext: null,
-    }),
-  ).toEqual(modelParts);
+it('rejects assistant replies without model history', async () => {
+  await expect(
+    rowModelMessages({ role: 'ASSISTANT', modelParts: null }),
+  ).rejects.toThrow('Assistant reply is missing its model history.');
 });
 
-it('tags user messages with their brief or report origin', () => {
-  const parts = [{ type: 'text', text: 'Review this' }];
+it('tags user messages with their brief or report origin', async () => {
+  const parts = [{ type: 'text' as const, text: 'Review this' }];
   for (const role of ['BRIEF', 'REPORT'] as const) {
-    expect(
-      rowModelMessages({ role, parts, modelParts: null, modelContext: null }),
-    ).toEqual([{ role: 'user', origin: role.toLowerCase(), content: parts }]);
+    expect(await rowModelMessages({ role, parts, modelContext: null })).toEqual(
+      [{ role: 'user', origin: role.toLowerCase(), content: parts }],
+    );
   }
 });
 
@@ -141,9 +131,9 @@ it("turns the person's answers into the tool results the model continues from", 
   ).toBeNull();
 });
 
-it("puts the quoted message before a reply's own text", () => {
+it("puts the quoted message before a reply's own text", async () => {
   expect(
-    rowModelMessages({
+    await rowModelMessages({
       role: 'USER',
       parts: parts([{ type: 'text', text: 'Why this one?' }]),
       metadata: {
@@ -153,7 +143,6 @@ it("puts the quoted message before a reply's own text", () => {
           text: 'Use the second queue.',
         },
       },
-      modelParts: null,
       modelContext: null,
     }),
   ).toEqual([
@@ -168,4 +157,37 @@ it("puts the quoted message before a reply's own text", () => {
       ],
     },
   ]);
+});
+
+it('checks only distinct stored attachments when resuming a checkpoint', async () => {
+  const file = {
+    type: 'file' as const,
+    assetId: 'upload',
+    mediaType: 'image/png',
+  };
+  const encoded = await compressMessages([
+    { role: 'user', content: [file, file] },
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolName: 'shell',
+          toolCallId: 'call',
+          output: { type: 'json', value: { type: 'file', assetId: 'example' } },
+        },
+      ],
+    },
+  ]);
+  const assets = {
+    describe: vi.fn(async () => [
+      { id: 'upload', filename: 'upload.png', mediaType: file.mediaType },
+    ]),
+  };
+  await checkpointMessages(encoded, assets);
+  expect(assets.describe).toHaveBeenCalledWith(['upload']);
+  assets.describe.mockResolvedValueOnce([]);
+  await expect(checkpointMessages(encoded, assets)).rejects.toThrow(
+    'unavailable assets',
+  );
 });

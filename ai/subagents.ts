@@ -73,7 +73,7 @@ class WorkerSlot {
   }
 }
 
-type Child = {
+interface Child {
   handle: SubagentHandle;
   kind: SubagentKind;
   effort: ReasoningEffort;
@@ -87,7 +87,7 @@ type Child = {
   inbox?: Inbox;
   /** Messages that came in while it was busy; it takes them up once its turn ends. */
   followUps: string[];
-};
+}
 
 /**
  * Subagents run in this process (tests, evals). The web app keeps them as threads instead
@@ -104,7 +104,7 @@ export class LocalSubagents {
   constructor(
     private options: {
       env: AgentEnvironment;
-      logger: TraceLogger;
+      logger: Pick<TraceLogger, 'write'>;
       signal: AbortSignal;
       maxDepth?: number;
       /** 1 for the session agent's own subagents. */
@@ -228,7 +228,7 @@ export class LocalSubagents {
   takeUndelivered() {
     const late =
       this.inbox
-        ?.take(true)
+        ?.take()
         .filter(({ id }) => id.startsWith('subagent:'))
         .map(({ message }) => message.content as string) ?? [];
     const reports = [...this.pending, ...late];
@@ -308,7 +308,7 @@ export class LocalSubagents {
         child.inbox = undefined;
         child.nested.inbox = undefined;
         if (!signal.aborted) {
-          for (const { id, message } of inbox.take(true)) {
+          for (const { id, message } of inbox.take()) {
             if (id.startsWith(BRIEF_PREFIX)) {
               child.followUps.push(message.content as string);
             } else if (id.startsWith('subagent:')) {

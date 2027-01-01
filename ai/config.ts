@@ -23,19 +23,19 @@ export const PRICE_PER_MILLION = {
 export type ReasoningEffort =
   'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
-type ModelSettings = {
+interface ModelSettings {
   reasoningEffort: ReasoningEffort;
   /** Lets one step ask for several tools at once (the API's default). */
   parallelToolCalls: boolean;
   /** Asks for summaries of the reasoning, for calls whose thinking the user watches. */
   showThinking: boolean;
-};
+}
 
 /** Each kind of model call the app makes, and how it should think. */
 const SETTINGS = {
   /** The session's agent: long tool loops, where depth pays for itself. */
   agent: {
-    reasoningEffort: 'max',
+    reasoningEffort: 'xhigh',
     parallelToolCalls: true,
     showThinking: true,
   },
@@ -103,12 +103,12 @@ export function requestSettings(
 export type ModelRequest = Omit<ResponseCreateParamsStreaming, 'stream'>;
 
 /** Streams one model response. */
-export type ModelClient = {
+export interface ModelClient {
   stream(
     request: ModelRequest,
     signal?: AbortSignal,
   ): Promise<AsyncIterable<ResponseStreamEvent>>;
-};
+}
 
 let client: ModelClient | undefined;
 

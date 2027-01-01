@@ -4,8 +4,7 @@ import { agentTools } from '@/ai/tools';
 import { validateUserInputResponse } from '@/ai/tools/request-user-input';
 import { fakeEnv, memoryStore } from '@/ai/test/fakes';
 
-const options = (id: string) =>
-  ({ toolCallId: id, messages: [], context: {} }) as never;
+const options = (id: string) => ({ toolCallId: id });
 
 describe('tool call ordering', () => {
   it('saves plans in call order even when the first write takes longer', async () => {
@@ -21,7 +20,7 @@ describe('tool call ordering', () => {
     const { updatePlan } = agentTools(env, new AbortController().signal);
     const completed = Promise.all(
       ['first', 'second'].map(title =>
-        updatePlan.execute!(
+        updatePlan!.execute!(
           { items: [{ title, status: 'pending' }] },
           options(title),
         ),
@@ -50,7 +49,9 @@ describe('tool call ordering', () => {
     };
     const tools = agentTools(env, new AbortController().signal);
     const exec = <T>(
-      tool: { execute?: (input: T, options: never) => unknown },
+      tool: {
+        execute?: (input: T, opts: ReturnType<typeof options>) => unknown;
+      },
       input: T,
       id: string,
     ) => tool.execute!(input, options(id));
@@ -58,7 +59,7 @@ describe('tool call ordering', () => {
     await Promise.all([
       exec(tools.readFile, { path: '/workspace/a', offset: 1, limit: 10 }, '1'),
       exec(tools.readFile, { path: '/workspace/b', offset: 1, limit: 10 }, '2'),
-      exec(tools.writeFile, { path: '/workspace/c', content: '3' }, '3'),
+      exec(tools.writeFile!, { path: '/workspace/c', content: '3' }, '3'),
       exec(tools.readFile, { path: '/workspace/c', offset: 1, limit: 10 }, '4'),
     ]);
     expect(env.log).toEqual([
@@ -101,8 +102,8 @@ describe('remember', () => {
       { ...fakeEnv(), memory },
       new AbortController().signal,
     );
-    const call = (input: object) =>
-      remember.execute!({ repository: null, ...input } as never, options('m'));
+    const call = (input: unknown) =>
+      remember!.execute!(remember!.inputSchema.parse(input), options('m'));
 
     const saved = (await call({
       action: 'save',
@@ -136,8 +137,8 @@ describe('remember', () => {
   it('reports when there is no memory', async () => {
     const { remember } = agentTools(fakeEnv(), new AbortController().signal);
     expect(
-      await remember.execute!(
-        { action: 'save', repository: null, content: 'x' } as never,
+      await remember!.execute!(
+        { action: 'save', repository: null, content: 'x' },
         options('m'),
       ),
     ).toMatchObject({ error: { code: 'MEMORY_UNAVAILABLE' } });
@@ -177,4 +178,31 @@ it('restricts side chats to local reads and keeps main-only actions out of worke
       'writeFile',
     ].sort(),
   );
+});
+
+it('does not start queued writes after the run is cancelled', async () => {
+  const env = fakeEnv();
+  const controller = new AbortController();
+  const gate = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  env.run = async () => {
+    started.resolve();
+    await gate.promise;
+    return { exitCode: 0, output: '', timedOut: false };
+  };
+  const { shell, writeFile } = agentTools(env, controller.signal);
+  const command = shell!.execute!(
+    { command: 'check', timeoutSeconds: 30 },
+    options('first'),
+  );
+  const write = writeFile!.execute!(
+    { path: '/workspace/a', content: 'late' },
+    options('second'),
+  );
+  await started.promise;
+  controller.abort();
+  gate.resolve();
+  await command;
+  await expect(write).rejects.toMatchObject({ name: 'AbortError' });
+  expect(env.files.has('/workspace/a')).toBe(false);
 });

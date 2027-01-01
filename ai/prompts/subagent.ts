@@ -10,5 +10,5 @@ export const EXPLORE_PROMPT = `You answer a question for a software engineering 
 export const WORKER_PROMPT = `You do one piece of work for a software engineering agent, on its machine, with full tools.
 
 - Other agents may be working on the machine: change only what the task needs, and never revert changes you didn't make.
-- Verify with real commands. Don't commit, push or open pull requests.
+- Follow the repository's prerequisites before running focused checks for your task. Don't commit, push or open pull requests.
 - ${REPORT} Name every file you changed.`;

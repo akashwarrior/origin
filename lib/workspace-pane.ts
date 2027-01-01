@@ -1,9 +1,3 @@
-/**
- * The session's right pane remembers itself in cookies, like the left sidebar: whether it is open
- * and which tabs it has (one cookie per session), and its width (one for all sessions). The session
- * page reads them on the server, so a reload renders the pane as it was.
- */
-
 export const PANE_WIDTH_COOKIE = 'pane_width';
 const MAX_AGE = 60 * 60 * 24 * 30;
 const MAX_COOKIE_BYTES = 4096;
@@ -26,7 +20,8 @@ export function parsePaneState(value: string | undefined): PaneState {
     return EMPTY_PANE;
   }
   try {
-    const parsed = JSON.parse(decodeURIComponent(value)) as Partial<PaneState>;
+    // Next.js has already decoded the cookie, including any literal % in file paths.
+    const parsed = JSON.parse(value) as Partial<PaneState>;
     const tabs = Array.isArray(parsed.tabs)
       ? parsed.tabs
           .filter((tab): tab is string => typeof tab === 'string')

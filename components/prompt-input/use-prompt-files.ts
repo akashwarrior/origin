@@ -1,261 +1,244 @@
 'use client';
 
-import * as React from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { isSupportedChatAttachmentType } from '@/lib/assets';
-import { countLines, formatBytes } from './text';
+import {
+  type ChatFilePart,
+  isSupportedChatAttachmentType,
+  MAX_CHAT_ATTACHMENTS_SIZE,
+} from '@/lib/assets';
+import { countLines, errorMessage, randomUuid } from '@/lib/utils';
 
-type PromptFileState = 'uploading' | 'done' | 'error';
+import { formatBytes } from './text';
 
-type PromptFile = {
+export interface PromptFile {
   id: string;
   file: File;
   name: string;
   size: number;
-  state: PromptFileState;
+  state: 'uploading' | 'done' | 'error';
   preview?: string;
   progress?: number;
   error?: string;
   retryable?: boolean;
   pasted?: { text: string; lines: number };
-  result?: unknown;
-};
+  result?: ChatFilePart;
+}
 
-type UploadOptions = {
-  signal: AbortSignal;
-  onProgress: (progress: number) => void;
-};
+/** Home defers uploads until a project exists. Session chats upload on selection. */
+export interface PromptFileOptions {
+  maxFiles: number;
+  maxFileSize: number;
+  upload?: (
+    file: File,
+    options: { signal: AbortSignal; onProgress: (progress: number) => void },
+  ) => Promise<ChatFilePart>;
+}
 
-type PromptUpload = (file: File, options: UploadOptions) => Promise<unknown>;
+interface DraftFile extends PromptFile {
+  controller?: AbortController;
+}
 
-type PromptFileOptions = {
-  maxFiles?: number;
-  maxFileSize?: number;
-  upload?: PromptUpload;
-  onReject?: (file: File, reason: string) => void;
-};
-
-let counter = 0;
-
-function nextId() {
-  counter += 1;
-  return `file-${Date.now().toString(36)}-${counter}`;
+export function uploadError(files: PromptFile[]) {
+  if (files.some(file => file.state === 'uploading')) {
+    return 'Waiting for files to finish uploading';
+  }
+  if (files.some(file => file.retryable)) {
+    return 'Retry or remove the files that didn’t upload';
+  }
+  const bytes = files.reduce(
+    (total, file) => (file.state === 'done' ? total + file.size : total),
+    0,
+  );
+  if (bytes > MAX_CHAT_ATTACHMENTS_SIZE) {
+    return `Attachments can add up to ${formatBytes(MAX_CHAT_ATTACHMENTS_SIZE)}`;
+  }
+  return null;
 }
 
 function createPreview(file: File) {
-  if (!file.type.startsWith('image/')) {
-    return undefined;
-  }
-  try {
-    return URL.createObjectURL(file);
-  } catch {
-    return undefined;
-  }
+  return file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined;
 }
 
-function revoke(entry: PromptFile) {
-  if (!entry.preview) {
-    return;
-  }
-  try {
+function release(entry: DraftFile) {
+  entry.controller?.abort();
+  if (entry.preview) {
     URL.revokeObjectURL(entry.preview);
-  } catch {}
+  }
 }
 
-function usePromptFiles({
-  maxFiles = 10,
+export function usePromptFiles({
+  maxFiles,
   maxFileSize,
   upload,
-  onReject,
-}: PromptFileOptions) {
-  const [files, setFiles] = React.useState<PromptFile[]>([]);
-  const filesRef = React.useRef(files);
-  const controllers = React.useRef(new Map<string, AbortController>());
-  const options = React.useRef({ upload, onReject });
-  React.useLayoutEffect(() => {
-    options.current = { upload, onReject };
-  });
-
-  React.useEffect(() => {
-    filesRef.current = files;
-  }, [files]);
-
-  React.useEffect(() => {
-    const pending = controllers.current;
-    return () => {
-      for (const controller of pending.values()) {
-        controller.abort();
+  announce,
+}: PromptFileOptions & { announce: (message: string) => void }) {
+  const [files, setFiles] = useState<DraftFile[]>([]);
+  const draft = useRef(files);
+  useEffect(
+    () => () => {
+      for (const entry of draft.current) {
+        release(entry);
       }
-      for (const entry of filesRef.current) {
-        revoke(entry);
-      }
-    };
-  }, []);
-
-  const patch = React.useCallback((id: string, change: Partial<PromptFile>) => {
-    setFiles(current =>
-      current.map(entry => (entry.id === id ? { ...entry, ...change } : entry)),
-    );
-  }, []);
-
-  const start = React.useCallback(
-    (entry: PromptFile) => {
-      const send = options.current.upload;
-      if (!send) {
-        return;
-      }
-      const controller = new AbortController();
-      controllers.current.set(entry.id, controller);
-      send(entry.file, {
-        signal: controller.signal,
-        onProgress: progress => {
-          if (!controller.signal.aborted) {
-            patch(entry.id, { progress: Math.round(progress) });
-          }
-        },
-      }).then(
-        result => {
-          if (controller.signal.aborted) {
-            return;
-          }
-          controllers.current.delete(entry.id);
-          patch(entry.id, { state: 'done', progress: undefined, result });
-        },
-        (error: unknown) => {
-          if (controller.signal.aborted) {
-            return;
-          }
-          controllers.current.delete(entry.id);
-          patch(entry.id, {
-            state: 'error',
-            progress: undefined,
-            error: error instanceof Error ? error.message : 'Upload failed',
-            retryable: true,
-          });
-        },
-      );
     },
-    [patch],
+    [],
   );
 
-  const add = React.useCallback(
-    (incoming: File[], extra: { pasted?: string } = {}) => {
-      const accepted: PromptFile[] = [];
-      const rejected: PromptFile[] = [];
-      let room =
-        maxFiles -
-        filesRef.current.filter(f => f.state !== 'error' || f.retryable).length;
-      for (const file of incoming) {
-        const base = {
-          id: nextId(),
-          file,
-          name: file.name || 'Untitled',
-          size: file.size,
-        };
-        let reason: string | null = null;
-        if (!isSupportedChatAttachmentType(file.type.toLowerCase())) {
-          reason = 'This file type isn’t supported';
-        } else if (maxFileSize !== undefined && file.size > maxFileSize) {
-          reason = `Larger than ${formatBytes(maxFileSize)}`;
-        } else if (room <= 0) {
-          reason = `You can attach up to ${maxFiles} files`;
-        }
-        if (reason) {
-          rejected.push({
-            ...base,
-            state: 'error',
-            error: reason,
-            retryable: false,
-          });
-          options.current.onReject?.(file, reason);
-          continue;
-        }
-        room--;
-        accepted.push({
-          ...base,
-          state: options.current.upload ? 'uploading' : 'done',
-          progress: options.current.upload ? 0 : undefined,
-          preview: createPreview(file),
-          pasted:
-            extra.pasted !== undefined
-              ? { text: extra.pasted, lines: countLines(extra.pasted) }
-              : undefined,
-        });
-      }
-      const next = [...filesRef.current, ...accepted, ...rejected];
-      filesRef.current = next;
-      setFiles(next);
-      for (const entry of accepted) {
-        start(entry);
-      }
-      return { accepted };
-    },
-    [maxFiles, maxFileSize, start],
-  );
-
-  const remove = React.useCallback((id: string) => {
-    controllers.current.get(id)?.abort();
-    controllers.current.delete(id);
-    const entry = filesRef.current.find(f => f.id === id);
-    if (entry) {
-      revoke(entry);
-    }
-    const next = filesRef.current.filter(f => f.id !== id);
-    filesRef.current = next;
+  // Upload callbacks and user actions can both run before the next render.
+  function replace(next: DraftFile[]) {
+    draft.current = next;
     setFiles(next);
-  }, []);
+  }
 
-  const retry = React.useCallback(
-    (id: string) => {
-      const entry = filesRef.current.find(f => f.id === id);
-      if (!entry || entry.state !== 'error' || !entry.retryable) {
+  async function start(entry: DraftFile) {
+    const { controller, file } = entry;
+    if (!controller || !upload) {
+      return;
+    }
+    const { signal } = controller;
+    function update(change: Partial<DraftFile>) {
+      const index = draft.current.findIndex(
+        item => item.controller === controller,
+      );
+      if (index < 0 || signal.aborted) {
         return;
       }
-      const reset = {
+      const item = draft.current[index];
+      replace(draft.current.with(index, { ...item, ...change }));
+    }
+
+    const finished = { controller: undefined, progress: undefined };
+    let progress = 0;
+    try {
+      const result = await upload(file, {
+        signal,
+        onProgress: next => {
+          if (next !== progress && next < 100) {
+            progress = next;
+            update({ progress });
+          }
+        },
+      });
+      update({ ...finished, state: 'done', result });
+    } catch (error) {
+      update({
+        ...finished,
+        state: 'error',
+        error: errorMessage(error, 'Upload failed'),
+        retryable: true,
+      });
+    }
+  }
+
+  function add(incoming: File[], pasted?: string) {
+    if (!incoming.length) {
+      return;
+    }
+    const accepted: DraftFile[] = [];
+    const rejected: DraftFile[] = [];
+    const used = draft.current.filter(
+      item => item.state !== 'error' || item.retryable,
+    ).length;
+    for (const file of incoming) {
+      const base = {
+        id: randomUuid(),
+        file,
+        name: file.name || 'Untitled',
+        size: file.size,
+      };
+      let error: string | undefined;
+      if (!isSupportedChatAttachmentType(file.type)) {
+        error = 'This file type isn’t supported';
+      } else if (file.size > maxFileSize) {
+        error = `Larger than ${formatBytes(maxFileSize)}`;
+      } else if (used + accepted.length >= maxFiles) {
+        error = `You can attach up to ${maxFiles} files`;
+      }
+      if (error) {
+        rejected.push({ ...base, state: 'error', error });
+        announce(`${base.name} not added. ${error}.`);
+        continue;
+      }
+      accepted.push({
+        ...base,
+        state: upload ? 'uploading' : 'done',
+        controller: upload ? new AbortController() : undefined,
+        progress: upload ? 0 : undefined,
+        preview: createPreview(file),
+        pasted:
+          pasted === undefined
+            ? undefined
+            : { text: pasted, lines: countLines(pasted) },
+      });
+    }
+    replace([...draft.current, ...accepted, ...rejected]);
+    for (const entry of accepted) {
+      void start(entry);
+    }
+    if (accepted.length) {
+      announce(
+        pasted !== undefined
+          ? 'Long paste added as an attachment'
+          : `${accepted.length} ${accepted.length === 1 ? 'file' : 'files'} attached`,
+      );
+    }
+  }
+
+  return {
+    files,
+    add,
+    hasReady: files.some(file => file.state === 'done'),
+    blockedReason: uploadError(files),
+
+    remove(id: string) {
+      const entry = draft.current.find(item => item.id === id);
+      if (entry) {
+        release(entry);
+        replace(draft.current.filter(item => item !== entry));
+      }
+    },
+
+    retry(id: string) {
+      const index = draft.current.findIndex(item => item.id === id);
+      const entry = draft.current[index];
+      if (!entry?.retryable) {
+        return;
+      }
+      const next: DraftFile = {
         ...entry,
-        state: 'uploading' as const,
+        state: 'uploading',
+        controller: new AbortController(),
         progress: 0,
         error: undefined,
+        retryable: undefined,
       };
-      patch(id, reset);
-      start(reset);
+      replace(draft.current.with(index, next));
+      void start(next);
     },
-    [patch, start],
-  );
 
-  const take = React.useCallback(() => {
-    const sent: PromptFile[] = [];
-    for (const entry of filesRef.current) {
-      revoke(entry);
-      if (entry.state === 'done') {
-        sent.push({ ...entry, preview: undefined });
-      } else {
-        controllers.current.get(entry.id)?.abort();
+    take() {
+      const sent: PromptFile[] = [];
+      for (const entry of draft.current) {
+        release(entry);
+        if (entry.state === 'done') {
+          sent.push({ ...entry, preview: undefined });
+        }
       }
-    }
-    controllers.current.clear();
-    filesRef.current = [];
-    setFiles([]);
-    return sent;
-  }, []);
+      replace([]);
+      return sent;
+    },
 
-  const restore = React.useCallback((entries: PromptFile[]) => {
-    if (filesRef.current.length) {
-      return false;
-    }
-    const next = entries.map(entry => ({
-      ...entry,
-      preview: createPreview(entry.file),
-    }));
-    filesRef.current = next;
-    setFiles(next);
-    return true;
-  }, []);
-
-  return React.useMemo(
-    () => ({ files, add, remove, retry, take, restore }),
-    [files, add, remove, retry, take, restore],
-  );
+    restore(entries: PromptFile[]) {
+      if (draft.current.length) {
+        return false;
+      }
+      replace(
+        entries.map(entry => ({
+          ...entry,
+          preview: createPreview(entry.file),
+        })),
+      );
+      return true;
+    },
+  };
 }
-
-export { usePromptFiles, type PromptFile, type PromptFileOptions };

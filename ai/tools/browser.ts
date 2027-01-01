@@ -22,7 +22,6 @@ const browserInputSchema = z.strictObject({
     .optional()
     .describe('Target URL (for open, preview, or 1-step screenshot).'),
   port: z
-    .number()
     .int()
     .min(1)
     .max(65_535)
@@ -71,7 +70,6 @@ function screenshotResult(shot: BrowserScreenshot, attachImage?: AttachImage) {
   };
 }
 
-/** Controls the session machine's headless Chromium browser (live-streamed to the user's Browser tab). */
 export const browser = (
   host: BrowserHost,
   signal: AbortSignal,
@@ -79,11 +77,13 @@ export const browser = (
 ) =>
   tool({
     description:
-      "Drive the session's headless Chromium browser (shared live with the user's Browser tab) using Playwright. " +
-      '`preview`: open a listening port/URL and show a clickable preview chip in chat. ' +
+      'Drive Chromium on the session machine using Playwright. ' +
+      '`preview`: show a clickable chip for a workspace app URL or port without opening Chromium. ' +
       '`open` / `snapshot` / `console` / `ports`: navigate, read the ARIA snapshot, read console/network errors, list live listening ports. ' +
       '`screenshot`: capture for your vision and return a shareable `imageUrl` to embed as `![alt](imageUrl)`; pass `url` to navigate and capture in one step. ' +
-      '`run`: execute any async Playwright snippet with `(page, context, browser)` (clicks, fills, cookies, waits, etc.); pass `screenshot: true` to capture after. ' +
+      '`run`: execute async Playwright JS with `(page, context, browser)`. Use unique locators and let clicks and fills auto-wait. ' +
+      'In the same script, wait for the expected result with `locator.waitFor()` or `page.waitForURL()` before reading the page or taking a screenshot (`screenshot: true`). ' +
+      'Avoid fixed sleeps, `waitForTimeout()` and `networkidle`. If a wait times out, inspect the page for errors before retrying. ' +
       '`close`: stop Chromium.',
     inputSchema: browserInputSchema,
     execute: async input => {

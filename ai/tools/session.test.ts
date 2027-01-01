@@ -4,7 +4,7 @@ import { fakeEnv } from '@/ai/test/fakes';
 import { openPullRequest } from '@/ai/tools/session';
 import { webSearch } from '@/ai/tools/web';
 
-const options = { toolCallId: 'call_1' } as never;
+const options = { toolCallId: 'call_1' };
 const signal = new AbortController().signal;
 
 afterEach(() => {
@@ -62,7 +62,7 @@ it('keeps a rejected origin URL out of the tool result', async () => {
 
 it("returns each web result's title, link and a bounded part of its text", async () => {
   vi.stubEnv('EXA_API_KEY', 'key');
-  const fetchMock = vi.fn(async () =>
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
     Response.json({
       results: [
         {
@@ -79,10 +79,7 @@ it("returns each web result's title, link and a bounded part of its text", async
   const result = (await webSearch.execute!({ query: 'docs' }, options)) as {
     results: Array<Record<string, string>>;
   };
-  const body = JSON.parse(
-    (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1]
-      .body as string,
-  );
+  const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string);
   expect(body.contents.text.maxCharacters).toBe(2_000);
   expect(result.results[0]).toEqual({
     title: 'Docs',

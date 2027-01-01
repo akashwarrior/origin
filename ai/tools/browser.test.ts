@@ -4,13 +4,12 @@ import type { BrowserHost } from '@/ai/environment';
 import { browser } from '@/ai/tools/browser';
 
 const signal = new AbortController().signal;
-const options = { toolCallId: 't1', messages: [], abortSignal: signal };
+const options = { toolCallId: 't1', signal };
 
 const portResult = {
   ports: [
     {
       port: 3001,
-      process: 'next-server',
       url: 'http://localhost:3001',
       previewUrl: 'https://session-3001.preview.example',
     },

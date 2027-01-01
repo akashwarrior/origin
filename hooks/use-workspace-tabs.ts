@@ -4,68 +4,46 @@ import { useCallback, useState } from 'react';
 
 import { randomUuid } from '@/lib/utils';
 
-export type TabKind =
-  | 'launcher'
-  | 'progress'
-  | 'files'
-  | 'file'
-  | 'changes'
-  | 'terminal'
-  | 'browser'
-  | 'side-chat'
-  | 'subagent';
+type Tab =
+  | { kind: 'launcher' | 'progress' | 'files' | 'changes' | 'desktop' }
+  | { kind: 'file'; path: string; reveal?: { line: number }; dirty?: boolean }
+  | { kind: 'terminal'; terminalId?: string }
+  | { kind: 'browser'; preview?: { url: string }; title?: string }
+  | { kind: 'subagent'; threadId: string; title?: string }
+  | {
+      kind: 'side-chat';
+      threadId?: string;
+      title?: string;
+      pendingQuestion?: string;
+    };
 
-export type WorkspaceTab = {
-  id: string;
-  kind: TabKind;
-  terminalId?: string;
-  sideChatId?: string;
-  /** For subagent tabs: the subagent's thread. */
-  threadId?: string;
-  title?: string;
-  /** A question to ask as soon as a new side chat opens (from /btw). */
-  pendingQuestion?: string;
-  /** For file tabs: the /workspace-relative path, a line to reveal, and unsaved edits. */
-  path?: string;
-  reveal?: { line: number };
-  preview?: { url: string };
-  dirty?: boolean;
-};
+export type WorkspaceTab = Tab & { id: string };
+export type ToolTab = Exclude<Tab['kind'], 'file' | 'subagent'>;
 
-type State = { tabs: WorkspaceTab[]; activeId: string | null };
+interface State {
+  tabs: WorkspaceTab[];
+  activeId: string | null;
+}
 
-/** Kinds that only ever have one tab; opening one again focuses it. */
-const SINGLETONS = new Set<TabKind>([
-  'progress',
-  'files',
-  'changes',
-  'browser',
-]);
-
-/** A tab as it is saved: `kind` or `kind:ref`. */
 export function tabParam(tab: WorkspaceTab) {
-  if (tab.kind === 'terminal') {
-    return tab.terminalId ? `terminal:${tab.terminalId}` : 'terminal';
+  switch (tab.kind) {
+    case 'launcher':
+      return 'new';
+    case 'terminal':
+      return tab.terminalId ? `terminal:${tab.terminalId}` : 'terminal';
+    case 'side-chat':
+    case 'subagent':
+      return tab.threadId ? `${tab.kind}:${tab.threadId}` : null;
+    case 'file':
+      return `file:${tab.path}`;
+    default:
+      return tab.kind;
   }
-  if (tab.kind === 'side-chat') {
-    return tab.sideChatId ? `side-chat:${tab.sideChatId}` : null;
-  }
-  if (tab.kind === 'subagent') {
-    return tab.threadId ? `subagent:${tab.threadId}` : null;
-  }
-  if (tab.kind === 'file') {
-    return tab.path ? `file:${tab.path}` : 'files';
-  }
-  return tab.kind === 'launcher' ? 'new' : tab.kind;
 }
 
 function tabFromParam(param: string, id: string): WorkspaceTab | null {
-  if (!param) {
-    return null;
-  }
-  const separator = param.indexOf(':');
-  const kind = separator < 0 ? param : param.slice(0, separator);
-  const ref = separator < 0 ? '' : param.slice(separator + 1);
+  const [kind, ...parts] = param.split(':');
+  const ref = parts.join(':');
   switch (kind) {
     case 'new':
       return { id, kind: 'launcher' };
@@ -73,35 +51,55 @@ function tabFromParam(param: string, id: string): WorkspaceTab | null {
     case 'files':
     case 'changes':
     case 'browser':
+    case 'desktop':
       return { id, kind };
     case 'terminal':
       return { id, kind: 'terminal', terminalId: ref || undefined };
     case 'side-chat':
-      return ref ? { id, kind: 'side-chat', sideChatId: ref } : null;
     case 'subagent':
-      return ref ? { id, kind: 'subagent', threadId: ref } : null;
+      return ref ? { id, kind, threadId: ref } : null;
     case 'file':
-      return ref ? { id, kind: 'file', path: ref } : { id, kind: 'files' };
+      return ref ? { id, kind, path: ref } : null;
     default:
       return null;
   }
 }
 
-/** Puts `next` in place of the tab at `index` when there is one, otherwise after the others, and focuses it. */
-function place({ tabs }: State, index: number, next: WorkspaceTab): State {
+function openTab(state: State, next: WorkspaceTab): State {
+  const { tabs, activeId } = state;
+  // A launcher or a shell without a terminal ID always opens a new tab.
+  const key = tabParam(next);
+  if (key && key !== 'new' && key !== 'terminal') {
+    const index = tabs.findIndex(tab => tabParam(tab) === key);
+    if (index >= 0) {
+      const tab = tabs[index];
+      if (
+        (next.kind === 'file' && next.reveal) ||
+        (next.kind === 'browser' && next.preview)
+      ) {
+        return {
+          tabs: tabs.with(index, { ...tab, ...next, id: tab.id }),
+          activeId: tab.id,
+        };
+      }
+      return tab.id === activeId ? state : { tabs, activeId: tab.id };
+    }
+  }
+
+  const index = tabs.findIndex(tab => tab.id === activeId);
+  const active = tabs[index];
+  const replaceLauncher =
+    active?.kind === 'launcher' && next.kind !== 'launcher';
+  const replaceFile =
+    next.kind === 'file' &&
+    (active?.kind === 'files' || (active?.kind === 'file' && !active.dirty));
   return {
     tabs:
-      index >= 0
-        ? tabs.map((tab, at) => (at === index ? next : tab))
-        : [...tabs, next],
+      replaceLauncher || replaceFile ? tabs.with(index, next) : [...tabs, next],
     activeId: next.id,
   };
 }
 
-/**
- * Browser-style tabs for the session's side pane, starting from the ones saved for the session
- * (`lib/workspace-pane.ts`).
- */
 export function useWorkspaceTabs(saved: string[], savedActive: number) {
   const [state, setState] = useState<State>(() => {
     // Fixed ids, so the server's render and the browser's agree.
@@ -117,95 +115,41 @@ export function useWorkspaceTabs(saved: string[], savedActive: number) {
     };
   });
   const { tabs, activeId } = state;
-  const open = useCallback(
-    (kind: TabKind, extra: Partial<WorkspaceTab> = {}) => {
-      const next: WorkspaceTab = { id: randomUuid(), kind, ...extra };
-      setState(current => {
-        const existing = current.tabs.find(
-          tab =>
-            (SINGLETONS.has(kind) && tab.kind === kind) ||
-            (extra.sideChatId && tab.sideChatId === extra.sideChatId) ||
-            (extra.terminalId && tab.terminalId === extra.terminalId) ||
-            (extra.threadId && tab.threadId === extra.threadId),
-        );
-        if (existing) {
-          return {
-            tabs: extra.preview
-              ? current.tabs.map(tab =>
-                  tab.id === existing.id ? { ...tab, ...extra } : tab,
-                )
-              : current.tabs,
-            activeId: existing.id,
-          };
-        }
-        const launcher =
-          kind === 'launcher'
-            ? -1
-            : current.tabs.findIndex(
-                tab => tab.id === current.activeId && tab.kind === 'launcher',
-              );
-        return place(current, launcher, next);
-      });
-      return next.id;
-    },
-    [],
-  );
-
-  /**
-   * Opens a file like an editor does: focus its tab if open, otherwise show it in the current Files
-   * tab, unless that tab holds unsaved edits, in which case it gets a new tab.
-   */
-  const openFile = useCallback((path: string, line?: number) => {
-    const reveal = line ? { line } : undefined;
-    setState(current => {
-      const existing = current.tabs.find(
-        tab => tab.kind === 'file' && tab.path === path,
-      );
-      if (existing) {
-        return {
-          tabs: reveal
-            ? current.tabs.map(tab =>
-                tab.id === existing.id ? { ...tab, reveal } : tab,
-              )
-            : current.tabs,
-          activeId: existing.id,
-        };
-      }
-      const reusable = current.tabs.findIndex(
-        tab =>
-          tab.id === current.activeId &&
-          (tab.kind === 'files' ||
-            tab.kind === 'launcher' ||
-            (tab.kind === 'file' && !tab.dirty)),
-      );
-      return place(current, reusable, {
-        id: randomUuid(),
-        kind: 'file',
-        path,
-        reveal,
-      });
-    });
+  const open = useCallback((options: Tab) => {
+    const tab = { id: randomUuid(), ...options };
+    setState(current => openTab(current, tab));
+    return tab.id;
   }, []);
+
+  const openFile = useCallback(
+    (path: string, line?: number) => {
+      open({ kind: 'file', path, reveal: line ? { line } : undefined });
+    },
+    [open],
+  );
 
   const close = useCallback((id: string) => {
     setState(current => {
       const index = current.tabs.findIndex(tab => tab.id === id);
-      const tabs = current.tabs.filter(tab => tab.id !== id);
+      if (index < 0) {
+        return current;
+      }
+      const tabs = current.tabs.toSpliced(index, 1);
       return {
         tabs,
         activeId:
           current.activeId === id
-            ? ((tabs[index] ?? tabs[index - 1])?.id ?? null)
+            ? (tabs[index]?.id ?? tabs[index - 1]?.id ?? null)
             : current.activeId,
       };
     });
   }, []);
 
-  const update = useCallback((id: string, patch: Partial<WorkspaceTab>) => {
+  const update = useCallback((id: string, patch: Tab) => {
     setState(current => ({
       ...current,
       tabs: current.tabs.map(tab =>
-        tab.id === id ? { ...tab, ...patch } : tab,
+        tab.id === id && tab.kind === patch.kind ? { ...tab, ...patch } : tab,
       ),
     }));
   }, []);

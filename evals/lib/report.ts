@@ -79,7 +79,6 @@ function summarize(trials: TrialResult[]) {
     subagents: card(t => t.scorecard!.subagentRuns),
     compactions: mean(trials.map(t => t.compactions)),
     prunes: mean(trials.map(t => t.prunes)),
-    changesAfterCheck: mean(trials.map(t => t.changesAfterCheck)),
   };
 }
 
@@ -129,12 +128,12 @@ export function report(
     '',
     '## Scorecard (mean per trial)',
     '',
-    '| Variant | Pass | Pass by run | Checks | Time (median / p90) | Steps | Tool errors | Failed commands | Uncached in | Cached in | Cache hit | Output | Reasoning | Cost | Cost per pass | First step in | Peak step in | Subagents | Compactions | Prunes | Edits after check |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| Variant | Pass | Pass by run | Checks | Time (median / p90) | Steps | Tool errors | Failed commands | Uncached in | Cached in | Cache hit | Output | Reasoning | Cost | Cost per pass | First step in | Peak step in | Subagents | Compactions | Prunes |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const [variant, s] of byVariant) {
     lines.push(
-      `| ${variant} | ${pct(s.passRate)} | ${s.passRateByRun.map(pct).join(' / ')} | ${pct(s.checks)} | ${s.medianMinutes.toFixed(1)} / ${s.p90Minutes.toFixed(1)} min | ${s.steps.toFixed(1)} | ${s.toolErrors.toFixed(1)} | ${s.commandFailures.toFixed(1)} | ${k(s.uncached)} | ${k(s.cached)} | ${pct(s.cacheHit)} | ${k(s.output)} | ${k(s.reasoning)} | ${money(s.cost)} | ${Number.isNaN(s.costPerPass) ? '–' : money(s.costPerPass)} | ${k(s.firstStep)} | ${k(s.peak)} | ${s.subagents.toFixed(1)} | ${s.compactions.toFixed(1)} | ${s.prunes.toFixed(1)} | ${s.changesAfterCheck.toFixed(1)} |`,
+      `| ${variant} | ${pct(s.passRate)} | ${s.passRateByRun.map(pct).join(' / ')} | ${pct(s.checks)} | ${s.medianMinutes.toFixed(1)} / ${s.p90Minutes.toFixed(1)} min | ${s.steps.toFixed(1)} | ${s.toolErrors.toFixed(1)} | ${s.commandFailures.toFixed(1)} | ${k(s.uncached)} | ${k(s.cached)} | ${pct(s.cacheHit)} | ${k(s.output)} | ${k(s.reasoning)} | ${money(s.cost)} | ${Number.isNaN(s.costPerPass) ? '–' : money(s.costPerPass)} | ${k(s.firstStep)} | ${k(s.peak)} | ${s.subagents.toFixed(1)} | ${s.compactions.toFixed(1)} | ${s.prunes.toFixed(1)} |`,
     );
   }
   const base = byVariant.get('full');

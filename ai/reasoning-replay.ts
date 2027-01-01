@@ -1,14 +1,6 @@
 import type { ModelMessage } from '@/ai/model/messages';
 
-/**
- * Keeps only reasoning the API will accept back. Meta rejects a request whose
- * reasoning item has no encrypted content (an older reply that pointed at a
- * response stored on its side) or is not followed by the assistant's text or a
- * tool call (a run stopped while thinking). Dropping one is allowed; that turn
- * just loses its chain of thought.
- *
- * Reasoning from earlier turns (before the latest user message) is dropped too.
- */
+// The provider accepts encrypted reasoning only when a message or tool call follows it.
 export function replayableReasoning(
   messages: ModelMessage[],
   { earlierTurns = false }: { earlierTurns?: boolean } = {},
@@ -18,20 +10,22 @@ export function replayableReasoning(
   const currentTurn = earlierTurns
     ? -1
     : messages.findLastIndex(message => message.role === 'user');
-  return messages.flatMap((message, position) => {
-    if (message.role !== 'assistant' || typeof message.content === 'string') {
+  return messages.flatMap((message, position): ModelMessage[] => {
+    if (message.role !== 'assistant') {
       return [message];
     }
+    const lastOutput = message.content.findLastIndex(
+      part =>
+        part.type === 'tool-call' ||
+        (part.type === 'text' && part.text.length > 0),
+    );
     const content = message.content.filter(
-      (part, index, parts) =>
+      (part, index) =>
         part.type !== 'reasoning' ||
         (position > currentTurn &&
-          Boolean(part.type === 'reasoning' && part.encrypted && part.id) &&
-          parts
-            .slice(index + 1)
-            .some(
-              later => later.type === 'text' || later.type === 'tool-call',
-            )),
+          index < lastOutput &&
+          part.encrypted &&
+          part.id),
     );
     if (content.length === message.content.length) {
       return [message];

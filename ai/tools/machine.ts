@@ -1,11 +1,12 @@
-import { tool } from '@/ai/tools/tool';
 import { z } from 'zod';
 
-import { imageMediaType, isSupportedChatAttachmentType } from '@/lib/assets';
 import { BACKGROUND_NAME, type AgentEnvironment } from '@/ai/environment';
 import { applyEdits } from '@/ai/tools/edit-match';
-import { cleanOutput, headTail } from '@/ai/tools/output';
 import { toolFailure } from '@/ai/tools/failure';
+import { cleanOutput, headTail } from '@/ai/tools/output';
+import { tool } from '@/ai/tools/tool';
+import { imageMediaType, isSupportedChatAttachmentType } from '@/lib/assets';
+import { countLines } from '@/lib/utils';
 
 const pathSchema = z
   .string()
@@ -22,7 +23,6 @@ const OUTPUT_HEAD = 4_000;
 const OUTPUT_TAIL = 12_000;
 /** Lines longer than this (minified code, data) are cut in readFile. */
 const MAX_LINE = 2_000;
-/** readFile returns at most this much text at once (pi's limit); the rest is read with offset. */
 const MAX_READ_CHARACTERS = 50_000;
 const MAX_IMAGE_BYTES = 5_000_000;
 
@@ -40,6 +40,7 @@ export type AttachImage = (image: {
 
 /** searchCode returns at most this many lines (matches plus context). */
 const SEARCH_LINES = 200;
+const FIND_LIMIT = 500;
 
 export const stopProcess = (env: AgentEnvironment) =>
   tool({
@@ -81,7 +82,6 @@ export const shell = (env: AgentEnvironment, signal: AbortSignal) =>
         .optional()
         .describe('Working directory (absolute). Defaults to the workspace.'),
       timeoutSeconds: z
-        .number()
         .int()
         .min(1)
         .max(env.shellTimeoutSeconds ?? 1_800)
@@ -98,7 +98,7 @@ export const shell = (env: AgentEnvironment, signal: AbortSignal) =>
         })
         .optional()
         .describe(
-          'Run a named process in the background. Check its log or port for readiness.',
+          'Run a named process in the background. For services, probe readiness immediately and retry with a timeout instead of sleeping for a fixed duration.',
         ),
     }),
     execute: async (
@@ -119,7 +119,6 @@ export const shell = (env: AgentEnvironment, signal: AbortSignal) =>
               3_000,
               `Read the log for the rest`,
             ),
-            hint: `Check readiness with tail -n 100 ${started.logFile}. Use stopProcess with name "${background.name}" to stop it.`,
           };
         }
         const logFile = `${OUTPUT_DIR}/${toolCallId.replace(/[^\w-]/g, '_')}.log`;
@@ -131,10 +130,11 @@ export const shell = (env: AgentEnvironment, signal: AbortSignal) =>
         });
         const output = cleanOutput(result.output);
         return {
-          status:
-            result.exitCode === 0 ? ('success' as const) : ('error' as const),
+          ...((result.timedOut || result.exitCode !== 0) && {
+            status: 'error' as const,
+          }),
           exitCode: result.exitCode,
-          timedOut: result.timedOut,
+          ...(result.timedOut && { timedOut: true }),
           output: headTail(
             output,
             OUTPUT_HEAD,
@@ -152,6 +152,34 @@ export const shell = (env: AgentEnvironment, signal: AbortSignal) =>
     },
   });
 
+function filePage(content: string, offset: number, limit: number) {
+  const lines = content.split('\n');
+  const width = String(Math.min(lines.length, offset + limit - 1)).length;
+  const shown: string[] = [];
+  let characters = 0;
+  for (
+    let index = offset - 1;
+    index < lines.length && shown.length < limit;
+    index++
+  ) {
+    const line =
+      lines[index].length <= MAX_LINE
+        ? lines[index]
+        : `${lines[index].slice(0, MAX_LINE)}…[line cut: ${lines[index].length} characters]`;
+    characters += line.length + width + 2;
+    if (characters > MAX_READ_CHARACTERS) {
+      break;
+    }
+    shown.push(`${String(index + 1).padStart(width)}\t${line}`);
+  }
+  const nextOffset = offset + shown.length;
+  return {
+    totalLines: lines.length,
+    content: shown.join('\n'),
+    ...(nextOffset <= lines.length && { nextOffset }),
+  };
+}
+
 export const readFile = (
   env: AgentEnvironment,
   signal: AbortSignal,
@@ -164,13 +192,11 @@ export const readFile = (
     inputSchema: z.strictObject({
       path: pathSchema,
       offset: z
-        .number()
         .int()
         .min(1)
         .optional()
         .describe('First line to return (1-based).'),
       limit: z
-        .number()
         .int()
         .min(1)
         .max(3_000)
@@ -206,23 +232,15 @@ export const readFile = (
             assetId: saved?.id,
           });
           if (env.assets?.save && !saved) {
-            return {
-              path,
-              attached: true,
-              ...toolFailure(
-                'IMAGE_SAVE_FAILED',
-                'Image read, but storage failed. No shareable link is available.',
-                'Retry reading the image once. If saving still fails, tell the user.',
-              ),
-            };
+            return toolFailure(
+              'IMAGE_SAVE_FAILED',
+              'Image attached, but storage failed. No shareable link is available.',
+              'Retry reading the image once. If saving still fails, tell the user.',
+            );
           }
           return {
             status: 'success' as const,
-            path,
             ...(saved ? { imageUrl: saved.url } : {}),
-            note: saved
-              ? 'The image is attached to the next message. Embed `imageUrl` as `![alt](imageUrl)` to show it to the user.'
-              : 'The image is attached to the next message.',
           };
         }
         const file = await env.readFile(path, signal);
@@ -233,37 +251,12 @@ export const readFile = (
             'Inspect it with the shell (file, xxd, or a tool for its format).',
           );
         }
-        const lines = file.content.split('\n');
-        const width = String(Math.min(lines.length, offset + limit)).length;
-        const shown: string[] = [];
-        let characters = 0;
-        for (
-          let index = offset - 1;
-          index < lines.length && shown.length < limit;
-          index++
-        ) {
-          const line =
-            lines[index].length <= MAX_LINE
-              ? lines[index]
-              : `${lines[index].slice(0, MAX_LINE)}…[line cut: ${lines[index].length} characters]`;
-          characters += line.length + width + 2;
-          if (characters > MAX_READ_CHARACTERS && shown.length) {
-            break;
-          }
-          shown.push(`${String(index + 1).padStart(width)}\t${line}`);
-        }
-        const next = offset + shown.length;
         return {
-          path: file.path,
-          totalLines: lines.length,
-          content: shown.join('\n'),
-          ...(next <= lines.length
-            ? {
-                more: `Lines ${next}-${lines.length} not shown; read again with offset ${next}.`,
-              }
-            : {}),
+          ...(file.path !== path && { path: file.path }),
+          ...filePage(file.content, offset, limit),
         };
       } catch (error) {
+        signal.throwIfAborted();
         // A directory is a common mistake; listing it saves the step that would follow.
         const listing = await env
           .inspect(
@@ -280,12 +273,7 @@ export const readFile = (
           listing.stdout.startsWith('<directory>')
         ) {
           const entries = listing.stdout.slice('<directory>'.length).trim();
-          return {
-            path,
-            directory: true,
-            entries: entries || '(empty)',
-            note: 'This is a directory; read one of its files.',
-          };
+          return { entries: entries || '(empty)' };
         }
         return toolFailure(
           'READ_FAILED',
@@ -295,6 +283,17 @@ export const readFile = (
       }
     },
   });
+
+function fileChange(path: string, content: string, fuzzy = false) {
+  return {
+    status: 'success' as const,
+    path,
+    lines: countLines(content),
+    ...(fuzzy && {
+      warning: 'Matched ignoring trailing whitespace or punctuation style.',
+    }),
+  };
+}
 
 export const writeFile = (env: AgentEnvironment, signal: AbortSignal) =>
   tool({
@@ -307,11 +306,7 @@ export const writeFile = (env: AgentEnvironment, signal: AbortSignal) =>
     execute: async ({ path, content }) => {
       try {
         const written = await env.writeFile(path, content, signal);
-        return {
-          status: 'success' as const,
-          path: written.path,
-          lines: content.split('\n').length,
-        };
+        return fileChange(written.path, content);
       } catch (error) {
         return toolFailure('WRITE_FAILED', error);
       }
@@ -357,17 +352,41 @@ export const editFile = (env: AgentEnvironment, signal: AbortSignal) =>
           );
         }
         await env.writeFile(file.path, result.content, signal, file.revision);
-        const fuzzy = result.applied.some(edit => edit.fuzzy);
-        return {
-          status: 'success' as const,
-          path: file.path,
-          changed: `Replaced ${result.applied.length} block(s) at line ${result.applied.map(edit => edit.line).join(', ')}${fuzzy ? ' (some matched ignoring trailing whitespace or quote style)' : ''}.`,
-        };
+        return fileChange(file.path, result.content, result.fuzzy);
       } catch (error) {
         return toolFailure('EDIT_FAILED', error);
       }
     },
   });
+
+function searchResults(
+  {
+    stdout,
+    stderr,
+    exitCode,
+  }: { stdout: string; stderr: string; exitCode: number },
+  limit: number,
+  code: 'SEARCH_FAILED' | 'FIND_FAILED',
+  recovery?: string,
+) {
+  const lines = stdout.split('\n').filter(Boolean);
+  const truncated = lines.length > limit;
+  // rg exits 1 for no matches. head can close a full pipe early (SIGPIPE).
+  if (!(truncated && exitCode === 141)) {
+    const error = stderr.trim().slice(0, 1_000);
+    if (error || exitCode > 1) {
+      return toolFailure(
+        code,
+        error || `rg exited with status ${exitCode}`,
+        recovery,
+      );
+    }
+  }
+  return {
+    results: lines.slice(0, limit).join('\n') || 'No matches.',
+    ...(truncated && { truncated: true }),
+  };
+}
 
 export const searchCode = (env: AgentEnvironment, signal: AbortSignal) =>
   tool({
@@ -401,7 +420,6 @@ export const searchCode = (env: AgentEnvironment, signal: AbortSignal) =>
         .default(false)
         .describe('List matching file paths only.'),
       context: z
-        .number()
         .int()
         .min(0)
         .max(10)
@@ -419,7 +437,7 @@ export const searchCode = (env: AgentEnvironment, signal: AbortSignal) =>
     }) => {
       try {
         const args = [
-          'rg',
+          'set -o pipefail; rg',
           '--no-heading',
           '--color=never',
           '--max-columns=500',
@@ -433,7 +451,7 @@ export const searchCode = (env: AgentEnvironment, signal: AbortSignal) =>
           '"$SEARCH_PATTERN"',
           '--',
           path ? '"$SEARCH_TARGET"' : '.',
-          `| head -n ${SEARCH_LINES}`,
+          `| head -n ${SEARCH_LINES + 1}`,
         ].join(' ');
         const result = await env.inspect(args, {
           signal,
@@ -443,23 +461,14 @@ export const searchCode = (env: AgentEnvironment, signal: AbortSignal) =>
             ...(path && { SEARCH_TARGET: path }),
           },
         });
-        const lines = result.stdout.split('\n').filter(Boolean);
-        // The pipe through head hides rg's exit code: a bad regex or path shows only on stderr.
-        if (!lines.length && result.stderr.trim()) {
-          return toolFailure(
-            'SEARCH_FAILED',
-            result.stderr.trim().slice(0, 1_000),
-            literal
-              ? undefined
-              : 'Check the regex, or set literal for plain text.',
-          );
-        }
-        return {
-          results: lines.join('\n') || 'No matches.',
-          ...(lines.length >= SEARCH_LINES && {
-            more: `Showing the first ${SEARCH_LINES} lines; narrow the pattern, path or glob.`,
-          }),
-        };
+        return searchResults(
+          result,
+          SEARCH_LINES,
+          'SEARCH_FAILED',
+          literal
+            ? undefined
+            : 'Check the regex, or set literal for plain text.',
+        );
       } catch (error) {
         return toolFailure('SEARCH_FAILED', error);
       }
@@ -485,31 +494,13 @@ export const findFiles = (env: AgentEnvironment, signal: AbortSignal) =>
     execute: async ({ pattern, path }) => {
       try {
         const result = await env.inspect(
-          `set -o pipefail; rg --files --sortr=modified -g "$FIND_GLOB" -- ${path ? '"$FIND_TARGET"' : '.'} | head -n 500`,
+          `set -o pipefail; rg --files --sortr=modified -g "$FIND_GLOB" -- ${path ? '"$FIND_TARGET"' : '.'} | head -n ${FIND_LIMIT + 1}`,
           {
             signal,
             env: { FIND_GLOB: pattern, ...(path && { FIND_TARGET: path }) },
           },
         );
-        const files = result.stdout.split('\n').filter(Boolean);
-        // rg exits 1 for no matches. A full page can also close the pipe early (SIGPIPE).
-        const truncated = files.length >= 500;
-        const diagnostic = result.stderr.trim();
-        if (
-          !(truncated && result.exitCode === 141) &&
-          (result.exitCode > 1 || diagnostic)
-        ) {
-          return toolFailure(
-            'FIND_FAILED',
-            diagnostic.slice(0, 1_000) ||
-              `rg exited with status ${result.exitCode}`,
-          );
-        }
-        return {
-          count: files.length,
-          truncated,
-          files: files.join('\n') || 'No files match.',
-        };
+        return searchResults(result, FIND_LIMIT, 'FIND_FAILED');
       } catch (error) {
         return toolFailure('FIND_FAILED', error);
       }
@@ -543,24 +534,23 @@ export const fetchUrl = (env: AgentEnvironment, signal: AbortSignal) =>
     description:
       'Fetch a URL over HTTP(S) and return it as text; HTML is converted to readable text.',
     inputSchema: z.strictObject({
-      url: z
-        .string()
-        .url()
-        .max(2_000)
-        .refine(url => /^https?:\/\//i.test(url), 'Only http and https URLs.'),
+      url: z.url({ protocol: /^https?$/ }).max(2_000),
     }),
     execute: async ({ url }, { toolCallId }) => {
       const file = `${OUTPUT_DIR}/fetch-${toolCallId.replace(/[^\w-]/g, '_')}`;
       try {
         const result = await env.inspect(
-          `mkdir -p ${OUTPUT_DIR}; meta=$(curl -sSL --max-time 30 --max-filesize 10000000 -A "Mozilla/5.0 (compatible; coding-agent)" -o ${file}.raw -w '%{http_code} %{content_type}' "$FETCH_URL") || { echo "$meta"; exit 1; }
-echo "$meta"; case "$meta" in *html*) python3 -c "$HTML_TO_TEXT" < ${file}.raw > ${file}.txt ;; *) cp ${file}.raw ${file}.txt ;; esac; cat ${file}.txt`,
+          `set -e
+mkdir -p ${OUTPUT_DIR}
+meta=$(curl -sSL --globoff --proto '=http,https' --max-time 30 --max-filesize 10000000 -A "Mozilla/5.0 (compatible; coding-agent)" -o ${file}.raw -w '%{http_code} %{content_type}' -- "$FETCH_URL")
+echo "$meta"
+case "$meta" in
+  *html*) python3 -c "$HTML_TO_TEXT" < ${file}.raw > ${file}.txt ;;
+  *) mv ${file}.raw ${file}.txt ;;
+esac
+cat ${file}.txt`,
           { signal, env: { FETCH_URL: url, HTML_TO_TEXT } },
         );
-        const newline = result.stdout.indexOf('\n');
-        const [status = '', contentType = ''] = result.stdout
-          .slice(0, newline < 0 ? undefined : newline)
-          .split(' ');
         if (result.exitCode !== 0) {
           return toolFailure(
             'FETCH_FAILED',
@@ -568,11 +558,15 @@ echo "$meta"; case "$meta" in *html*) python3 -c "$HTML_TO_TEXT" < ${file}.raw >
             'Check the URL, or try webSearch.',
           );
         }
+        const newline = result.stdout.indexOf('\n');
+        const [status, contentType = ''] = result.stdout
+          .slice(0, newline < 0 ? undefined : newline)
+          .split(' ');
+        const httpStatus = Number(status);
         const text = newline < 0 ? '' : result.stdout.slice(newline + 1);
         return {
-          status:
-            Number(status) >= 400 ? ('error' as const) : ('success' as const),
-          httpStatus: Number(status),
+          status: httpStatus >= 400 ? ('error' as const) : ('success' as const),
+          httpStatus,
           contentType,
           text:
             headTail(

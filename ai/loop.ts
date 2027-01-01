@@ -9,6 +9,7 @@ import {
   type ReasoningEffort,
 } from '@/ai/config';
 import { BRIEF_PREFIX } from '@/ai/environment';
+import { chatToolData } from '@/ai/message/tools';
 import {
   messageText,
   type AssistantPart,
@@ -27,20 +28,19 @@ import { errorMessage } from '@/lib/utils';
 
 /**
  * The agent loop: stream a step from the model, run the tools it calls as each call arrives, add
- * the results, and repeat until the model answers without tools. Messages the harness sends (a
- * review request, an image to look at) wait in the inbox for the next step.
+ * the results, and repeat until the model answers without tools and the inbox is empty.
  */
 
 export type FinishReason = 'stop' | 'length' | 'tool-calls' | 'other';
 
-export type StepUsage = {
+export interface StepUsage {
   inputTokens: number;
   cachedInputTokens: number;
   outputTokens: number;
   reasoningTokens: number;
-};
+}
 
-type LoopStep = {
+interface LoopStep {
   stepNumber: number;
   modelId: string;
   content: AssistantPart[];
@@ -48,9 +48,9 @@ type LoopStep = {
   usage: StepUsage;
   /** The visible text the step wrote. */
   text: string;
-};
+}
 
-type ToolEnd = {
+interface ToolEnd {
   toolCall: ToolCallPart;
   /** False when the input was rejected before the tool ran. */
   executed: boolean;
@@ -58,13 +58,12 @@ type ToolEnd = {
   output?: unknown;
   error?: string;
   durationMs: number;
-};
+}
 
-/** Messages for the model from outside it: `steer` arrives before the next step; `queue` once the model would stop. */
+/** Messages to deliver before the next model step. */
 export class Inbox {
   refresh?: () => Promise<void>;
   private steered: Array<{ id: string; message: ModelMessage }> = [];
-  private queued: Array<{ id: string; message: ModelMessage }> = [];
   /** Ids of the messages handed over so far (whatever is still waiting was never read). */
   readonly handedOver = new Set<string>();
 
@@ -72,17 +71,9 @@ export class Inbox {
     this.steered.push({ id, message });
   }
 
-  queue(id: string, message: ModelMessage) {
-    this.queued.push({ id, message });
-  }
-
-  /** What to deliver now: everything steered, and the queue too when the model is about to stop. */
-  take(stopping: boolean) {
-    const taken = [...this.steered, ...(stopping ? this.queued : [])];
+  take() {
+    const taken = this.steered;
     this.steered = [];
-    if (stopping) {
-      this.queued = [];
-    }
     for (const { id } of taken) {
       this.handedOver.add(id);
     }
@@ -90,35 +81,31 @@ export class Inbox {
   }
 
   snapshot() {
-    return {
-      steered: this.steered,
-      queued: this.queued,
-      handedOver: [...this.handedOver],
-    };
+    return { steered: this.steered, handedOver: [...this.handedOver] };
   }
 
   restore(state: ReturnType<Inbox['snapshot']>) {
     this.steered.unshift(...state.steered);
-    this.queued.unshift(...state.queued);
     for (const id of state.handedOver) {
       this.handedOver.add(id);
     }
   }
 
   get pending() {
-    return this.steered.length + this.queued.length;
+    return this.steered.length;
   }
 }
 
-export type LoopProgress = {
+export interface LoopProgress {
   messages: ModelMessage[];
   responseMessages: ModelMessage[];
-  steps: LoopStep[];
+  stepCount: number;
+  reportedInputTokens: number;
   /** A complete model response with only the first N tool calls settled, in emission order. */
   pending?: { step: LoopStep; results: (ToolResultPart | null)[] };
-};
+}
 
-export type LoopOptions = {
+export interface LoopOptions {
   progress?: LoopProgress;
   pauseAt?: number;
   purpose: ModelPurpose;
@@ -139,7 +126,8 @@ export type LoopOptions = {
   /** Before each step: replace the context (pruned, compacted) or turn tools off. */
   prepareStep?: (context: {
     messages: ModelMessage[];
-    steps: LoopStep[];
+    stepNumber: number;
+    reportedInputTokens: number;
   }) => Promise<{
     messages?: ModelMessage[];
     toolChoice?: 'auto' | 'none';
@@ -151,7 +139,7 @@ export type LoopOptions = {
   onToolEnd?: (event: ToolEnd) => Promise<void> | void;
   /** Mends input that almost fits a tool's schema; null when it can't. */
   repairInput?: (toolName: string, input: unknown) => unknown;
-};
+}
 
 type LoopResult = LoopProgress & {
   paused?: boolean;
@@ -170,36 +158,21 @@ const EMPTY_USAGE: StepUsage = {
 };
 const STREAM_RETRIES = 2;
 
-function isRetryableStreamError(error: unknown) {
-  const status =
-    typeof error === 'object' && error !== null && 'status' in error
-      ? Number((error as { status?: unknown }).status)
-      : NaN;
-  if (
-    Number.isFinite(status) &&
-    status >= 400 &&
-    status < 500 &&
-    status !== 408 &&
-    status !== 429
-  ) {
-    return false;
-  }
-  return true;
-}
-
 export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   const { tools, signal, write = () => {}, inbox = new Inbox() } = options;
-  let messages = options.progress?.messages ?? options.messages;
-  const responseMessages = options.progress?.responseMessages ?? [];
-  const steps = options.progress?.steps ?? [];
+  let messages = (options.progress?.messages ?? options.messages).slice();
+  const responseMessages = options.progress?.responseMessages.slice() ?? [];
+  let stepCount = options.progress?.stepCount ?? 0;
+  let reportedInputTokens = options.progress?.reportedInputTokens ?? 0;
+  let text = '';
   const assetCache = options.assetCache ?? new Map<string, string>();
   const definitions = responsesTools(tools);
   const add = (message: ModelMessage) => {
-    messages = [...messages, message];
+    messages.push(message);
     responseMessages.push(message);
   };
-  const deliver = (stopping: boolean) => {
-    for (const { id, message } of inbox.take(stopping)) {
+  const deliver = () => {
+    for (const { id, message } of inbox.take()) {
       const origin = id.startsWith(BRIEF_PREFIX)
         ? 'brief'
         : id.startsWith('subagent:')
@@ -209,32 +182,33 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       write({
         type: 'steering-message',
         id,
-        parts: [{ type: 'text', text: messageText(message) }],
+        parts:
+          origin === 'steering'
+            ? []
+            : [{ type: 'text', text: messageText(message) }],
       });
     }
   };
 
   let finishReason: FinishReason = 'other';
   let awaitingClient = false;
-  const firstStep = steps.length;
+  const firstStep = stepCount;
   const timeToPause = () =>
     options.pauseAt !== undefined && Date.now() >= options.pauseAt;
   const pause = (pending?: LoopProgress['pending']): LoopResult => ({
     paused: true,
     messages,
     responseMessages,
-    steps,
+    stepCount,
+    reportedInputTokens,
     pending,
     finishReason,
     text: '',
     awaitingClient: false,
   });
 
-  for (
-    let stepNumber = firstStep;
-    stepNumber < options.maxSteps;
-    stepNumber++
-  ) {
+  while (stepCount < options.maxSteps) {
+    const stepNumber = stepCount;
     signal.throwIfAborted();
     const pending =
       stepNumber === firstStep ? options.progress?.pending : undefined;
@@ -248,7 +222,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
         deferred = true;
         return;
       }
-      const run = execute(call);
+      const run = executeTool(call, options, write);
       // A tool can reject before the model finishes streaming its other calls.
       run.catch(() => undefined);
       executions.push(run);
@@ -265,7 +239,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       if (stepNumber === firstStep) {
         await inbox.refresh?.();
       }
-      deliver(false);
+      deliver();
       try {
         step = await modelStep(stepNumber, start);
       } catch (error) {
@@ -276,7 +250,8 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
           !executions.length &&
           stepNumber > firstStep &&
           timeToPause() &&
-          signal.reason?.name === 'TimeoutError'
+          signal.reason instanceof Error &&
+          signal.reason.name === 'TimeoutError'
         ) {
           return pause();
         }
@@ -291,6 +266,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       ...(pending?.results ?? []),
       ...(await Promise.all(executions)),
     ];
+    signal.throwIfAborted();
     if (deferred) {
       return pause({ step, results: settled });
     }
@@ -303,7 +279,9 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     if (results.length) {
       add({ role: 'tool', content: results });
     }
-    steps.push(step);
+    stepCount++;
+    reportedInputTokens = step.usage.inputTokens + step.usage.cachedInputTokens;
+    text = step.text;
     finishReason = step.finishReason;
     await options.onStepEnd?.(step);
     await inbox.refresh?.();
@@ -313,24 +291,19 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       awaitingClient = true;
       break;
     }
-    if (results.length) {
-      continue;
-    }
-    // A final answer: anything waiting in the inbox (a steered note, a queued review) goes first, if
-    // a step is left to answer it. Otherwise it stays unread (a report then wakes the thread later).
-    if (!inbox.pending || stepNumber + 1 >= options.maxSteps) {
+    // Only consume new messages when another step can answer them.
+    if (!results.length && !inbox.pending) {
       break;
     }
-    deliver(true);
   }
 
-  const last = steps.at(-1);
   return {
     messages,
     responseMessages,
-    steps,
+    stepCount,
+    reportedInputTokens,
     finishReason,
-    text: last?.text ?? '',
+    text,
     awaitingClient,
   };
 
@@ -338,9 +311,14 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     stepNumber: number,
     start: (call: ToolCallPart) => void,
   ) {
-    const prepared = (await options.prepareStep?.({ messages, steps })) ?? {};
+    const prepared =
+      (await options.prepareStep?.({
+        messages,
+        stepNumber,
+        reportedInputTokens,
+      })) ?? {};
     if (prepared.messages) {
-      messages = prepared.messages;
+      messages = prepared.messages.slice();
     }
 
     if (timeToPause()) {
@@ -374,7 +352,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       let emittedOutput = false;
       let openReasoningId: string | null = null;
       const trackWrite = (chunk: UIChunk) => {
-        if (chunk.type === 'text-delta') {
+        if (chunk.type === 'text-delta' || chunk.type === 'tool-input-start') {
           emittedOutput = true;
         } else if (chunk.type === 'reasoning-start') {
           openReasoningId = chunk.id;
@@ -386,8 +364,9 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
         }
         write(chunk);
       };
+      // The SDK retries connection and HTTP failures. Only retry interrupted streams here.
+      const events = await modelClient().stream(request, signal);
       try {
-        const events = await modelClient().stream(request, signal);
         return await readStep(events, stepNumber, trackWrite, call => {
           emittedOutput = true;
           start(call);
@@ -396,133 +375,115 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
         if (openReasoningId) {
           write({ type: 'reasoning-end', id: openReasoningId });
         }
-        if (
-          signal.aborted ||
-          attempt >= STREAM_RETRIES ||
-          emittedOutput ||
-          !isRetryableStreamError(error)
-        ) {
+        if (signal.aborted || attempt >= STREAM_RETRIES || emittedOutput) {
           throw error;
         }
-        try {
-          await delay(1_000 * (attempt + 1), undefined, { signal });
-          if (timeToPause()) {
-            return;
-          }
-        } catch (delayError) {
-          signal.throwIfAborted();
-          throw delayError;
+        await delay(1_000 * (attempt + 1), undefined, { signal });
+        if (timeToPause()) {
+          return;
         }
       }
     }
   }
+}
 
-  async function execute(call: ToolCallPart): Promise<ToolResultPart | null> {
-    const tool = Object.hasOwn(tools, call.toolName)
-      ? tools[call.toolName]
-      : undefined;
-    const startedAt = Date.now();
-    const reject = async (errorText: string) => {
-      write({
-        type: 'tool-input-error',
-        toolCallId: call.toolCallId,
-        toolName: call.toolName,
-        input: call.input,
-        errorText,
-      });
-      await options.onToolEnd?.({
-        toolCall: call,
-        executed: false,
-        error: errorText,
-        durationMs: 0,
-      });
-      return {
-        type: 'tool-result' as const,
-        toolCallId: call.toolCallId,
-        toolName: call.toolName,
-        output: { type: 'text' as const, value: errorText },
-      };
-    };
-    if (!tool) {
-      return reject(
-        `No tool named ${call.toolName}. Use one of: ${Object.keys(tools).join(', ')}.`,
-      );
-    }
-    let parsed = tool.inputSchema.safeParse(call.input);
-    if (!parsed.success && options.repairInput) {
-      const repaired = options.repairInput(call.toolName, call.input);
-      if (repaired != null) {
-        const second = tool.inputSchema.safeParse(repaired);
-        if (second.success) {
-          call.input = repaired;
-          parsed = second;
-        }
-      }
-    }
-    if (!parsed.success) {
-      const issues = parsed.error.issues
-        .slice(0, 5)
-        .map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`)
-        .join('; ');
-      return reject(`Invalid input for ${call.toolName}: ${issues}`);
-    }
+async function executeTool(
+  call: ToolCallPart,
+  options: LoopOptions,
+  write: (chunk: UIChunk) => void,
+): Promise<ToolResultPart | null> {
+  const { tools, signal } = options;
+  signal.throwIfAborted();
+  const tool = Object.hasOwn(tools, call.toolName)
+    ? tools[call.toolName]
+    : undefined;
+  const startedAt = Date.now();
+  const reject = async (errorText: string) => {
     write({
-      type: 'tool-input-available',
+      type: 'tool-input-error',
       toolCallId: call.toolCallId,
       toolName: call.toolName,
-      input: parsed.data,
+      input: chatToolData(call.toolName, 'invalid', call.input),
+      errorText,
     });
-    if (!tool.execute) {
-      return null;
-    }
-
-    options.onToolStart?.(call);
-    try {
-      const output = await tool.execute(parsed.data as never, {
-        toolCallId: call.toolCallId,
-        signal,
-      });
-      write({
-        type: 'tool-output-available',
-        toolCallId: call.toolCallId,
-        output,
-      });
-      await options.onToolEnd?.({
-        toolCall: call,
-        executed: true,
-        output,
-        durationMs: Date.now() - startedAt,
-      });
-      return {
-        type: 'tool-result',
-        toolCallId: call.toolCallId,
-        toolName: call.toolName,
-        output: modelOutputOf(tool, output, call.toolCallId),
-      };
-    } catch (error) {
-      if (signal.aborted) {
-        throw error;
+    await options.onToolEnd?.({
+      toolCall: call,
+      executed: false,
+      error: errorText,
+      durationMs: 0,
+    });
+    return {
+      type: 'tool-result' as const,
+      toolCallId: call.toolCallId,
+      toolName: call.toolName,
+      output: { type: 'text' as const, value: errorText },
+    };
+  };
+  if (!tool) {
+    return reject(
+      `No tool named ${call.toolName}. Use one of: ${Object.keys(tools).join(', ')}.`,
+    );
+  }
+  let parsed = tool.inputSchema.safeParse(call.input);
+  if (!parsed.success && options.repairInput) {
+    const repaired = options.repairInput(call.toolName, call.input);
+    if (repaired != null) {
+      const second = tool.inputSchema.safeParse(repaired);
+      if (second.success) {
+        call.input = repaired;
+        parsed = second;
       }
-      const errorText = errorMessage(error, String(error));
-      write({
-        type: 'tool-output-error',
-        toolCallId: call.toolCallId,
-        errorText,
-      });
-      await options.onToolEnd?.({
-        toolCall: call,
-        executed: true,
-        error: errorText,
-        durationMs: Date.now() - startedAt,
-      });
-      return {
-        type: 'tool-result',
-        toolCallId: call.toolCallId,
-        toolName: call.toolName,
-        output: { type: 'text', value: `The tool failed: ${errorText}` },
-      };
     }
   }
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .slice(0, 5)
+      .map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`)
+      .join('; ');
+    return reject(`Invalid input for ${call.toolName}: ${issues}`);
+  }
+  write({
+    type: 'tool-input-available',
+    toolCallId: call.toolCallId,
+    toolName: call.toolName,
+    input: chatToolData(call.toolName, 'input', parsed.data),
+  });
+  if (!tool.execute) {
+    return null;
+  }
+
+  options.onToolStart?.(call);
+  const { toolName, toolCallId } = call;
+  let output: unknown;
+  let errorText: string | undefined;
+  try {
+    output = await tool.execute(parsed.data, { toolCallId, signal });
+  } catch (error) {
+    signal.throwIfAborted();
+    errorText = errorMessage(error, 'The tool failed.');
+  }
+  signal.throwIfAborted();
+  const result =
+    errorText === undefined
+      ? modelOutputOf(tool, output)
+      : { type: 'text' as const, value: `The tool failed: ${errorText}` };
+  write(
+    errorText === undefined
+      ? {
+          type: 'tool-output-available',
+          toolCallId,
+          output: chatToolData(toolName, 'output', output),
+        }
+      : { type: 'tool-output-error', toolCallId, errorText },
+  );
+  await options.onToolEnd?.({
+    toolCall: call,
+    executed: true,
+    output,
+    error: errorText,
+    durationMs: Date.now() - startedAt,
+  });
+  return { type: 'tool-result', toolCallId, toolName, output: result };
 }
 
 /** Parses a tool call's arguments; a call that isn't valid JSON goes through as its raw text. */
@@ -545,10 +506,9 @@ async function readStep(
   onToolCall: (call: ToolCallPart) => void,
 ): Promise<LoopStep> {
   const content: AssistantPart[] = [];
-  const callIds = new Map<string, string>();
   let modelId = '';
   let usage = EMPTY_USAGE;
-  let incomplete: boolean | undefined;
+  let finishReason: FinishReason | undefined;
   let text = '';
 
   for await (const event of events) {
@@ -563,7 +523,6 @@ async function readStep(
         } else if (item.type === 'message') {
           write({ type: 'text-start', id: item.id });
         } else if (item.type === 'function_call') {
-          callIds.set(item.id ?? item.call_id, item.call_id);
           write({
             type: 'tool-input-start',
             toolCallId: item.call_id,
@@ -584,20 +543,10 @@ async function readStep(
           delta: event.delta,
         });
         break;
+      case 'response.refusal.delta':
       case 'response.output_text.delta':
         write({ type: 'text-delta', id: event.item_id, delta: event.delta });
         break;
-      case 'response.function_call_arguments.delta': {
-        const toolCallId = callIds.get(event.item_id);
-        if (toolCallId) {
-          write({
-            type: 'tool-input-delta',
-            toolCallId,
-            inputTextDelta: event.delta,
-          });
-        }
-        break;
-      }
       case 'response.output_item.done': {
         const item = event.item;
         if (item.type === 'reasoning') {
@@ -613,7 +562,9 @@ async function readStep(
           write({ type: 'reasoning-end', id: item.id });
         } else if (item.type === 'message') {
           const itemText = item.content
-            .map(part => (part.type === 'output_text' ? part.text : ''))
+            .map(part =>
+              part.type === 'output_text' ? part.text : part.refusal,
+            )
             .join('');
           if (itemText) {
             content.push({ type: 'text', text: itemText });
@@ -621,6 +572,16 @@ async function readStep(
           text += itemText;
           write({ type: 'text-end', id: item.id });
         } else if (item.type === 'function_call') {
+          if (item.status && item.status !== 'completed') {
+            write({
+              type: 'tool-input-error',
+              toolCallId: item.call_id,
+              toolName: item.name,
+              input: chatToolData(item.name, 'invalid', item.arguments),
+              errorText: 'The model did not finish the tool call.',
+            });
+            break;
+          }
           const call: ToolCallPart = {
             type: 'tool-call',
             toolCallId: item.call_id,
@@ -646,7 +607,14 @@ async function readStep(
           };
         }
         modelId = event.response.model || modelId;
-        incomplete = event.type === 'response.incomplete';
+        if (event.type === 'response.completed') {
+          finishReason = 'stop';
+        } else {
+          finishReason =
+            event.response.incomplete_details?.reason === 'max_output_tokens'
+              ? 'length'
+              : 'other';
+        }
         break;
       }
       case 'response.failed':
@@ -655,10 +623,12 @@ async function readStep(
         );
       case 'error':
         throw new Error(event.message || 'The model stream failed.');
+      default:
+        continue;
     }
   }
 
-  if (incomplete === undefined) {
+  if (!finishReason) {
     throw new Error('The model stream ended before completion.');
   }
   const hasCalls = content.some(part => part.type === 'tool-call');
@@ -666,7 +636,7 @@ async function readStep(
     stepNumber,
     modelId,
     content,
-    finishReason: hasCalls ? 'tool-calls' : incomplete ? 'length' : 'stop',
+    finishReason: hasCalls ? 'tool-calls' : finishReason,
     usage,
     text,
   };

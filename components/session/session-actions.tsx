@@ -1,7 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
-
+import { type MouseEvent, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
@@ -10,6 +9,7 @@ import {
   PowerIcon,
   XIcon,
 } from '@/components/common/contour';
+import { isComposing } from '@/components/prompt-input/text';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -34,10 +34,6 @@ import {
 import type { SessionSummary } from '@/lib/sessions/session-types';
 import { cn } from '@/lib/utils';
 
-/**
- * Stop or resume, by the session's state: stopping ends what its agents are doing and shuts its
- * machine down; resuming starts the machine again. Null while neither applies (no machine yet).
- */
 export function useSessionPower(
   session: Pick<SessionSummary, 'id' | 'status' | 'machineState'>,
 ) {
@@ -73,7 +69,6 @@ export function useSessionPower(
   return null;
 }
 
-/** Renames a session in place: Enter, the check or leaving the field saves; Escape or the cross cancels. */
 export function SessionTitleInput({
   session,
   onDone,
@@ -99,7 +94,7 @@ export function SessionTitleInput({
     update.mutate({ title });
   };
   // The buttons act on click; keeping focus in the field stops its blur from saving first.
-  const keepFocus = (event: React.MouseEvent) => event.preventDefault();
+  const keepFocus = (event: MouseEvent) => event.preventDefault();
   return (
     <InputGroup className={cn('max-w-80', className)}>
       <InputGroupInput
@@ -111,6 +106,9 @@ export function SessionTitleInput({
         onFocus={event => event.currentTarget.select()}
         onBlur={() => finish(true)}
         onKeyDown={event => {
+          if (isComposing(event.nativeEvent)) {
+            return;
+          }
           if (event.key === 'Enter') {
             finish(true);
           }
@@ -173,15 +171,13 @@ export function DeleteSessionDialog({
           <AlertDialogAction
             variant="destructive"
             disabled={remove.isPending}
-            onClick={async () => {
-              // A failure is shown by the query client.
-              await remove.mutateAsync(sessionId).then(
-                () => {
+            onClick={() => {
+              remove.mutate(sessionId, {
+                onSuccess: () => {
                   onOpenChange(false);
                   onDeleted?.();
                 },
-                () => undefined,
-              );
+              });
             }}
           >
             {remove.isPending ? 'Deleting…' : 'Delete'}

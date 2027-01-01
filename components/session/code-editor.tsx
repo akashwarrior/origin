@@ -1,14 +1,5 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
-import { basicSetup } from 'codemirror';
-import {
-  Annotation,
-  Compartment,
-  EditorState,
-  Transaction,
-} from '@codemirror/state';
-import { EditorView, keymap } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
 import {
   HighlightStyle,
@@ -16,9 +7,17 @@ import {
   syntaxHighlighting,
 } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
+import {
+  Annotation,
+  Compartment,
+  EditorState,
+  Transaction,
+} from '@codemirror/state';
+import { EditorView, keymap } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
+import { basicSetup } from 'codemirror';
+import { useEffect, useEffectEvent, useRef } from 'react';
 
-/** Colors come from the theme's chart and base tokens, so the editor follows light and dark themes. */
 const highlight = HighlightStyle.define([
   {
     tag: [
@@ -121,28 +120,28 @@ export function CodeEditor({
   path: string;
   value: string;
   lineBreak: string;
-  /** Scroll to and select this line once loaded. */
   reveal?: { line: number };
   onChange: (value: string) => void;
   onSave: (value: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const editorRef = useRef<EditorView | null>(null);
-  // CodeMirror stores lines without their separators. Serialize edits using the file's convention.
-  const callbacks = useRef({ onChange, onSave, lineBreak });
-  useEffect(() => {
-    callbacks.current = { onChange, onSave, lineBreak };
+  const lastEdit = useRef(value);
+  const save = useEffectEvent((state: EditorState) => {
+    onSave(state.doc.sliceString(0, undefined, lineBreak));
+  });
+  const change = useEffectEvent((state: EditorState) => {
+    const content = state.doc.sliceString(0, undefined, lineBreak);
+    lastEdit.current = content;
+    onChange(content);
   });
 
   useEffect(() => {
-    let disposed = false;
     const language = new Compartment();
-    const serialize = (state: EditorState) =>
-      state.doc.sliceString(0, undefined, callbacks.current.lineBreak);
     const editor = new EditorView({
       parent: host.current!,
       state: EditorState.create({
-        doc: value,
+        doc: lastEdit.current,
         extensions: [
           basicSetup,
           keymap.of([
@@ -150,10 +149,10 @@ export function CodeEditor({
             {
               key: 'Mod-s',
               preventDefault: true,
-              run: target => (
-                callbacks.current.onSave(serialize(target.state)),
-                true
-              ),
+              run: target => {
+                save(target.state);
+                return true;
+              },
             },
           ]),
           language.of([]),
@@ -164,7 +163,7 @@ export function CodeEditor({
               update.docChanged &&
               !update.transactions.some(tr => tr.annotation(externalChange))
             ) {
-              callbacks.current.onChange(serialize(update.state));
+              change(update.state);
             }
           }),
         ],
@@ -176,25 +175,23 @@ export function CodeEditor({
       path.split('/').pop() ?? path,
     );
     void description?.load().then(support => {
-      if (!disposed) {
+      if (editorRef.current === editor) {
         editor.dispatch({ effects: language.reconfigure(support) });
       }
     });
     return () => {
-      disposed = true;
       editorRef.current = null;
       editor.destroy();
     };
-    // The editor is created once per file. Refreshes are applied below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 
   useEffect(() => {
     const editor = editorRef.current;
-    if (
-      !editor ||
-      editor.state.doc.toString() === value.replace(/\r\n?/g, '\n')
-    ) {
+    if (!editor || value === lastEdit.current) {
+      return;
+    }
+    lastEdit.current = value;
+    if (editor.state.doc.toString() === value.replace(/\r\n?/g, '\n')) {
       return;
     }
     editor.dispatch({

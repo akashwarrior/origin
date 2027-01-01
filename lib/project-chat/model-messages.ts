@@ -1,24 +1,56 @@
-import type { FilePart, ModelMessage, TextPart } from '@/ai/model/messages';
+import type { AssetStore } from '@/ai/environment';
+import {
+  storedAttachments,
+  type FilePart,
+  type ModelMessage,
+  type TextPart,
+  type ToolResultPart,
+} from '@/ai/model/messages';
 import { ChatMessageRole } from '@/generated/prisma/enums';
 import { getAssetIdFromUrl, type ChatFilePart } from '@/lib/assets';
 
+import { decompressMessages } from './compression';
 import type { ProjectChatMessage } from './protocol';
 
-type StoredRow = {
-  role: ChatMessageRole;
-  parts: unknown;
-  metadata?: unknown;
-  modelParts: unknown;
-  modelContext: string | null;
-};
+export type HistoryRow =
+  | { role: 'ASSISTANT'; modelParts: string | null }
+  | {
+      role: Exclude<ChatMessageRole, 'ASSISTANT'>;
+      parts: ProjectChatMessage['parts'];
+      metadata?: ProjectChatMessage['metadata'] | null;
+      modelContext: string | null;
+    };
 
-/** A user, brief or report message as the model reads it: its text and attachments. */
-function userModelMessage(
-  parts: ProjectChatMessage['parts'],
-  metadata?: ProjectChatMessage['metadata'] | null,
-): Extract<ModelMessage, { role: 'user' }> {
+export function messageOrigin(role: ChatMessageRole) {
+  if (role === ChatMessageRole.BRIEF) {
+    return 'brief';
+  }
+  return role === ChatMessageRole.REPORT ? 'report' : undefined;
+}
+
+export async function checkpointMessages(
+  encoded: string,
+  assets: Pick<AssetStore, 'describe'>,
+) {
+  const messages = await decompressMessages(encoded);
+  const ids = [...storedAttachments(messages).keys()];
+  if (ids.length && (await assets.describe(ids)).length !== ids.length) {
+    throw new Error('Stored context checkpoint references unavailable assets');
+  }
+  return messages;
+}
+
+export async function rowModelMessages(
+  row: HistoryRow,
+): Promise<ModelMessage[]> {
+  if (row.role === ChatMessageRole.ASSISTANT) {
+    if (!row.modelParts) {
+      throw new Error('Assistant reply is missing its model history.');
+    }
+    return decompressMessages(row.modelParts);
+  }
   const content: Array<TextPart | FilePart> = [];
-  const reply = metadata?.replyTo;
+  const reply = row.metadata?.replyTo;
   if (reply) {
     const who =
       reply.role === 'assistant'
@@ -29,7 +61,7 @@ function userModelMessage(
       text: `<reply-to source="${who}">\n${reply.text}\n</reply-to>`,
     });
   }
-  for (const part of parts) {
+  for (const part of row.parts) {
     if (part.type === 'text' && part.text) {
       content.push({ type: 'text', text: part.text });
     }
@@ -46,58 +78,43 @@ function userModelMessage(
       }
     }
   }
-  return { role: 'user', content };
-}
-
-export function rowModelMessages(row: StoredRow): ModelMessage[] {
-  if (row.role === ChatMessageRole.ASSISTANT) {
-    return Array.isArray(row.modelParts)
-      ? (row.modelParts as ModelMessage[])
-      : [];
-  }
-  const message = userModelMessage(
-    row.parts as ProjectChatMessage['parts'],
-    row.metadata as ProjectChatMessage['metadata'],
-  );
-  if (row.role === ChatMessageRole.BRIEF) {
-    message.origin = 'brief';
-  }
-  if (row.role === ChatMessageRole.REPORT) {
-    message.origin = 'report';
-  }
+  const message: ModelMessage = {
+    role: 'user',
+    origin: messageOrigin(row.role),
+    content,
+  };
   return row.modelContext
     ? [{ role: 'user', origin: 'context', content: row.modelContext }, message]
     : [message];
 }
 
-/**
- * The answers the user gave to the agent's questions at the end of a turn, as the tool results the
- * model reads before it continues.
- */
+// Only append answers that haven't already been saved by a prior continuation.
 export function answeredQuestions(
   modelParts: ModelMessage[],
   parts: ProjectChatMessage['parts'],
 ): ModelMessage | null {
-  const answered = new Set(
-    modelParts.flatMap(message =>
-      message.role === 'tool'
-        ? message.content.map(part => part.toolCallId)
-        : [],
-    ),
-  );
-  const results = parts.flatMap(part =>
-    part.type === 'tool-requestUserInput' &&
-    part.state === 'output-available' &&
-    !answered.has(part.toolCallId)
-      ? [
-          {
-            type: 'tool-result' as const,
-            toolCallId: part.toolCallId,
-            toolName: 'requestUserInput',
-            output: { type: 'json' as const, value: part.output },
-          },
-        ]
-      : [],
-  );
+  const answered = new Set<string>();
+  for (const message of modelParts) {
+    if (message.role === 'tool') {
+      for (const result of message.content) {
+        answered.add(result.toolCallId);
+      }
+    }
+  }
+  const results: ToolResultPart[] = [];
+  for (const part of parts) {
+    if (
+      part.type === 'tool-requestUserInput' &&
+      part.state === 'output-available' &&
+      !answered.has(part.toolCallId)
+    ) {
+      results.push({
+        type: 'tool-result',
+        toolCallId: part.toolCallId,
+        toolName: 'requestUserInput',
+        output: { type: 'json', value: part.output },
+      });
+    }
+  }
   return results.length ? { role: 'tool', content: results } : null;
 }

@@ -1,637 +1,466 @@
 'use client';
 
-import * as React from 'react';
-import { flushSync } from 'react-dom';
 import { useReducedMotionConfig } from 'motion/react';
-import { cn } from '@/lib/utils';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
-import { Button } from '@/components/ui/button';
+import { Shortcut, TooltipButton } from '@/components/common/tooltip-button';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
-
-import { Keys } from '@/components/common/tooltip-button';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { useHydrated } from '@/hooks/use-hydrated';
+import { cn } from '@/lib/utils';
 
-import { usePromptInput } from './prompt-input';
 import { haptic } from './haptics';
+import { usePromptInput } from './prompt-input';
 import { insertText } from './text';
 
-function PromptInputAddMenu() {
-  const label = 'Add files and more';
-  const fileLabel = 'Add photos and files';
-  const context = usePromptInput('PromptInputAddMenu');
-
+export function PromptInputAddMenu() {
+  const { icons, disabled, openFileDialog, textareaRef } =
+    usePromptInput('PromptInputAddMenu');
   return (
     <DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  aria-label={label}
-                  disabled={context.disabled}
-                />
-              }
-            />
-          }
-        >
-          <context.icons.PlusIcon />
-        </TooltipTrigger>
-        <TooltipContent>{label}</TooltipContent>
-      </Tooltip>
+      <DropdownMenuTrigger
+        disabled={disabled}
+        render={<TooltipButton size="icon" label="Add files and more" />}
+      >
+        <icons.PlusIcon />
+      </DropdownMenuTrigger>
       <DropdownMenuContent
         side="top"
         align="start"
         sideOffset={8}
-        finalFocus={context.textareaRef}
+        finalFocus={textareaRef}
       >
-        <DropdownMenuItem onClick={context.openFileDialog}>
-          <context.icons.PaperclipIcon />
-          {fileLabel}
+        <DropdownMenuItem onClick={openFileDialog}>
+          <icons.PaperclipIcon />
+          Add photos and files
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-type Recognition = {
+interface Recognition {
   continuous: boolean;
   interimResults: boolean;
   lang: string;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-  onresult:
-    | ((event: {
-        resultIndex: number;
-        results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
-      }) => void)
-    | null;
-  onerror: ((event: { error: string }) => void) | null;
+  start(): void;
+  stop(): void;
+  abort(): void;
+  onresult: ((event: SpeechRecognitionEvent) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEvent) => void) | null;
   onend: (() => void) | null;
-};
+}
 
 type RecognitionConstructor = new () => Recognition;
 
 function getRecognition() {
-  if (typeof window === 'undefined') {
+  if (!navigator.mediaDevices?.getUserMedia) {
     return null;
   }
-  const scope = window as unknown as {
+  const browser = window as Window & {
     SpeechRecognition?: RecognitionConstructor;
     webkitSpeechRecognition?: RecognitionConstructor;
   };
-  return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
+  return browser.SpeechRecognition ?? browser.webkitSpeechRecognition ?? null;
 }
 
-function subscribeNothing() {
-  return () => {};
-}
+const SAMPLE_MS = 50;
 
-function canRecord() {
-  return (
-    typeof navigator !== 'undefined' &&
-    typeof navigator.mediaDevices?.getUserMedia === 'function'
-  );
-}
-
-const sampleEvery = 50;
-
-function Waveform({
-  levelsRef,
-  sampledRef,
-}: {
-  levelsRef: React.RefObject<number[]>;
-  sampledRef: React.RefObject<number>;
-}) {
-  const canvasRef = React.useRef<HTMLCanvasElement>(null);
+function Waveform({ stream }: { stream: MediaStream }) {
+  const ref = useRef<HTMLCanvasElement>(null);
   const still = useReducedMotionConfig();
 
-  React.useEffect(() => {
-    const canvas = canvasRef.current;
-    const context = canvas?.getContext('2d');
-    if (!canvas || !context) {
+  useEffect(() => {
+    const canvas = ref.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) {
       return;
     }
-    const ratio = Math.min(2, window.devicePixelRatio || 1);
-    const styles = getComputedStyle(canvas);
-    const bar = styles.color;
-    const dot = styles.borderTopColor || bar;
+    // Dictation still works without Web Audio.
+    let audio: AudioContext;
+    try {
+      audio = new AudioContext();
+    } catch {
+      return;
+    }
+    const analyser = audio.createAnalyser();
+    analyser.fftSize = 1024;
+    audio.createMediaStreamSource(stream).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    const levels: number[] = [];
+    const { color, borderTopColor } = getComputedStyle(canvas);
+    const scale = Math.min(2, window.devicePixelRatio);
+    const step = 5 * scale;
+    let lastSample = 0;
+    let level = 0;
     let frame = 0;
 
-    const draw = () => {
-      const width = Math.max(1, Math.round(canvas.clientWidth * ratio));
-      const height = Math.max(1, Math.round(canvas.clientHeight * ratio));
+    const draw = (now: number) => {
+      const width = Math.round(canvas.clientWidth * scale);
+      const height = Math.round(canvas.clientHeight * scale);
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
       }
-      context.clearRect(0, 0, width, height);
-      const step = 5 * ratio;
-      const thickness = 2.5 * ratio;
-      const slots = Math.floor(width / step) + 1;
-      const levels = levelsRef.current;
-      const start = Math.max(0, levels.length - slots);
-      const filled = levels.length - start;
-      const middle = height / 2;
-      const progress = still
-        ? 0
-        : Math.min(1, (performance.now() - sampledRef.current) / sampleEvery);
-      const shift = levels.length > 0 ? progress * step : 0;
-      for (let slot = 0; slot < slots; slot++) {
-        const x =
-          width - (slots - slot) * step + (step - thickness) / 2 - shift + step;
-        const index = slot - (slots - filled);
-        if (index < 0) {
-          context.fillStyle = dot;
-          context.globalAlpha = 0.5;
-          context.beginPath();
-          context.arc(x + thickness / 2, middle, ratio, 0, Math.PI * 2);
-          context.fill();
-          continue;
+      if (now - lastSample >= SAMPLE_MS) {
+        analyser.getFloatTimeDomainData(samples);
+        let sum = 0;
+        for (const sample of samples) {
+          sum += sample * sample;
         }
-        const level = levels[start + index];
-        const size = Math.max(thickness, level * height * 0.9);
-        context.globalAlpha = 0.85;
-        context.fillStyle = bar;
-        context.beginPath();
-        context.roundRect(x, middle - size / 2, thickness, size, thickness / 2);
-        context.fill();
+        const volume = Math.min(1, Math.sqrt(sum / samples.length) * 6);
+        level += (volume - level) * (volume > level ? 0.65 : 0.3);
+        levels.unshift(level);
+        levels.length = Math.min(levels.length, Math.ceil(width / step));
+        lastSample = now;
       }
-      context.globalAlpha = 1;
+
+      ctx.clearRect(0, 0, width, height);
+      const offset = still ? 0 : ((now - lastSample) / SAMPLE_MS) * step;
+      for (let i = 0; i * step < width; i++) {
+        const x = width - i * step - offset;
+        const filled = i < levels.length;
+        const bar = (filled ? 2.5 : 2) * scale;
+        const size = filled ? Math.max(bar, levels[i] * height * 0.9) : bar;
+        ctx.fillStyle = filled ? color : borderTopColor;
+        ctx.globalAlpha = filled ? 0.85 : 0.5;
+        ctx.beginPath();
+        ctx.roundRect(x - bar / 2, (height - size) / 2, bar, size, bar / 2);
+        ctx.fill();
+      }
       if (!still) {
         frame = requestAnimationFrame(draw);
       }
     };
 
     frame = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frame);
-  }, [levelsRef, sampledRef, still]);
+    return () => {
+      cancelAnimationFrame(frame);
+      void audio.close();
+    };
+  }, [stream, still]);
 
   return (
     <canvas
-      ref={canvasRef}
+      ref={ref}
       aria-hidden="true"
       className="h-8 min-w-0 flex-1 border-muted-foreground text-foreground/70 rtl:-scale-x-100"
     />
   );
 }
 
-type DictationStatus = 'idle' | 'recording' | 'transcribing';
+const DICTATION_SHORTCUT = 'ctrl+shift+d';
+const TRANSCRIPTION_TIMEOUT_MS = 1500;
 
-type DictationSession = {
-  stream: MediaStream | null;
-  audio: AudioContext | null;
-  timer: ReturnType<typeof setInterval> | undefined;
-  recognition: Recognition | null;
-  heard: string;
-  pending: string;
-  ended: Promise<void>;
-  stopped: boolean;
-  finish: () => void;
-};
+type DictationState =
+  | { status: 'idle' | 'starting' | 'transcribing' }
+  | { status: 'recording'; stream: MediaStream };
 
-function releaseMeter(session: DictationSession) {
-  clearInterval(session.timer);
-  session.stream?.getTracks().forEach(track => track.stop());
-  session.stream = null;
-  void session.audio?.close().catch(() => {});
-  session.audio = null;
+interface Recording {
+  recognition: Recognition;
+  stream?: MediaStream;
+  timeout?: number;
+  segments: string[];
 }
 
-function discardSession(session: DictationSession) {
-  session.stopped = true;
-  releaseMeter(session);
-  session.finish();
-  if (session.recognition) {
-    session.recognition.onend = null;
-    session.recognition.onerror = null;
-    session.recognition.onresult = null;
-    try {
-      session.recognition.abort();
-    } catch {
-      // Recognition may never have started.
-    }
+function stopMicrophone(stream: MediaStream) {
+  for (const track of stream.getTracks()) {
+    track.stop();
   }
 }
 
-const DICTATION_SHORTCUT = 'ctrl+shift+d';
+function release({ recognition, stream, timeout }: Recording) {
+  window.clearTimeout(timeout);
+  if (stream) {
+    stopMicrophone(stream);
+  }
+  recognition.onend = null;
+  recognition.onresult = null;
+  recognition.onerror = null;
+  recognition.abort();
+}
 
-/** Dictation through the browser's speech recognition, shown only where it is available. */
-function PromptInputDictation() {
-  const context = usePromptInput('PromptInputDictation');
-  const supported = React.useSyncExternalStore(
-    subscribeNothing,
-    () => canRecord() && getRecognition() !== null,
-    () => false,
-  );
-  const [status, setStatus] = React.useState<DictationStatus>('idle');
-  const sessionRef = React.useRef<DictationSession | null>(null);
-  const levelsRef = React.useRef<number[]>([]);
-  const sampledRef = React.useRef(0);
-  const latest = React.useRef(context);
-  React.useLayoutEffect(() => {
-    latest.current = context;
-  });
-  const { announce, textareaRef } = context;
+export function PromptInputDictation() {
+  const { icons, disabled, groupRef, textareaRef, announce, setText } =
+    usePromptInput('PromptInputDictation');
+  const Recognizer = useHydrated() ? getRecognition() : undefined;
+  const unsupported = Recognizer === null;
+  const active = useRef<Recording | null>(null);
+  const [state, setState] = useState<DictationState>({ status: 'idle' });
+  const dictating = state.status !== 'idle';
+  const transcribing = state.status === 'transcribing';
 
-  const start = React.useCallback(async () => {
-    if (sessionRef.current || !canRecord()) {
+  useEffect(() => {
+    if (!dictating) {
       return;
     }
-    let finish: () => void = () => {};
-    const ended = new Promise<void>(resolve => {
-      finish = resolve;
-    });
-    const session: DictationSession = {
-      stream: null,
-      audio: null,
-      timer: undefined,
-      recognition: null,
-      heard: '',
-      pending: '',
-      ended,
-      stopped: false,
-      finish,
-    };
-    sessionRef.current = session;
-    levelsRef.current = [];
-    sampledRef.current = performance.now();
-    setStatus('recording');
-    haptic('tap');
-
-    const fail = (message: string) => {
-      if (sessionRef.current !== session) {
-        return;
+    const group = groupRef.current;
+    group?.setAttribute('data-dictating', '');
+    return () => {
+      group?.removeAttribute('data-dictating');
+      if (active.current) {
+        release(active.current);
+        active.current = null;
       }
-      sessionRef.current = null;
-      discardSession(session);
-      setStatus('idle');
+    };
+  }, [dictating, groupRef]);
+
+  function reset(message?: string) {
+    if (active.current) {
+      release(active.current);
+      active.current = null;
+    }
+    setState({ status: 'idle' });
+    if (message) {
       announce(message);
       textareaRef.current?.focus();
-    };
+    }
+  }
+
+  async function start() {
+    if (!Recognizer || active.current || disabled) {
+      return;
+    }
+    const recognition = new Recognizer();
+    const recording: Recording = { recognition, segments: [] };
+    active.current = recording;
+    setState({ status: 'starting' });
+    haptic();
 
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
-      fail('Microphone access is blocked');
-      return;
-    }
-    if (session.stopped) {
-      stream.getTracks().forEach(track => track.stop());
-      return;
-    }
-    session.stream = stream;
-    try {
-      const audio = new AudioContext();
-      session.audio = audio;
-      const analyser = audio.createAnalyser();
-      analyser.fftSize = 1024;
-      audio.createMediaStreamSource(stream).connect(analyser);
-      const samples = new Float32Array(analyser.fftSize);
-      let smooth = 0;
-      session.timer = setInterval(() => {
-        analyser.getFloatTimeDomainData(samples);
-        let sum = 0;
-        for (const sample of samples) {
-          sum += sample * sample;
-        }
-        const level = Math.min(1, Math.sqrt(sum / samples.length) * 6);
-        smooth += (level - smooth) * (level > smooth ? 0.65 : 0.3);
-        levelsRef.current.push(smooth);
-        if (levelsRef.current.length > 400) {
-          levelsRef.current.shift();
-        }
-        sampledRef.current = performance.now();
-      }, sampleEvery);
-
-      const Recognition = getRecognition();
-      if (!Recognition) {
-        return fail('Speech recognition is unavailable');
+      if (active.current === recording) {
+        reset('Microphone access is blocked');
       }
-      const recognition = new Recognition();
-      session.recognition = recognition;
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang = document.documentElement.lang || navigator.language;
-      recognition.onresult = event => {
-        let pending = '';
-        for (
-          let index = event.resultIndex;
-          index < event.results.length;
-          index++
-        ) {
-          const result = event.results[index];
-          if (result.isFinal) {
-            session.heard += ` ${result[0].transcript}`;
-          } else {
-            pending += result[0].transcript;
-          }
-        }
-        session.pending = pending;
-      };
-      recognition.onerror = event => {
-        if (event.error === 'no-speech') {
-          return;
-        }
-        fail(
-          event.error === 'not-allowed' || event.error === 'service-not-allowed'
+      return;
+    }
+    // Permission may arrive after the user cancels or leaves the conversation.
+    if (active.current !== recording) {
+      stopMicrophone(stream);
+      return;
+    }
+    recording.stream = stream;
+    setState({ status: 'recording', stream });
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = document.documentElement.lang || navigator.language;
+    recognition.onerror = ({ error }) => {
+      if (error !== 'no-speech') {
+        const blocked =
+          error === 'not-allowed' || error === 'service-not-allowed';
+        reset(
+          blocked
             ? 'Speech recognition is blocked'
             : 'Speech recognition stopped',
         );
-      };
-      recognition.onend = () => {
-        if (!session.stopped) {
-          try {
-            recognition.start();
-            return;
-          } catch {
-            fail('Speech recognition stopped');
-          }
+      }
+    };
+    function listen() {
+      // The browser restarts result indices at zero after a pause.
+      const { segments } = recording;
+      const offset = segments.length;
+      recognition.onresult = ({ results, resultIndex }) => {
+        segments.length = offset + resultIndex;
+        for (let i = resultIndex; i < results.length; i++) {
+          segments.push(results[i][0].transcript);
         }
-        finish();
       };
-      recognition.start();
-      announce('Recording. Press Escape to cancel.');
-    } catch {
-      fail('Couldn’t start dictation');
+      try {
+        recognition.start();
+      } catch {
+        reset('Speech recognition stopped');
+      }
     }
-  }, [announce, textareaRef]);
+    recognition.onend = listen;
+    announce('Recording. Press Escape to cancel.');
+    listen();
+  }
 
-  const stop = React.useCallback(
-    async (action: 'insert' | 'send' | 'cancel') => {
-      const session = sessionRef.current;
-      if (!session || session.stopped) {
-        return;
-      }
-      session.stopped = true;
-      haptic('tick');
-      if (action === 'cancel') {
-        sessionRef.current = null;
-        discardSession(session);
-        setStatus('idle');
-        announce('Recording discarded');
-        textareaRef.current?.focus();
-        return;
-      }
-      releaseMeter(session);
-      if (session.recognition) {
-        setStatus('transcribing');
-        const timeout = window.setTimeout(session.finish, 1500);
-        try {
-          session.recognition.stop();
-          await session.ended;
-        } catch {
-          announce('Speech recognition stopped');
-        } finally {
-          window.clearTimeout(timeout);
-        }
-        if (sessionRef.current !== session) {
-          return;
-        }
-      }
-      sessionRef.current = null;
-      discardSession(session);
-      setStatus('idle');
+  function stop(action: 'insert' | 'send' | 'cancel') {
+    const recording = active.current;
+    if (!recording || transcribing) {
+      return;
+    }
+    haptic();
+    if (action === 'cancel' || !recording.stream) {
+      reset(
+        action === 'cancel' ? 'Recording discarded' : 'Didn’t catch anything',
+      );
+      return;
+    }
+    stopMicrophone(recording.stream);
+    recording.stream = undefined;
+    setState({ status: 'transcribing' });
+    const { recognition } = recording;
+    const finish = () => {
       const field = textareaRef.current;
-      const text = `${session.heard} ${session.pending}`
-        .replace(/\s+/g, ' ')
-        .trim();
+      const text = recording.segments.join(' ').replace(/\s+/g, ' ').trim();
       if (!field || !text) {
-        announce('Didn’t catch anything');
-        textareaRef.current?.focus();
+        reset('Didn’t catch anything');
         return;
       }
+      reset();
       const before = field.value.slice(0, field.selectionStart);
-      const transcript = before && !/\s$/.test(before) ? ` ${text}` : text;
+      const transcript = before && !/\s$/.test(before) ? ' ' + text : text;
       if (action === 'send') {
-        // Commit the transcript and submit it in the same event, before the next edit.
         const value =
           before + transcript + field.value.slice(field.selectionEnd);
-        flushSync(() => latest.current.setText(value));
-        latest.current.submit();
+        flushSync(() => setText(value));
+        field.form?.requestSubmit();
       } else {
         insertText(field, transcript);
       }
-    },
-    [announce, textareaRef],
-  );
-
-  React.useEffect(
-    () => () => {
-      const session = sessionRef.current;
-      if (!session) {
-        return;
-      }
-      sessionRef.current = null;
-      discardSession(session);
-    },
-    [],
-  );
+    };
+    recognition.onend = finish;
+    recording.timeout = window.setTimeout(finish, TRANSCRIPTION_TIMEOUT_MS);
+    try {
+      recognition.stop();
+    } catch {
+      finish();
+    }
+  }
 
   useHotkeys(
     {
       [DICTATION_SHORTCUT]: () => {
-        if (sessionRef.current) {
-          void stop('insert');
-          return;
+        if (dictating) {
+          return stop('insert');
         }
-        if (context.disabled || status !== 'idle') {
-          return false;
-        }
-        // With two composers on screen, the one dictating or focused takes the shortcut.
         const owner =
           document.querySelector('[data-dictating]') ??
-          document.activeElement?.closest("[data-slot='prompt-input']");
-        if (owner && !owner.contains(context.groupRef.current)) {
+          document.activeElement?.closest('[data-slot="prompt-input"]');
+        if (disabled || (owner && !owner.contains(groupRef.current))) {
           return false;
         }
-        void start();
+        return void start();
       },
       escape: () => {
-        if (!sessionRef.current) {
+        if (!dictating) {
           return false;
         }
-        void stop('cancel');
+        return stop('cancel');
       },
     },
-    { enabled: supported },
+    { enabled: !!Recognizer, capture: dictating },
   );
-
-  React.useEffect(() => {
-    const group = context.groupRef.current;
-    if (!group) {
-      return;
-    }
-    if (status === 'idle') {
-      group.removeAttribute('data-dictating');
-    } else {
-      group.setAttribute('data-dictating', '');
-    }
-  }, [status, context.groupRef]);
-
-  if (!supported) {
-    return null;
-  }
 
   return (
     <>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              aria-label="Dictate"
-              disabled={context.disabled || status !== 'idle'}
-              onClick={() => void start()}
-            />
-          }
-        >
-          <context.icons.MicIcon />
-        </TooltipTrigger>
-        <TooltipContent>
-          Dictate <Keys hotkey={DICTATION_SHORTCUT} />
-        </TooltipContent>
-      </Tooltip>
-      {status !== 'idle' ? (
+      <TooltipButton
+        label="Dictate"
+        size="icon"
+        tooltip={
+          unsupported ? (
+            'Dictation is unavailable in this browser'
+          ) : (
+            <Shortcut label="Dictate" hotkey={DICTATION_SHORTCUT} />
+          )
+        }
+        aria-disabled={unsupported}
+        className="aria-disabled:opacity-50"
+        disabled={disabled || dictating}
+        onClick={start}
+      >
+        <icons.MicIcon />
+      </TooltipButton>
+      {dictating && (
         <div
           role="group"
           aria-label="Dictation"
           className="absolute inset-px z-20 flex items-center gap-2 rounded-(--composer-radius-inner) bg-background p-1.75 dark:bg-card"
         >
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="outline"
-                  className="rounded-full"
-                  aria-label="Cancel dictation"
-                  disabled={status !== 'recording'}
-                  onClick={() => void stop('cancel')}
-                />
-              }
-            >
-              <context.icons.XIcon />
-            </TooltipTrigger>
-            <TooltipContent>
-              Cancel <Keys hotkey="escape" />
-            </TooltipContent>
-          </Tooltip>
+          <TooltipButton
+            label="Cancel dictation"
+            size="icon"
+            variant="outline"
+            tooltip={<Shortcut label="Cancel" hotkey="escape" />}
+            className="rounded-full"
+            disabled={transcribing}
+            onClick={() => stop('cancel')}
+          >
+            <icons.XIcon />
+          </TooltipButton>
           <div className="relative flex min-w-0 flex-1 items-center px-2">
-            {status === 'transcribing' ? (
+            {transcribing && (
               <span className="flex h-8 flex-1 items-center justify-center text-sm shimmer motion-safe:animate-in motion-safe:animation-duration-200 motion-safe:fade-in-0">
                 Transcribing…
               </span>
-            ) : (
-              <Waveform levelsRef={levelsRef} sampledRef={sampledRef} />
             )}
+            {state.status === 'recording' && <Waveform stream={state.stream} />}
           </div>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="secondary"
-                  aria-label="Stop and insert text"
-                  disabled={status !== 'recording'}
-                  onClick={() => void stop('insert')}
-                  className="relative rounded-full"
-                />
-              }
-            >
-              {status === 'recording' ? (
-                <span
-                  aria-hidden="true"
-                  className="absolute -inset-1 rounded-full border border-foreground/15 motion-safe:animate-pulse"
-                />
-              ) : null}
-              <context.icons.SquareIcon className="fill-current" />
-            </TooltipTrigger>
-            <TooltipContent>
-              Stop <Keys hotkey={DICTATION_SHORTCUT} />
-            </TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  size="icon"
-                  className="rounded-full"
-                  aria-label="Send now"
-                  disabled={status !== 'recording'}
-                  onClick={() => void stop('send')}
-                />
-              }
-            >
-              <context.icons.ArrowUpIcon />
-            </TooltipTrigger>
-            <TooltipContent>Send</TooltipContent>
-          </Tooltip>
+          <TooltipButton
+            label="Stop and insert text"
+            size="icon"
+            variant="secondary"
+            tooltip={<Shortcut label="Stop" hotkey={DICTATION_SHORTCUT} />}
+            className="relative rounded-full"
+            disabled={transcribing}
+            onClick={() => stop('insert')}
+          >
+            {!transcribing && (
+              <span
+                aria-hidden="true"
+                className="absolute -inset-1 rounded-full border border-foreground/15 motion-safe:animate-pulse"
+              />
+            )}
+            <icons.SquareIcon className="fill-current" />
+          </TooltipButton>
+          <TooltipButton
+            label="Send now"
+            tooltip="Send"
+            size="icon"
+            variant="default"
+            className="rounded-full"
+            disabled={transcribing}
+            onClick={() => stop('send')}
+          >
+            <icons.ArrowUpIcon />
+          </TooltipButton>
         </div>
-      ) : null}
+      )}
     </>
   );
 }
 
-function PromptInputMeter({ showAt = 0.8 }: { showAt?: number }) {
-  const context = usePromptInput('PromptInputMeter');
-  const limit = context.maxLength;
-  const used = context.text.length;
-  const ratio = limit ? used / limit : 0;
-  const level = ratio > 1 ? 2 : ratio >= showAt ? 1 : 0;
-  const previous = React.useRef(level);
-  const { announce } = context;
+export function PromptInputMeter() {
+  const { maxLength, text, announce } = usePromptInput('PromptInputMeter');
+  const left = maxLength - text.length;
+  const visible = maxLength > 0 && text.length >= maxLength * 0.8;
+  const over = left < 0;
+  const previous = useRef({ visible, over });
 
-  React.useEffect(() => {
-    if (!limit) {
-      return;
+  useEffect(() => {
+    if (visible) {
+      if (over && !previous.current.over) {
+        announce(`Over the ${maxLength.toLocaleString()} character limit`);
+      } else if (!previous.current.visible) {
+        announce(`${left.toLocaleString()} characters left`);
+      }
     }
-    if (level > previous.current) {
-      announce(
-        level === 2
-          ? `Over the ${limit.toLocaleString()} character limit`
-          : `${(limit - used).toLocaleString()} characters left`,
-      );
-    }
-    previous.current = level;
-  }, [announce, level, limit, used]);
+    previous.current = { visible, over };
+  }, [announce, visible, over, left, maxLength]);
 
-  if (!limit || level === 0) {
+  if (!visible) {
     return null;
   }
-  const left = limit - used;
-
+  const count = Math.abs(left);
+  const unit = count === 1 ? 'character' : 'characters';
+  const remaining = over ? 'over the limit' : 'left';
   return (
     <span
       role="img"
-      aria-label={
-        left >= 0
-          ? `${left.toLocaleString()} characters left`
-          : `${(-left).toLocaleString()} characters over the limit`
-      }
+      aria-label={`${count.toLocaleString()} ${unit} ${remaining}`}
       className={cn(
         'px-1 text-xs tabular-nums motion-safe:animate-in motion-safe:animation-duration-150 motion-safe:fade-in-0',
-        ratio > 1 ? 'text-destructive' : 'text-muted-foreground',
+        over ? 'text-destructive' : 'text-muted-foreground',
       )}
     >
       {left.toLocaleString()}
@@ -639,23 +468,13 @@ function PromptInputMeter({ showAt = 0.8 }: { showAt?: number }) {
   );
 }
 
-/** A slim row under the composer for status that belongs to it, such as the context meter. */
-function PromptInputMeta({ className, ...props }: React.ComponentProps<'div'>) {
+export function PromptInputMeta({ children }: { children: ReactNode }) {
   return (
     <div
       data-slot="prompt-input-meta"
-      className={cn(
-        '-mt-1 flex min-h-6 items-center justify-end gap-3 px-3.5',
-        className,
-      )}
-      {...props}
-    />
+      className="-mt-1 flex min-h-6 items-center justify-end gap-3 px-3.5"
+    >
+      {children}
+    </div>
   );
 }
-
-export {
-  PromptInputAddMenu,
-  PromptInputDictation,
-  PromptInputMeta,
-  PromptInputMeter,
-};

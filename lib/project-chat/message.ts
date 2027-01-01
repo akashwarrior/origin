@@ -1,14 +1,31 @@
 import type { ChatFilePart } from '@/lib/assets';
 import type { ProjectChatMessage } from './protocol';
 
-type Parts = { parts: Array<{ type: string; text?: string }> };
+interface Parts {
+  parts: Array<{ type: string; text?: string }>;
+}
+
+export function chatSubmission(messages: ProjectChatMessage[]) {
+  const last = messages.at(-1);
+  if (last?.role !== 'assistant') {
+    return { messages };
+  }
+  const step = last.parts.findLastIndex(part => part.type === 'step-start');
+  const answers = last.parts
+    .slice(step + 1)
+    .flatMap(part =>
+      part.type === 'tool-requestUserInput' && part.state === 'output-available'
+        ? [{ toolCallId: part.toolCallId, output: part.output }]
+        : [],
+    );
+  return { messageId: last.id, answers };
+}
 
 export function getMessageText(message: Parts) {
-  return message.parts.reduce(
-    (text, part) =>
-      part.type === 'text' ? `${text}${text ? '\n\n' : ''}${part.text}` : text,
-    '',
-  );
+  return message.parts
+    .filter(part => part.type === 'text')
+    .map(part => part.text)
+    .join('\n\n');
 }
 
 // Only the user's own request can make publishing available. The agent still checks

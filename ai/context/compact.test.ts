@@ -80,7 +80,9 @@ describe('compactContext', () => {
     expect(tail).toEqual(messages.slice(-2));
     expect(tail[0].role).toBe('assistant');
     expect(result.summarized).toBe(true);
-    expect(result.compactedTokens).toBeLessThan(estimateTokens(messages) / 5);
+    expect(estimateTokens(result.messages)).toBeLessThan(
+      estimateTokens(messages) / 5,
+    );
 
     const body = textOf(checkpoint);
     expect(body).toContain(SUMMARY);
@@ -225,7 +227,7 @@ describe('compactContext', () => {
         throw new Error('provider down');
       },
     ]) {
-      model(reply as Reply);
+      model(reply);
       const result = await compactContext({
         messages: session(),
         env,
@@ -283,5 +285,36 @@ describe('compactContext', () => {
           .map(part => part.assetId)
       : [];
     expect(keptFiles).toEqual(requiredIds);
+  });
+});
+
+it('retains the last good summary when the next summary is cut off', async () => {
+  model(
+    streamed({ text: SUMMARY }),
+    streamed({ text: 'Halfway', finish: 'length' }),
+  );
+  const first = await compactContext({
+    messages: session(),
+    env,
+    keepRecentTokens: 1,
+  });
+  const second = await compactContext({
+    messages: [
+      ...first.messages,
+      { role: 'user', content: 'Keep the public API.' },
+      ...toolStep('latest', 'shell', {}, 'done'),
+    ],
+    env,
+    keepRecentTokens: 1,
+  });
+  expect(second.summarized).toBe(false);
+  expect(second.messages[0]).toMatchObject({
+    content: [
+      expect.objectContaining({
+        summary: SUMMARY,
+        userMessages: expect.arrayContaining(['Keep the public API.']),
+      }),
+      expect.objectContaining({ assetId: 'design' }),
+    ],
   });
 });

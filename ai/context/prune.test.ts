@@ -15,6 +15,7 @@ const outputOf = (messages: ModelMessage[], id: string) => {
       }
     }
   }
+  return undefined;
 };
 
 describe('pruneToolOutputs', () => {

@@ -16,45 +16,13 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function binaryByteLength(value: unknown) {
-  if (value instanceof ArrayBuffer) {
-    return value.byteLength;
-  }
-  if (ArrayBuffer.isView(value)) {
-    return value.byteLength;
-  }
-  return null;
-}
-
-/** Calls `visit` on the value and everything nested in it, skipping binary data. */
-export function visitContextValues(
-  value: unknown,
-  visit: (value: unknown) => void,
-) {
-  visit(value);
-  if (value === null || typeof value !== 'object') {
-    return;
-  }
-  if (
-    ArrayBuffer.isView(value) ||
-    value instanceof ArrayBuffer ||
-    value instanceof URL
-  ) {
-    return;
-  }
-  for (const item of Array.isArray(value) ? value : Object.values(value)) {
-    visitContextValues(item, visit);
-  }
-}
-
 /** The value as the model would read it, with binary data, attachments and reasoning left out. */
 function readableValue(value: unknown, seen: WeakSet<object>): unknown {
   if (value instanceof URL) {
     return value.toString();
   }
-  const byteLength = binaryByteLength(value);
-  if (byteLength !== null) {
-    return `[binary data omitted: ${byteLength} bytes]`;
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+    return `[binary data omitted: ${value.byteLength} bytes]`;
   }
   if (typeof value === 'string') {
     return /^data:[^,]*;base64,/i.test(value)
@@ -92,10 +60,8 @@ function readableValue(value: unknown, seen: WeakSet<object>): unknown {
 }
 
 /** JSON of what the model reads, for estimates and for transcripts handed to a summary call. */
-export function readableJson(value: unknown, indent?: number) {
-  return (
-    JSON.stringify(readableValue(value, new WeakSet()), null, indent) ?? ''
-  );
+export function readableJson(value: unknown) {
+  return JSON.stringify(readableValue(value, new WeakSet())) ?? '';
 }
 
 export function estimateTextTokens(text: string) {
@@ -139,22 +105,32 @@ export function textAttachmentLimits(
 export function estimateTokens(
   messages: ModelMessage[],
   textAttachmentBytes = CONTEXT_BUDGET.textAttachmentBytes,
+  lengths?: WeakMap<ModelMessage, number>,
 ) {
+  // Messages are immutable once appended. Pruning and compaction replace changed messages.
+  let characters = 2 + Math.max(0, messages.length - 1);
   let attachments = 0;
-  visitContextValues(messages, value => {
-    if (isRecord(value) && value.type === 'file') {
-      const mediaType =
-        typeof value.mediaType === 'string' ? value.mediaType : '';
-      if (!mediaType.startsWith('text/')) {
-        attachments += mediaType.startsWith('image/')
+  for (const message of messages) {
+    let length = lengths?.get(message);
+    if (length === undefined) {
+      length = readableJson(message).length;
+      lengths?.set(message, length);
+    }
+    characters += length;
+    if (message.role !== 'user' || typeof message.content === 'string') {
+      continue;
+    }
+    for (const part of message.content) {
+      if (part.type === 'file' && !part.mediaType.startsWith('text/')) {
+        attachments += part.mediaType.startsWith('image/')
           ? IMAGE_TOKENS
           : FILE_TOKENS;
       }
     }
-  });
+  }
   const { bytes } = textAttachmentLimits(messages, textAttachmentBytes);
   return (
-    estimateTextTokens(readableJson(messages)) +
+    Math.ceil(characters / CHARS_PER_TOKEN) +
     bytes +
     attachments +
     messages.length * TOKENS_PER_MESSAGE

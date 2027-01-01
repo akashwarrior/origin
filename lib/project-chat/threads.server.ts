@@ -1,4 +1,5 @@
 import 'server-only';
+import { z } from 'zod';
 
 import { HttpError } from '@/lib/http.server';
 import prisma from '@/lib/prisma';
@@ -38,11 +39,10 @@ export const isSubagent = (thread: Pick<ThreadRef, 'kind'>) =>
 
 /** "Subagent 1.2" for a subagent, "Side chat" for a side chat, "Main" for the session's chat. */
 export function threadName(thread: Pick<ThreadRef, 'kind' | 'path'>) {
-  return isSubagent(thread)
-    ? subagentName(thread.path)
-    : thread.kind === 'SIDE'
-      ? SIDE_CHAT_TITLE
-      : 'Main';
+  if (isSubagent(thread)) {
+    return subagentName(thread.path);
+  }
+  return thread.kind === 'SIDE' ? SIDE_CHAT_TITLE : 'Main';
 }
 
 export const SUBAGENT_KINDS = [
@@ -55,56 +55,48 @@ export const FINISHED_STATUSES = [
   'FAILED',
 ] as const satisfies ThreadStatus[];
 
-/** Which agent runs a thread: a subagent's kind, or the session's agent. */
-export function agentRole(thread: Pick<ThreadRef, 'kind'>): AgentRole {
-  return thread.kind === 'EXPLORE'
-    ? 'explore'
-    : thread.kind === 'WORKER'
-      ? 'worker'
-      : thread.kind === 'SIDE'
-        ? 'side'
-        : 'main';
+const AGENT_ROLES: Record<ThreadKind, AgentRole> = {
+  MAIN: 'main',
+  SIDE: 'side',
+  WORKER: 'worker',
+  EXPLORE: 'explore',
+};
+
+export function agentRole(thread: Pick<ThreadRef, 'kind'>) {
+  return AGENT_ROLES[thread.kind];
 }
 
 /** How a finished subagent's report reads to its parent. */
 export function reportStatus(
   status: ThreadStatus,
 ): 'done' | 'stopped' | 'failed' {
-  return status === 'STOPPED'
-    ? 'stopped'
-    : status === 'FAILED'
-      ? 'failed'
-      : 'done';
-}
-
-/** The session's main thread, created with the session. */
-export function mainThread(projectId: string): Promise<ThreadRef> {
-  return prisma.thread.findUniqueOrThrow({
-    where: { projectId_path: { projectId, path: '' } },
-    select: threadSelect,
-  });
-}
-
-/** The thread `threadId` of the session, or its main thread when none is named. */
-export async function requireThread(
-  projectId: string,
-  threadId?: string | null,
-): Promise<ThreadRef> {
-  if (!threadId) {
-    return mainThread(projectId);
+  if (status === 'STOPPED') {
+    return 'stopped';
   }
+  return status === 'FAILED' ? 'failed' : 'done';
+}
+
+export const threadQuery = z.object({
+  thread: z.string().min(1).max(100).optional(),
+});
+
+export async function requireThread(
+  userId: string,
+  projectId: string,
+  threadId?: string,
+): Promise<ThreadRef> {
   const thread = await prisma.thread.findFirst({
-    where: { id: threadId, projectId },
+    where: {
+      projectId,
+      project: { userId },
+      ...(threadId ? { id: threadId } : { path: '' }),
+    },
     select: threadSelect,
   });
   if (!thread) {
     throw new HttpError(404, 'Thread not found');
   }
   return thread;
-}
-
-export function threadParam(request: Request) {
-  return new URL(request.url).searchParams.get('thread');
 }
 
 /** Every thread below `threadId`, deepest last. */
