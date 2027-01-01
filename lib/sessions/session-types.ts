@@ -119,32 +119,3 @@ export interface TerminalSummary {
 }
 
 export type { ActivePort } from '@/ai/environment';
-
-/** A box in the session browser's viewport, in CSS pixels. */
-export type ElementRect = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-};
-
-/** The element under the pointer in the session browser, for the inspector overlay. */
-export type InspectedElement = {
-  rect: ElementRect;
-  tagName: string;
-  selector: string;
-  text: string;
-  isMedia: boolean;
-  componentHint?: string;
-  styles: {
-    fontFamily: string;
-    fontSize: string;
-    color: string;
-    opacity: string;
-    backgroundColor: string;
-    objectFit: string;
-    width: string;
-    height: string;
-    minWidth: string;
-  };
-};

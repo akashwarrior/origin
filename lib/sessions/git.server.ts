@@ -1,6 +1,7 @@
 import 'server-only';
 
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,15 +9,22 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { promisify } from 'node:util';
-import { once } from 'node:events';
 
 import { isRepositoryName } from '@/lib/github/repository-name';
 import { userToken } from '@/lib/github/app.server';
 import { HttpError } from '@/lib/http.server';
 import { BRAND } from '@/lib/brand';
 import { gitAuthHeader } from '@/lib/github/client.server';
-import { exec, shellQuote as quote, type Container } from './container';
+import {
+  exec,
+  localFileChunks,
+  shellQuote as quote,
+  type Container,
+} from './container';
 import { daytonaToolbox } from './daytona';
+import { localSandbox } from './docker-machine.server';
+import { finishTogether } from './machine-runtime';
+import type { SessionMachine } from './machine.server';
 
 export function repositoryUrl(repo: string) {
   if (!isRepositoryName(repo)) {
@@ -94,17 +102,16 @@ async function transfer(
   machine: Container,
   command: string,
   file: string,
-  intoMachine: boolean,
+  direction: 'checkout' | 'publish',
   signal?: AbortSignal,
 ) {
+  const maxBytes = 256 * 1024 * 1024;
   let bytes = 0;
   const limit = new Transform({
-    transform(data, _encoding, done) {
+    transform(data: Buffer, _encoding, done) {
       bytes += data.length;
       done(
-        bytes > 256 * 1024 * 1024
-          ? new Error('The PR bundle exceeds 256 MiB.')
-          : null,
+        bytes > maxBytes ? new Error('The PR bundle exceeds 256 MiB.') : null,
         data,
       );
     },
@@ -129,38 +136,29 @@ async function transfer(
     });
     return;
   }
-  const child = spawn(
-    'docker',
-    ['exec', '-i', machine.name, 'bash', '-c', command],
-    {
-      stdio: ['pipe', 'pipe', 'ignore'],
-      timeout,
-      signal,
-    },
-  );
-  const finished = once(child, 'close');
-  child.stdin.on('error', () => undefined);
-  if (!intoMachine) {
-    child.stdin.end();
-  } else {
-    child.stdout.resume();
+  const deadline = AbortSignal.timeout(timeout);
+  const cancel = signal ? AbortSignal.any([deadline, signal]) : deadline;
+  const sandbox = await localSandbox(machine.name);
+  if (direction === 'checkout') {
+    await sandbox
+      .command('bash', '-c', command)
+      .run({ stdin: createReadStream(file), signal: cancel });
+    return;
   }
+  const temp = `/tmp/agent/${randomUUID()}.bundle`;
   try {
-    const [[code]] = await Promise.all([
-      finished,
-      intoMachine
-        ? pipeline(createReadStream(file), child.stdin)
-        : pipeline(child.stdout, limit, createWriteStream(file)),
-    ]);
-    if (code !== 0) {
-      throw new Error(
-        'Git transfer failed. Check the selected branch and repository.',
-      );
-    }
+    await sandbox
+      .command('bash', '-c', `${command} > ${temp}`)
+      .run({ signal: cancel });
+    await pipeline(
+      localFileChunks(machine, temp, maxBytes, cancel),
+      createWriteStream(file),
+      { signal: cancel },
+    );
   } finally {
-    if (child.exitCode === null) {
-      child.kill();
-    }
+    await sandbox.exec(['rm', '-f', temp], {
+      signal: AbortSignal.timeout(5000),
+    });
   }
 }
 
@@ -170,11 +168,12 @@ export function checkoutPath(workspace: string, repository: string) {
 
 // Only the main agent prepares a checkout. A retry must preserve the user's current branch and edits.
 export async function checkoutRepository(
-  machine: Container,
+  machine: SessionMachine,
   repository: string,
   branch: string | null,
   userId: string,
   signal: AbortSignal,
+  onClone?: () => void,
 ) {
   const url = repositoryUrl(repository);
   if (!branch) {
@@ -190,6 +189,10 @@ staging=$(mktemp -d .checkout-XXXXXXXX)
 trap 'rm -rf -- "$staging"' EXIT`;
 
   if (machine.remote) {
+    // The remote existence check runs inside the clone command. Only a fresh machine is known empty.
+    if (machine.startup?.action === 'create') {
+      onClone?.();
+    }
     const result = await exec(
       machine,
       `set -eu
@@ -213,6 +216,7 @@ mv -T -- "$staging/repo" ${quote(path)}`,
   if (!check.exitCode) {
     return;
   }
+  onClone?.();
   const token = await userToken(userId);
   await withBareRepo(async dir => {
     const file = join(dir, 'checkout.bundle');
@@ -249,7 +253,7 @@ git -C "$staging/repo" remote set-url origin ${quote(url)}
 git -C "$staging/repo" remote set-head origin ${quote(defaultBranch)}
 mv -T -- "$staging/repo" ${quote(path)}`,
       file,
-      true,
+      'checkout',
       signal,
     );
   });
@@ -289,9 +293,11 @@ export async function publishBranch(
   }
   const cwd = quote(repoPath);
   await withBareRepo(async dir => {
-    for (const name of [branch, base]) {
-      await hostGit(dir, ['check-ref-format', '--branch', name]);
-    }
+    await finishTogether(
+      [branch, base].map(name =>
+        hostGit(dir, ['check-ref-format', '--branch', name]),
+      ),
+    );
     const refs = await exec(
       machine,
       `git rev-parse --verify ${quote('refs/heads/' + branch)} && git merge-base HEAD ${quote('refs/remotes/origin/' + base)}`,
@@ -309,19 +315,27 @@ export async function publishBranch(
     }
     // Only new commits cross the sandbox boundary. Fetch the common ancestor from GitHub directly.
     const file = join(dir, 'changes.bundle');
-    await transfer(
-      machine,
-      `cd -- ${cwd} && git bundle create - HEAD ^${parent}`,
-      file,
-      false,
-      signal,
-    );
-    await hostGit(
-      dir,
-      ['fetch', '--depth=1', '--no-tags', url, parent + ':refs/heads/ancestor'],
-      token,
-      signal,
-    );
+    await finishTogether([
+      transfer(
+        machine,
+        `cd -- ${cwd} && git bundle create - HEAD ^${parent}`,
+        file,
+        'publish',
+        signal,
+      ),
+      hostGit(
+        dir,
+        [
+          'fetch',
+          '--depth=1',
+          '--no-tags',
+          url,
+          parent + ':refs/heads/ancestor',
+        ],
+        token,
+        signal,
+      ),
+    ]);
     await importCommits(dir, file, parent, head);
     signal?.throwIfAborted();
     await hostGit(

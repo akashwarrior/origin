@@ -275,45 +275,51 @@ export async function startDaytona(sandbox: Sandbox, signal: AbortSignal) {
     await waitWithSignal(sandbox.start(options), signal);
   } else if (sandbox.state === 'paused') {
     await waitWithSignal(sandbox.resume(options), signal);
-  } else if (sandbox.state !== 'started') {
+  }
+  // The label read can lag the started event and overwrite the handle's state.
+  if (!sandbox.labels) {
+    await waitWithSignal(sandbox.refreshData(), signal);
+  }
+  if (sandbox.state !== 'started') {
     await waitWithSignal(
       sandbox.wait({ ...options, until: 'started' }),
       signal,
     );
   }
-  // Creation can return a partial handle before the provider has reported its labels.
-  if (!sandbox.labels) {
-    await waitWithSignal(sandbox.refreshData(), signal);
-  }
 }
 
-export async function stopDaytona(
-  name: string,
-  remove: boolean,
-  current?: Sandbox,
-) {
-  const sandbox = current ?? (await findSandbox(name));
-  if (remove) {
-    await sandbox?.delete();
-    try {
-      await daytona().secrets.delete(name);
-    } catch (error) {
-      if (!(error instanceof NotFoundError)) {
-        throw error;
-      }
+export async function deleteDaytona(name: string) {
+  const sandbox = await findSandbox(name);
+  await sandbox?.delete();
+  try {
+    await daytona().secrets.delete(name);
+  } catch (error) {
+    if (!(error instanceof NotFoundError)) {
+      throw error;
     }
-  } else if (sandbox?.state === 'started') {
-    await sandbox.stop();
   }
 }
 
 const toolboxes = workspaceCache<Toolbox>(240_000);
-export const forgetToolbox = toolboxes.forget;
+const desktops = workspaceCache<void>(240_000);
+
+export function forgetToolbox(name: string) {
+  toolboxes.forget(name);
+  desktops.forget(name);
+}
+
+export async function ensureDesktop(name: string) {
+  const { sandbox } = await daytonaToolbox(name);
+  await desktops.get(name, async () => {
+    await sandbox.computerUse.start();
+  });
+  return sandbox.id;
+}
 
 export async function daytonaToolbox(name: string, ready?: Sandbox) {
   if (ready) {
     verifySandbox(name, ready);
-    forgetToolbox(name);
+    toolboxes.forget(name);
   }
   return toolboxes.get(name, async () => {
     const sandbox = ready ?? (await findSandbox(name));
@@ -392,23 +398,7 @@ class Toolbox {
   }
 }
 
-export async function openDaytonaController(
-  name: string,
-  port: number,
-  command: string,
-) {
-  const toolbox = await daytonaToolbox(name);
-  const [started, origin] = await Promise.all([
-    toolbox.execute(command, 60),
-    signedPort(toolbox.sandbox, port),
-  ]);
-  if (started.exitCode !== 0) {
-    throw new Error('Could not start the workspace controller.');
-  }
-  return origin;
-}
-
-async function signedPort(sandbox: Sandbox, port: number) {
+export async function signedPort(sandbox: Sandbox, port: number) {
   const link = await sandbox.ports.signedPreviewLink(port, {
     expiresInSeconds: 300,
   });
@@ -434,12 +424,17 @@ const ticket = z.object({
 });
 const proxy = z.object({ toolbox_proxy_url: z.url() });
 
-export async function signedTerminalUrl(sandboxId: string, processId: string) {
+export async function signedAccessUrl(
+  sandboxId: string,
+  target:
+    | { operation: 'desktop' }
+    | { operation: 'process_attach'; processId: string },
+) {
   const base =
     'https://api.daytona.com/sandboxes/' + encodeURIComponent(sandboxId);
   const [sandbox, access] = await Promise.all([
     request(base).then(proxy.parse),
-    request(base + '/access/sign', { operation: 'process_attach' }).then(
+    request(base + '/access/sign', { operation: target.operation }).then(
       ticket.parse,
     ),
   ]);
@@ -448,16 +443,20 @@ export async function signedTerminalUrl(sandboxId: string, processId: string) {
     throw new Error('Invalid Daytona toolbox URL.');
   }
   url.protocol = 'wss:';
-  url.pathname +=
-    '/' +
-    encodeURIComponent(sandboxId) +
-    '/processes/' +
-    encodeURIComponent(processId) +
-    '/attach';
+  const id = encodeURIComponent(sandboxId);
+  url.pathname =
+    target.operation === 'desktop'
+      ? '/vnc/' + id
+      : url.pathname +
+        '/' +
+        id +
+        '/processes/' +
+        encodeURIComponent(target.processId) +
+        '/attach';
   url.search = new URLSearchParams({
     signature: access.signature,
     expires: String(access.expires),
-    cursor: '',
+    ...(target.operation === 'process_attach' && { cursor: '' }),
   }).toString();
   return url.href;
 }

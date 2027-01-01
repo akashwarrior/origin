@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "sbx daemon start --detach --no-input || echo \"Docker Sandboxes unavailable. Local agent runs require a running sbx daemon.\"",
     "dev": "next dev",
     "prebuild": "prisma generate",
     "build": "next build",
@@ -25,7 +26,9 @@
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.1",
     "@daytona/sdk": "^2.22.0",
+    "@docker/sandbox-sdk": "0.1.2",
     "@lezer/highlight": "1.2.1",
+    "@novnc/novnc": "1.7.0",
     "@pierre/diffs": "1.2.12",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
@@ -67,6 +70,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.4",
     "@types/node": "^20.19.43",
+    "@types/novnc__novnc": "1.7.0",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.4",
     "@types/ws": "^8.18.2",

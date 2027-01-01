@@ -1,10 +1,13 @@
 import { Webhook } from 'svix';
 import { z } from 'zod';
+
 import { HttpError, parseJson, route } from '@/lib/http.server';
 import prisma from '@/lib/prisma';
-import { syncFields, syncSandbox } from '@/lib/sessions/sandbox-sync.server';
 import { daytonaAccount } from '@/lib/sessions/daytona';
 import { usesDaytona } from '@/lib/sessions/machine-runtime';
+import { syncFields, syncSandbox } from '@/lib/sessions/sandbox-sync.server';
+
+import { readDelivery } from '../delivery';
 
 const delivery = z.object({
   type: z.string(),
@@ -18,16 +21,7 @@ export const POST = route(async request => {
   if (!usesDaytona || !secret) {
     throw new HttpError(503, 'Daytona webhook is not configured.');
   }
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of request.body ?? []) {
-    size += chunk.byteLength;
-    if (size > 64 * 1024) {
-      throw new HttpError(413, 'Delivery too large.');
-    }
-    chunks.push(Buffer.from(chunk));
-  }
-  const payload = Buffer.concat(chunks);
+  const payload = await readDelivery(request, 64 * 1024);
   try {
     new Webhook(secret).verify(payload, Object.fromEntries(request.headers));
   } catch {
@@ -38,11 +32,7 @@ export const POST = route(async request => {
     sandbox: { id },
     organization_id: organizationId,
     project_id: projectId,
-  } = await parseJson(
-    new Request(request.url, { method: 'POST', body: payload }),
-    delivery,
-    'Invalid Daytona delivery.',
-  );
+  } = await parseJson(payload, delivery, 'Invalid Daytona delivery.');
   if (type !== 'v2.sandbox.status_changed') {
     return new Response(null, { status: 204 });
   }
@@ -57,14 +47,15 @@ export const POST = route(async request => {
     where: { id, organizationId },
     select: { userId: true },
   });
-  if (owner) {
-    const project = await prisma.project.findUnique({
-      where: { sandboxId: id, userId: owner.userId },
-      select: syncFields,
-    });
-    if (project) {
-      await syncSandbox(project);
-    }
+  if (!owner) {
+    return new Response(null, { status: 204 });
+  }
+  const project = await prisma.project.findUnique({
+    where: { sandboxId: id, userId: owner.userId },
+    select: syncFields,
+  });
+  if (project) {
+    await syncSandbox(project);
   }
   return new Response(null, { status: 204 });
 });

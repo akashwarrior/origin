@@ -3,6 +3,7 @@ import 'server-only';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Project } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
 import {
   deleteStoredObjects,
@@ -19,9 +20,17 @@ const backupKey = (projectId: string, at: Date) =>
   prefix(projectId) + at.getTime() + '.zip';
 
 export async function deleteBackups(projectId: string, before?: Date) {
-  const keys = await listStoredObjects(prefix(projectId));
+  const folder = prefix(projectId);
+  const keys = await listStoredObjects(folder);
+  const cutoff = before?.getTime();
   await deleteStoredObjects(
-    keys.filter(key => !before || key < backupKey(projectId, before)),
+    keys.filter(key => {
+      if (cutoff === undefined) {
+        return true;
+      }
+      const timestamp = /^(\d+)\.zip$/.exec(key.slice(folder.length));
+      return timestamp && Number(timestamp[1]) < cutoff;
+    }),
   );
 }
 
@@ -67,25 +76,24 @@ function command(action: 'save' | 'restore', repository: string | null) {
 export async function saveBackup(
   projectId: string,
   machine: Container,
+  project: Pick<
+    Project,
+    'machineState' | 'restorePending' | 'backupAt' | 'repository' | 'sandboxId'
+  >,
   signal: AbortSignal,
 ) {
-  const project = await prisma.project.findUnique({
-    where: { id: projectId },
-    select: {
-      machineState: true,
-      repository: true,
-      restorePending: true,
-      sandboxId: true,
-      backupAt: true,
-    },
-  });
-  if (project?.machineState !== 'RUNNING' || project.restorePending) {
+  if (project.machineState !== 'RUNNING' || project.restorePending) {
     return;
   }
   const backupAt = new Date(
     Math.max(Date.now(), (project.backupAt?.getTime() ?? 0) + 1),
   );
   const toolbox = await daytonaToolbox(machine.name);
+  if (toolbox.sandbox.id !== project.sandboxId) {
+    throw new Error(
+      'The active sandbox does not match the workspace being backed up.',
+    );
+  }
   const archive = await toolbox.withTempFile(async file => {
     const { exitCode } = await toolbox.execute(
       `${command('save', project.repository)} > ${file}`,

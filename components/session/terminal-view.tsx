@@ -2,19 +2,19 @@
 
 import '@xterm/xterm/css/xterm.css';
 
-import { Geist_Mono } from 'next/font/google';
+import { FitAddon } from '@xterm/addon-fit';
+import { Terminal } from '@xterm/xterm';
 import { useTheme } from 'next-themes';
-import { useEffect, useRef, useState } from 'react';
-import { ArrowDownIcon, SquareTerminalIcon } from '@/components/common/contour';
-import type { FitAddon } from '@xterm/addon-fit';
-import type { Terminal as XTerm } from '@xterm/xterm';
+import { Geist_Mono } from 'next/font/google';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
-import { TooltipButton } from '@/components/common/tooltip-button';
+import { ArrowDownIcon, SquareTerminalIcon } from '@/components/common/contour';
 import { Loading, Placeholder } from '@/components/common/states';
+import { TooltipButton } from '@/components/common/tooltip-button';
 import { Button } from '@/components/ui/button';
 import { listTerminals } from '@/hooks/use-sessions';
-import { usesDaytona } from '@/lib/sessions/machine-runtime';
 import { fetchJson, sendJson } from '@/lib/queries';
+import { usesDaytona } from '@/lib/sessions/machine-runtime';
 import { errorMessage } from '@/lib/utils';
 
 const mono = Geist_Mono({
@@ -23,7 +23,7 @@ const mono = Geist_Mono({
   adjustFontFallback: false,
   fallback: ['monospace'],
 });
-const fontSize = 13;
+const FONT_SIZE = 13;
 
 function terminalTheme(element: HTMLElement) {
   const style = getComputedStyle(element);
@@ -56,22 +56,14 @@ function terminalTheme(element: HTMLElement) {
   };
 }
 
-function decode(base64: string) {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
-}
-
 async function openTerminal(
   projectId: string,
   id: string | undefined,
-  { cols, rows }: XTerm,
+  { cols, rows }: Terminal,
+  signal: AbortSignal,
 ) {
   if (id) {
-    const { terminals } = await listTerminals(projectId);
+    const { terminals } = await listTerminals(projectId, signal);
     if (terminals.some(entry => entry.id === id)) {
       return id;
     }
@@ -81,6 +73,7 @@ async function openTerminal(
     'POST',
     { cols, rows },
     'Could not open a terminal',
+    signal,
   );
   return created.id;
 }
@@ -98,43 +91,36 @@ export function TerminalView({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const view = useRef<{
-    term: XTerm;
+    term: Terminal;
     fit: FitAddon;
     cursor: string;
   } | null>(null);
   const [endpoint, setEndpoint] = useState<string>();
   const { resolvedTheme } = useTheme();
-  const [state, setState] = useState<
-    'connecting' | 'ready' | 'exited' | 'error'
-  >('connecting');
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<'connecting' | 'ready' | 'exited' | Error>(
+    'connecting',
+  );
   const [scrolledUp, setScrolledUp] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const idRef = useRef(terminalId);
-  // Initialize saved terminals on first visit and keep their local scrollback across tab switches.
-  const [started, setStarted] = useState(active);
-  if (active && !started) {
-    setStarted(true);
-  }
+  const getTerminalId = useEffectEvent(() => terminalId);
+  const reportTerminal = useEffectEvent((id: string) => {
+    if (id !== terminalId) {
+      onTerminalId(id);
+    }
+  });
 
   useEffect(() => {
-    if (!started) {
-      return;
-    }
-    let disposed = false;
+    const controller = new AbortController();
+    const { signal } = controller;
 
-    (async () => {
-      const [{ Terminal }, { FitAddon }] = await Promise.all([
-        import('@xterm/xterm'),
-        import('@xterm/addon-fit'),
-        document.fonts.load(`${fontSize}px ${mono.style.fontFamily}`),
-      ]);
-      if (disposed || !container.current) {
+    async function start() {
+      await document.fonts.load(`${FONT_SIZE}px ${mono.style.fontFamily}`);
+      if (signal.aborted || !container.current) {
         return;
       }
       const term = new Terminal({
         fontFamily: mono.style.fontFamily,
-        fontSize,
+        fontSize: FONT_SIZE,
         fontWeight: 450,
         fontWeightBold: 600,
         lineHeight: 1.25,
@@ -158,28 +144,25 @@ export function TerminalView({
       });
 
       const base = `/api/projects/${projectId}/terminals`;
-      const id = await openTerminal(projectId, idRef.current, term);
-      if (disposed) {
+      const id = await openTerminal(projectId, getTerminalId(), term, signal);
+      if (signal.aborted) {
         return;
       }
-      idRef.current = id;
-      onTerminalId(id);
+      reportTerminal(id);
       setEndpoint(`${base}/${id}`);
-    })().catch((cause: unknown) => {
-      if (!disposed) {
-        setError(errorMessage(cause, 'Could not open a terminal'));
-        setState('error');
+    }
+    void start().catch((cause: unknown) => {
+      if (!signal.aborted) {
+        setState(new Error(errorMessage(cause, 'Could not open a terminal')));
       }
     });
 
     return () => {
-      disposed = true;
+      controller.abort();
       view.current?.term.dispose();
       view.current = null;
     };
-    // The shell is created once per mount; a retry remounts through `attempt`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, started, attempt]);
+  }, [projectId, attempt]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -191,24 +174,27 @@ export function TerminalView({
   }, [resolvedTheme]);
 
   // A hidden terminal keeps running in the workspace without occupying a browser connection.
-  const ended = state === 'error' || state === 'exited';
+  const ended = state instanceof Error || state === 'exited';
   useEffect(() => {
     const current = view.current;
     if (!active || !current || !endpoint || !container.current || ended) {
       return;
     }
     const { term, fit, cursor } = current;
-    let input: Promise<unknown> = Promise.resolve();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const failed = () => {
+      if (!signal.aborted) {
+        setState(new Error('The terminal connection closed.'));
+      }
+    };
+    let input = Promise.resolve();
     const post = (body: unknown) => {
       input = input
         .then(() =>
-          fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-          }),
+          sendJson(endpoint, 'POST', body, 'Could not send terminal input'),
         )
-        .catch(() => undefined);
+        .catch(failed);
     };
     fit.fit();
     term.focus();
@@ -223,54 +209,54 @@ export function TerminalView({
       term.write('\r\n\x1b[2m[process exited]\x1b[0m\r\n');
       setState('exited');
     };
-    const failed = () => {
-      setError('The terminal connection closed.');
-      setState('error');
-    };
     let disconnect: () => void;
     if (usesDaytona) {
-      const abort = new AbortController();
       let socket: WebSocket | undefined;
       void fetchJson<{ url: string }>(
         endpoint,
         'Could not connect to the terminal',
-        abort.signal,
+        signal,
       )
         .then(({ url }) => {
-          if (abort.signal.aborted) {
+          if (signal.aborted) {
             return;
           }
           const ws = new WebSocket(url);
           socket = ws;
           ws.binaryType = 'arraybuffer';
-          ws.onopen = () => {
-            // Daytona replays the PTY's retained output before switching to live frames.
-            term.reset();
-            connected();
-          };
-          ws.onmessage = event => term.write(new Uint8Array(event.data));
-          ws.onclose = event => {
-            if (!abort.signal.aborted) {
+          ws.addEventListener(
+            'open',
+            () => {
+              // Daytona replays retained output on reconnect.
+              term.reset();
+              connected();
+            },
+            { signal },
+          );
+          ws.addEventListener(
+            'message',
+            event => term.write(new Uint8Array(event.data)),
+            { signal },
+          );
+          ws.addEventListener(
+            'close',
+            event => {
               if (event.wasClean) {
                 exit();
               } else {
                 failed();
               }
-            }
-          };
+            },
+            { signal },
+          );
         })
-        .catch(() => {
-          if (!abort.signal.aborted) {
-            failed();
-          }
-        });
+        .catch(failed);
       const listener = term.onData(data => {
         if (socket?.readyState === WebSocket.OPEN) {
           socket.send(data);
         }
       });
       disconnect = () => {
-        abort.abort();
         socket?.close();
         listener.dispose();
       };
@@ -278,10 +264,14 @@ export function TerminalView({
       const events = new EventSource(
         cursor ? `${endpoint}?after=${cursor}` : endpoint,
       );
-      events.onmessage = event => {
-        term.write(decode(event.data));
+      events.onmessage = (event: MessageEvent<string>) => {
+        term.write(Uint8Array.fromBase64(event.data));
         current.cursor = event.lastEventId;
       };
+      events.addEventListener('reset', event => {
+        current.cursor = event.lastEventId;
+        term.reset();
+      });
       events.addEventListener('exit', exit);
       events.onerror = () => {
         if (events.readyState === EventSource.CLOSED) {
@@ -302,6 +292,7 @@ export function TerminalView({
     });
     observer.observe(container.current);
     return () => {
+      controller.abort();
       disconnect();
       resize.dispose();
       clearTimeout(resizeTimer);
@@ -309,17 +300,18 @@ export function TerminalView({
     };
   }, [active, endpoint, ended]);
 
-  if (state === 'error') {
+  if (state instanceof Error) {
     return (
       <Placeholder
         icon={SquareTerminalIcon}
         title="Terminal unavailable"
-        description={error ?? 'Could not open a terminal'}
+        description={state.message}
       >
         <Button
           size="sm"
           variant="outline"
           onClick={() => {
+            setScrolledUp(false);
             setEndpoint(undefined);
             setState('connecting');
             setAttempt(value => value + 1);

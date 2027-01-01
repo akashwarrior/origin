@@ -10,7 +10,7 @@ const receipt = z.strictObject({
 /** A background tab acknowledging an older snapshot cannot clear a newer result. */
 export const POST = route(
   async (request, { params }: RouteContext<'/api/projects/[id]/read'>) => {
-    const { id: projectId } = await requireProject(request, (await params).id);
+    const { project: { id: projectId } } = await requireProject(request, (await params).id);
     const { runId } = await parseJson(request, receipt);
     await prisma.project.updateMany({
       where: { id: projectId, unreadRunId: runId },

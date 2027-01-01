@@ -17,7 +17,7 @@ const updateSchema = z.strictObject({
 
 export const GET = route(
   async (request, { params }: RouteContext<'/api/projects/[id]'>) => {
-    const project = await requireProject(request, (await params).id);
+    const { project } = await requireProject(request, (await params).id);
     return Response.json(await getAgentSessionDetails(project.id), {
       headers: { 'Cache-Control': 'private, no-store' },
     });
@@ -26,7 +26,7 @@ export const GET = route(
 
 export const PATCH = route(
   async (request, { params }: RouteContext<'/api/projects/[id]'>) => {
-    const project = await requireProject(request, (await params).id);
+    const { project } = await requireProject(request, (await params).id);
     const { title, pinned, compactAt } = await parseJson(request, updateSchema);
     await prisma.project.update({
       where: { id: project.id },
@@ -46,7 +46,7 @@ export const PATCH = route(
 /** Deletes the session, its machine and its stored attachments. */
 export const DELETE = route(
   async (request, { params }: RouteContext<'/api/projects/[id]'>) => {
-    const project = await requireProject(request, (await params).id);
+    const { project } = await requireProject(request, (await params).id);
     return deleteWorkspace(project.id);
   },
 );

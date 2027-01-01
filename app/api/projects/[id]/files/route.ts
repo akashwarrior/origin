@@ -6,16 +6,18 @@ import {
   HttpError,
   parseJson,
   parseSearchParams,
+  privateJson,
   route,
 } from '@/lib/http.server';
+import { projectRoute, requireProject } from '@/lib/projects/access.server';
 import { machineGitStatus } from '@/lib/sessions/changes.server';
 import {
+  type Container,
   FileConflict,
   MAX_READ_BYTES,
   readFile,
   readFileBytes,
 } from '@/lib/sessions/container';
-import { requireProject } from '@/lib/projects/access.server';
 import {
   backupWorkspace,
   listMachineFiles,
@@ -26,16 +28,10 @@ import {
 } from '@/lib/sessions/machine.server';
 import { errorMessage } from '@/lib/utils';
 
-const filePath = z
-  .string()
-  .min(1)
-  .max(1_000)
-  .refine(
-    path =>
-      !path.includes('\0') &&
-      !path.startsWith('/') &&
-      !path.split('/').includes('..'),
-  );
+import { workspacePath } from '../workspace-path';
+
+const filePath = workspacePath.max(1_000);
+const MAX_PREVIEW_BYTES = 15 * 1024 * 1024;
 const querySchema = z.union([
   z.strictObject({}),
   z.strictObject({ path: filePath, raw: z.literal('1').optional() }),
@@ -55,10 +51,33 @@ const saveSchema = z.strictObject({
     .refine(value => Buffer.byteLength(value) <= MAX_READ_BYTES),
 });
 
-/**
- * The machine's /workspace: the tree with git status (no params), one file's text (`path`), its bytes
- * for previews (`path` + `raw=1`), or a text search (`q`). Reads only a running machine; it never boots one.
- */
+async function fileResponse(
+  machine: Container,
+  path: string,
+  raw: boolean,
+  signal: AbortSignal,
+) {
+  try {
+    if (!raw) {
+      const { content, revision } = await readFile(machine, path, signal);
+      return privateJson({ path, content, revision });
+    }
+    const bytes = await readFileBytes(machine, path, MAX_PREVIEW_BYTES, signal);
+    return new Response(bytes, {
+      headers: {
+        'Cache-Control': 'private, no-store',
+        'Content-Type': imageMediaType(path) ?? 'application/octet-stream',
+        // Workspace files share the app's origin. Never let them execute as pages.
+        'Content-Security-Policy':
+          "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  } catch (error) {
+    throw new HttpError(422, errorMessage(error, 'Could not read the file'));
+  }
+}
+
 export const GET = route(
   async (request, { params }: RouteContext<'/api/projects/[id]/files'>) => {
     const query = parseSearchParams(
@@ -66,8 +85,7 @@ export const GET = route(
       querySchema,
       'Invalid file request',
     );
-    const project = await requireProject(request, (await params).id);
-    const noStore = { 'Cache-Control': 'private, no-store' };
+    const { project } = await requireProject(request, (await params).id);
 
     const machine =
       project.machineState === 'RUNNING'
@@ -80,81 +98,48 @@ export const GET = route(
           'The machine is asleep. Wake it to browse files.',
         );
       }
-      return Response.json({ available: false, files: [], status: {} });
+      return privateJson({ available: false, files: [], status: {} });
     }
     if ('q' in query) {
-      return Response.json(
+      return privateJson(
         await searchMachineFiles(machine, query.q, request.signal),
-        { headers: noStore },
       );
     }
     if ('path' in query) {
-      const path = query.path;
-      try {
-        if (query.raw) {
-          const bytes = await readFileBytes(
-            machine,
-            path,
-            15 * 1024 * 1024,
-            request.signal,
-          );
-          return new Response(new Uint8Array(bytes), {
-            headers: {
-              ...noStore,
-              'Content-Type':
-                imageMediaType(path) ?? 'application/octet-stream',
-              // Served from the app's origin, so never let a file run as a page.
-              'Content-Security-Policy':
-                "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-              'X-Content-Type-Options': 'nosniff',
-            },
-          });
-        }
-        const file = await readFile(machine, path, request.signal);
-        return Response.json(
-          { path: query.path, content: file.content, revision: file.revision },
-          { headers: noStore },
-        );
-      } catch (error) {
-        throw new HttpError(
-          422,
-          errorMessage(error, 'Could not read the file'),
-        );
-      }
+      return fileResponse(
+        machine,
+        query.path,
+        query.raw === '1',
+        request.signal,
+      );
     }
     const [files, status] = await Promise.all([
       listMachineFiles(machine, request.signal),
       machineGitStatus(machine, request.signal),
     ]);
-    return Response.json(
-      { available: true, files, status },
-      { headers: noStore },
-    );
+    return privateJson({ available: true, files, status });
   },
 );
 
-export const PUT = route(
-  async (request, { params }: RouteContext<'/api/projects/[id]/files'>) => {
-    const project = await requireProject(request, (await params).id);
-    if (project.machineState !== 'RUNNING') {
-      throw new HttpError(409, 'The machine is asleep. Wake it to save.');
+export const PUT = projectRoute(async (request, project) => {
+  if (project.machineState !== 'RUNNING') {
+    throw new HttpError(409, 'The machine is asleep. Wake it to save.');
+  }
+  const { path, content, revision } = await parseJson(request, saveSchema);
+  try {
+    const saved = await writeMachineFile(
+      project.id,
+      WORKSPACE + '/' + path,
+      content,
+      request.signal,
+      revision,
+    );
+    after(() => backupWorkspace(project.id));
+    return privateJson({ revision: saved.revision });
+  } catch (error) {
+    if (error instanceof FileConflict) {
+      throw new HttpError(409, error.message);
     }
-    const { path, content, revision } = await parseJson(request, saveSchema);
-    try {
-      const saved = await writeMachineFile(
-        project.id,
-        WORKSPACE + '/' + path,
-        content,
-        request.signal,
-        revision,
-      );
-      after(() => backupWorkspace(project.id));
-      return Response.json({ revision: saved.revision });
-    } catch (error) {
-      if (error instanceof FileConflict) {
-        throw new HttpError(409, error.message);
-      }
-      throw error;
-    }
-  },
-);
+    throw error;
+  }
+});

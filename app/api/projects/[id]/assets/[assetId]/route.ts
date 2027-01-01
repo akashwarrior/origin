@@ -1,6 +1,5 @@
-import { HttpError, route } from '@/lib/http.server';
+import { HttpError, requireUserId, route } from '@/lib/http.server';
 import prisma from '@/lib/prisma';
-import { requireProject } from '@/lib/projects/access.server';
 import { discardProjectUpload } from '@/lib/projects/uploads.server';
 
 export const DELETE = route(
@@ -9,11 +8,12 @@ export const DELETE = route(
     { params }: RouteContext<'/api/projects/[id]/assets/[assetId]'>,
   ) => {
     const { id, assetId } = await params;
-    const project = await requireProject(request, id);
+    const userId = await requireUserId(request);
     const asset = await prisma.asset.findFirst({
       where: {
         id: assetId,
-        projectId: project.id,
+        projectId: id,
+        project: { userId },
         claimedAt: null,
         status: { not: 'DELETING' },
       },

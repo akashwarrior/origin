@@ -2,10 +2,9 @@ import { auth } from '@/lib/auth';
 import { route } from '@/lib/http.server';
 import { authorizePreview, isPreviewId } from '@/lib/preview/access';
 import { previewStore } from '@/lib/preview/redis';
-import { previewTiming } from '@/lib/preview/timing.server';
 import { previewConfig } from '@/lib/preview/target';
+import { previewTiming } from '@/lib/preview/timing.server';
 import { getOwnedProject } from '@/lib/projects/access.server';
-import { usesDaytona } from '@/lib/sessions/machine-runtime';
 
 const headers = {
   'Cache-Control': 'private, no-store',
@@ -38,19 +37,9 @@ export const GET = route(
       config,
       id,
       session.session.id,
-      async ({ projectId, port }) => {
+      async ({ projectId }) => {
         const project = await getOwnedProject(projectId, session.user.id);
-        if (project?.machineState !== 'RUNNING') {
-          return false;
-        }
-        // Daytona routes the requested port directly. Only local Docker needs discovery here.
-        if (usesDaytona) {
-          return true;
-        }
-        const { listActivePorts } =
-          await import('@/lib/sessions/machine.server');
-        const ports = await listActivePorts(projectId, request.signal);
-        return ports.some(entry => entry.port === port);
+        return project?.machineState === 'RUNNING';
       },
     );
     if (!grant) {

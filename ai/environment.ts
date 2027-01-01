@@ -165,7 +165,6 @@ export type BrowserScreenshot = {
 /** A server listening on the session's machine. */
 export type ActivePort = {
   port: number;
-  process?: string;
   /** URL inside the machine/browser (`http://localhost:<port>`). */
   url: string;
   /** Owner-only URL when the external preview service is configured. */

@@ -1,13 +1,16 @@
 import { request } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { workspaceController } from '../sessions/controller';
-import { machineName } from '../sessions/machine-runtime';
-import prisma from '../prisma';
+
+import prisma from '@/lib/prisma';
+import { workspaceController } from '@/lib/sessions/controller';
+import { machineName } from '@/lib/sessions/machine-runtime';
+
+import type { PreviewDependencies } from './access';
+import { createPreviewServer } from './proxy';
 import { previewStore } from './redis';
-import { createPreviewServer, type Dependencies } from './proxy';
 import { previewConfig, type Target } from './target';
 
-export function previewDependencies(): Dependencies {
+export function previewDependencies(): PreviewDependencies {
   return {
     config: previewConfig(),
     store: previewStore,

@@ -8,31 +8,20 @@ import {
   getPreviewUrl,
   listActivePorts,
 } from './machine.server';
-import { machineName } from './machine-runtime';
-import { workspaceJson } from './controller';
-import type { BrowserAction } from './browser-protocol';
-import type { status } from './workspace/browser';
+import { machineName, usesDaytona } from './machine-runtime';
+import {
+  workspaceJson,
+  type WorkspaceInputs,
+  type WorkspaceResult,
+} from './controller';
+import { prepareLocalDesktop } from './docker-machine.server';
+import { ensureDesktop } from './daytona';
+import type { browserTools } from './workspace/browser';
 
 export function getBrowser(projectId: string, signal?: AbortSignal) {
-  return workspaceJson<ReturnType<typeof status>>(
-    machineName(projectId),
-    'status',
-    {},
-    signal,
-  ).catch(() => null);
-}
-
-export async function handleUserBrowserAction(
-  projectId: string,
-  action: BrowserAction,
-  signal?: AbortSignal,
-) {
-  const machine = await ensureMachine(projectId, signal);
-  return workspaceJson(machine.name, 'action', action, signal);
-}
-
-export async function closeProjectBrowser(projectId: string) {
-  await workspaceJson(machineName(projectId), 'close', {});
+  return workspaceJson(machineName(projectId), 'status', {}, signal).catch(
+    () => null,
+  );
 }
 
 function resolveExternalPreviewUrl(
@@ -83,18 +72,18 @@ async function saveScreenshot(projectId: string, shot: BrowserScreenshot) {
 }
 
 export function sessionBrowserHost(projectId: string): BrowserHost {
-  async function call<K extends keyof BrowserHost>(
+  async function call<K extends keyof typeof browserTools>(
     tool: K,
-    body: unknown,
+    body: WorkspaceInputs[K],
     signal?: AbortSignal,
-  ): Promise<Awaited<ReturnType<BrowserHost[K]>>> {
+  ): Promise<WorkspaceResult<K>> {
     const machine = await ensureMachine(projectId, signal);
-    return workspaceJson<Awaited<ReturnType<BrowserHost[K]>>>(
-      machine.name,
-      tool,
-      body,
-      signal,
-    );
+    if (usesDaytona) {
+      await ensureDesktop(machine.name);
+    } else {
+      await prepareLocalDesktop(machine.name);
+    }
+    return workspaceJson(machine.name, tool, body, signal);
   }
   return {
     async open(url, signal) {
@@ -110,12 +99,16 @@ export function sessionBrowserHost(projectId: string): BrowserHost {
         (port
           ? `http://localhost:${port}`
           : (await listActivePorts(projectId, signal))[0]?.url);
-      const state = await call('preview', { url: target, title }, signal);
-      return {
-        url: state.url,
-        title: state.title,
-        ...resolveExternalPreviewUrl(projectId, state.url),
-      };
+      if (!target) {
+        throw new Error(
+          'No active web server found. Start a server or pass a port or url.',
+        );
+      }
+      const preview = resolveExternalPreviewUrl(projectId, target);
+      if (!preview.previewUrl) {
+        throw new Error('Use a workspace app URL or port for preview.');
+      }
+      return { url: target, title: title?.trim() || 'Preview', ...preview };
     },
     snapshot: signal => call('snapshot', {}, signal),
     async screenshot({ signal, ...options } = {}) {
@@ -143,6 +136,8 @@ export function sessionBrowserHost(projectId: string): BrowserHost {
         title: current?.title ?? '',
       };
     },
-    close: () => closeProjectBrowser(projectId),
+    async close() {
+      await workspaceJson(machineName(projectId), 'close', {});
+    },
   };
 }

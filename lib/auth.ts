@@ -7,6 +7,7 @@ import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { cache } from 'react';
 
+import { BRAND } from '@/lib/brand';
 import { emailPasswordOptions } from '@/lib/password-reset.server';
 import prisma from '@/lib/prisma';
 
@@ -33,6 +34,7 @@ export const socialProviders = (
 export const auth = betterAuth<BetterAuthOptions>({
   secret: process.env.BETTER_AUTH_SECRET,
   baseURL: process.env.BETTER_AUTH_URL || 'http://localhost:3000',
+  advanced: { cookiePrefix: BRAND.slug },
   database: prismaAdapter(prisma, { provider: 'postgresql' }),
   emailAndPassword: emailPasswordOptions(),
   socialProviders: providers,

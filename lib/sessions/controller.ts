@@ -3,28 +3,59 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { exec } from './container';
-import { forgetToolbox, openDaytonaController } from './daytona';
-import { docker } from './docker';
+import { daytonaToolbox, forgetToolbox, signedPort } from './daytona';
+import {
+  CONTROL_PORT,
+  execSandbox,
+  localSandbox,
+} from './docker-machine.server';
 import { playwrightPackage } from './machine-image';
 import { usesDaytona, workspaceCache } from './machine-runtime';
+import type { status, browserTools } from './workspace/browser';
 
-export const CONTROL_PORT = 39001;
-type Controller = { origin: string; headers: Record<string, string> };
+export interface WorkspaceInputs {
+  ready: { version: string };
+  status: Record<string, never>;
+  open: { url: string };
+  console: Record<string, never>;
+  snapshot: Record<string, never>;
+  screenshot: { url?: string; fullPage?: boolean };
+  run: {
+    script: string;
+    options: { screenshot?: boolean; fullPage?: boolean };
+  };
+  close: Record<string, never>;
+}
+
+type WorkspaceMethods = typeof browserTools & {
+  status: typeof status;
+};
+
+export type WorkspaceResult<K extends keyof WorkspaceMethods> = Awaited<
+  ReturnType<WorkspaceMethods[K]>
+>;
+
+const MISSING_BROWSER_TOOLS = 78;
+
+interface Controller {
+  origin: string;
+  headers: Record<string, string>;
+}
 const connections = workspaceCache<Controller>(240_000);
 
 // Node runs these files inside the workspace. Only the source payload is shared across sessions.
 function workspaceSource() {
   const files = ['server.ts', 'browser.ts', 'process.ts'];
-  if (!usesDaytona) {
-    files.push('terminals.ts');
-  }
   return [
     usesDaytona
-      ? `export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-   export PATH="$HOME/.local/bin:$PATH"
+      ? `export PATH="$HOME/.local/bin:$PATH"
    export NODE_PATH="$HOME/.local/lib/node_modules"
-   export ORIGIN_PLAYWRIGHT="${playwrightPackage}"`
+   test -f "$NODE_PATH/playwright-core/package.json" || exit ${MISSING_BROWSER_TOOLS}
+   command -v chromium chromium-browser google-chrome >/dev/null || exit ${MISSING_BROWSER_TOOLS}
+   node -e 'process.exit(process.features.typescript ? 0 : 1)' 2>/dev/null || exit ${MISSING_BROWSER_TOOLS}`
       : '',
+    'dir=$(mktemp -d)',
+    'cd "$dir"',
     ...files.map(name => {
       const data = gzipSync(
         readFileSync(join(process.cwd(), 'lib/sessions/workspace', name)),
@@ -48,8 +79,6 @@ mkdir -p /tmp/agent
    curl -fsS --max-time 1 -H 'x-origin-control: ${key}' -d '{"version":"${version}"}' http://127.0.0.1:${CONTROL_PORT}/ready >/dev/null 2>&1
  }
  if ! ready; then
-   dir=$(mktemp -d)
-   cd "$dir"
    ${source}
    ln -s "$NODE_PATH" "$dir/node_modules"
    ORIGIN_CONTROL=${key} setsid node "$dir/server.ts" ${CONTROL_PORT} ${version} ${usesDaytona ? '' : '--docker'} 9>&- >/tmp/agent/controller.log 2>&1 </dev/null &
@@ -80,21 +109,31 @@ async function connect(name: string): Promise<Controller> {
   };
   const command = bootstrap(key);
   if (usesDaytona) {
-    return {
-      origin: await openDaytonaController(name, CONTROL_PORT, command),
-      headers,
-    };
+    const toolbox = await daytonaToolbox(name);
+    const [started, origin] = await Promise.all([
+      toolbox.execute(command, 60),
+      signedPort(toolbox.sandbox, CONTROL_PORT),
+    ]);
+    if (started.exitCode === MISSING_BROWSER_TOOLS) {
+      throw new Error(
+        `The browser needs Node.js 24+, Chromium and ${playwrightPackage}. Install missing tools only. For Playwright use npm install -g --prefix "$HOME/.local" ${playwrightPackage}, then retry.`,
+      );
+    }
+    if (started.exitCode !== 0) {
+      throw new Error('Could not start the workspace controller.');
+    }
+    return { origin, headers };
   }
-  const mapping = await docker(['port', name, CONTROL_PORT + '/tcp'], {
-    timeoutMs: 5000,
-  });
-  const port = /^127\.0\.0\.1:(\d+)$/m.exec(mapping.stdout)?.[1];
+  const [mapping, result] = await Promise.all([
+    localSandbox(name).then(sandbox => sandbox.port(CONTROL_PORT)),
+    execSandbox(name, command, { timeoutMs: 20_000 }),
+  ]);
+  const port = mapping.bindings.find(
+    binding => binding.hostIp === '127.0.0.1',
+  )?.hostPort;
   if (!port) {
     throw new Error('The local workspace has no control port.');
   }
-  const result = await docker(['exec', name, 'bash', '-c', command], {
-    timeoutMs: 20000,
-  });
   if (result.exitCode) {
     throw new Error('Could not start the workspace controller.');
   }
@@ -110,15 +149,31 @@ export function workspaceController(name: string) {
   return connections.get(name, () => connect(name));
 }
 
-export async function workspaceRequest(
+export async function workspaceJson<K extends keyof WorkspaceMethods>(
   name: string,
-  path: string,
-  body: unknown,
+  path: K,
+  body: WorkspaceInputs[K],
   signal?: AbortSignal,
-) {
+): Promise<WorkspaceResult<K>> {
+  // Reading browser state must not launch the controller.
+  if (path === 'status') {
+    const { exitCode, stdout } = await exec(
+      { name, workspace: '/', remote: usesDaytona },
+      `curl -fsS --max-time 2 -H 'x-origin-control: ${controlKey(name)}' -d '{}' http://127.0.0.1:${CONTROL_PORT}/${path}`,
+      { timeoutMs: 3000, signal },
+    );
+    if (exitCode === 7) {
+      return null as WorkspaceResult<K>;
+    }
+    if (exitCode !== 0) {
+      throw new Error('Could not read workspace status.');
+    }
+    return JSON.parse(stdout);
+  }
   const { origin, headers } = await workspaceController(name);
+  let response;
   try {
-    const result = await fetch(origin + '/' + path, {
+    response = await fetch(origin + '/' + path, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -126,42 +181,14 @@ export async function workspaceRequest(
       cache: 'no-store',
       signal,
     });
-    if (result.status === 404 || result.status === 409) {
-      return result;
-    }
-    if (!result.ok) {
+    if (!response.ok && response.status !== 404 && response.status !== 409) {
       throw new Error();
     }
-    return result;
   } catch {
     signal?.throwIfAborted();
     forgetController(name);
     throw new Error('Lost connection to the workspace.');
   }
-}
-
-export async function workspaceJson<T>(
-  name: string,
-  path: string,
-  body: unknown,
-  signal?: AbortSignal,
-): Promise<T> {
-  // Listing shells or reading browser state must not launch the controller.
-  if (path === 'status' || path === 'terminals') {
-    const { exitCode, stdout } = await exec(
-      { name, workspace: '/', remote: usesDaytona },
-      `curl -fsS --max-time 2 -H 'x-origin-control: ${controlKey(name)}' -d '{}' http://127.0.0.1:${CONTROL_PORT}/${path}`,
-      { timeoutMs: 3000, signal },
-    );
-    if (exitCode === 7) {
-      return (path === 'status' ? null : []) as T;
-    }
-    if (exitCode !== 0) {
-      throw new Error('Could not read workspace status.');
-    }
-    return JSON.parse(stdout);
-  }
-  const response = await workspaceRequest(name, path, body, signal);
   if (!response.ok) {
     throw new Error(
       response.status === 404

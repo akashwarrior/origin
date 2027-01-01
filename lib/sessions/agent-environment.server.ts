@@ -18,6 +18,7 @@ import { saveProjectAsset } from '@/lib/projects/uploads.server';
 import { getAssetObjectBytes } from '@/lib/storage';
 import { deleteMemoryNote, notesFor, saveMemoryNote } from './memory.server';
 import {
+  exec,
   readFile,
   readFileBytes,
   startBackground,
@@ -28,7 +29,6 @@ import { publishBranch, repositoryUrl } from './git.server';
 import { withSessionLink } from './pr-body';
 import {
   ensureMachine,
-  inspectMachine,
   runOnMachine,
   WORKSPACE,
   writeMachineFile,
@@ -52,7 +52,11 @@ export function sessionEnvironment(
       startBackground(await ensureMachine(projectId), name, command, options),
     stopBackground: async name =>
       stopBackground(await ensureMachine(projectId), name),
-    inspect: (script, options) => inspectMachine(projectId, script, options),
+    inspect: async (script, options) =>
+      exec(await ensureMachine(projectId, options?.signal), script, {
+        ...options,
+        timeoutMs: 30_000,
+      }),
     readFile: async (path, signal) =>
       readFile(await ensureMachine(projectId, signal), path, signal),
     readFileBytes: async (path, limit, signal) =>
@@ -148,7 +152,7 @@ export function sessionEnvironment(
         }),
       async read(id) {
         const { objectKey } = await prisma.asset.findFirstOrThrow({
-          where: { projectId, id },
+          where: { projectId, id, status: AssetStatus.READY },
           select: { objectKey: true },
         });
         return getAssetObjectBytes(objectKey);

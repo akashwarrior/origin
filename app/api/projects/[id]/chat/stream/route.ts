@@ -13,7 +13,7 @@ export const GET = route(
     request,
     { params }: RouteContext<'/api/projects/[id]/chat/stream'>,
   ) => {
-    const project = await requireProject(request, (await params).id);
+    const { project } = await requireProject(request, (await params).id);
     const thread = await requireThread(project.id, threadParam(request));
     const run = await getActiveChatRunId(thread.id);
     if (!run) {

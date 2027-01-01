@@ -38,9 +38,15 @@ importers:
       '@daytona/sdk':
         specifier: ^2.22.0
         version: 2.22.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
+      '@docker/sandbox-sdk':
+        specifier: 0.1.2
+        version: 0.1.2
       '@lezer/highlight':
         specifier: 1.2.1
         version: 1.2.1
+      '@novnc/novnc':
+        specifier: 1.7.0
+        version: 1.7.0
       '@pierre/diffs':
         specifier: 1.2.12
         version: 1.2.12(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -159,6 +165,9 @@ importers:
       '@types/node':
         specifier: ^20.19.43
         version: 20.19.43
+      '@types/novnc__novnc':
+        specifier: 1.7.0
+        version: 1.7.0
       '@types/react':
         specifier: 19.2.18
         version: 19.2.18
@@ -714,6 +723,10 @@ packages:
 
   '@daytona/toolbox-api-client@0.244.0':
     resolution: {integrity: sha512-GgIFrJSVVbcGh+VtkY64oBynAv9FuYyT62N0+zJGIBaAJSXxnWILE0AegTWoK+sD554Q3yfcOIwrVaspuKzRaQ==}
+
+  '@docker/sandbox-sdk@0.1.2':
+    resolution: {integrity: sha512-PKsUy0zhJuV6BFWPcvz1Bp2DEBz1wGuIZbaVw5DdjaFaz8mV34vFlqta08VrW9dcOXH8l5wdcd6xRuHcqAWmvQ==}
+    engines: {node: '>=20.0.0'}
 
   '@dotenvx/dotenvx@1.75.1':
     resolution: {integrity: sha512-/BITOC9dmS/edY2zQwZNicQ059O6RKabtQfyEafV0nGtfYRNHYy1DIPiYVcov40+tob9hfmBnbR963dS+EQ1DQ==}
@@ -1329,6 +1342,9 @@ packages:
   '@nolyfill/is-core-module@1.0.39':
     resolution: {integrity: sha512-nn5ozdjYQpUCZlWGuxcJY/KpxkWQs4DcbMCmKojjyrYDEAGy4Ce19NN4v5MduafTwJlbKc99UA8YhSVqq9yPZA==}
     engines: {node: '>=12.4.0'}
+
+  '@novnc/novnc@1.7.0':
+    resolution: {integrity: sha512-ucEJOx4T2avIRCleodk7YobZj5O2Ga2AeLfQ69A/yjG9HHba2+PDgwSkN3FttrmG+70ZGx21sElNFouK13RzyA==}
 
   '@opentelemetry/api-config@0.302.0':
     resolution: {integrity: sha512-IJboc3K8crc3KMNmDA4Q3G1KYsVwWU9qma+RjEORA8o0KQ17DnC6ARilFBEFEY+ur4IG6cFqJ5YgTkDRWgw85Q==}
@@ -2337,6 +2353,9 @@ packages:
 
   '@types/node@20.19.43':
     resolution: {integrity: sha512-6oYBAi5ikg4Pl+kGsoYtawUMBT2zZMCvPNF7pVLnHZfd1zf38DRiWn/gT01RYCdUqkv7Fhr+C9ot4/tb+2sVvA==}
+
+  '@types/novnc__novnc@1.7.0':
+    resolution: {integrity: sha512-AvKDMuBFo+yBRIWIjSnTvrSPdTn6VeGuq1QEAepF9BqbQkLE+y/ltgRTiB/Gk2RRm3T+xikh0OKqhvYQIUh84A==}
 
   '@types/pg@8.23.1':
     resolution: {integrity: sha512-fKVHpikPdg4GKks3JuLEhvwSyvwzF23hnabPy6DD8ljVbC7+6J5dQzdv4arV6jqq57djnMgs1HKBxX4P8aBI3A==}
@@ -6819,6 +6838,13 @@ snapshots:
       - debug
       - supports-color
 
+  '@docker/sandbox-sdk@0.1.2':
+    dependencies:
+      ws: 8.23.4
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+
   '@dotenvx/dotenvx@1.75.1':
     dependencies:
       '@dotenvx/primitives': 0.8.0
@@ -7337,6 +7363,8 @@ snapshots:
       fastq: 1.20.3
 
   '@nolyfill/is-core-module@1.0.39': {}
+
+  '@novnc/novnc@1.7.0': {}
 
   '@opentelemetry/api-config@0.302.0': {}
 
@@ -8324,6 +8352,8 @@ snapshots:
   '@types/node@20.19.43':
     dependencies:
       undici-types: 6.21.0
+
+  '@types/novnc__novnc@1.7.0': {}
 
   '@types/pg@8.23.1':
     dependencies:

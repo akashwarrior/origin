@@ -13,7 +13,7 @@ import {
 
 const ledger = vi.hoisted(() => ({
   aggregate: vi.fn(async () => ({ _sum: { costUsd: 5 } })),
-  findMany: async () => [{ projectId: 'one' }, { projectId: 'pr:two' }],
+  groupBy: vi.fn(async () => [{ projectId: 'one' }]),
   upsert: vi.fn(),
 }));
 const machines = vi.hoisted(() => ({
@@ -82,6 +82,14 @@ it("applies the same combined total to settings and spending checks, excluding o
     daytonaCostUsd: 45,
     costUsd: 50,
     sessions: 1,
+  });
+  expect(ledger.groupBy).toHaveBeenCalledWith({
+    by: ['projectId'],
+    where: {
+      userId: 'user',
+      createdAt: { gte: expect.any(Date) },
+      NOT: { projectId: { startsWith: 'pr:' } },
+    },
   });
   expect(machines.findMany).toHaveBeenCalledWith(
     expect.objectContaining({ where: { userId: 'user' } }),

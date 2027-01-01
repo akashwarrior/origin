@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { SandboxError } from '@docker/sandbox-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import {
@@ -29,7 +30,7 @@ import {
   stopBackground,
   writeFile,
 } from './container';
-import { docker } from './docker';
+import { execSandbox } from './docker-machine.server';
 import { reserveMachine } from './limits.server';
 import { describeWorkspace } from './session-context.server';
 import { machineName } from './machine-runtime';
@@ -43,6 +44,16 @@ import {
   sleepMachine,
 } from './machine.server';
 
+const localProject = vi.hoisted(() =>
+  vi.fn(() => ({
+    cpus: 8,
+    memoryGb: 16,
+    machineState: 'NONE',
+    sandboxId: null,
+    repository: 'acme/app',
+    branch: 'main',
+  })),
+);
 const updateProject = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('./limits.server', () => ({ reserveMachine: vi.fn() }));
 vi.mock('server-only', () => ({}));
@@ -51,19 +62,43 @@ vi.mock('@/lib/prisma', () => ({
   default: {
     project: {
       update: updateProject,
-      findUniqueOrThrow: async () => ({
-        cpus: 8,
-        memoryGb: 16,
-        repository: 'acme/app',
-        branch: 'main',
-      }),
+      findUniqueOrThrow: localProject,
     },
   },
 }));
-vi.mock('./docker', async original => ({
-  ...(await original<typeof import('./docker')>()),
-  docker: vi.fn(),
+const sdk = vi.hoisted(() => ({
+  create: vi.fn(),
+  getByDisplayName: vi.fn(),
+  start: vi.fn(),
+  stop: vi.fn(),
+  delete: vi.fn(),
+  createPort: vi.fn(),
 }));
+vi.mock('@docker/sandbox-sdk', async original => ({
+  ...(await original<typeof import('@docker/sandbox-sdk')>()),
+  Client: { local: () => ({ sandboxes: sdk }) },
+}));
+vi.mock('./machine-image', async original => ({
+  ...(await original<typeof import('./machine-image')>()),
+  sandboxTools: () => '/dev/null',
+}));
+vi.mock('./docker-machine.server', async original => ({
+  ...(await original<typeof import('./docker-machine.server')>()),
+  execSandbox: vi.fn(),
+}));
+
+function sandbox(name: string, status = 'running') {
+  return {
+    info: () => ({ status, environment: { ORIGIN_SESSION: name } }),
+    command: () => ({ run: vi.fn() }),
+    start: sdk.start,
+    stop: sdk.stop,
+    delete: sdk.delete,
+    createPort: sdk.createPort,
+  };
+}
+
+const missing = new SandboxError('Missing sandbox', { code: 'not_found' });
 
 let workspace: string;
 const project = 'test-only';
@@ -85,13 +120,8 @@ const success = {
 // Run the actual file and diff scripts against a throwaway checkout. No Docker daemon or network.
 beforeEach(() => {
   workspace = mkdtempSync(join(tmpdir(), 'origin-test-'));
-  vi.mocked(docker).mockImplementation(async (args, options) => {
-    if (args[0] === 'inspect') {
-      return { ...success, stdout: 'true' };
-    }
-    if (args[0] !== 'exec') {
-      throw new Error('Unexpected Docker invocation');
-    }
+  sdk.getByDisplayName.mockImplementation(async name => sandbox(name));
+  vi.mocked(execSandbox).mockImplementation(async (_, script, options) => {
     const input = join(workspace, '.stdin');
     if (options?.stdin !== undefined) {
       writeFileSync(input, options.stdin);
@@ -99,12 +129,12 @@ beforeEach(() => {
     const fd = options?.stdin !== undefined ? openSync(input, 'r') : undefined;
     const result = spawnSync(
       'bash',
-      ['-c', args.at(-1)!.replaceAll('/workspace/', workspace + '/')],
+      ['-c', script.replaceAll('/workspace/', workspace + '/')],
       {
         cwd: workspace,
+        maxBuffer: 3 * 1024 * 1024,
         timeout: 5_000,
         stdio: [fd ?? 'ignore', 'pipe', 'pipe'],
-        encoding: 'utf8',
         env: { ...process.env, ...options?.env },
       },
     );
@@ -114,52 +144,50 @@ beforeEach(() => {
     if (result.error) {
       throw result.error;
     }
+    options?.stdout?.write(result.stdout);
     return {
       ...success,
-      stdout: result.stdout,
-      stderr: result.stderr,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
       exitCode: result.status ?? 1,
     };
   });
 });
 
 afterEach(async () => {
-  vi.mocked(docker).mockResolvedValue(success);
+  sdk.getByDisplayName.mockRejectedValue(missing);
   await removeMachine(project);
   rmSync(workspace, { recursive: true, force: true });
   vi.resetAllMocks();
 });
 
-it('starts a size-limited local session with its own Docker storage', async () => {
-  vi.mocked(docker).mockImplementation(async ([command]) => {
-    if (command === 'inspect') {
-      return { ...success, exitCode: 1, stderr: 'No such container' };
-    }
-    if (command === 'info') {
-      return { ...success, stdout: '16 34359738368' };
-    }
-    return success;
+it('does not silently replace a missing workspace when waking a session', async () => {
+  sdk.getByDisplayName.mockRejectedValueOnce(missing);
+  localProject.mockReturnValueOnce({
+    ...localProject(),
+    machineState: 'SLEEPING',
   });
-  await ensureMachine(project);
-  const args = vi
-    .mocked(docker)
-    .mock.calls.find(([args]) => args[0] === 'run')![0];
-  expect(args[args.indexOf('--cpus') + 1]).toBe('4');
-  expect(args[args.indexOf('--memory') + 1]).toBe('8g');
-  expect(args).toContain('--privileged');
-  expect(args).toContain(
-    `type=volume,source=agent-docker-${project},target=/var/lib/docker`,
-  );
-  expect(args.join(' ')).not.toContain('docker.sock');
-  expect(args.join(' ')).not.toContain('GH_TOKEN');
-  expect(vi.mocked(docker).mock.calls.map(([args]) => args[0])).not.toContain(
-    'exec',
-  );
+  await expect(ensureMachine(project)).rejects.toThrow('sandbox is missing');
+  expect(reserveMachine).not.toHaveBeenCalled();
+  expect(sdk.create).not.toHaveBeenCalled();
+});
+
+it('isolates new sessions and cleans up when the controller port cannot be published', async () => {
+  sdk.getByDisplayName.mockRejectedValueOnce(missing);
+  sdk.create.mockResolvedValueOnce(sandbox(machine.name));
+  sdk.createPort.mockRejectedValueOnce(new Error('port unavailable'));
+  await expect(ensureMachine(project)).rejects.toThrow('port unavailable');
+  const [request] = sdk.create.mock.calls[0];
+  expect(request.automaticBinding).toBe(false);
+  expect(request.resources.cpus).toBeLessThanOrEqual(4);
+  expect(request.resources.memoryMib).toBeLessThanOrEqual(8192);
+  expect(request.storageMounts).toBeUndefined();
+  expect(sdk.delete).toHaveBeenCalledOnce();
 });
 
 it('keeps machine reads and idle sleep separate from the session activity timestamp', async () => {
   await machineDiff((await runningMachine(project))!);
-  vi.mocked(docker).mockResolvedValueOnce({ ...success, stdout: 'false' });
+  sdk.getByDisplayName.mockResolvedValueOnce(sandbox(machine.name, 'stopped'));
   await sleepMachine(project);
   expect(updateProject.mock.calls).toEqual([
     [
@@ -175,19 +203,18 @@ it('keeps machine reads and idle sleep separate from the session activity timest
   ]);
 });
 
-it('distinguishes inactive containers from inspection failures while reclaiming quota', async () => {
-  vi.mocked(docker).mockImplementation(async args => {
-    const name = args.at(-1);
+it('distinguishes inactive sandboxes from inspection failures while reclaiming quota', async () => {
+  sdk.getByDisplayName.mockImplementation(async name => {
     if (name === machineName('gone')) {
-      return { ...success, exitCode: 1, stderr: 'No such container' };
+      throw missing;
     }
     if (name === machineName('unavailable')) {
-      return { ...success, exitCode: 1, stderr: 'daemon unavailable' };
+      throw new Error('daemon unavailable');
     }
-    if (name === machineName('invalid')) {
-      return success;
-    }
-    return { ...success, stdout: 'false' };
+    return sandbox(
+      name,
+      name === machineName('invalid') ? 'failed' : 'stopped',
+    );
   });
   vi.mocked(reserveMachine).mockImplementationOnce(async (_, inspect) => {
     expect(await inspect(project)).toBeNull();
@@ -195,7 +222,7 @@ it('distinguishes inactive containers from inspection failures while reclaiming 
     expect(await inspect('gone')).toBe('MISSING');
     await expect(inspect('unavailable')).rejects.toThrow('daemon unavailable');
     await expect(inspect('invalid')).rejects.toThrow(
-      'Unexpected Docker machine state',
+      'Docker sandbox is failed',
     );
   });
   await ensureMachine(project);
@@ -253,19 +280,9 @@ it('lists changed paths independently from a multi-megabyte patch and bounds eac
 });
 
 it('reports Docker failures and tolerates missing resources on a retry', async () => {
-  vi.mocked(docker).mockResolvedValueOnce({
-    ...success,
-    exitCode: 1,
-    stderr: 'daemon busy',
-  });
+  sdk.getByDisplayName.mockRejectedValueOnce(new Error('daemon busy'));
   await expect(removeMachine(project)).rejects.toThrow('daemon busy');
-  vi.mocked(docker)
-    .mockResolvedValueOnce({
-      ...success,
-      exitCode: 1,
-      stderr: 'No such container',
-    })
-    .mockResolvedValue(success);
+  sdk.getByDisplayName.mockRejectedValueOnce(missing);
   await expect(removeMachine(project)).resolves.toBeUndefined();
 });
 
@@ -282,14 +299,10 @@ it('preserves the exit status and cleans up the shell PID in one execution', asy
     output: 'failure\n',
     timedOut: false,
   });
-  const commands = vi
-    .mocked(docker)
-    .mock.calls.filter(([args]) => args[0] === 'exec');
+  const commands = vi.mocked(execSandbox).mock.calls;
   expect(commands).toHaveLength(1);
-  expect(commands[0][1]?.env?.AGENT_CMD).toBe(command);
-  const pidFile = commands[0][0]
-    .at(-1)
-    ?.match(/\/tmp\/agent\/cmd-[\w-]+\.pid/)?.[0];
+  expect(commands[0][2]?.env?.AGENT_CMD).toBe(command);
+  const pidFile = commands[0][1].match(/\/tmp\/agent\/cmd-[\w-]+\.pid/)?.[0];
   expect(pidFile).toBeDefined();
   expect(() => statSync(pidFile!)).toThrow(/ENOENT/);
 });
@@ -315,13 +328,18 @@ it('keeps literal Git filenames and consumes the source path of a rename', async
   });
 });
 
-it('checks the size of the symlink target before encoding a preview', async () => {
+it('reads binary files exactly up to the byte limit, including through symlinks', async () => {
   const target = join(workspace, 'large');
-  writeFileSync(target, '');
-  truncateSync(target, 16 * 1024 * 1024);
   const link = join(workspace, 'link');
   symlinkSync(target, link);
-  await expect(readFileBytes(machine, link, 15 * 1024 * 1024)).rejects.toThrow(
+  const bytes = Buffer.alloc(2 * 1024 * 1024 + 1);
+  bytes.set([0, 255, 128, 42], bytes.length - 4);
+  writeFileSync(target, bytes);
+  expect((await readFileBytes(machine, link, bytes.length)).equals(bytes)).toBe(
+    true,
+  );
+  truncateSync(target, 16 * 1024 * 1024);
+  await expect(readFileBytes(machine, link, bytes.length)).rejects.toThrow(
     'File exceeds',
   );
 });
@@ -335,33 +353,34 @@ it('bounds shell work by the remaining worker time and refuses a late command', 
     Date.now() + 45_000,
   );
   expect(result.output).toBe('ready\n');
-  const commands = () =>
-    vi.mocked(docker).mock.calls.filter(([args]) => args[0] === 'exec');
-  const timeoutMs = commands()[0][1]?.timeoutMs;
+  const commands = vi.mocked(execSandbox).mock.calls;
+  const timeoutMs = commands[0][2]?.timeoutMs;
   expect(timeoutMs).toBeGreaterThan(0);
   expect(timeoutMs).toBeLessThanOrEqual(30_000);
   await expect(
     runOnMachine(project, 'echo late', options, Date.now() + 1000),
   ).rejects.toThrow('Too little time');
-  expect(commands()).toHaveLength(1);
+  expect(commands).toHaveLength(1);
 });
 
-it('never wakes a stopped container for a read even if the session still says running', async () => {
-  vi.mocked(docker).mockResolvedValueOnce({ ...success, stdout: 'false' });
+it('never wakes a stopped sandbox for a read even if the session still says running', async () => {
+  sdk.getByDisplayName.mockResolvedValueOnce(sandbox(machine.name, 'stopped'));
   expect(await runningMachine(project)).toBeNull();
-  expect(vi.mocked(docker).mock.calls.map(([args]) => args[0])).toEqual([
-    'inspect',
-  ]);
+  expect(sdk.start).not.toHaveBeenCalled();
   expect(reserveMachine).not.toHaveBeenCalled();
 });
 
 it('restarts and stops the named server independently of foreground commands', async () => {
+  const evalMachine = {
+    ...machine,
+    execute: execSandbox.bind(null, machine.name),
+  };
   const name = `dev--${process.pid}-`;
   const pidFile = `/tmp/agent/bg-${name}.pid`;
   const logFile = `/tmp/agent/bg-${name}.log`;
   try {
     const result = await startBackground(
-      machine,
+      evalMachine,
       name,
       'echo listening; exec sleep 30',
       {},
@@ -369,17 +388,22 @@ it('restarts and stops the named server independently of foreground commands', a
     expect(result.output).toContain('listening');
     const pid = Number(readFileSync(pidFile, 'utf8'));
     expect(
-      (await runCommand(machine, 'echo foreground', { timeoutMs: 5000 }))
+      (await runCommand(evalMachine, 'echo foreground', { timeoutMs: 5000 }))
         .output,
     ).toBe('foreground\n');
     expect(() => process.kill(pid, 0)).not.toThrow();
-    await startBackground(machine, name, 'echo restarted; exec sleep 30', {});
+    await startBackground(
+      evalMachine,
+      name,
+      'echo restarted; exec sleep 30',
+      {},
+    );
     expect(readFileSync(logFile, 'utf8')).toBe('restarted\n');
     expect(Number(readFileSync(pidFile, 'utf8'))).not.toBe(pid);
-    await stopBackground(machine, name);
+    await stopBackground(evalMachine, name);
     expect(() => statSync(pidFile)).toThrow(/ENOENT/);
   } finally {
-    await stopBackground(machine, name);
+    await stopBackground(evalMachine, name);
     rmSync(logFile, { force: true });
   }
 });
@@ -417,3 +441,23 @@ it.each([500, 501])(
     expect(result.truncated).toBe(count > 500);
   },
 );
+
+it('keeps a shared boot alive when the first caller cancels', async () => {
+  const inspected = Promise.withResolvers<ReturnType<typeof sandbox>>();
+  sdk.getByDisplayName.mockReturnValueOnce(inspected.promise);
+  const first = new AbortController();
+  const pending = ensureMachine(project, first.signal);
+  const second = ensureMachine(project);
+  first.abort();
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  inspected.resolve(sandbox(machine.name, 'stopped'));
+  await expect(second).resolves.toMatchObject({ name: machine.name });
+  expect(sdk.start).toHaveBeenCalledOnce();
+});
+
+it('does not mark a sleeping machine as failed when its owner is at capacity', async () => {
+  sdk.getByDisplayName.mockResolvedValueOnce(sandbox(machine.name, 'stopped'));
+  vi.mocked(reserveMachine).mockRejectedValueOnce(new Error('no free slot'));
+  await expect(ensureMachine(project)).rejects.toThrow('no free slot');
+  expect(updateProject).not.toHaveBeenCalled();
+});

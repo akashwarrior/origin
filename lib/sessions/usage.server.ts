@@ -2,7 +2,6 @@ import 'server-only';
 import { after } from 'next/server';
 
 import type { Scorecard } from '@/ai/agent';
-import { Prisma } from '@/generated/prisma/client';
 import { HttpError } from '@/lib/http.server';
 import prisma from '@/lib/prisma';
 import { chatStreams } from '@/lib/project-chat/streams.server';
@@ -32,10 +31,13 @@ async function daytonaCost(userId: string, since: Date) {
     where: { userId },
     select: { id: true, organizationId: true },
   });
+  if (!sandboxes.length) {
+    return 0;
+  }
+  const { redis } = await chatStreams();
   const groups = Map.groupBy(sandboxes, sandbox => sandbox.organizationId);
   const costs = await Promise.all(
     Array.from(groups, async ([org, owned]) => {
-      const { redis } = await chatStreams();
       const prices = await daytonaPrices(org, since, redis).catch(() => {
         throw new HttpError(
           503,
@@ -103,7 +105,7 @@ export async function recordUsage(
     outputTokens: card.outputTokens - Number(prior?.outputTokens ?? 0),
     reasoningTokens: card.reasoningTokens - Number(prior?.reasoningTokens ?? 0),
     costUsd: card.costUsd - (prior?.costUsd ?? 0),
-    scorecard: card as unknown as Prisma.InputJsonValue,
+    scorecard: card,
   };
   if (
     prior &&
@@ -155,10 +157,9 @@ export async function monthlyUsage(userId: string): Promise<UsageSummary> {
         costUsd: true,
       },
     }),
-    prisma.usageRecord.findMany({
-      where,
-      distinct: ['projectId'],
-      select: { projectId: true },
+    prisma.usageRecord.groupBy({
+      where: { ...where, NOT: { projectId: { startsWith: 'pr:' } } },
+      by: ['projectId'],
     }),
     daytonaCost(userId, since),
   ]);
@@ -166,8 +167,7 @@ export async function monthlyUsage(userId: string): Promise<UsageSummary> {
   return {
     since: since.toISOString(),
     runs: totals._count,
-    sessions: sessions.filter(({ projectId }) => !projectId.startsWith('pr:'))
-      .length,
+    sessions: sessions.length,
     inputTokens: Number(totals._sum.inputTokens ?? 0),
     cachedInputTokens: Number(totals._sum.cachedInputTokens ?? 0),
     outputTokens: Number(totals._sum.outputTokens ?? 0),

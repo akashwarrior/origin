@@ -5,59 +5,28 @@ import {
   type ServerResponse,
 } from 'node:http';
 import { connect } from 'node:net';
-import {
-  browserTools,
-  ensureBrowser,
-  handleUserBrowserAction,
-  status,
-  subscribeBrowser,
-} from './browser.ts';
+import { json as readJson } from 'node:stream/consumers';
+import { browserTools, status } from './browser.ts';
+import type { WorkspaceInputs } from '../controller';
 
-const shells = process.argv.includes('--docker')
-  ? await import('./terminals.ts')
-  : null;
+type Command = {
+  [K in keyof WorkspaceInputs]: { path: `/${K}`; body: WorkspaceInputs[K] };
+}[keyof WorkspaceInputs];
+
 const secret = process.env.ORIGIN_CONTROL;
 delete process.env.ORIGIN_CONTROL;
 if (!secret) {
   throw new Error('Missing workspace key');
 }
 
-function events(
-  res: ServerResponse,
-  subscribe: (send: (chunk: string) => void) => () => void,
-) {
-  res.writeHead(200, {
-    'content-type': 'text/event-stream',
-    'cache-control': 'no-store, no-transform',
-    'x-accel-buffering': 'no',
-  });
-  res.write('retry: 500\n\n');
-  const unsubscribe = subscribe(chunk => {
-    if (res.writableLength > 2 * 1024 * 1024) {
-      res.destroy();
-    } else {
-      res.write(chunk);
-    }
-  });
-  const heartbeat = setInterval(() => res.write(': keep-alive\n\n'), 15000);
-  // End gracefully before the hosting function times out. EventSource reconnects with its cursor.
-  const rotate = setTimeout(() => res.end(), 240_000);
-  res.once('close', () => {
-    clearTimeout(rotate);
-    clearInterval(heartbeat);
-    unsubscribe();
-  });
-}
-
 async function handle(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== 'POST' || req.headers['x-origin-control'] !== secret) {
     return res.writeHead(403).end();
   }
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(chunk);
-  }
-  const body = JSON.parse(Buffer.concat(chunks).toString());
+  const { path, body } = {
+    path: req.url,
+    body: await readJson(req),
+  } as Command;
   const abort = new AbortController();
   res.once('close', () => abort.abort());
   const signal = abort.signal;
@@ -69,69 +38,17 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       })
       .end(JSON.stringify(value ?? null));
   }
-  switch (req.url) {
+  switch (path) {
     case '/ready':
-      // Defer an upgrade while the user has a live shell or browser.
-      if (
-        body.version !== process.argv[3] &&
-        !status() &&
-        !shells?.listTerminals().length
-      ) {
+      if (body.version !== process.argv[3] && !status()) {
         server.close();
         return res.writeHead(409).end();
       }
       return json(true);
-    case '/terminals':
-      return shells ? json(shells.listTerminals()) : res.writeHead(404).end();
-    case '/create':
-      return shells
-        ? json(shells.createTerminal(body))
-        : res.writeHead(404).end();
-    case '/terminal': {
-      const terminal = shells?.getTerminal(body.id);
-      if (!shells || !terminal) {
-        return res.writeHead(404).end();
-      }
-      if (body.close) {
-        await shells.closeTerminal(terminal);
-      } else if (body.resize) {
-        await shells.resizeTerminal(terminal, body.resize);
-      } else if (body.input !== undefined) {
-        terminal.process.stdin.write(body.input);
-      } else {
-        return events(res, send =>
-          shells.subscribeTerminal(terminal, body.after, event => {
-            if (event.type === 'output') {
-              return send(
-                `id: ${event.sequence}\ndata: ${event.data.toString('base64')}\n\n`,
-              );
-            }
-            send(`event: exit\ndata: ${event.code ?? ''}\n\n`);
-            res.end();
-          }),
-        );
-      }
-      return json(null);
-    }
     case '/status':
       return json(status());
-    case '/action':
-      return json(await handleUserBrowserAction(body));
-    case '/watch': {
-      const session = await ensureBrowser(signal);
-      return events(res, send =>
-        subscribeBrowser(session, body.initialUrl, event => {
-          send(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-          if (event.type === 'closed') {
-            res.end();
-          }
-        }),
-      );
-    }
     case '/open':
       return json(await browserTools.open(body.url, signal));
-    case '/preview':
-      return json(await browserTools.preview(body, signal));
     case '/console':
       return json(await browserTools.console(signal));
     case '/snapshot':
@@ -152,7 +69,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 const server = createServer((req, res) => {
   void handle(req, res).catch(error => {
     if (res.headersSent) {
-      return res.destroy();
+      res.destroy();
+      return;
     }
     res
       .writeHead(409, { 'content-type': 'text/plain' })
@@ -162,11 +80,12 @@ const server = createServer((req, res) => {
 
 // Docker publishes only the control port. CONNECT keeps application traffic separate
 // from the authenticated request, including when the app upgrades to WebSocket.
-if (shells) {
+if (process.argv.includes('--docker')) {
   server.on('connect', (req, socket, head) => {
     const port = Number(/^127\.0\.0\.1:(\d+)$/.exec(req.url ?? '')?.[1]);
     if (req.headers['x-origin-control'] !== secret || !port || port >= 32768) {
-      return socket.destroy();
+      socket.destroy();
+      return;
     }
     const target = connect(port, '127.0.0.1', () => {
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');

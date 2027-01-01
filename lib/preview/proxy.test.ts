@@ -1,13 +1,14 @@
-import { memoryStore } from './test-store';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { Duplex, duplexPair } from 'node:stream';
+
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 
-import { authorizePreview } from './access';
+import { authorizePreview, issuePreview } from './access';
 import { createPreviewServer } from './proxy';
 import { parseTarget, previewConfig, previewOrigin } from './target';
+import { memoryStore } from './test-store';
 
 const config = {
   app: new URL('https://origin.example'),
@@ -51,6 +52,7 @@ function echoServer() {
   return createServer((req, res) => {
     res.setHeader('Set-Cookie', [
       '__Host-origin-preview=stolen',
+      '__Secure-origin.session_token=stolen',
       'bad=1; Domain=originpreview.example',
       'app=test; HttpOnly',
     ]);
@@ -167,14 +169,14 @@ describe('private previews', () => {
       server,
       '/docs/page?q=1',
       result.cookie +
-        '; app=test; __Secure-better-auth.session_token=private; ' +
+        '; app=test; __Secure-origin.session_token=private; origin.session_token=private; ' +
         verifier,
     );
     expect(response.raw).toContain(
       '{"path":"/docs/page?q=1","cookie":"app=test","host":"localhost:3000"}',
     );
     expect(response.cookie).toBe('app=test');
-    expect(response.raw).not.toMatch(/origin-preview|bad=1/);
+    expect(response.raw).not.toMatch(/origin-preview|bad=1|stolen|=private/);
     expect(active).toHaveBeenCalledWith({ target, sessionId: 'auth-session' });
     expect(connect).toHaveBeenCalledWith(target);
   });
@@ -193,6 +195,77 @@ describe('private previews', () => {
     expect(connect.mock.calls.length).toBeLessThanOrEqual(8);
   });
 
+  it('isolates authenticated iframe previews and injects the inspector only in their HTML', async () => {
+    const app = createServer((req, res) => {
+      if (req.url === '/session') {
+        res.writeHead(204, {
+          'Set-Cookie':
+            'sid=abc; HttpOnly; SameSite=Lax; Path=/; Domain=localhost',
+        });
+        return res.end();
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': "img-src 'self'",
+      });
+      res.write('<!doctype html><he');
+      return res.end(`ad></head><body>${req.headers.cookie || ''}</body>`);
+    });
+    const { server, store, grant } = setup(app);
+    const frame = 'Sec-Fetch-Dest: iframe\r\nSec-Fetch-Mode: navigate\r\n';
+    const external = await grant();
+    expect((await visit(server, '/', external, host, frame)).raw).toContain(
+      '401 Unauthorized',
+    );
+    const { location } = await issuePreview(
+      store,
+      config,
+      target,
+      '/docs',
+      'auth-session',
+    );
+    const path = location.slice(url.origin.length);
+    expect((await visit(server, path)).raw).toContain('403 Forbidden');
+    const auth = await visit(server, path, '', host, frame);
+    expect(auth.location).toBe(url.origin + '/docs');
+    expect(auth.raw).toContain('HttpOnly; Secure; SameSite=None; Partitioned');
+    expect((await visit(server, path, '', host, frame)).raw).toContain(
+      '403 Forbidden',
+    );
+    const embedded = await visit(server, '/docs', auth.cookie, host, frame);
+    expect(embedded.raw).toContain(
+      "img-src 'self', frame-ancestors https://origin.example",
+    );
+    expect(embedded.raw).toContain(
+      '<script data-parent="https://origin.example">',
+    );
+    expect(embedded.raw).toContain('<body></body>');
+    const session = await visit(
+      server,
+      '/session',
+      auth.cookie,
+      host,
+      'Sec-Fetch-Mode: cors\r\n',
+    );
+    expect(session.raw).toContain(
+      'sid=abc; HttpOnly; Path=/; Secure; SameSite=None; Partitioned',
+    );
+    const reload = await visit(
+      server,
+      '/docs',
+      auth.cookie + '; ' + session.cookie,
+      host,
+      frame,
+    );
+    expect(reload.raw).toContain('<body>sid=abc</body>');
+    const standalone = await visit(server, '/session', external);
+    expect(standalone.raw).toContain('sid=abc; HttpOnly; SameSite=Lax; Path=/');
+    expect(standalone.raw).not.toMatch(/Partitioned|Domain=/i);
+    const normal = await visit(server, '/docs', external);
+    expect(normal.raw).toContain('x-frame-options: DENY');
+    expect(normal.raw).not.toContain('data-parent');
+  });
+
   it('denies unauthorized users, expired codes, unsafe origins and a revoked login', async () => {
     const { server, store, login, grant, active, connect } = setup();
     const start = await visit(server, '/');
@@ -202,7 +275,7 @@ describe('private previews', () => {
     ).toBeNull();
     const { path, verifier } = await login();
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(Date.now() + 61000);
+    vi.setSystemTime(Date.now() + 61_000);
     expect((await visit(server, path, verifier)).raw).toContain(
       '403 Forbidden',
     );
@@ -221,6 +294,35 @@ describe('private previews', () => {
     active.mockResolvedValue(null);
     expect((await visit(server, '/', cookie)).location).toMatch(/\/preview\//);
     expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('closes a local desktop connection when its login is revoked', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { server, store, active } = setup();
+    const ticket = crypto.randomUUID();
+    const grant = {
+      sessionId: 'auth-session',
+      target: { ...target, port: 5900 },
+    };
+    await store.set('desktop:' + ticket, JSON.stringify(grant), { EX: 30 });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as { port: number };
+    const client = new WebSocket(`ws://127.0.0.1:${port}/desktop/${ticket}`, {
+      origin: config.app.origin,
+      headers: { host: config.domain.host },
+    });
+    onTestFinished(() => {
+      client.terminate();
+      server.close();
+    });
+    await once(client, 'open');
+    expect(await store.get('desktop:' + ticket)).toBeNull();
+    active.mockResolvedValue(null);
+    const closed = once(client, 'close');
+    await vi.advanceTimersByTimeAsync(15_000);
+    await closed;
+    expect(active).toHaveBeenLastCalledWith(grant);
   });
 
   it('authenticates WebSocket upgrades, carries live reload traffic, and rejects cross-origin upgrades', async () => {
@@ -279,7 +381,7 @@ async function hostedSetup(sandbox = createServer()) {
     store: async () => store,
     active,
   });
-  return { serve, grant, active, sandbox, upstream, endpoint };
+  return { serve, grant, active, sandbox, upstream, endpoint, store };
 }
 
 it('forwards hosted live reload directly to the preview port after authentication', async () => {
@@ -314,7 +416,7 @@ it('forwards hosted live reload directly to the preview port after authenticatio
   try {
     await once(client, 'open');
     const reply = once(client, 'message', {
-      signal: AbortSignal.timeout(2000),
+      signal: AbortSignal.timeout(2_000),
     });
     client.send('reload');
     expect(String((await reply)[0])).toBe('/hmr|vite-hmr||reload');
@@ -360,8 +462,10 @@ it('serves Vercel preview requests with the same owner grant and strips platform
 });
 
 it('shares an in-flight login check across preview assets but checks again after logout', async () => {
-  const { serve, grant, active, endpoint } = await hostedSetup(echoServer());
+  const { serve, grant, active, endpoint, store } =
+    await hostedSetup(echoServer());
   const cookie = await grant();
+  const lookup = vi.spyOn(store, 'get');
   const asset = (path: string, value = cookie) =>
     serve(
       new Request(url, {
@@ -380,6 +484,7 @@ it('shares an in-flight login check across preview assets but checks again after
   );
   await vi.waitFor(() => expect(active).toHaveBeenCalledTimes(1));
   expect((await asset('/private.js', '')).status).toBe(401);
+  expect(lookup).toHaveBeenCalledTimes(1);
   expect(endpoint).not.toHaveBeenCalled();
   pending.resolve({ sandboxId: 'one' });
   const results = await Promise.all(
@@ -392,6 +497,7 @@ it('shares an in-flight login check across preview assets but checks again after
   active.mockResolvedValue(null);
   expect((await asset('/private.js')).status).toBe(401);
   expect(active).toHaveBeenCalledTimes(2);
+  expect(lookup).toHaveBeenCalledTimes(2);
 });
 
 it('streams writes to the app and keeps absolute redirects on the authenticated host', async () => {
@@ -406,7 +512,7 @@ it('streams writes to the app and keeps absolute redirects on the authenticated 
       req.method,
       req.url,
       Buffer.concat(chunks).toString(),
-      req.headers.cookie,
+      req.headers,
     );
     res
       .writeHead(307, {
@@ -424,6 +530,7 @@ it('streams writes to the app and keeps absolute redirects on the authenticated 
         host,
         cookie,
         origin: url.origin,
+        referer: url.origin + '/login',
         'x-origin-path': '/write?test=1',
       },
     }),
@@ -432,7 +539,12 @@ it('streams writes to the app and keeps absolute redirects on the authenticated 
     'POST',
     '/write?test=1',
     'hello',
-    'app=test',
+    expect.objectContaining({
+      cookie: 'app=test',
+      origin: 'http://localhost:3000',
+      referer: 'http://localhost:3000/login',
+      'x-forwarded-host': 'localhost:3000',
+    }),
   );
   expect(response.status).toBe(307);
   expect(response.headers.get('location')).toBe(url.origin + '/next?q=1#done');

@@ -13,7 +13,7 @@ const stopSchema = z.strictObject({ runId: z.uuid().optional() });
  */
 export const POST = route(
   async (request, { params }: RouteContext<'/api/projects/[id]/chat/stop'>) => {
-    const project = await requireProject(request, (await params).id);
+    const { project } = await requireProject(request, (await params).id);
     const { runId } = await parseJson(request, stopSchema, 'Invalid run ID');
     const thread = await requireThread(project.id, threadParam(request));
     await stopThreadTree(thread, runId);

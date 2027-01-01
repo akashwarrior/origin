@@ -1,20 +1,30 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path/posix';
+import { buffer } from 'node:stream/consumers';
 
 import { BACKGROUND_NAME, type ShellOptions } from '@/ai/environment';
 import { daytonaToolbox } from './daytona';
-import type { ProcessOptions, ProcessResult } from './workspace/process';
-import { docker } from './docker';
+import {
+  Tail,
+  type ProcessOptions,
+  type ProcessResult,
+} from './workspace/process';
+import { execSandbox, localSandbox } from './docker-machine.server';
 
 /** A Docker or Daytona workspace. Session lifecycle is managed in machine.server.ts. */
-export type Container = { name: string; workspace: string; remote?: boolean };
+export interface Container {
+  name: string;
+  workspace: string;
+  remote?: boolean;
+  execute?: (script: string, options: ProcessOptions) => Promise<ProcessResult>;
+}
 
-type CommandOutcome = {
+interface CommandOutcome {
   exitCode: number;
   output: string;
   timedOut: boolean;
   truncated: boolean;
-};
+}
 
 const OUTPUT_LIMIT = 64 * 1024;
 export const MAX_READ_BYTES = 2 * 1024 * 1024;
@@ -26,6 +36,13 @@ function resolvePath(container: Container, target = '.') {
 
 export function shellQuote(value: string) {
   return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+// Bound output before the SDK buffers it. One extra byte lets us report truncation.
+function limitedOutput(script: string, outputLimit = 256 * 1024, input = '') {
+  const limit = outputLimit + 1;
+  return `set -o pipefail
+bash -c ${shellQuote(script)} ${input} 2> >(tail -c ${limit} >&2) | tail -c ${limit}`;
 }
 
 async function execDaytona(
@@ -43,13 +60,9 @@ async function execDaytona(
     outputLimit = 256 * 1024,
   } = options;
   const seconds = Math.ceil(timeoutMs / 1000);
-  const limit = outputLimit + 1;
 
   async function run(input = '/dev/null'): Promise<ProcessResult> {
-    // Limit each stream before the SDK buffers it. Git and file lists can contain NULs.
-    const command = `set -o pipefail
-export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-bash -c ${shellQuote(script)} < ${input} 2> >(tail -c ${limit} >&2) | tail -c ${limit}`;
+    const command = limitedOutput(script, outputLimit, `< ${input}`);
     const result = await toolbox.execute(command, seconds, signal, cwd, env);
     const stdout = Buffer.from(result.stdout);
     const stderr = Buffer.from(result.stderr);
@@ -81,20 +94,13 @@ export function exec(
   if (container.remote) {
     return execDaytona(container.name, script, { ...options, cwd });
   }
-  return docker(
-    [
-      'exec',
-      ...(options.stdin === undefined ? [] : ['-i']),
-      '--workdir',
-      cwd,
-      ...Object.keys(options.env ?? {}).flatMap(name => ['-e', name]),
-      container.name,
-      'bash',
-      '-c',
-      script,
-    ],
-    { ...options, cwd: undefined },
-  );
+  if (container.execute) {
+    return container.execute(script, { ...options, cwd });
+  }
+  const command = options.stdout
+    ? script
+    : limitedOutput(script, options.outputLimit);
+  return execSandbox(container.name, command, { ...options, cwd });
 }
 
 // A cancelled Docker or Toolbox request can leave its children running in the workspace.
@@ -146,12 +152,12 @@ exit "$status"`,
     if (result.timedOut || options.signal?.aborted) {
       await kill();
     }
-    const output = (result.stdout + result.stderr).slice(-OUTPUT_LIMIT);
+    const combined = result.stdout + result.stderr;
     return {
       exitCode: result.exitCode,
-      output,
+      output: combined.slice(-OUTPUT_LIMIT),
       timedOut: result.timedOut,
-      truncated: result.truncated,
+      truncated: result.truncated || combined.length > OUTPUT_LIMIT,
     };
   } catch (error) {
     await kill();
@@ -183,20 +189,36 @@ export async function startBackground(
 ) {
   const pidFile = backgroundPid(name);
   const logFile = `/tmp/agent/bg-${name}.log`;
+  const env = { AGENT_CMD: command, GIT_TERMINAL_PROMPT: '0' };
+  const launch = `echo $$ > ${pidFile}; exec bash -lc "$AGENT_CMD"`;
+  const redirect = `> ${logFile} 2>&1 < /dev/null`;
+  const prepare = `mkdir -p /tmp/agent
+${stopGroup(pidFile)}`;
+  let setup = '';
+  if (container.remote || container.execute) {
+    setup = `${prepare}
+setsid bash -c '${launch}' ${redirect} &`;
+  } else {
+    // The SDK starts the shell in its own process group.
+    const sandbox = await localSandbox(container.name);
+    await sandbox
+      .command('bash', '-c', `${prepare}\n${launch} ${redirect}`)
+      .start({
+        tag: 'origin-job',
+        label: name,
+        workingDir: resolvePath(container, options.cwd),
+        env,
+        signal: AbortSignal.timeout(15_000),
+      });
+  }
   const result = await exec(
     container,
-    `mkdir -p /tmp/agent
-${stopGroup(pidFile)}
-setsid bash -c 'echo $$ > ${pidFile}; exec bash -lc "$AGENT_CMD"' > ${logFile} 2>&1 < /dev/null &
+    `${setup}
 sleep 0.4
 tail -c 4000 ${logFile}
 p=$(cat ${pidFile} 2>/dev/null)
-[ -n "$p" ] && kill -0 -- -"$p" 2>/dev/null`,
-    {
-      cwd: options.cwd,
-      env: { AGENT_CMD: command, GIT_TERMINAL_PROMPT: '0' },
-      timeoutMs: 15_000,
-    },
+[[ "$p" =~ ^[1-9][0-9]*$ ]] && kill -0 -- -"$p" 2>/dev/null`,
+    { cwd: options.cwd, env, timeoutMs: 15_000 },
   );
   const output = result.stdout + result.stderr;
   if (result.exitCode !== 0 || result.timedOut) {
@@ -207,6 +229,51 @@ p=$(cat ${pidFile} 2>/dev/null)
   return { logFile, output };
 }
 
+// Docker can discard output past its 4 MiB replay buffer even with a reader attached.
+export async function* localFileChunks(
+  container: Container,
+  file: string,
+  limit: number,
+  signal?: AbortSignal,
+) {
+  const chunkSize = 2 * 1024 * 1024;
+  let version: string | undefined;
+  for (let index = 0; ; index++) {
+    const stdout = new Tail(chunkSize);
+    const result = await exec(
+      container,
+      `test -f "$AGENT_PATH" || exit 2
+info=$(stat -Lc '%s:%d:%i:%y' -- "$AGENT_PATH") || exit 2
+echo "$info" >&2
+[ "\${info%%:*}" -le "$LIMIT" ] || exit 3
+dd if="$AGENT_PATH" bs=${chunkSize} skip=${index} count=1 status=none`,
+      { env: { AGENT_PATH: file, LIMIT: String(limit) }, signal, stdout },
+    );
+    if (result.exitCode === 3) {
+      throw new Error(
+        `File exceeds ${limit} bytes. Read it in parts or resize it.`,
+      );
+    }
+    if (result.exitCode !== 0 || result.truncated || result.timedOut) {
+      throw new Error(`Could not read ${file}`);
+    }
+    version ??= result.stderr;
+    const chunk = stdout.bytes();
+    const remaining = Number.parseInt(version, 10) - index * chunkSize;
+    if (
+      index * chunkSize + chunk.length > limit ||
+      result.stderr !== version ||
+      chunk.length !== Math.min(chunkSize, remaining)
+    ) {
+      throw new Error(`File changed while reading ${file}. Try again.`);
+    }
+    yield chunk;
+    if (remaining <= chunkSize) {
+      return;
+    }
+  }
+}
+
 export async function readFileBytes(
   container: Container,
   target: string,
@@ -214,37 +281,15 @@ export async function readFileBytes(
   signal?: AbortSignal,
 ) {
   const file = resolvePath(container, target);
-  const tooLarge = () =>
-    new Error(`File exceeds ${limit} bytes. Read it in parts or resize it.`);
-  if (container.remote) {
-    const toolbox = await daytonaToolbox(container.name);
-    const bytes = await toolbox.download(file, limit, signal);
-    if (!bytes) {
-      throw tooLarge();
-    }
-    return bytes;
+  if (!container.remote) {
+    return buffer(localFileChunks(container, file, limit, signal));
   }
-
-  // Docker's command transport is text-only.
-  const result = await exec(
-    container,
-    `f="$AGENT_PATH"; [ -f "$f" ] || exit 2; [ "$(stat -Lc %s "$f")" -le ${limit} ] || exit 3; base64 -w0 "$f"`,
-    {
-      env: { AGENT_PATH: file },
-      signal,
-      timeoutMs: 30_000,
-      outputLimit: Math.ceil(limit / 3) * 4,
-    },
-  );
-  if (result.exitCode === 3 || result.truncated) {
-    throw tooLarge();
-  }
-  if (result.exitCode !== 0) {
-    throw new Error(`Could not read ${file}`);
-  }
-  const bytes = Buffer.from(result.stdout, 'base64');
-  if (bytes.length > limit) {
-    throw tooLarge();
+  const toolbox = await daytonaToolbox(container.name);
+  const bytes = await toolbox.download(file, limit, signal);
+  if (!bytes) {
+    throw new Error(
+      `File exceeds ${limit} bytes. Read it in parts or resize it.`,
+    );
   }
   return bytes;
 }

@@ -144,9 +144,13 @@ fi`,
   if (result.exitCode) {
     throw new Error('Could not load the file diff.');
   }
-  const lines = result.stdout.split('\n', 2_001);
+  const bytes = Buffer.from(result.stdout);
+  const chunk = bytes.subarray(0, limit).toString();
+  const lines = chunk.split('\n', 2_001);
+  const clipped = lines.slice(0, 2_000).join('\n');
+  // A trailing newline after the final line doesn't hide any content.
   return {
-    chunk: lines.slice(0, 2_000).join('\n'),
-    truncated: lines.length > 2_000 || Buffer.byteLength(result.stdout) > limit,
+    chunk: clipped,
+    truncated: bytes.length > limit || chunk.length > clipped.length + 1,
   };
 }

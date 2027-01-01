@@ -7,10 +7,15 @@ import { POST } from '@/app/api/webhooks/daytona/route';
 import { getAgentSessionDetails } from './sessions.server';
 import { prepareRepositoryReader } from '@/lib/github/app.server';
 import { HttpError } from '@/lib/http.server';
-import { saveBackup } from './backup.server';
+import { restoreBackup, saveBackup } from './backup.server';
 import { forgetToolbox } from './daytona';
 import { reserveMachine } from './limits.server';
-import { backupWorkspace, ensureMachine, sleepMachine } from './machine.server';
+import {
+  backupWorkspace,
+  ensureMachine,
+  sleepMachine,
+  restoreWorkspace,
+} from './machine.server';
 import { keepRunAwake, syncSandbox } from './sandbox-sync.server';
 import { checkUsageLimit } from './usage.server';
 
@@ -33,11 +38,12 @@ vi.mock('next/server', () => ({ after: db.after }));
 vi.mock('@/lib/github/app.server', () => ({
   prepareRepositoryReader: vi.fn(),
 }));
-vi.mock('./usage.server', () => ({ checkUsageLimit: vi.fn() }));
+vi.mock('./usage.server', () => ({ checkUsageLimit: vi.fn(async () => {}) }));
 vi.mock('./limits.server', () => ({ reserveMachine: vi.fn() }));
 vi.mock('@/lib/auth', () => ({ auth: {} }));
 vi.mock('./backup.server', () => ({
   saveBackup: vi.fn(),
+  restoreBackup: vi.fn(),
   BackupTooLarge: class extends Error {},
 }));
 vi.mock('@/lib/prisma', () => ({ default: db }));
@@ -266,6 +272,15 @@ it('checks repository access during the budget lookup without issuing credential
   expect(api).toHaveBeenCalledTimes(1);
 });
 
+it('bounds a webhook delivery even when Content-Length is absent', async () => {
+  const oversized = new Request('https://example.test/api/webhooks/daytona', {
+    method: 'POST',
+    body: 'x'.repeat(64 * 1024 + 1),
+  }) as NextRequest;
+  expect((await POST(oversized, {})).status).toBe(413);
+  expect(db.daytonaSandbox.findUnique).not.toHaveBeenCalled();
+});
+
 it('rejects forged deliveries and ignores sandboxes outside the account mapping', async () => {
   expect((await POST(request(false), {})).status).toBe(401);
   expect(db.daytonaSandbox.findUnique).not.toHaveBeenCalled();
@@ -441,7 +456,7 @@ it('ignores a still-running observation during a stop but recovers an abandoned 
 
 it('records a confirmed stop even if the webhook never arrives', async () => {
   const running = sandbox('started');
-  provider.findByName.mockResolvedValueOnce([running]);
+  api.mockResolvedValueOnce(running);
   await sleepMachine(project.id);
   expect(running.stop).toHaveBeenCalledOnce();
   expect(db.project.updateMany).toHaveBeenCalledWith({
@@ -455,7 +470,7 @@ it('records a confirmed stop even if the webhook never arrives', async () => {
 
 it('cancels a quota stop if a run is admitted during the checkpoint', async () => {
   const running = sandbox('started');
-  provider.findByName.mockResolvedValueOnce([running]);
+  api.mockResolvedValueOnce(running);
   let idle = true;
   vi.mocked(saveBackup).mockImplementationOnce(async () => {
     idle = false;
@@ -485,4 +500,83 @@ it('scopes a failed lease warning to the sandbox and snapshot observed before wa
     },
     data: expect.objectContaining({ backupFailed: true }),
   });
+});
+
+it('denies a failed GitHub refresh without stopping a running workspace', async () => {
+  const running = sandbox('started');
+  db.project.findUniqueOrThrow.mockResolvedValueOnce({
+    ...project,
+    userId: 'owner',
+    repository: 'acme/app',
+  });
+  api.mockResolvedValueOnce(running);
+  provider.findByName.mockResolvedValueOnce([running]);
+  vi.mocked(prepareRepositoryReader).mockRejectedValueOnce(
+    new HttpError(403, 'Access denied'),
+  );
+  await expect(ensureMachine(project.id)).rejects.toMatchObject({
+    status: 403,
+  });
+  expect(running.stop).not.toHaveBeenCalled();
+  expect(db.project.update).not.toHaveBeenCalled();
+  expect(db.project.updateMany).not.toHaveBeenCalled();
+  expect(db.acquire).not.toHaveBeenCalled();
+});
+
+it('reuses the replacement after an interrupted restore and publishes readiness only after verification', async () => {
+  const backupAt = new Date(100);
+  const replacement = {
+    ...sandbox('started'),
+    id: 'replacement',
+    labels: { origin: name, replaces: project.sandboxId },
+  };
+  db.project.findUniqueOrThrow.mockResolvedValueOnce({
+    ...project,
+    userId: 'owner',
+    machineState: 'MISSING',
+    backupAt,
+  });
+  provider.findByName.mockResolvedValueOnce([replacement]);
+  const verified = Promise.withResolvers<void>();
+  vi.mocked(restoreBackup).mockReturnValueOnce(verified.promise);
+  const restoring = restoreWorkspace(project.id);
+  try {
+    await vi.waitFor(() => expect(restoreBackup).toHaveBeenCalledOnce());
+    expect(db.project.update).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          sandboxId: replacement.id,
+          restorePending: true,
+        }),
+      }),
+    );
+    expect(db.acquire).toHaveBeenCalledTimes(1);
+    expect(provider.create).not.toHaveBeenCalled();
+  } finally {
+    verified.resolve();
+  }
+  await restoring;
+  expect(db.project.update).toHaveBeenLastCalledWith({
+    where: { id: project.id, sandboxId: replacement.id },
+    data: expect.objectContaining({
+      restorePending: false,
+      machineState: 'RUNNING',
+    }),
+  });
+});
+
+it('does not resume or overwrite a different sandbox during recovery', async () => {
+  db.project.findUniqueOrThrow.mockResolvedValueOnce({
+    ...project,
+    machineState: 'MISSING',
+    backupAt: new Date(100),
+  });
+  const other = { ...sandbox('started'), id: 'other' };
+  provider.findByName.mockResolvedValueOnce([other]);
+  await expect(restoreWorkspace(project.id)).rejects.toMatchObject({
+    status: 409,
+  });
+  expect(other.process.run).not.toHaveBeenCalled();
+  expect(restoreBackup).not.toHaveBeenCalled();
+  expect(other.stop).not.toHaveBeenCalled();
 });

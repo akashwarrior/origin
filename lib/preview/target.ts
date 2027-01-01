@@ -1,27 +1,36 @@
-/** Resolve a workspace-local URL to the port used by the browser and preview proxy. */
 export function workspacePort(url: URL) {
-  if (!['localhost', '127.0.0.1', '0.0.0.0'].includes(url.hostname)) {
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    !['localhost', '127.0.0.1', '0.0.0.0'].includes(url.hostname)
+  ) {
     return undefined;
   }
   return url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80;
 }
 
 // Keep infrastructure ports (including Chromium, Docker and sandbox control services) private.
-const reserved = new Set([
-  2222, 2280, 2281, 2375, 2376, 3306, 5432, 6379, 9222, 9223, 11211, 22220,
-  22222, 27017,
+const RESERVED_PORTS = new Set([
+  2222, 2280, 2281, 2375, 2376, 3306, 5432, 5900, 5901, 6080, 6379, 9222, 9223,
+  11211, 22220, 22222, 27017,
 ]);
 
 export function previewablePort(port: number) {
   return (
     Number.isInteger(port) &&
-    !reserved.has(port) &&
+    !RESERVED_PORTS.has(port) &&
     (port === 80 || port === 443 || (port >= 1024 && port < 32768))
   );
 }
 
-export type Target = { projectId: string; port: number };
-export type PreviewConfig = { app: URL; domain: URL };
+export interface Target {
+  projectId: string;
+  port: number;
+}
+
+export interface PreviewConfig {
+  app: URL;
+  domain: URL;
+}
 
 function previewUrls() {
   return {
@@ -40,20 +49,18 @@ export function localPreview({ app, domain } = previewUrls()) {
 export function previewConfig(): PreviewConfig {
   const config = previewUrls();
   const { app, domain } = config;
-  const local = localPreview(config);
+  const validOrigins = localPreview(config)
+    ? domain.protocol === 'http:' && ['http:', 'https:'].includes(app.protocol)
+    : domain.protocol === 'https:' &&
+      app.protocol === 'https:' &&
+      domain.hostname !== app.hostname &&
+      !domain.hostname.endsWith('.' + app.hostname) &&
+      !app.hostname.endsWith('.' + domain.hostname);
   if (
+    !validOrigins ||
     app.username ||
     app.password ||
-    domain.username ||
-    domain.password ||
-    domain.href !== domain.origin + '/' ||
-    (!local &&
-      (domain.protocol !== 'https:' ||
-        app.protocol !== 'https:' ||
-        domain.hostname === app.hostname ||
-        domain.hostname.endsWith('.' + app.hostname) ||
-        app.hostname.endsWith('.' + domain.hostname))) ||
-    (local && domain.protocol !== 'http:')
+    domain.href !== domain.origin + '/'
   ) {
     throw new Error(
       'Set PREVIEW_ORIGIN to an isolated HTTPS preview domain. Use http://localhost:3101 for local development.',
@@ -77,12 +84,15 @@ export function parseTarget(
   host: string,
   config: PreviewConfig,
 ): Target | null {
-  const match = /^([a-z0-9]{1,52})-([1-9]\d{0,4})\./.exec(host);
+  const suffix = '.' + config.domain.host;
+  if (!host.endsWith(suffix)) {
+    return null;
+  }
+  const match = /^([a-z0-9]{1,52})-([1-9]\d{0,4})$/.exec(
+    host.slice(0, -suffix.length),
+  );
   if (!match || !previewablePort(Number(match[2]))) {
     return null;
   }
-  const target = { projectId: match[1], port: Number(match[2]) };
-  return previewOrigin(target, config) === `${config.domain.protocol}//${host}`
-    ? target
-    : null;
+  return { projectId: match[1], port: Number(match[2]) };
 }

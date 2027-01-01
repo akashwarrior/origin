@@ -12,6 +12,7 @@ import {
   sandboxState,
 } from './daytona';
 import {
+  DAYTONA_BOOT_GRACE_MS,
   IDLE_SLEEP_MS,
   machineName,
   readyKey,
@@ -34,19 +35,35 @@ type Observation = Prisma.ProjectGetPayload<{
 // Webhooks can arrive late or out of order. Read the current sandbox and apply the
 // observation only if the same boot is still current and no newer check won.
 export async function syncSandbox(project: Observation) {
+  const {
+    id,
+    sandboxId,
+    machineState: previous,
+    bootStartedAt,
+    machineCheckedAt,
+    restorePending,
+  } = project;
+  const where = {
+    id,
+    sandboxId,
+    machineState: previous,
+    bootStartedAt,
+    machineCheckedAt,
+    restorePending,
+  };
   if (
-    project.machineState === 'BOOTING' &&
-    project.bootStartedAt &&
-    Date.now() - project.bootStartedAt.getTime() < 210_000
+    previous === 'BOOTING' &&
+    bootStartedAt &&
+    Date.now() - bootStartedAt.getTime() < DAYTONA_BOOT_GRACE_MS
   ) {
     return;
   }
   // If the worker exited before registering a sandbox, the next explicit
   // start must finish provisioning before it is usable.
-  if (!project.sandboxId) {
-    if (project.machineState === 'BOOTING') {
+  if (!sandboxId) {
+    if (previous === 'BOOTING') {
       await prisma.project.updateMany({
-        where: project,
+        where,
         data: {
           machineState: 'FAILED',
           bootStartedAt: null,
@@ -57,18 +74,18 @@ export async function syncSandbox(project: Observation) {
     }
     return;
   }
-  const name = machineName(project.id);
-  const sandbox = await findSandbox(name, project.sandboxId);
+  const name = machineName(id);
+  const sandbox = await findSandbox(name, sandboxId);
   const state = sandboxState(sandbox?.state);
   if (!state) {
     return;
   }
   // Leave a stop claim in place while the SDK waits for shutdown.
   if (
-    project.machineState === 'STOPPING' &&
+    previous === 'STOPPING' &&
     state === 'RUNNING' &&
-    project.machineCheckedAt &&
-    Date.now() - project.machineCheckedAt.getTime() < 60_000
+    machineCheckedAt &&
+    Date.now() - machineCheckedAt.getTime() < 60_000
   ) {
     return;
   }
@@ -76,29 +93,28 @@ export async function syncSandbox(project: Observation) {
   // An explicit retry must verify setup before exposing it.
   const interrupted =
     state !== 'MISSING' &&
-    (project.machineState === 'FAILED' ||
-      project.machineState === 'MISSING' ||
-      (project.machineState === 'BOOTING' && !!project.bootStartedAt));
-  const machineState = project.restorePending
-    ? 'MISSING'
-    : interrupted
-      ? 'FAILED'
-      : state;
-  const changed = machineState !== project.machineState;
+    (previous === 'FAILED' ||
+      previous === 'MISSING' ||
+      (previous === 'BOOTING' && !!bootStartedAt));
+  let machineState: Observation['machineState'] = state;
+  let machineError = null;
+  if (restorePending) {
+    machineState = 'MISSING';
+  } else if (interrupted) {
+    machineState = 'FAILED';
+    machineError = 'Workspace setup was interrupted. Try starting it again.';
+  } else if (state === 'FAILED') {
+    machineError = 'Daytona reported a machine error.';
+  }
+  const changed = machineState !== previous;
   const saved = await prisma.project.updateMany({
-    where: project,
+    where,
     data: {
       machineCheckedAt: new Date(),
       ...(changed && {
         machineState,
-        machineError:
-          interrupted && !project.restorePending
-            ? 'Workspace setup was interrupted. Try starting it again.'
-            : machineState === 'FAILED'
-              ? 'Daytona reported a machine error.'
-              : null,
-        bootStartedAt:
-          machineState === 'RUNNING' ? project.bootStartedAt : null,
+        machineError,
+        bootStartedAt: machineState === 'RUNNING' ? bootStartedAt : null,
       }),
     },
   });
@@ -120,6 +136,8 @@ export function keepRunAwake(projectId: string, signal: AbortSignal) {
   }
   const name = machineName(projectId);
   let sandbox: Sandbox | undefined;
+  const interval = Math.min(60_000, Math.max(15_000, IDLE_SLEEP_MS / 3));
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   const ping = async () => {
     if (stopped || signal.aborted) {
@@ -135,15 +153,14 @@ export function keepRunAwake(projectId: string, signal: AbortSignal) {
       forgetToolbox(name);
       console.error('Could not refresh active sandbox', projectId, error);
     }
+    if (!stopped && !signal.aborted) {
+      timer = setTimeout(ping, interval);
+      timer.unref();
+    }
   };
   void ping();
-  const timer = setInterval(
-    ping,
-    Math.min(60_000, Math.max(15_000, IDLE_SLEEP_MS / 3)),
-  );
-  timer.unref();
   return () => {
     stopped = true;
-    clearInterval(timer);
+    clearTimeout(timer);
   };
 }

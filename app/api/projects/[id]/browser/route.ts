@@ -1,60 +1,61 @@
-import { parseJson, route } from '@/lib/http.server';
-import { requireProject } from '@/lib/projects/access.server';
+import { z } from 'zod';
+
+import { HttpError, parseJson, privateJson, route } from '@/lib/http.server';
+import { issuePreview } from '@/lib/preview/access';
+import { previewStore } from '@/lib/preview/redis';
 import {
-  closeProjectBrowser,
-  getBrowser,
-  handleUserBrowserAction,
-} from '@/lib/sessions/browser.server';
-import { browserActionSchema } from '@/lib/sessions/browser-protocol';
-import { listActivePorts } from '@/lib/sessions/machine.server';
+  previewConfig,
+  previewablePort,
+  workspacePort,
+} from '@/lib/preview/target';
+import { projectRoute, requireProject } from '@/lib/projects/access.server';
+import { ensureMachine, listActivePorts } from '@/lib/sessions/machine.server';
 
-export const maxDuration = 300;
+const previewSchema = z.strictObject({ url: z.url().max(2000) });
 
-/** Returns active container ports, and buffered console logs. */
-export const GET = route(
-  async (request, { params }: RouteContext<'/api/projects/[id]/browser'>) => {
-    const project = await requireProject(request, (await params).id);
-    const [existing, ports] =
-      project.machineState === 'RUNNING'
-        ? await Promise.all([
-            getBrowser(project.id, request.signal),
-            listActivePorts(project.id, request.signal).catch(() => []),
-          ])
-        : [null, []];
-    return Response.json(
-      {
-        ports,
-        logs: existing?.logs ?? [],
-      },
-      { headers: { 'Cache-Control': 'private, no-store' } },
-    );
-  },
-);
+export const GET = projectRoute(async (request, project) => {
+  const ports =
+    project.machineState === 'RUNNING'
+      ? await listActivePorts(project.id, request.signal)
+      : [];
+  return privateJson({ ports });
+});
 
-/** Dispatches a user interaction (navigation, resize, mouse, keyboard, visual element inspect/style). */
 export const POST = route(
   async (request, { params }: RouteContext<'/api/projects/[id]/browser'>) => {
-    const project = await requireProject(request, (await params).id);
-    const action = await parseJson(request, browserActionSchema);
-    const result = await handleUserBrowserAction(
-      project.id,
-      action,
-      request.signal,
-    );
-    if (result !== null) {
-      return Response.json(result, {
-        headers: { 'Cache-Control': 'private, no-store' },
-      });
+    const config = previewConfig();
+    if (request.headers.get('origin') !== config.app.origin) {
+      throw new HttpError(403, 'Open previews from Origin.');
     }
-    return new Response(null, { status: 204 });
-  },
-);
-
-/** Closes the session's Chromium instance to release container memory. */
-export const DELETE = route(
-  async (request, { params }: RouteContext<'/api/projects/[id]/browser'>) => {
-    const project = await requireProject(request, (await params).id);
-    await closeProjectBrowser(project.id);
-    return new Response(null, { status: 204 });
+    const { project, session } = await requireProject(
+      request,
+      (await params).id,
+    );
+    const { url } = await parseJson(request, previewSchema);
+    const app = new URL(url);
+    const port = workspacePort(app);
+    if (
+      !port ||
+      !previewablePort(port) ||
+      app.username ||
+      app.password ||
+      app.pathname.startsWith('//')
+    ) {
+      throw new HttpError(
+        400,
+        'Enter a workspace URL such as http://localhost:3000.',
+      );
+    }
+    if (project.machineState !== 'RUNNING') {
+      await ensureMachine(project.id, request.signal);
+    }
+    const { location } = await issuePreview(
+      await previewStore(),
+      config,
+      { projectId: project.id, port },
+      app.pathname + app.search + app.hash,
+      session.id,
+    );
+    return privateJson({ location });
   },
 );

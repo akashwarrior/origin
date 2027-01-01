@@ -1,6 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import {
+  type PointerEvent,
+  type ReactNode,
+  type SubmitEvent,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+
 import {
   ArrowUpIcon,
   BoxSelectIcon,
@@ -11,8 +19,6 @@ import {
   SlidersHorizontalIcon,
   Trash2Icon,
 } from '@/components/common/contour';
-
-import { cssColorBytes } from '@/components/session/css-color';
 import { TooltipButton } from '@/components/common/tooltip-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -31,14 +37,14 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { Toggle } from '@/components/ui/toggle';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import type {
-  ElementRect,
-  InspectedElement,
-} from '@/lib/sessions/session-types';
+import type { ElementRect, InspectedElement } from '@/lib/preview/messages';
 
 export type BrowserToolMode = 'select' | 'region' | 'draw';
 
-type StyleDraft = Record<string, string>;
+export interface Point {
+  x: number;
+  y: number;
+}
 
 const FONT_OPTIONS = [
   'Geist',
@@ -57,38 +63,47 @@ const OBJECT_FIT_OPTIONS = [
 ];
 
 function parseCssColor(raw: string) {
-  const [r, g, b, a] = cssColorBytes(raw) ?? [0, 0, 0, 0];
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext('2d');
+  if (!context) {
+    return { hex: '#000000', alpha: 0 };
+  }
+  context.fillStyle = 'transparent';
+  context.fillStyle = raw;
+  context.fillRect(0, 0, 1, 1);
+  const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
   const hex = `#${[r, g, b].map(n => n.toString(16).padStart(2, '0')).join('')}`;
   return { hex, alpha: Math.round((a / 255) * 100) };
 }
 
-function clampPopoverPosition(
-  anchor: ElementRect,
-  containerWidth: number,
-  containerHeight: number,
-  cardWidth: number,
-  cardHeight: number,
-) {
-  let left = anchor.x + anchor.width + 12;
-  if (left + cardWidth > containerWidth - 12) {
-    left = Math.max(12, anchor.x - cardWidth - 12);
+function strokeBounds(strokes: Array<Point[]>) {
+  if (!strokes.length) {
+    return null;
   }
-  if (left + cardWidth > containerWidth - 12) {
-    left = Math.max(12, containerWidth - cardWidth - 12);
+  let x = Infinity;
+  let y = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const stroke of strokes) {
+    for (const point of stroke) {
+      x = Math.min(x, point.x);
+      y = Math.min(y, point.y);
+      right = Math.max(right, point.x);
+      bottom = Math.max(bottom, point.y);
+    }
   }
-  const top = Math.max(
-    12,
-    Math.min(containerHeight - cardHeight - 72, anchor.y),
-  );
-  return { left, top };
+  return {
+    x,
+    y,
+    width: Math.max(12, right - x),
+    height: Math.max(12, bottom - y),
+  };
 }
 
 export function BrowserInspectorOverlay({
-  visible,
   viewportWidth,
   viewportHeight,
-  scaleX,
-  scaleY,
   tool,
   onToolChange,
   hovered,
@@ -102,18 +117,15 @@ export function BrowserInspectorOverlay({
   sending,
   onSubmitPrompt,
 }: {
-  visible: boolean;
   viewportWidth: number;
   viewportHeight: number;
-  scaleX: number;
-  scaleY: number;
   tool: BrowserToolMode;
   onToolChange: (tool: BrowserToolMode) => void;
   hovered: InspectedElement | null;
   selected: InspectedElement | null;
   region: ElementRect | null;
-  strokes: Array<Array<{ x: number; y: number }>>;
-  styleEdits: StyleDraft;
+  strokes: Array<Point[]>;
+  styleEdits: Record<string, string>;
   onStyleChange: (cssProp: string, value: string) => void;
   onResetStyles: () => void;
   onClear: () => void;
@@ -122,144 +134,96 @@ export function BrowserInspectorOverlay({
 }) {
   const [prompt, setPrompt] = useState('');
   const [expanded, setExpanded] = useState(false);
-  const [dragOffset, setDragOffset] = useState<{ x: number; y: number } | null>(
-    null,
-  );
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const dragStart = useRef({ x: 0, y: 0 });
 
-  const activeBox = selected?.rect ?? hovered?.rect ?? null;
-  const scaled = (rect: ElementRect): ElementRect => ({
-    x: rect.x * scaleX,
-    y: rect.y * scaleY,
-    width: rect.width * scaleX,
-    height: rect.height * scaleY,
-  });
-
-  const displayWidth = viewportWidth * scaleX;
-  const displayHeight = viewportHeight * scaleY;
-  const guideBox = activeBox ? scaled(activeBox) : null;
+  const guideBox = selected?.rect ?? hovered?.rect;
   const right = guideBox ? guideBox.x + guideBox.width : undefined;
   const bottom = guideBox ? guideBox.y + guideBox.height : undefined;
-  const regionBox = region ? scaled(region) : null;
-  const strokeBox = (() => {
-    const pts = strokes.flat();
-    if (!pts.length) {
-      return null;
-    }
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const p of pts) {
-      if (p.x < minX) {
-        minX = p.x;
-      }
-      if (p.y < minY) {
-        minY = p.y;
-      }
-      if (p.x > maxX) {
-        maxX = p.x;
-      }
-      if (p.y > maxY) {
-        maxY = p.y;
-      }
-    }
-    return scaled({
-      x: minX,
-      y: minY,
-      width: Math.max(12, maxX - minX),
-      height: Math.max(12, maxY - minY),
-    });
-  })();
-  const popoverAnchor = selected
-    ? scaled(selected.rect)
-    : (regionBox ?? strokeBox);
-
-  const cardWidth = expanded && selected ? 308 : 300;
+  const strokeBox = useMemo(() => strokeBounds(strokes), [strokes]);
+  const anchor = selected?.rect ?? region ?? strokeBox;
+  const cardWidth = Math.min(
+    expanded && selected ? 308 : 300,
+    Math.max(0, viewportWidth - 16),
+  );
   const cardHeight = expanded && selected ? 310 : 44;
-  const basePos = popoverAnchor
-    ? clampPopoverPosition(
-        popoverAnchor,
-        displayWidth,
-        displayHeight,
-        cardWidth,
-        cardHeight,
-      )
-    : null;
-  const cardPos = basePos
-    ? {
-        left: Math.max(
-          8,
-          Math.min(
-            displayWidth - cardWidth - 8,
-            basePos.left + (dragOffset?.x ?? 0),
-          ),
-        ),
-        top: Math.max(
-          8,
-          Math.min(
-            displayHeight - cardHeight - 68,
-            basePos.top + (dragOffset?.y ?? 0),
-          ),
-        ),
-      }
-    : null;
 
-  const startDrag = (event: React.MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const ox = dragOffset?.x ?? 0;
-    const oy = dragOffset?.y ?? 0;
-    const { clientX, clientY } = event;
-    const onMove = (e: MouseEvent) => {
-      setDragOffset({
-        x: ox + e.clientX - clientX,
-        y: oy + e.clientY - clientY,
-      });
+  function cardPosition(box: ElementRect) {
+    const right = box.x + box.width + 12;
+    const left =
+      right + cardWidth <= viewportWidth - 12
+        ? right
+        : Math.max(12, box.x - cardWidth - 12);
+    const top = Math.max(12, Math.min(viewportHeight - cardHeight - 72, box.y));
+    return {
+      width: cardWidth,
+      left: Math.max(
+        8,
+        Math.min(viewportWidth - cardWidth - 8, left + offset.x),
+      ),
+      top: Math.max(
+        8,
+        Math.min(viewportHeight - cardHeight - 68, top + offset.y),
+      ),
     };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  };
+  }
 
-  const handleSubmit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (sending || (!prompt.trim() && !Object.keys(styleEdits).length)) {
+  function startDrag(event: PointerEvent<HTMLButtonElement>) {
+    if (event.button !== 0) {
       return;
     }
-    await onSubmitPrompt(prompt.trim());
-  };
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragStart.current = {
+      x: event.clientX - offset.x,
+      y: event.clientY - offset.y,
+    };
+  }
 
-  const currentVal = (cssProp: string, fallback: string) =>
-    styleEdits[cssProp] ?? fallback;
-  const textColor = selected
-    ? parseCssColor(currentVal('color', selected.styles.color))
-    : { hex: '#ededed', alpha: 100 };
-  const bgColor = selected
-    ? parseCssColor(
-        currentVal('background-color', selected.styles.backgroundColor),
-      )
-    : { hex: '#000000', alpha: 0 };
+  function drag(event: PointerEvent<HTMLButtonElement>) {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      setOffset({
+        x: event.clientX - dragStart.current.x,
+        y: event.clientY - dragStart.current.y,
+      });
+    }
+  }
+
+  const canSubmit =
+    !sending && Boolean(prompt.trim() || Object.keys(styleEdits).length);
+  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (canSubmit) {
+      void onSubmitPrompt(prompt.trim());
+    }
+  }
+
+  function field(prop: keyof InspectedElement['styles'], label: string) {
+    return {
+      label,
+      value: styleEdits[prop] ?? selected?.styles[prop] ?? '',
+      onChange: (value: string) => onStyleChange(prop, value),
+    };
+  }
+
+  const font = selected?.styles['font-family'];
   const fontOptions =
-    selected && !FONT_OPTIONS.includes(selected.styles.fontFamily)
-      ? [selected.styles.fontFamily, ...FONT_OPTIONS]
+    font && !FONT_OPTIONS.includes(font)
+      ? [font, ...FONT_OPTIONS]
       : FONT_OPTIONS;
 
   return (
     <div
-      hidden={!visible}
       inert={sending}
       className="pointer-events-none absolute inset-0 overflow-hidden"
     >
       {guideBox ? (
         <svg className="absolute inset-0 size-full">
           <g stroke="var(--primary)" strokeOpacity="0.45" strokeDasharray="3 3">
-            <line x1={guideBox.x} x2={guideBox.x} y2={displayHeight} />
-            <line x1={right} x2={right} y2={displayHeight} />
-            <line y1={guideBox.y} y2={guideBox.y} x2={displayWidth} />
-            <line y1={bottom} y2={bottom} x2={displayWidth} />
+            <line x1={guideBox.x} x2={guideBox.x} y2={viewportHeight} />
+            <line x1={right} x2={right} y2={viewportHeight} />
+            <line y1={guideBox.y} y2={guideBox.y} x2={viewportWidth} />
+            <line y1={bottom} y2={bottom} x2={viewportWidth} />
           </g>
           <rect
             x={guideBox.x}
@@ -274,14 +238,14 @@ export function BrowserInspectorOverlay({
         </svg>
       ) : null}
 
-      {regionBox ? (
+      {region ? (
         <div
           className="absolute border border-dashed border-blue-500 bg-blue-500/10"
           style={{
-            left: regionBox.x,
-            top: regionBox.y,
-            width: Math.max(2, regionBox.width),
-            height: Math.max(2, regionBox.height),
+            left: region.x,
+            top: region.y,
+            width: Math.max(2, region.width),
+            height: Math.max(2, region.height),
           }}
         />
       ) : null}
@@ -296,18 +260,16 @@ export function BrowserInspectorOverlay({
               strokeWidth="2.5"
               strokeLinecap="round"
               strokeLinejoin="round"
-              points={pts.map(p => `${p.x * scaleX},${p.y * scaleY}`).join(' ')}
+              points={pts.map(p => `${p.x},${p.y}`).join(' ')}
             />
           ))}
         </svg>
       ) : null}
 
-      {cardPos && (selected || region || strokes.length > 0) ? (
+      {anchor ? (
         <div
           className="pointer-events-auto absolute z-20 rounded-xl border bg-popover/95 text-popover-foreground shadow-2xl backdrop-blur-md"
-          style={{ left: cardPos.left, top: cardPos.top, width: cardWidth }}
-          onClick={e => e.stopPropagation()}
-          onMouseDown={e => e.stopPropagation()}
+          style={cardPosition(anchor)}
         >
           <form
             onSubmit={handleSubmit}
@@ -315,9 +277,10 @@ export function BrowserInspectorOverlay({
           >
             <TooltipButton
               size="icon-xs"
-              onMouseDown={startDrag}
+              onPointerDown={startDrag}
+              onPointerMove={drag}
               label="Drag inspector"
-              className="cursor-grab text-muted-foreground active:cursor-grabbing"
+              className="cursor-grab touch-none text-muted-foreground active:cursor-grabbing"
             >
               <GripVerticalIcon className="size-3.5" />
             </TooltipButton>
@@ -344,10 +307,7 @@ export function BrowserInspectorOverlay({
               type="submit"
               variant="default"
               size="icon-xs"
-              disabled={
-                sending ||
-                (!prompt.trim() && Object.keys(styleEdits).length === 0)
-              }
+              disabled={!canSubmit}
               label="Send change to Origin"
               className="rounded-full"
             >
@@ -357,77 +317,40 @@ export function BrowserInspectorOverlay({
 
           {expanded && selected ? (
             <div className="border-t px-3 py-2.5 text-xs">
-              {selected.isMedia ? (
-                <div className="space-y-2">
-                  <InspectorSelect
-                    label="Object fit"
-                    value={currentVal('object-fit', selected.styles.objectFit)}
-                    options={OBJECT_FIT_OPTIONS}
-                    onChange={value => onStyleChange('object-fit', value)}
-                  />
-                  <InspectorInput
-                    label="Opacity"
-                    value={currentVal('opacity', selected.styles.opacity)}
-                    onChange={val => onStyleChange('opacity', val)}
-                  />
-                  <InspectorInput
-                    label="Width"
-                    value={currentVal('width', selected.styles.width)}
-                    onChange={val => onStyleChange('width', val)}
-                  />
-                  <InspectorInput
-                    label="Height"
-                    value={currentVal('height', selected.styles.height)}
-                    onChange={val => onStyleChange('height', val)}
-                  />
-                  <InspectorInput
-                    label="Min width"
-                    value={currentVal('min-width', selected.styles.minWidth)}
-                    onChange={val => onStyleChange('min-width', val)}
-                  />
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <InspectorSelect
-                    label="Font family"
-                    value={currentVal(
-                      'font-family',
-                      selected.styles.fontFamily,
-                    )}
-                    options={fontOptions.map(font => ({
-                      label: font,
-                      value: font,
-                    }))}
-                    onChange={value => onStyleChange('font-family', value)}
-                  />
-                  <InspectorInput
-                    label="Font size"
-                    value={currentVal('font-size', selected.styles.fontSize)}
-                    onChange={val => onStyleChange('font-size', val)}
-                  />
-                  <InspectorRow label="Text color">
-                    <ColorField
-                      label="Text color"
-                      hex={textColor.hex}
-                      alpha={textColor.alpha}
-                      onChange={hex => onStyleChange('color', hex)}
+              <div className="space-y-2">
+                {selected.isMedia ? (
+                  <>
+                    <InspectorSelect
+                      {...field('object-fit', 'Object fit')}
+                      options={OBJECT_FIT_OPTIONS}
                     />
-                  </InspectorRow>
-                  <InspectorInput
-                    label="Opacity"
-                    value={currentVal('opacity', selected.styles.opacity)}
-                    onChange={val => onStyleChange('opacity', val)}
-                  />
-                  <InspectorRow label="Background">
-                    <ColorField
-                      label="Background"
-                      hex={bgColor.hex}
-                      alpha={bgColor.alpha}
-                      onChange={hex => onStyleChange('background-color', hex)}
+                    <InspectorInput {...field('opacity', 'Opacity')} />
+                    <InspectorInput {...field('width', 'Width')} />
+                    <InspectorInput {...field('height', 'Height')} />
+                    <InspectorInput {...field('min-width', 'Min width')} />
+                  </>
+                ) : (
+                  <>
+                    <InspectorSelect
+                      {...field('font-family', 'Font family')}
+                      options={fontOptions.map(value => ({
+                        label: value,
+                        value,
+                      }))}
                     />
-                  </InspectorRow>
-                </div>
-              )}
+                    <InspectorInput {...field('font-size', 'Font size')} />
+                    <InspectorRow label="Text color">
+                      <ColorField {...field('color', 'Text color')} />
+                    </InspectorRow>
+                    <InspectorInput {...field('opacity', 'Opacity')} />
+                    <InspectorRow label="Background">
+                      <ColorField
+                        {...field('background-color', 'Background')}
+                      />
+                    </InspectorRow>
+                  </>
+                )}
+              </div>
 
               <div className="mt-3 flex items-center justify-between border-t pt-2">
                 <div className="flex items-center gap-1">
@@ -455,11 +378,7 @@ export function BrowserInspectorOverlay({
         </div>
       ) : null}
 
-      <div
-        className="pointer-events-auto absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-xl border bg-popover/95 p-1 text-popover-foreground shadow-xl backdrop-blur-md"
-        onClick={event => event.stopPropagation()}
-        onMouseDown={event => event.stopPropagation()}
-      >
+      <div className="pointer-events-auto absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-xl border bg-popover/95 p-1 text-popover-foreground shadow-xl backdrop-blur-md">
         <ToggleGroup
           aria-label="Annotation tool"
           size="sm"
@@ -502,17 +421,18 @@ export function BrowserInspectorOverlay({
   );
 }
 
+interface FieldProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}
+
 function InspectorSelect({
   label,
   value,
   options,
   onChange,
-}: {
-  label: string;
-  value: string;
-  options: { label: string; value: string }[];
-  onChange: (value: string) => void;
-}) {
+}: FieldProps & { options: Array<{ label: string; value: string }> }) {
   return (
     <InspectorRow label={label}>
       <Select
@@ -552,7 +472,7 @@ function InspectorRow({
   children,
 }: {
   label: string;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
     <div className="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-2">
@@ -562,15 +482,7 @@ function InspectorRow({
   );
 }
 
-function InspectorInput({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
+function InspectorInput({ label, value, onChange }: FieldProps) {
   return (
     <InspectorRow label={label}>
       <Input
@@ -583,17 +495,8 @@ function InspectorInput({
   );
 }
 
-function ColorField({
-  label,
-  hex,
-  alpha,
-  onChange,
-}: {
-  label: string;
-  hex: string;
-  alpha: number;
-  onChange: (hex: string) => void;
-}) {
+function ColorField({ label, value, onChange }: FieldProps) {
+  const { hex, alpha } = useMemo(() => parseCssColor(value), [value]);
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <InputGroup className="h-7">

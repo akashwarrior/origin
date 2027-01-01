@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
-export type MachineConfig = { system: string; cpus: number; memoryGb: number };
+export interface MachineConfig {
+  system: string;
+  cpus: number;
+  memoryGb: number;
+}
 export type MachineSize = Pick<MachineConfig, 'cpus' | 'memoryGb'>;
 
 export const MACHINE_PRESETS = {

@@ -4,6 +4,7 @@ import type { MachineState } from '@/generated/prisma/enums';
 import { HttpError } from '@/lib/http.server';
 import prisma from '@/lib/prisma';
 import { chatStreams } from '@/lib/project-chat/streams.server';
+import { DAYTONA_BOOT_GRACE_MS, usesDaytona } from './machine-runtime';
 
 const limits = { sessions: 10, runs: 30, reviews: 20 };
 
@@ -58,15 +59,17 @@ function tryReserve(projectId: string, max: number) {
         machineError: null,
       },
     });
+    return null;
   });
 }
 
-// A first Docker image build can take 30 minutes before a container even exists.
-const BOOT_GRACE_MS = 40 * 60_000;
+// Building local tools can take up to 30 minutes before the first sandbox starts.
+const BOOT_GRACE_MS = usesDaytona ? DAYTONA_BOOT_GRACE_MS : 40 * 60_000;
+export type InspectMachine = (id: string) => Promise<MachineState | null>;
 
 export async function reserveMachine(
   projectId: string,
-  inspect: (id: string) => Promise<MachineState | null>,
+  inspect: InspectMachine,
 ) {
   const max = Number(process.env.MAX_ACTIVE_MACHINES || 3);
   if (!Number.isSafeInteger(max) || max < 1) {

@@ -29,7 +29,7 @@ const cursorSchema = z.object({
 
 export const GET = route(
   async (request, { params }: RouteContext<'/api/projects/[id]/chat'>) => {
-    const { id } = await requireProject(request, (await params).id);
+    const { project: { id } } = await requireProject(request, (await params).id);
     const cursor = parseSearchParams(request, cursorSchema);
     const [recovered, thread] = await Promise.all([
       recoverInterruptedRuns(id),
@@ -47,7 +47,7 @@ export const GET = route(
 
 export const POST = route(
   async (request, { params }: RouteContext<'/api/projects/[id]/chat'>) => {
-    const { id } = await requireProject(request, (await params).id);
+    const { project: { id } } = await requireProject(request, (await params).id);
     const body = await parseJson(request, chatRequestSchema, 'Invalid message');
     const thread = await requireThread(id, threadParam(request));
     if (isSubagent(thread)) {

@@ -7,8 +7,8 @@ import {
   MAX_CHAT_ATTACHMENTS_SIZE,
   isSupportedChatAttachmentType,
 } from '@/lib/assets';
-import { HttpError, parseJson, route } from '@/lib/http.server';
-import { requireProject } from '@/lib/projects/access.server';
+import { HttpError, parseJson, privateJson } from '@/lib/http.server';
+import { projectRoute } from '@/lib/projects/access.server';
 import {
   createProjectUploads,
   expireProjectUploads,
@@ -43,31 +43,18 @@ const finalizeSchema = z.strictObject({
     .refine(ids => new Set(ids).size === ids.length),
 });
 
-export const POST = route(
-  async (request, { params }: RouteContext<'/api/projects/[id]/assets'>) => {
-    const project = await requireProject(request, (await params).id);
-    after(() => expireProjectUploads(project.id).catch(() => {}));
-    const { files } = await parseJson(request, createSchema, INVALID);
-    return Response.json(
-      { assets: await createProjectUploads(project.id, files) },
-      { status: 201 },
-    );
-  },
-);
+export const POST = projectRoute(async (request, project) => {
+  const { files } = await parseJson(request, createSchema, INVALID);
+  const assets = await createProjectUploads(project.id, files);
+  after(() => expireProjectUploads(project.id));
+  return privateJson({ assets }, 201);
+});
 
-export const PATCH = route(
-  async (request, { params }: RouteContext<'/api/projects/[id]/assets'>) => {
-    const project = await requireProject(request, (await params).id);
-    const { assetIds } = await parseJson(request, finalizeSchema, INVALID);
-    const files = await finalizeProjectUploads(project.id, assetIds).catch(
-      error => {
-        console.error('Failed to finalize asset uploads', error);
-        throw new HttpError(409, 'Attachments are not ready');
-      },
-    );
-    if (!files) {
-      throw new HttpError(400, INVALID);
-    }
-    return Response.json({ files });
-  },
-);
+export const PATCH = projectRoute(async (request, project) => {
+  const { assetIds } = await parseJson(request, finalizeSchema, INVALID);
+  const files = await finalizeProjectUploads(project.id, assetIds);
+  if (!files) {
+    throw new HttpError(400, INVALID);
+  }
+  return privateJson({ files });
+});

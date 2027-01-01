@@ -31,29 +31,35 @@ export function workspaceBusy() {
   );
 }
 
-export async function sleepOverBudgetMachines(userId: string) {
-  const idle = () => ({
-    userId,
-    machineState: 'RUNNING' as const,
-    threads: { none: { runs: { some: liveRun() } } },
+function idleThreads() {
+  return { none: { runs: { some: liveRun() } } };
+}
+
+// A run can start during backup. Recheck under the same lock used to admit runs.
+export function claimIdleStop(
+  project: Prisma.ProjectWhereInput & { id: string },
+) {
+  return prisma.$transaction(async tx => {
+    await lockWorkspace(tx, project.id);
+    const claim = await tx.project.updateMany({
+      where: { ...project, threads: idleThreads() },
+      data: { machineState: 'STOPPING', machineCheckedAt: new Date() },
+    });
+    return claim.count > 0;
   });
+}
+
+export async function sleepOverBudgetMachines(userId: string) {
+  const running = { userId, machineState: 'RUNNING' as const };
   const projects = await prisma.project.findMany({
-    where: idle(),
+    where: { ...running, threads: idleThreads() },
     select: { id: true, sandboxId: true, bootStartedAt: true },
   });
   await Promise.all(
     projects.map(async project => {
       try {
-        // A new run can start during backup. Claim the same boot under the run admission lock.
         await sleepMachine(project.id, () =>
-          prisma.$transaction(async tx => {
-            await lockWorkspace(tx, project.id);
-            const claim = await tx.project.updateMany({
-              where: { ...project, ...idle() },
-              data: { machineState: 'STOPPING', machineCheckedAt: new Date() },
-            });
-            return claim.count > 0;
-          }),
+          claimIdleStop({ ...project, ...running }),
         );
       } catch (error) {
         console.error(

@@ -1,16 +1,15 @@
-import { memoryStore } from './test-store';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { GET } from '@/app/preview/[id]/route';
+
 import { beginPreview } from './access';
 import { previewConfig } from './target';
+import { memoryStore } from './test-store';
 
 const mocks = vi.hoisted(() => ({
-  hosted: false,
   getSession: vi.fn(),
   project: vi.fn(),
-  ports: vi.fn(),
   store: vi.fn(),
 }));
 vi.mock('server-only', () => ({}));
@@ -19,14 +18,6 @@ vi.mock('@/lib/auth', () => ({
 }));
 vi.mock('@/lib/prisma', () => ({
   default: { project: { findFirst: mocks.project } },
-}));
-vi.mock('@/lib/sessions/machine.server', () => ({
-  listActivePorts: mocks.ports,
-}));
-vi.mock('@/lib/sessions/machine-runtime', () => ({
-  get usesDaytona() {
-    return mocks.hosted;
-  },
 }));
 vi.mock('@/lib/preview/redis', () => ({ previewStore: mocks.store }));
 
@@ -44,13 +35,11 @@ beforeEach(async () => {
     id: target.projectId,
     machineState: 'RUNNING',
   });
-  mocks.ports.mockResolvedValue([{ port: 3000 }]);
   const challenge = await beginPreview(store, previewConfig(), target, '/home');
   id = challenge.location.split('/').pop()!;
 });
 
 afterEach(() => {
-  mocks.hosted = false;
   vi.resetAllMocks();
   vi.unstubAllEnvs();
 });
@@ -82,7 +71,7 @@ it('round-trips a signed-out owner through login, verifies ownership and consume
   expect((await authorize()).status).toBe(404);
 });
 
-it('denies another account before inspecting the sandbox', async () => {
+it('denies another account access to the preview', async () => {
   mocks.getSession.mockResolvedValue({
     session: { id: 'other-login' },
     user: { id: 'other' },
@@ -94,13 +83,9 @@ it('denies another account before inspecting the sandbox', async () => {
       where: { id: target.projectId, userId: 'other' },
     }),
   );
-  expect(mocks.ports).not.toHaveBeenCalled();
 });
 
-it('only authorizes a running Daytona workspace owned by the user, without executing a port scan', async () => {
-  mocks.hosted = true;
-  mocks.project.mockResolvedValueOnce(null);
-  expect((await authorize()).status).toBe(404);
+it("only authorizes the preview once the owner's machine is running", async () => {
   mocks.project.mockResolvedValueOnce({
     id: target.projectId,
     machineState: 'SLEEPING',
@@ -111,10 +96,4 @@ it('only authorizes a running Daytona workspace owned by the user, without execu
   expect(response.headers.get('location')).toContain(
     '/.origin/authorize?code=',
   );
-  expect(mocks.ports).not.toHaveBeenCalled();
-});
-
-it('denies a closed Docker port', async () => {
-  mocks.ports.mockResolvedValue([{ port: 4000 }]);
-  expect((await authorize()).status).toBe(404);
 });

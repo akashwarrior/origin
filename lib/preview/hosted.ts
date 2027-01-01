@@ -1,14 +1,19 @@
-import { upgradeWebSocket } from '@vercel/functions';
 import http from 'node:http';
 import https from 'node:https';
 import { Readable } from 'node:stream';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
+
+import { upgradeWebSocket } from '@vercel/functions';
 import { WebSocket } from 'ws';
-import { authorizeRequest, browserHeaders, type Dependencies } from './proxy';
+
+import type { PreviewDependencies } from './access';
+import { createAuthorizer, previewResponse } from './proxy';
 import { previewTiming } from './timing.server';
 
-type HostedDependencies = Dependencies & {
+interface HostedDependencies extends PreviewDependencies {
   endpoint: (sandboxId: string, port: number) => Promise<URL>;
-};
+}
+
 const agent = new https.Agent({
   keepAlive: true,
   maxSockets: 16,
@@ -21,31 +26,71 @@ const unavailable = () =>
     headers: { 'cache-control': 'no-store' },
   });
 
+function proxyWebSocket(
+  endpoint: URL,
+  path: string,
+  headers: http.IncomingHttpHeaders,
+  monitor: (close: () => void) => () => void,
+) {
+  // ws generates a fresh handshake. Never copy upgrade responses or cookies to the client.
+  for (const key of Object.keys(headers)) {
+    if (key.startsWith('sec-websocket-')) {
+      delete headers[key];
+    }
+  }
+  return upgradeWebSocket(client => {
+    const remote = new WebSocket(
+      endpoint.origin.replace(/^http/, 'ws') + path,
+      client.protocol ? [client.protocol] : [],
+      {
+        headers,
+        handshakeTimeout: 15_000,
+        perMessageDeflate: false,
+      },
+    );
+    const close = () => {
+      client.terminate();
+      remote.terminate();
+    };
+    const cleanup = monitor(close);
+    client.pause();
+    remote.once('open', () => client.resume());
+    client.on('message', (bytes, binary) => remote.send(bytes, { binary }));
+    remote.on('message', (bytes, binary) => client.send(bytes, { binary }));
+    client.on('error', close).once('close', () => {
+      cleanup();
+      remote.terminate();
+    });
+    remote.on('error', close).once('close', () => client.close());
+  });
+}
+
+function responseHeaders(
+  input: http.IncomingHttpHeaders,
+  endpoint: URL,
+  url: URL,
+) {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(input)) {
+    if (value === undefined) {
+      continue;
+    }
+    // Redirects and preload links can contain the private signed hostname.
+    for (const part of Array.isArray(value) ? value : [value]) {
+      headers.append(name, part.replaceAll(endpoint.host, url.host));
+    }
+  }
+  return headers;
+}
+
 // Vercel owns the listener. Each invocation authorizes one request, including live reload.
 export function hostedPreview(deps: HostedDependencies) {
-  // A page can request dozens of modules together. Each still needs a valid grant,
-  // but concurrent checks of the same login and target can share one database query.
-  const pending = new Map<string, ReturnType<Dependencies['active']>>();
-  const auth: Dependencies = {
-    ...deps,
-    active(grant) {
-      const { projectId, port } = grant.target;
-      const key = `${projectId}:${port}:${grant.sessionId}`;
-      const current = pending.get(key);
-      if (current) {
-        return current;
-      }
-      const check = deps.active(grant).finally(() => pending.delete(key));
-      pending.set(key, check);
-      return check;
-    },
-  };
+  const authorize = createAuthorizer(deps);
   return async function serve(req: Request) {
     const start = performance.now();
     const headers = Object.fromEntries(req.headers);
     const upgrade = headers.upgrade?.toLowerCase() === 'websocket';
-    const result = await authorizeRequest(
-      auth,
+    const result = await authorize(
       { headers, method: req.method, url: headers['x-origin-path'] },
       upgrade,
     );
@@ -64,7 +109,7 @@ export function hostedPreview(deps: HostedDependencies) {
           'referrer-policy': 'no-referrer',
         },
       });
-      for (const cookie of result.values) {
+      for (const cookie of result.cookies) {
         response.headers.append('set-cookie', cookie);
       }
       return response;
@@ -84,37 +129,7 @@ export function hostedPreview(deps: HostedDependencies) {
     out.host = endpoint.host;
     out['x-daytona-skip-preview-warning'] = 'true';
     if (upgrade) {
-      // ws generates a fresh handshake. Never copy upgrade responses or cookies to the client.
-      for (const key of Object.keys(out)) {
-        if (key.startsWith('sec-websocket-')) {
-          delete out[key];
-        }
-      }
-      return upgradeWebSocket(client => {
-        const remote = new WebSocket(
-          endpoint.origin.replace(/^http/, 'ws') + path,
-          client.protocol ? [client.protocol] : [],
-          {
-            headers: out,
-            handshakeTimeout: 15_000,
-            perMessageDeflate: false,
-          },
-        );
-        const close = () => {
-          client.terminate();
-          remote.terminate();
-        };
-        const cleanup = monitor(close);
-        client.pause();
-        remote.once('open', () => client.resume());
-        client.on('message', (bytes, binary) => remote.send(bytes, { binary }));
-        remote.on('message', (bytes, binary) => client.send(bytes, { binary }));
-        client.on('error', close).once('close', () => {
-          cleanup();
-          remote.terminate();
-        });
-        remote.on('error', close).once('close', () => client.close());
-      });
+      return proxyWebSocket(endpoint, path, out, monitor);
     }
 
     const located = performance.now();
@@ -134,18 +149,8 @@ export function hostedPreview(deps: HostedDependencies) {
         response => {
           clearTimeout(timeout);
           try {
-            const headers = new Headers();
-            for (const [name, value] of Object.entries(
-              browserHeaders(response.headers, url, target.port),
-            )) {
-              if (value === undefined) {
-                continue;
-              }
-              for (const part of [value].flat()) {
-                // Redirects and preload links can contain the private signed hostname.
-                headers.append(name, part.replaceAll(endpoint.host, url.host));
-              }
-            }
+            const output = previewResponse(response, result);
+            const headers = responseHeaders(output.headers, endpoint, url);
             headers.set(
               'server-timing',
               previewTiming(req, target, 'page', {
@@ -165,7 +170,7 @@ export function hostedPreview(deps: HostedDependencies) {
               new Response(
                 empty
                   ? null
-                  : (Readable.toWeb(response) as ReadableStream<Uint8Array>),
+                  : (Readable.toWeb(output.body) as ReadableStream<Uint8Array>),
                 {
                   status,
                   headers,
@@ -183,7 +188,7 @@ export function hostedPreview(deps: HostedDependencies) {
       });
       const timeout = setTimeout(
         () => upstream.destroy(new Error('Preview timed out')),
-        60000,
+        60_000,
       );
       const cleanup = monitor(() => upstream.destroy());
       upstream.once('close', () => {
@@ -192,9 +197,7 @@ export function hostedPreview(deps: HostedDependencies) {
       });
       upstream.on('error', fail);
       if (req.body) {
-        Readable.fromWeb(
-          req.body as import('node:stream/web').ReadableStream<Uint8Array>,
-        )
+        Readable.fromWeb(req.body as NodeReadableStream<Uint8Array>)
           .on('error', () => upstream.destroy())
           .pipe(upstream);
       } else {

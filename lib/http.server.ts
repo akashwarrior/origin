@@ -103,23 +103,3 @@ export function route<Context>(
     }
   };
 }
-
-/** Never pass cookies or headers supplied by a workspace back to the app origin. */
-export function workspaceStream(response: Response) {
-  if (
-    !response.ok ||
-    !response.headers.get('content-type')?.startsWith('text/event-stream')
-  ) {
-    throw new HttpError(
-      response.status === 404 ? 404 : 502,
-      'Workspace stream unavailable',
-    );
-  }
-  return new Response(response.body, {
-    headers: {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'private, no-store, no-transform',
-      'X-Accel-Buffering': 'no',
-    },
-  });
-}

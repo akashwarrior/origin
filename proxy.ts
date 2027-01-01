@@ -1,5 +1,6 @@
 import { getSessionCookie } from 'better-auth/cookies';
 import { NextResponse, type NextRequest } from 'next/server';
+import { BRAND } from '@/lib/brand';
 
 const previewOrigin = process.env.PREVIEW_ORIGIN;
 const previewDomain = previewOrigin ? new URL(previewOrigin).host : null;
@@ -33,7 +34,10 @@ export function proxy(request: NextRequest) {
     return new NextResponse(null, { status: 404 });
   }
 
-  if (isProtectedApiRoute(pathname) && !getSessionCookie(request)) {
+  if (
+    isProtectedApiRoute(pathname) &&
+    !getSessionCookie(request, { cookiePrefix: BRAND.slug })
+  ) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

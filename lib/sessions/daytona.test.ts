@@ -2,14 +2,19 @@ import { spawnSync } from 'node:child_process';
 import { exec } from './container';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
+  createDaytona,
   daytonaPrices,
   daytonaPreview,
+  daytonaToolbox,
+  ensureDesktop,
   forgetToolbox,
   findSandbox,
   setRepositorySecret,
-  signedTerminalUrl,
+  signedAccessUrl,
+  startDaytona,
 } from './daytona';
 const provider = vi.hoisted(() => ({
+  create: vi.fn(),
   findByName: vi.fn(),
   get: vi.fn(),
   secrets: { set: vi.fn() },
@@ -140,6 +145,25 @@ it('rejects temporary, unrelated and ambiguous machines', async () => {
   await expect(findSandbox(name)).rejects.toThrow('Multiple');
 });
 
+it('waits for startup when the label read lags the started event', async () => {
+  provider.create.mockResolvedValueOnce({
+    ...sandbox,
+    labels: undefined as typeof sandbox.labels | undefined,
+    async refreshData() {
+      this.labels = sandbox.labels;
+      this.state = 'creating';
+    },
+    async wait() {
+      this.state = 'started';
+      return this;
+    },
+  });
+  const signal = AbortSignal.timeout(1000);
+  const handle = await createDaytona(name, { cpus: 2, memoryGb: 4 }, signal);
+  await startDaytona(handle, signal);
+  expect((await daytonaToolbox(name, handle)).sandbox).toBe(handle);
+});
+
 it('keeps credentials out of workspace errors', async () => {
   provider.secrets.set.mockRejectedValueOnce(new Error('reader-token'));
   await expect(setRepositorySecret(name, 'reader-token')).rejects.toThrow(
@@ -211,7 +235,12 @@ it('gives the browser only a signed process attachment', async () => {
       json({ toolbox_proxy_url: 'https://proxy.daytona.app/toolbox' }),
     )
     .mockResolvedValueOnce(json({ signature: 'short-lived', expires: 100 }));
-  const url = new URL(await signedTerminalUrl('box', 'p_123'));
+  const url = new URL(
+    await signedAccessUrl('box', {
+      operation: 'process_attach',
+      processId: 'p_123',
+    }),
+  );
   expect(url.origin + url.pathname).toBe(
     'wss://proxy.daytona.app/toolbox/box/processes/p_123/attach',
   );
@@ -220,4 +249,33 @@ it('gives the browser only a signed process attachment', async () => {
   expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toEqual({
     operation: 'process_attach',
   });
+});
+
+it('signs desktop access on the VNC endpoint without process attachment parameters', async () => {
+  api
+    .mockResolvedValueOnce(
+      json({ toolbox_proxy_url: 'https://proxy.daytona.app/toolbox' }),
+    )
+    .mockResolvedValueOnce(json({ signature: 'desktop-token', expires: 100 }));
+  const url = await signedAccessUrl('box', { operation: 'desktop' });
+  expect(url).toBe(
+    'wss://proxy.daytona.app/vnc/box?signature=desktop-token&expires=100',
+  );
+  expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toEqual({
+    operation: 'desktop',
+  });
+});
+
+it('keeps the desktop running across ordinary toolbox refreshes and restarts it after sleep', async () => {
+  const start = vi.fn();
+  const running = { ...sandbox, computerUse: { start } };
+  provider.findByName.mockResolvedValue([running]);
+  const current = await daytonaToolbox(name);
+  await ensureDesktop(name);
+  await daytonaToolbox(name, current.sandbox);
+  await ensureDesktop(name);
+  expect(start).toHaveBeenCalledOnce();
+  forgetToolbox(name);
+  await ensureDesktop(name);
+  expect(start).toHaveBeenCalledTimes(2);
 });

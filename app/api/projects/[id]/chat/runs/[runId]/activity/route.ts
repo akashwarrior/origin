@@ -10,7 +10,7 @@ export const GET = route(
     { params }: RouteContext<'/api/projects/[id]/chat/runs/[runId]/activity'>,
   ) => {
     const { id, runId } = await params;
-    const project = await requireProject(request, id);
+    const { project } = await requireProject(request, id);
     const run = await prisma.chatRun.findFirst({
       where: {
         id: runId,

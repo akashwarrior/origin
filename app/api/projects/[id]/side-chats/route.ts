@@ -17,7 +17,7 @@ export const GET = route(
     request,
     { params }: RouteContext<'/api/projects/[id]/side-chats'>,
   ) => {
-    const project = await requireProject(request, (await params).id);
+    const { project } = await requireProject(request, (await params).id);
     const sideChats = await prisma.thread.findMany({
       where: { projectId: project.id, kind: 'SIDE', messages: { some: {} } },
       orderBy: { createdAt: 'desc' },
@@ -33,7 +33,7 @@ export const POST = route(
     request,
     { params }: RouteContext<'/api/projects/[id]/side-chats'>,
   ) => {
-    const project = await requireProject(request, (await params).id);
+    const { project } = await requireProject(request, (await params).id);
     const { title, branchLabel } = await parseJson(request, createSchema);
     const main = await mainThread(project.id);
     const sideChat = await prisma.thread.create({

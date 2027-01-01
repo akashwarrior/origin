@@ -7,11 +7,11 @@ import prisma from '@/lib/prisma';
 import { SUBAGENT_KINDS } from '@/lib/project-chat/threads.server';
 import { errorMessage } from '@/lib/utils';
 import { usesDaytona } from './machine-runtime';
+import { exec } from './container';
 import { checkoutPath } from './git.server';
 import {
-  inspectMachine,
+  sessionContainer,
   listActivePorts,
-  machineSize,
   PRUNED,
   WORKSPACE,
 } from './machine.server';
@@ -20,14 +20,9 @@ import { capMachineSize, describeMachine } from './machines';
 
 const SUBAGENTS_SHOWN = 20;
 
-const SUBAGENT_STATUS: Record<ThreadStatus, string> = {
-  QUEUED: 'queued',
-  RUNNING: 'running',
-  IDLE: 'waiting on its subagents',
-  DONE: 'done',
-  STOPPED: 'stopped',
-  FAILED: 'failed',
-};
+function subagentStatus(status: ThreadStatus) {
+  return status === 'IDLE' ? 'waiting on its subagents' : status.toLowerCase();
+}
 
 /** The facts about this session the agent needs at the start of each turn. */
 export async function buildSessionContext(
@@ -46,7 +41,11 @@ export async function buildSessionContext(
         branch: true,
         user: {
           select: {
-            accounts: { where: { providerId: 'github' }, select: { id: true } },
+            accounts: {
+              take: 1,
+              where: { providerId: 'github' },
+              select: { id: true },
+            },
           },
         },
         // The session agent's own subagents, newest first: the ones it can message instead of starting another.
@@ -63,18 +62,15 @@ export async function buildSessionContext(
         error => `(could not inspect: ${errorMessage(error, String(error))})`,
       ),
     ),
-    listActivePorts(projectId, signal).catch(() => []),
+    listActivePorts(projectId, signal),
     getBrowser(projectId, signal),
   ]);
   const connected = project.user.accounts.length > 0;
-  const size = await machineSize(project).catch(() => capMachineSize(project));
+  const size = capMachineSize(project);
 
   const lines = [
     '# This session',
     `Machine: ${describeMachine({ system: project.machineSystem, ...size })}.`,
-    usesDaytona
-      ? 'Docker and Docker Compose are disabled.'
-      : 'Docker and Docker Compose are enabled.',
   ];
   if (!connected) {
     lines.push(
@@ -101,25 +97,18 @@ export async function buildSessionContext(
     'Currently in /workspace:',
     workspace || '- (empty: nothing cloned yet)',
   );
-  if (
-    ports.length ||
-    (currentBrowser &&
-      currentBrowser.url &&
-      currentBrowser.url !== 'about:blank')
-  ) {
-    lines.push('', 'Active web servers & Browser tab:');
+  const browserOpen =
+    currentBrowser?.url && currentBrowser.url !== 'about:blank';
+  if (ports.length || browserOpen) {
+    lines.push('', 'Active web servers and agent browser:');
     for (const entry of ports) {
       lines.push(
-        `- Port ${entry.port}${entry.process ? ` (${entry.process})` : ''}: internal ${entry.url}${entry.previewUrl ? `, preview ${entry.previewUrl}` : ''}`,
+        `- Port ${entry.port}: internal ${entry.url}${entry.previewUrl ? `, preview ${entry.previewUrl}` : ''}`,
       );
     }
-    if (
-      currentBrowser &&
-      currentBrowser.url &&
-      currentBrowser.url !== 'about:blank'
-    ) {
+    if (browserOpen) {
       lines.push(
-        `- Browser tab is open at ${currentBrowser.url}${currentBrowser.title ? ` (“${currentBrowser.title}”)` : ''}.`,
+        `- Your Chromium browser is open at ${currentBrowser.url}${currentBrowser.title ? ` (“${currentBrowser.title}”)` : ''}.`,
       );
     }
   }
@@ -130,7 +119,7 @@ export async function buildSessionContext(
     );
     for (const thread of project.threads) {
       lines.push(
-        `- ${subagentId(thread.path)} (${thread.kind === 'EXPLORE' ? 'explore' : 'worker'}, ${SUBAGENT_STATUS[thread.status]}): ${thread.title ?? 'untitled'}`,
+        `- ${subagentId(thread.path)} (${thread.kind === 'EXPLORE' ? 'explore' : 'worker'}, ${subagentStatus(thread.status)}): ${thread.title ?? 'untitled'}`,
       );
     }
   }
@@ -142,8 +131,8 @@ export async function describeWorkspace(
   projectId: string,
   signal?: AbortSignal,
 ) {
-  const result = await inspectMachine(
-    projectId,
+  const result = await exec(
+    sessionContainer(projectId),
     `
 shopt -s nullglob dotglob
 for d in *; do

@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 
 import type { AgentEnvironment } from '@/ai/environment';
 import * as container from '@/lib/sessions/container';
-import { dockerLimits } from '@/lib/sessions/docker';
+import { docker, dockerLimits } from '@/lib/sessions/docker';
 import { ensureImage, IMAGE, WORKSPACE } from '@/lib/sessions/machine-image';
 import { DEFAULT_MACHINE } from '@/lib/sessions/machines';
 
@@ -36,7 +36,26 @@ export async function startMachine(): Promise<EvalMachine> {
     'sleep',
     'infinity',
   ]);
-  const c = { name, workspace: WORKSPACE };
+  const c: container.Container = {
+    name,
+    workspace: WORKSPACE,
+    execute(script, { cwd, ...options }) {
+      return docker(
+        [
+          'exec',
+          ...(options.stdin === undefined ? [] : ['-i']),
+          '--workdir',
+          cwd ?? WORKSPACE,
+          ...Object.keys(options.env ?? {}).flatMap(key => ['-e', key]),
+          name,
+          'bash',
+          '-c',
+          script,
+        ],
+        options,
+      );
+    },
+  };
   const env: AgentEnvironment = {
     workspace: WORKSPACE,
     run: (command, options) => container.runCommand(c, command, options),

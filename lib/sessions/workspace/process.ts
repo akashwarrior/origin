@@ -1,35 +1,40 @@
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { Writable } from 'node:stream';
 
-export type ProcessResult = {
+export interface ProcessResult {
   exitCode: number;
   stdout: string;
   stderr: string;
   timedOut: boolean;
   truncated: boolean;
-};
+}
 
-export type ProcessOptions = {
+export interface ProcessOptions {
   stdin?: string | Buffer;
+  /** Capture raw stdout instead of decoding file contents as UTF-8. */
+  stdout?: Tail;
   timeoutMs?: number;
   signal?: AbortSignal;
   /** Bytes kept from the end of each stream. */
   outputLimit?: number;
   cwd?: string;
   env?: Record<string, string>;
-};
+}
 
 const DEFAULT_LIMIT = 256 * 1024;
 
 /** Keeps the last `limit` bytes written to it. */
-class Tail {
+export class Tail extends Writable {
   #chunks: Buffer[] = [];
   #bytes = 0;
   truncated = false;
   readonly limit: number;
   constructor(limit: number) {
+    super();
     this.limit = limit;
   }
-  push(chunk: Buffer) {
+  override _write(chunk: Buffer, _encoding: BufferEncoding, done: () => void) {
     this.#chunks.push(chunk);
     this.#bytes += chunk.length;
     while (this.#bytes > this.limit && this.#chunks.length) {
@@ -44,86 +49,74 @@ class Tail {
         this.#bytes -= excess;
       }
     }
+    done();
   }
-  toString() {
-    return Buffer.concat(this.#chunks).toString('utf8');
+  bytes() {
+    return Buffer.concat(this.#chunks, this.#bytes);
+  }
+  override toString() {
+    return this.bytes().toString('utf8');
   }
 }
 
-export function runProcess(
+export async function runProcess(
   binary: string,
   args: string[],
   options: ProcessOptions,
 ): Promise<ProcessResult> {
-  return new Promise((resolve, reject) => {
-    const { signal } = options;
-    if (signal?.aborted) {
-      return reject(signal.reason ?? new Error('Cancelled'));
-    }
+  const { signal } = options;
+  signal?.throwIfAborted();
 
-    const child = spawn(binary, args, {
-      cwd: options.cwd,
-      stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-      env: options.env ? { ...process.env, ...options.env } : process.env,
-    });
-    const limit = options.outputLimit ?? DEFAULT_LIMIT;
-    const stdout = new Tail(limit);
-    const stderr = new Tail(limit);
-    let timedOut = false;
-    let settled = false;
-
-    child.stdout!.on('data', (chunk: Buffer) => stdout.push(chunk));
-    child.stderr!.on('data', (chunk: Buffer) => stderr.push(chunk));
-    if (options.stdin !== undefined && child.stdin) {
-      child.stdin.on('error', () => undefined);
-      child.stdin.end(options.stdin);
-    }
-
-    const stop = (signal: NodeJS.Signals) => {
-      child.kill(signal);
-      // Descendants can hold pipes open after the shell exits. Release them so
-      // runCommand can finish cancelling the process group.
-      child.stdin?.destroy();
-      child.stdout!.destroy();
-      child.stderr!.destroy();
-    };
-    const timer = options.timeoutMs
-      ? setTimeout(() => {
-          timedOut = true;
-          stop('SIGKILL');
-        }, options.timeoutMs)
-      : undefined;
-    const abort = () => stop('SIGTERM');
-    signal?.addEventListener('abort', abort, { once: true });
-
-    const done = () => {
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', abort);
-    };
-    child.once('error', error => {
-      if (settled) {
-        return;
-      }
-      done();
-      reject(
-        /ENOENT/.test(String(error))
-          ? new Error(`${binary} is not installed or not on PATH.`)
-          : error,
-      );
-    });
-    child.once('close', code => {
-      if (settled) {
-        return;
-      }
-      done();
-      resolve({
-        exitCode: code ?? (timedOut ? 124 : 137),
-        stdout: stdout.toString(),
-        stderr: stderr.toString(),
-        timedOut,
-        truncated: stdout.truncated || stderr.truncated,
-      });
-    });
+  const child = spawn(binary, args, {
+    cwd: options.cwd,
+    stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    env: options.env ? { ...process.env, ...options.env } : process.env,
   });
+  const limit = options.outputLimit ?? DEFAULT_LIMIT;
+  const stdout = options.stdout ?? new Tail(limit);
+  const stderr = new Tail(limit);
+  let timedOut = false;
+
+  child.stdout!.pipe(stdout);
+  child.stderr!.pipe(stderr);
+  if (options.stdin !== undefined && child.stdin) {
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(options.stdin);
+  }
+
+  const stop = (signal: NodeJS.Signals) => {
+    child.kill(signal);
+    // Descendants can hold pipes open after the shell exits. Release them so
+    // runCommand can finish cancelling the process group.
+    child.stdin?.destroy();
+    child.stdout!.destroy();
+    child.stderr!.destroy();
+  };
+  const timer = options.timeoutMs
+    ? setTimeout(() => {
+        timedOut = true;
+        stop('SIGKILL');
+      }, options.timeoutMs)
+    : undefined;
+  const abort = () => stop('SIGTERM');
+  signal?.addEventListener('abort', abort, { once: true });
+
+  try {
+    const [code] = await once(child, 'close');
+    return {
+      exitCode: code ?? (timedOut ? 124 : 137),
+      stdout: options.stdout ? '' : stdout.toString(),
+      stderr: stderr.toString(),
+      timedOut,
+      truncated: stdout.truncated || stderr.truncated,
+    };
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      throw new Error(`${binary} is not installed or not on PATH.`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
 }

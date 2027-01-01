@@ -1,5 +1,6 @@
 import { createClient } from 'redis';
-import type { PreviewStore } from './access.ts';
+
+import type { PreviewStore } from './access';
 
 let connecting: Promise<PreviewStore> | undefined;
 
@@ -14,7 +15,7 @@ export function previewStore(): Promise<PreviewStore> {
   const client = createClient({
     url,
     disableOfflineQueue: true,
-    socket: { connectTimeout: 5000, reconnectStrategy: false },
+    socket: { connectTimeout: 5_000, reconnectStrategy: false },
   });
   const reset = () => {
     if (connecting === pending) {
@@ -22,7 +23,7 @@ export function previewStore(): Promise<PreviewStore> {
     }
   };
   client.on('error', reset).on('end', reset);
-  const pending = client.connect().then(() => client);
+  const pending = client.connect();
   connecting = pending;
   void pending.catch(reset);
   return pending;

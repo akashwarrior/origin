@@ -11,7 +11,7 @@ flowchart LR
     UI(Web app) <--> API(Next.js API)
     API <--> Data[(PostgreSQL · Redis · S3)]
     API --> Queue(Vercel Queues) --> Agent(Agent worker)
-    API <--> VM(Docker or Daytona)
+    API <--> VM(Docker Sandboxes or Daytona)
     API <--> GitHub(GitHub App)
     Agent <--> GitHub
     Agent <--> Data
@@ -23,9 +23,9 @@ flowchart LR
     class UI,Data,GitHub,Model,VM,Queue service
 ```
 
-On Vercel, the [queue consumer](app/jobs/agent/route.ts) runs the [agent loop](ai/agent.ts). Development runs it directly in Next.js. The agent runs commands and background servers through the [Daytona Process API](lib/sessions/daytona.ts) in production and `docker exec` locally.
+On Vercel, the [queue consumer](app/jobs/agent/route.ts) runs the [agent loop](ai/agent.ts). Development runs it directly in Next.js. The agent runs commands and background servers through the [Daytona Process API](lib/sessions/daytona.ts) in production and the [Docker Sandboxes SDK](lib/sessions/docker-machine.server.ts) locally.
 
-The terminal list contains only shells you open. Closing a tab detaches the shell. The trash button stops it. Next.js checks ownership and signs a short-lived connection to a Daytona PTY. The terminal sends keystrokes directly to Daytona. Docker terminals and browser automation use the [workspace server](lib/sessions/workspace/server.ts).
+The terminal list contains only shells you open. Closing a tab detaches the shell. The trash button stops it. Next.js checks ownership and signs a short-lived connection to a Daytona PTY. The terminal sends keystrokes directly to Daytona. In development, Next.js connects to Docker’s native PTYs through the Sandboxes SDK. The [workspace server](lib/sessions/workspace/server.ts) handles browser automation and forwards local previews to apps listening on the sandbox’s loopback interface.
 
 PostgreSQL stores session history, Redis holds live streams and short-lived checkpoints, and S3 stores attachments and workspace backups.
 
@@ -33,7 +33,17 @@ Daytona gets read-only access to the selected repository. When you explicitly as
 
 ## Local development
 
-Install Node.js 24+, pnpm, Git and Docker. Start PostgreSQL and Redis locally.
+Install Node.js 24+, pnpm, Git, Docker with Buildx and [Docker Sandboxes](https://docs.docker.com/sandboxes-api/connect/) (`sbx` v0.57.0 tested). Start PostgreSQL and Redis locally.
+
+Enable the local Sandboxes API once. Docker applies this experimental runtime to **all new local sandboxes**. An `sbx` upgrade can affect existing sandboxes.
+
+```sh
+sbx login
+sbx settings set platform.allowExperimentalFeatures true
+sbx settings set feature.runtime-backend true
+sbx daemon restart
+sbx daemon status
+```
 
 ```sh
 git clone https://github.com/akashwarrior/origin.git
@@ -58,9 +68,11 @@ pnpm exec prisma generate
 pnpm dev
 ```
 
-Open [localhost:3000](http://localhost:3000) and sign up with email. Docker builds the workspace image on your first task.
+`pnpm dev` starts the Docker Sandboxes daemon if needed. If it stops while Next.js is running, use `sbx daemon start --detach` and retry the task.
 
-Development sessions use privileged Docker containers so the agent can run Docker Compose. Only run trusted code on your development host. Choose a [machine size](#workspace-sizes) under **Cloud** in the composer. Origin remembers your choice in this browser.
+Open [localhost:3000](http://localhost:3000) and sign up with email. The first local task uses Buildx to cache Node.js and desktop tools in `~/.cache/origin`. This can take a few minutes.
+
+Each new development session runs in a Docker Sandbox with its own filesystem, Docker daemon and Compose. Origin disables automatic credential binding and mounts no host directories. Use `sbx ls` to see local sessions. Choose a [machine size](#workspace-sizes) under **Cloud** in the composer. Origin remembers your choice in this browser.
 
 ### Optional integrations
 
@@ -81,7 +93,7 @@ Use Node.js 24, Fluid compute and `pnpm build`. The [Vercel configuration](verce
 
 ### Workspace sizes
 
-Docker and Daytona use Debian 13 and the same CPU and memory presets. Docker caps resources at the host’s capacity and uses local volumes. Daytona manages the disk size.
+Docker Sandboxes and Daytona use Debian 13 and the same CPU and memory presets. Local sessions cap CPU and memory at the host’s capacity. Stopping a sandbox preserves its files. Deleting it removes them.
 
 | Size             | CPU |  RAM |
 | ---------------- | --: | ---: |
@@ -90,7 +102,13 @@ Docker and Daytona use Debian 13 and the same CPU and memory presets. Docker cap
 | Large            |   4 | 4 GB |
 | XL               |   4 | 8 GB |
 
-Both use `/workspace`. Docker includes Node.js, Chromium and Playwright Core. On Daytona's default image, Origin installs Node.js on first boot and Chromium and Playwright Core on first browser use.
+Both use `/workspace`. Origin copies Node.js and Playwright Core into new local sandboxes. Chromium and the desktop tools transfer on first use. On Daytona, Origin creates the workspace directories and configures Git. The agent checks which tools are available and installs dependencies as the task requires them. For repositories that use Docker or Compose, it checks whether the daemon is available.
+
+**Browser** embeds the running app from its authenticated preview URL. Origin adds the inspector and console to embedded HTML only. Apps with restrictive framing or script policies may need to be opened in a separate tab.
+
+**Desktop** shows the agent’s screen in a view-only panel. On Daytona, the viewer connects directly using a signed VNC URL. Hosted browser automation requires Node.js 24+, Chromium and Playwright Core under `$HOME/.local/lib/node_modules`.
+
+Locally, opening Desktop or starting Chromium launches TigerVNC and Openbox on demand. The local preview service accepts a single-use ticket valid for 30 seconds. The VNC port stays inside the sandbox.
 
 ### Hosted workspaces
 

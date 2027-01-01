@@ -10,7 +10,7 @@ import { restoreBackup, saveBackup } from './backup.server';
 
 const store = vi.hoisted(() => new Map<string, Uint8Array>());
 const project = vi.hoisted(() => ({
-  machineState: 'RUNNING',
+  machineState: 'RUNNING' as const,
   repository: null,
   backupAt: new Date(1700000000000),
   sandboxId: 'sandbox',
@@ -25,7 +25,7 @@ const publish = vi.hoisted(() =>
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/prisma', () => ({
   default: {
-    project: { findUnique: async () => ({ ...project }), updateMany: publish },
+    project: { updateMany: publish },
   },
 }));
 vi.mock('@/lib/storage', () => ({
@@ -50,7 +50,7 @@ function mockToolbox(name: string) {
   vi.stubEnv('DAYTONA_API_KEY', 'test-key');
   findByName.mockResolvedValue([
     {
-      id: 'box',
+      id: project.sandboxId,
       name,
       labels: { origin: name },
       persistent: true,
@@ -95,6 +95,7 @@ it('retains the last snapshot across a corrupt upload and a failed database writ
     saveBackup(
       'session',
       { name: 'machine', workspace },
+      project,
       AbortSignal.timeout(5000),
     );
   const previous = project.backupAt;
@@ -133,7 +134,7 @@ it('restores a multi-megabyte archive in one upload and cleans up when verificat
   const { uploads, removed } = mockToolbox(name);
   try {
     writeFileSync(join(source, 'data'), bytes);
-    await saveBackup('restore', { name, workspace: source }, signal);
+    await saveBackup('restore', { name, workspace: source }, project, signal);
     const restore = () =>
       restoreBackup(
         'restore',
@@ -156,5 +157,23 @@ it('restores a multi-megabyte archive in one upload and cleans up when verificat
     for (const dir of [source, workspace]) {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+});
+
+it('refuses to replace a backup with files from a different sandbox', async () => {
+  const name = 'mismatched-sandbox';
+  mockToolbox(name);
+  try {
+    await expect(
+      saveBackup(
+        'one',
+        { name, workspace: '/workspace' },
+        { ...project, sandboxId: 'other' },
+        AbortSignal.timeout(1000),
+      ),
+    ).rejects.toThrow('does not match');
+    expect(store.size).toBe(0);
+  } finally {
+    forgetToolbox(name);
   }
 });
