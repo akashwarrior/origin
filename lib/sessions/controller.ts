@@ -2,13 +2,9 @@ import { createHash, createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { exec } from './container';
-import { daytonaToolbox, forgetToolbox, signedPort } from './daytona';
-import {
-  CONTROL_PORT,
-  execSandbox,
-  localSandbox,
-} from './docker-machine.server';
+import { exec, type Workspace, activeWorkspace } from './container';
+import { forgetDaytona, signedPort } from './daytona';
+import { CONTROL_PORT, execSandbox } from './docker-machine.server';
 import { playwrightPackage } from './machine-image';
 import { usesDaytona, workspaceCache } from './machine-runtime';
 import type { status, browserTools } from './workspace/browser';
@@ -101,18 +97,24 @@ function controlKey(name: string) {
     .digest('hex');
 }
 
-async function connect(name: string): Promise<Controller> {
+async function connect({
+  name,
+  kind,
+  sandbox,
+}: Workspace): Promise<Controller> {
   const key = controlKey(name);
   const headers = {
     'x-origin-control': key,
     'x-daytona-skip-preview-warning': 'true',
   };
   const command = bootstrap(key);
-  if (usesDaytona) {
-    const toolbox = await daytonaToolbox(name);
+  if (kind === 'daytona') {
     const [started, origin] = await Promise.all([
-      toolbox.execute(command, 60),
-      signedPort(toolbox.sandbox, CONTROL_PORT),
+      sandbox.process.run(
+        { argv: ['bash', '-c', command] },
+        { executionTimeoutSeconds: 60, timeoutSeconds: 65 },
+      ),
+      signedPort(sandbox, CONTROL_PORT),
     ]);
     if (started.exitCode === MISSING_BROWSER_TOOLS) {
       throw new Error(
@@ -125,8 +127,8 @@ async function connect(name: string): Promise<Controller> {
     return { origin, headers };
   }
   const [mapping, result] = await Promise.all([
-    localSandbox(name).then(sandbox => sandbox.port(CONTROL_PORT)),
-    execSandbox(name, command, { timeoutMs: 20_000 }),
+    sandbox.port(CONTROL_PORT),
+    execSandbox(sandbox, command, { timeoutMs: 20_000 }),
   ]);
   const port = mapping.bindings.find(
     binding => binding.hostIp === '127.0.0.1',
@@ -142,25 +144,28 @@ async function connect(name: string): Promise<Controller> {
 
 export function forgetController(name: string) {
   connections.forget(name);
-  forgetToolbox(name);
+  forgetDaytona(name);
 }
 
 export function workspaceController(name: string) {
-  return connections.get(name, () => connect(name));
+  return connections.get(name, async () =>
+    connect(await activeWorkspace(name)),
+  );
 }
 
 export async function workspaceJson<K extends keyof WorkspaceMethods>(
-  name: string,
+  machine: Workspace,
   path: K,
   body: WorkspaceInputs[K],
   signal?: AbortSignal,
 ): Promise<WorkspaceResult<K>> {
+  const { name } = machine;
   // Reading browser state must not launch the controller.
   if (path === 'status') {
     const { exitCode, stdout } = await exec(
-      { name, workspace: '/', remote: usesDaytona },
+      machine,
       `curl -fsS --max-time 2 -H 'x-origin-control: ${controlKey(name)}' -d '{}' http://127.0.0.1:${CONTROL_PORT}/${path}`,
-      { timeoutMs: 3000, signal },
+      { cwd: '/', timeoutMs: 3000, signal },
     );
     if (exitCode === 7) {
       return null as WorkspaceResult<K>;
@@ -170,7 +175,9 @@ export async function workspaceJson<K extends keyof WorkspaceMethods>(
     }
     return JSON.parse(stdout);
   }
-  const { origin, headers } = await workspaceController(name);
+  const { origin, headers } = await connections.get(name, () =>
+    connect(machine),
+  );
   let response;
   try {
     response = await fetch(origin + '/' + path, {

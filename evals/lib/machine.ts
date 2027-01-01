@@ -37,7 +37,7 @@ export async function startMachine(): Promise<EvalMachine> {
     'infinity',
   ]);
   const c: container.Container = {
-    name,
+    kind: 'eval',
     workspace: WORKSPACE,
     execute(script, { cwd, ...options }) {
       return docker(
@@ -56,33 +56,8 @@ export async function startMachine(): Promise<EvalMachine> {
       );
     },
   };
-  const env: AgentEnvironment = {
-    workspace: WORKSPACE,
-    run: (command, options) => container.runCommand(c, command, options),
-    startBackground: (name, command, options) =>
-      container.startBackground(c, name, command, options),
-    stopBackground: name => container.stopBackground(c, name),
-    inspect: async (script, options) => {
-      const result = await container.exec(c, script, {
-        cwd: options?.cwd,
-        env: options?.env,
-        signal: options?.signal,
-        timeoutMs: 120_000,
-      });
-      return {
-        exitCode: result.exitCode,
-        stdout: result.stdout,
-        stderr: result.stderr,
-      };
-    },
-    readFileBytes: (path, limit, signal) =>
-      container.readFileBytes(c, path, limit, signal),
-    readFile: (path, signal) => container.readFile(c, path, signal),
-    writeFile: (path, content, signal) =>
-      container.writeFile(c, path, content, signal),
-  };
   return {
-    env,
+    env: container.workspaceTools(c),
     async sh(script) {
       const result = await container.exec(c, script, { timeoutMs: 300_000 });
       if (result.timedOut) {

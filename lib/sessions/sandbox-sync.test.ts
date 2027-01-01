@@ -8,7 +8,7 @@ import { getAgentSessionDetails } from './sessions.server';
 import { prepareRepositoryReader } from '@/lib/github/app.server';
 import { HttpError } from '@/lib/http.server';
 import { restoreBackup, saveBackup } from './backup.server';
-import { forgetToolbox } from './daytona';
+import { forgetDaytona } from './daytona';
 import { reserveMachine } from './limits.server';
 import {
   backupWorkspace,
@@ -133,7 +133,7 @@ beforeEach(() => {
   db.project.updateMany.mockResolvedValue({ count: 1 });
 });
 afterEach(() => {
-  forgetToolbox(name);
+  forgetDaytona(name);
   vi.restoreAllMocks();
   vi.resetAllMocks();
   vi.unstubAllEnvs();
@@ -368,12 +368,12 @@ it('never exposes an interrupted restore as a running workspace', async () => {
   );
 });
 
-it('reuses the booted sandbox across keep-alives even after the toolbox cache expires', async () => {
+it('reuses the booted sandbox across keep-alives even after the sandbox cache expires', async () => {
   vi.useFakeTimers();
   const resetIdleTimer = vi.fn();
   api.mockResolvedValueOnce({ ...sandbox('started'), resetIdleTimer });
-  await ensureMachine(project.id);
-  const stop = keepRunAwake(project.id, new AbortController().signal);
+  const machine = await ensureMachine(project.id);
+  const stop = keepRunAwake(machine, new AbortController().signal);
   await vi.advanceTimersByTimeAsync(245_000);
   expect(resetIdleTimer).toHaveBeenCalledTimes(5);
   expect(db.project.findUnique).not.toHaveBeenCalled();
@@ -385,34 +385,15 @@ it('reuses the booted sandbox across keep-alives even after the toolbox cache ex
   expect(resetIdleTimer).toHaveBeenCalledTimes(5);
 });
 
-it('reacquires a failed handle on the next tick and reuses the replacement', async () => {
+it('retries a failed keep-alive on the same sandbox and stops on cancellation', async () => {
   vi.useFakeTimers();
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  const failed = vi.fn().mockRejectedValue(new NotFoundError('missing'));
-  const resetIdleTimer = vi.fn();
-  provider.findByName
-    .mockResolvedValueOnce([{ ...sandbox('started'), resetIdleTimer: failed }])
-    .mockResolvedValueOnce([
-      { ...sandbox('started'), id: 'replacement', resetIdleTimer },
-    ]);
-  const stop = keepRunAwake(project.id, new AbortController().signal);
-  await vi.advanceTimersByTimeAsync(120_000);
-  stop?.();
-  expect(failed).toHaveBeenCalledOnce();
-  expect(provider.findByName).toHaveBeenCalledTimes(2);
-  expect(resetIdleTimer).toHaveBeenCalledTimes(2);
-});
-
-it('resolves the sandbox once on a cold handoff and stops resetting it on cancellation', async () => {
-  vi.useFakeTimers();
-  const resetIdleTimer = vi.fn();
-  provider.findByName.mockResolvedValueOnce([
-    { ...sandbox('started'), resetIdleTimer },
-  ]);
+  const resetIdleTimer = vi.fn().mockRejectedValueOnce(new Error('timeout'));
+  api.mockResolvedValueOnce({ ...sandbox('started'), resetIdleTimer });
   const controller = new AbortController();
-  const stop = keepRunAwake(project.id, controller.signal);
+  const stop = keepRunAwake(await ensureMachine(project.id), controller.signal);
   await vi.advanceTimersByTimeAsync(120_000);
-  expect(provider.findByName).toHaveBeenCalledExactlyOnceWith(name);
+  expect(provider.findByName).not.toHaveBeenCalled();
   expect(resetIdleTimer).toHaveBeenCalledTimes(3);
   controller.abort();
   await vi.advanceTimersByTimeAsync(60_000);

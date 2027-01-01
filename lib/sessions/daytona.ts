@@ -300,101 +300,66 @@ export async function deleteDaytona(name: string) {
   }
 }
 
-const toolboxes = workspaceCache<Toolbox>(240_000);
+const sandboxes = workspaceCache<Sandbox>(240_000);
 const desktops = workspaceCache<void>(240_000);
 
-export function forgetToolbox(name: string) {
-  toolboxes.forget(name);
+export function forgetDaytona(name: string) {
+  sandboxes.forget(name);
   desktops.forget(name);
 }
 
-export async function ensureDesktop(name: string) {
-  const { sandbox } = await daytonaToolbox(name);
+export async function ensureDesktop(name: string, sandbox: Sandbox) {
   await desktops.get(name, async () => {
     await sandbox.computerUse.start();
   });
   return sandbox.id;
 }
 
-export async function daytonaToolbox(name: string, ready?: Sandbox) {
+export async function activeDaytona(name: string, ready?: Sandbox) {
   if (ready) {
     verifySandbox(name, ready);
-    toolboxes.forget(name);
+    sandboxes.forget(name);
   }
-  return toolboxes.get(name, async () => {
+  return sandboxes.get(name, async () => {
     const sandbox = ready ?? (await findSandbox(name));
     if (sandbox?.state !== 'started') {
       throw new Error('The Daytona machine is not running.');
     }
-    return new Toolbox(sandbox);
+    return sandbox;
   });
 }
 
-class Toolbox {
-  constructor(readonly sandbox: Sandbox) {}
+export async function withTempFile<T>(
+  sandbox: Sandbox,
+  work: (path: string) => Promise<T>,
+) {
+  const path = '/tmp/origin-' + crypto.randomUUID();
+  try {
+    return await work(path);
+  } finally {
+    await sandbox.fs.remove(path).catch(() => undefined);
+  }
+}
 
-  execute(
-    command: string,
-    seconds: number,
-    signal?: AbortSignal,
-    cwd = '/',
-    env?: Record<string, string>,
-  ) {
-    return this.sandbox.process.run(
-      { argv: ['bash', '-c', command] },
-      {
-        cwd,
-        env,
+export async function readBytes(
+  sandbox: Sandbox,
+  path: string,
+  limit: number,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  try {
+    return Buffer.from(
+      await waitWithSignal(
+        sandbox.fs.readBytes(path, { maxResponseBytes: limit }),
         signal,
-        executionTimeoutSeconds: seconds,
-        timeoutSeconds: seconds + 5,
-      },
+      ),
     );
-  }
-
-  async withTempFile<T>(work: (path: string) => Promise<T>) {
-    const file = '/tmp/origin-' + crypto.randomUUID();
-    try {
-      return await work(file);
-    } finally {
-      await this.sandbox.fs.remove(file).catch(() => undefined);
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) {
+      return null;
     }
-  }
-
-  async downloadStream(path: string, signal?: AbortSignal) {
-    const url = await this.sandbox.fs.presignedDownloadUrl(path, {
-      expiresInSeconds: 60,
-    });
-    const response = await fetch(url, {
-      signal,
-      redirect: 'error',
-      cache: 'no-store',
-    });
-    if (!response.ok || !response.body) {
-      throw new Error('Daytona returned no file.');
-    }
-    return response.body;
-  }
-
-  async download(path: string, limit: number, signal?: AbortSignal) {
-    signal?.throwIfAborted();
-    try {
-      const data = await waitWithSignal(
-        this.sandbox.fs.readBytes(path, { maxResponseBytes: limit }),
-        signal,
-      );
-      return Buffer.from(data);
-    } catch (error) {
-      if (error instanceof PayloadTooLargeError) {
-        return null;
-      }
-      throw error;
-    }
-  }
-
-  upload(path: string, bytes: Uint8Array, signal?: AbortSignal) {
-    signal?.throwIfAborted();
-    return waitWithSignal(this.sandbox.fs.writeBytes(path, bytes), signal);
+    throw error;
   }
 }
 

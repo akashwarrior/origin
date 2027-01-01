@@ -4,11 +4,10 @@ import type { BrowserHost, BrowserScreenshot } from '@/ai/environment';
 import { workspacePort } from '@/lib/preview/target';
 import { saveProjectAsset } from '@/lib/projects/uploads.server';
 import {
-  ensureMachine,
+  type SessionMachine,
   getPreviewUrl,
   listActivePorts,
 } from './machine.server';
-import { machineName, usesDaytona } from './machine-runtime';
 import {
   workspaceJson,
   type WorkspaceInputs,
@@ -18,10 +17,8 @@ import { prepareLocalDesktop } from './docker-machine.server';
 import { ensureDesktop } from './daytona';
 import type { browserTools } from './workspace/browser';
 
-export function getBrowser(projectId: string, signal?: AbortSignal) {
-  return workspaceJson(machineName(projectId), 'status', {}, signal).catch(
-    () => null,
-  );
+export function getBrowser(machine: SessionMachine, signal?: AbortSignal) {
+  return workspaceJson(machine, 'status', {}, signal).catch(() => null);
 }
 
 function resolveExternalPreviewUrl(
@@ -71,19 +68,22 @@ async function saveScreenshot(projectId: string, shot: BrowserScreenshot) {
   };
 }
 
-export function sessionBrowserHost(projectId: string): BrowserHost {
+export function sessionBrowserHost(
+  projectId: string,
+  machine: SessionMachine,
+): BrowserHost {
   async function call<K extends keyof typeof browserTools>(
     tool: K,
     body: WorkspaceInputs[K],
     signal?: AbortSignal,
   ): Promise<WorkspaceResult<K>> {
-    const machine = await ensureMachine(projectId, signal);
-    if (usesDaytona) {
-      await ensureDesktop(machine.name);
+    signal?.throwIfAborted();
+    if (machine.kind === 'daytona') {
+      await ensureDesktop(machine.name, machine.sandbox);
     } else {
-      await prepareLocalDesktop(machine.name);
+      await prepareLocalDesktop(machine.sandbox);
     }
-    return workspaceJson(machine.name, tool, body, signal);
+    return workspaceJson(machine, tool, body, signal);
   }
   return {
     async open(url, signal) {
@@ -98,7 +98,7 @@ export function sessionBrowserHost(projectId: string): BrowserHost {
         url?.trim() ||
         (port
           ? `http://localhost:${port}`
-          : (await listActivePorts(projectId, signal))[0]?.url);
+          : (await listActivePorts(projectId, signal, machine))[0]?.url);
       if (!target) {
         throw new Error(
           'No active web server found. Start a server or pass a port or url.',
@@ -127,8 +127,8 @@ export function sessionBrowserHost(projectId: string): BrowserHost {
     console: signal => call('console', {}, signal),
     async ports(signal) {
       const [ports, current] = await Promise.all([
-        listActivePorts(projectId, signal),
-        getBrowser(projectId, signal),
+        listActivePorts(projectId, signal, machine),
+        getBrowser(machine, signal),
       ]);
       return {
         ports,
@@ -137,7 +137,7 @@ export function sessionBrowserHost(projectId: string): BrowserHost {
       };
     },
     async close() {
-      await workspaceJson(machineName(projectId), 'close', {});
+      await workspaceJson(machine, 'close', {});
     },
   };
 }

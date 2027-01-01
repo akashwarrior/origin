@@ -7,19 +7,21 @@ import { projectRoute } from '@/lib/projects/access.server';
 import { prepareLocalDesktop } from '@/lib/sessions/docker-machine.server';
 import { exec } from '@/lib/sessions/container';
 import { ensureDesktop, signedAccessUrl } from '@/lib/sessions/daytona';
-import { usesDaytona } from '@/lib/sessions/machine-runtime';
 import { ensureMachine } from '@/lib/sessions/machine.server';
 
 export const POST = projectRoute(async (request, project, session) => {
   const machine = await ensureMachine(project.id, request.signal);
-  if (usesDaytona) {
-    const url = await signedAccessUrl(await ensureDesktop(machine.name), {
-      operation: 'desktop',
-    });
+  if (machine.kind === 'daytona') {
+    const url = await signedAccessUrl(
+      await ensureDesktop(machine.name, machine.sandbox),
+      {
+        operation: 'desktop',
+      },
+    );
     return privateJson({ url });
   }
 
-  await prepareLocalDesktop(machine.name);
+  await prepareLocalDesktop(machine.sandbox);
   const result = await exec(machine, 'origin-desktop', {
     timeoutMs: 15_000,
     signal: request.signal,

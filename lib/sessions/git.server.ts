@@ -7,7 +7,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { Transform } from 'node:stream';
 import { promisify } from 'node:util';
 
 import { isRepositoryName } from '@/lib/github/repository-name';
@@ -19,10 +18,9 @@ import {
   exec,
   localFileChunks,
   shellQuote as quote,
-  type Container,
+  type Workspace,
 } from './container';
-import { daytonaToolbox } from './daytona';
-import { localSandbox } from './docker-machine.server';
+import { withTempFile } from './daytona';
 import { finishTogether } from './machine-runtime';
 import type { SessionMachine } from './machine.server';
 
@@ -97,57 +95,43 @@ async function hostGit(
   }
 }
 
-// Move binary bundles over stdin/stdout. Never extract an archive supplied by the sandbox on the host.
-async function transfer(
-  machine: Container,
+// Never extract an archive supplied by the sandbox on the host.
+async function downloadBundle(
+  machine: Workspace,
   command: string,
   file: string,
-  direction: 'checkout' | 'publish',
   signal?: AbortSignal,
 ) {
   const maxBytes = 256 * 1024 * 1024;
-  let bytes = 0;
-  const limit = new Transform({
-    transform(data: Buffer, _encoding, done) {
-      bytes += data.length;
-      done(
-        bytes > maxBytes ? new Error('The PR bundle exceeds 256 MiB.') : null,
-        data,
-      );
-    },
-  });
-  if (machine.remote) {
-    const toolbox = await daytonaToolbox(machine.name);
-    await toolbox.withTempFile(async path => {
-      const { exitCode } = await toolbox.execute(
-        `${command} > ${path}`,
-        timeout / 1000,
-        signal,
+  const cancel = AbortSignal.any([
+    AbortSignal.timeout(timeout),
+    ...(signal ? [signal] : []),
+  ]);
+  if (machine.kind === 'daytona') {
+    const { sandbox } = machine;
+    return withTempFile(sandbox, async path => {
+      const { exitCode } = await sandbox.process.run(
+        { argv: ['bash', '-c', `${command} > ${path}`] },
+        { executionTimeoutSeconds: timeout / 1000, signal: cancel },
       );
       if (exitCode !== 0) {
         throw new Error('Git transfer failed.');
       }
-      await pipeline(
-        await toolbox.downloadStream(path, signal),
-        limit,
-        createWriteStream(file),
-        { signal },
-      );
+      // The SDK catches exceptions from progress callbacks. Abort the transfer to enforce the cap.
+      const limit = new AbortController();
+      await sandbox.fs.downloadFile(path, file, {
+        signal: AbortSignal.any([cancel, limit.signal]),
+        onProgress(bytes, total) {
+          if (bytes > maxBytes || (total && total > maxBytes)) {
+            limit.abort(new Error('The PR bundle exceeds 256 MiB.'));
+          }
+        },
+      });
     });
-    return;
-  }
-  const deadline = AbortSignal.timeout(timeout);
-  const cancel = signal ? AbortSignal.any([deadline, signal]) : deadline;
-  const sandbox = await localSandbox(machine.name);
-  if (direction === 'checkout') {
-    await sandbox
-      .command('bash', '-c', command)
-      .run({ stdin: createReadStream(file), signal: cancel });
-    return;
   }
   const temp = `/tmp/agent/${randomUUID()}.bundle`;
   try {
-    await sandbox
+    await machine.sandbox
       .command('bash', '-c', `${command} > ${temp}`)
       .run({ signal: cancel });
     await pipeline(
@@ -156,7 +140,7 @@ async function transfer(
       { signal: cancel },
     );
   } finally {
-    await sandbox.exec(['rm', '-f', temp], {
+    await machine.sandbox.exec(['rm', '-f', temp], {
       signal: AbortSignal.timeout(5000),
     });
   }
@@ -188,7 +172,7 @@ test ! -e ${quote(path)}
 staging=$(mktemp -d .checkout-XXXXXXXX)
 trap 'rm -rf -- "$staging"' EXIT`;
 
-  if (machine.remote) {
+  if (machine.kind === 'daytona') {
     // The remote existence check runs inside the clone command. Only a fresh machine is known empty.
     if (machine.startup?.action === 'create') {
       onClone?.();
@@ -242,9 +226,11 @@ mv -T -- "$staging/repo" ${quote(path)}`,
     );
     await hostGit(dir, ['symbolic-ref', 'HEAD', 'refs/heads/' + defaultBranch]);
     await hostGit(dir, ['bundle', 'create', file, 'HEAD', ...refs]);
-    await transfer(
-      machine,
-      `set -eu
+    await machine.sandbox
+      .command(
+        'bash',
+        '-c',
+        `set -eu
 cd -- ${quote(machine.workspace)}
 ${stage}
 cat > "$staging/checkout.bundle"
@@ -252,10 +238,11 @@ git clone --quiet --branch ${quote(branch)} "$staging/checkout.bundle" "$staging
 git -C "$staging/repo" remote set-url origin ${quote(url)}
 git -C "$staging/repo" remote set-head origin ${quote(defaultBranch)}
 mv -T -- "$staging/repo" ${quote(path)}`,
-      file,
-      'checkout',
-      signal,
-    );
+      )
+      .run({
+        stdin: createReadStream(file),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
+      });
   });
 }
 
@@ -279,7 +266,7 @@ export async function importCommits(
 }
 
 export async function publishBranch(
-  machine: Container,
+  machine: Workspace,
   repo: string,
   repoPath: string,
   branch: string,
@@ -316,11 +303,10 @@ export async function publishBranch(
     // Only new commits cross the sandbox boundary. Fetch the common ancestor from GitHub directly.
     const file = join(dir, 'changes.bundle');
     await finishTogether([
-      transfer(
+      downloadBundle(
         machine,
         `cd -- ${cwd} && git bundle create - HEAD ^${parent}`,
         file,
-        'publish',
         signal,
       ),
       hostGit(

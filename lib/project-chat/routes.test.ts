@@ -131,16 +131,20 @@ vi.mock('@/lib/prisma', () => {
   };
   return { default: db };
 });
+vi.mock('@/lib/sessions/container', async original => ({
+  ...(await original<typeof import('@/lib/sessions/container')>()),
+  writeFile: mocks.write,
+}));
 vi.mock('@/lib/sessions/machine.server', () => ({
   removeMachine: mocks.removeMachine,
   sleepMachine: mocks.sleepMachine,
   backupWorkspace: mocks.backupWorkspace,
-  writeMachineFile: mocks.write,
   WORKSPACE: '/workspace',
   ensureMachine: async () => ({ name: 'test', workspace: '/workspace' }),
   touchMachine: vi.fn(),
 }));
 vi.mock('@/lib/sessions/agent-environment.server', () => ({
+  sessionAssets: () => ({}),
   sessionEnvironment: () => ({ workspace: '/workspace' }),
 }));
 vi.mock('@/lib/sessions/session-context.server', () => ({
@@ -1287,8 +1291,8 @@ it('requires a revision on browser saves and reports stale writes as conflicts',
     (await save(request('PUT', { ...file, revision }), { params })).status,
   ).toBe(409);
   expect(mocks.write).toHaveBeenCalledWith(
-    'project',
-    '/workspace/app.ts',
+    { name: 'test', workspace: '/workspace' },
+    'app.ts',
     'edited',
     expect.anything(),
     revision,

@@ -6,11 +6,10 @@ import type { ThreadStatus } from '@/generated/prisma/enums';
 import prisma from '@/lib/prisma';
 import { SUBAGENT_KINDS } from '@/lib/project-chat/threads.server';
 import { errorMessage } from '@/lib/utils';
-import { usesDaytona } from './machine-runtime';
-import { exec } from './container';
+import { exec, type Container } from './container';
 import { checkoutPath } from './git.server';
 import {
-  sessionContainer,
+  type SessionMachine,
   listActivePorts,
   PRUNED,
   WORKSPACE,
@@ -29,6 +28,7 @@ export async function buildSessionContext(
   projectId: string,
   signal: AbortSignal,
   checkout: Promise<void>,
+  machine: SessionMachine,
 ) {
   const [project, workspace, ports, currentBrowser] = await Promise.all([
     prisma.project.findUniqueOrThrow({
@@ -58,12 +58,12 @@ export async function buildSessionContext(
       },
     }),
     checkout.then(() =>
-      describeWorkspace(projectId, signal).catch(
+      describeWorkspace(machine, signal).catch(
         error => `(could not inspect: ${errorMessage(error, String(error))})`,
       ),
     ),
-    listActivePorts(projectId, signal),
-    getBrowser(projectId, signal),
+    listActivePorts(projectId, signal, machine),
+    getBrowser(machine, signal),
   ]);
   const connected = project.user.accounts.length > 0;
   const size = capMachineSize(project);
@@ -82,7 +82,7 @@ export async function buildSessionContext(
     );
   } else {
     lines.push(
-      usesDaytona
+      machine.kind === 'daytona'
         ? 'GitHub: read-only Git access to the selected repository.'
         : 'GitHub: Origin handles checkout. Shell commands have no private GitHub access.',
     );
@@ -128,11 +128,11 @@ export async function buildSessionContext(
 
 /** What is on the machine now, for the agent's context at the start of a turn. */
 export async function describeWorkspace(
-  projectId: string,
+  machine: Container,
   signal?: AbortSignal,
 ) {
   const result = await exec(
-    sessionContainer(projectId),
+    machine,
     `
 shopt -s nullglob dotglob
 for d in *; do

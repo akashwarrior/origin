@@ -13,7 +13,12 @@ import {
   type AgentOutcome,
 } from '@/ai/agent';
 import type { ReasoningEffort } from '@/ai/config';
-import { budgetFor, resolveCompactAt } from '@/ai/context/budget';
+import type { ModelMessage } from '@/ai/model/messages';
+import {
+  budgetFor,
+  resolveCompactAt,
+  type ContextBudget,
+} from '@/ai/context/budget';
 import { agentInstructions, turnContext } from '@/ai/context/instructions';
 import { userMetadataSchema } from '@/ai/message/metadata';
 import { subagentInstructions } from '@/ai/subagents';
@@ -27,7 +32,10 @@ import { HttpError } from '@/lib/http.server';
 import prisma from '@/lib/prisma';
 import { errorMessage } from '@/lib/utils';
 import { checkoutRepository } from '@/lib/sessions/git.server';
-import { sessionEnvironment } from '@/lib/sessions/agent-environment.server';
+import {
+  sessionAssets,
+  sessionEnvironment,
+} from '@/lib/sessions/agent-environment.server';
 import { keepRunAwake } from '@/lib/sessions/sandbox-sync.server';
 import {
   ensureMachine,
@@ -1029,7 +1037,6 @@ async function execute(params: Execution, { run, write: send }: Producer) {
   if (queuedRuns) {
     run.inbox.refresh = () => receiveSteering(runId, run.inbox);
   }
-  const env = sessionEnvironment(thread.projectId, deadline);
   let reply: Promise<ProjectChatMessage['parts']> | undefined;
   const getParts = () => (reply ??= assembleReply(chunks, continuation));
   let outcome: AgentOutcome | undefined;
@@ -1038,20 +1045,17 @@ async function execute(params: Execution, { run, write: send }: Producer) {
   let saved: Awaited<ReturnType<typeof saveTurn>> | null = null;
   let stopKeepAlive: (() => void) | undefined;
   try {
-    const { prepared, ...source } = checkpoint
-      ? { prepared: checkpoint.prepared, checkpoint: checkpoint.agent }
-      : await prepareContext(
-          params,
-          continuation,
-          logger,
-          env,
-          signal,
-          scorecard,
-          startup,
-        );
+    const { env, machine, prepared, ...source } = await prepareContext(
+      params,
+      continuation,
+      logger,
+      signal,
+      scorecard,
+      startup,
+    );
     const { user } = await settings;
     signal.throwIfAborted();
-    stopKeepAlive = keepRunAwake(thread.projectId, signal);
+    stopKeepAlive = keepRunAwake(machine, signal);
     if (scorecard.startup) {
       scorecard.startup.agentStartedMs ??= elapsed();
     }
@@ -1206,38 +1210,58 @@ async function execute(params: Execution, { run, write: send }: Producer) {
   } satisfies RunEnd;
 }
 
-type Prepared = Awaited<ReturnType<typeof prepareContext>>['prepared'];
+interface Prepared {
+  storedModelParts: ModelMessage[];
+  checkpointed: boolean;
+  instructions: string;
+  canPublish: boolean;
+  turnContext?: string;
+  requiredAssetIds: string[];
+  features: { budget: ContextBudget };
+}
 
-/** The run's context: the thread's compacted checkpoint (if any), the turns since, and the instructions. */
 async function prepareContext(
-  { thread, userId, submittedMessages, target, settings: project }: Execution,
+  {
+    thread,
+    userId,
+    submittedMessages,
+    target,
+    settings: project,
+    worker,
+    checkpoint,
+  }: Execution,
   continuation: ProjectChatMessage | null,
   logger: TraceLogger,
-  env: ReturnType<typeof sessionEnvironment>,
   signal: AbortSignal,
   scorecard: RunScorecard,
   startup: (label: string) => void,
 ) {
   const start = Date.now();
-  const [
-    { messages, storedModelParts, checkpointed, latestUser },
-    settings,
-    machine,
-  ] = await Promise.all([
-    prepareHistory(thread.id, target, continuation, env.assets),
-    project,
+  const assets = sessionAssets(thread.projectId);
+  const [machine, settings, turn] = await Promise.all([
     ensureMachine(thread.projectId, signal, action => {
       startup(action === 'create' ? 'Setting up machine' : 'Waking machine');
     }).then(machine => {
-      if (scorecard.startup) {
+      if (!checkpoint && scorecard.startup) {
         scorecard.startup.workspaceMs = Date.now() - start;
-        if (machine.startup) {
-          scorecard.startup.workspace = machine.startup;
-        }
+        scorecard.startup.workspace = machine.startup;
       }
       return machine;
     }),
+    project,
+    checkpoint ?? prepareHistory(thread.id, target, continuation, assets),
   ]);
+  signal.throwIfAborted();
+  const env = sessionEnvironment(
+    thread.projectId,
+    machine,
+    assets,
+    worker?.deadline,
+  );
+  if ('agent' in turn) {
+    return { machine, env, prepared: turn.prepared, checkpoint: turn.agent };
+  }
+  const { messages, storedModelParts, checkpointed, latestUser } = turn;
   // Retries already include the saved turn context.
   const freshPrompts = continuation ? null : submittedMessages;
   const contextMessageId =
@@ -1263,7 +1287,7 @@ async function prepareContext(
       return instructionsFor(thread, env, signal);
     }),
     contextMessageId
-      ? buildSessionContext(thread.projectId, signal, checkout)
+      ? buildSessionContext(thread.projectId, signal, checkout, machine)
       : undefined,
   ]);
   const currentTurnContext =
@@ -1302,7 +1326,7 @@ async function prepareContext(
     requiredAssetIds: messageAssetIds(prompts),
     features: { budget: budgetFor(compactAt) },
   };
-  return { prepared, messages };
+  return { machine, env, prepared, messages };
 }
 
 /** Saves the run's reply (its parts for the chat, its model items for replay) and commits the run. */

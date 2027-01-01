@@ -12,7 +12,7 @@ import {
   attachRepositorySecret,
   createDaytona,
   daytonaAccount,
-  daytonaToolbox,
+  activeDaytona,
   findSandbox,
   SandboxCreationError,
   setRepositorySecret,
@@ -20,9 +20,18 @@ import {
 } from './daytona';
 import { repositoryUrl } from './git.server';
 import { reserveMachine, type InspectMachine } from './limits.server';
-import { workspaceSetup } from './machine-image';
-import { finishTogether, readyKey, waitWithSignal } from './machine-runtime';
-import type { SessionMachine, OnMachineStart } from './machine.server';
+import { WORKSPACE, workspaceSetup } from './machine-image';
+import {
+  finishTogether,
+  machineName,
+  readyKey,
+  waitWithSignal,
+} from './machine-runtime';
+import type {
+  WorkspaceStartup,
+  SessionMachine,
+  OnMachineStart,
+} from './machine.server';
 import { DEFAULT_MACHINE } from './machines';
 import { checkUsageLimit } from './usage.server';
 
@@ -34,7 +43,7 @@ export async function withMachineLease<T>(
   name: string,
   work: (redis: MachineStore) => Promise<T>,
   signal?: AbortSignal,
-  ready?: T,
+  ready?: () => Promise<T>,
 ) {
   const { redis } = await chatStreams();
   const key = 'origin:machine:lock:' + name;
@@ -50,7 +59,7 @@ export async function withMachineLease<T>(
             { keys: [key, readyKey(name)], arguments: [owner] },
           );
     if (acquired === 'ready' && ready !== undefined) {
-      return ready;
+      return ready();
     }
     if (acquired) {
       break;
@@ -163,7 +172,7 @@ async function resolveSandbox(
 interface Startup {
   projectId: string;
   project: MachineProject;
-  machine: SessionMachine;
+  name: string;
   existing: Sandbox | null;
   // Failure cleanup may stop only the sandbox this attempt actually provisioned.
   provisioned?: Sandbox;
@@ -191,12 +200,12 @@ async function registerSandbox(
 }
 
 async function provision(startup: Startup, organizationId: string) {
-  const { project, machine, existing, restore, signal } = startup;
+  const { project, name, existing, restore, signal } = startup;
   const start = Date.now();
   const sandbox =
     existing ??
     (await createDaytona(
-      machine.name,
+      name,
       project,
       signal,
       restore ? (project.sandboxId ?? undefined) : undefined,
@@ -213,14 +222,17 @@ async function provision(startup: Startup, organizationId: string) {
 }
 
 async function configure(
-  { machine, project, projectId, signal, restore }: Startup,
+  { name, project, projectId, signal, restore }: Startup,
   sandbox: Sandbox,
 ) {
-  const toolbox = await daytonaToolbox(machine.name, sandbox);
+  await activeDaytona(name, sandbox);
   const start = Date.now();
   const [setupMs, attachMs] = await finishTogether([
-    toolbox
-      .execute(workspaceSetup(!!project.repository), 60, signal)
+    sandbox.process
+      .run(
+        { argv: ['bash', '-c', workspaceSetup(!!project.repository)] },
+        { executionTimeoutSeconds: 60, timeoutSeconds: 65, signal, cwd: '/' },
+      )
       .then(result => {
         if (result.exitCode !== 0) {
           throw new Error('Daytona workspace setup failed.');
@@ -228,7 +240,7 @@ async function configure(
         return Date.now() - start;
       }),
     project.repository
-      ? attachRepositorySecret(sandbox, machine.name, signal).then(
+      ? attachRepositorySecret(sandbox, name, signal).then(
           () => Date.now() - start,
         )
       : 0,
@@ -237,7 +249,7 @@ async function configure(
     await restoreBackup(
       projectId,
       project.backupAt,
-      machine,
+      sandbox,
       project.repository,
       signal,
     );
@@ -255,7 +267,7 @@ async function configure(
 }
 
 async function failStartup(
-  { projectId, machine, signal, restore, provisioned }: Startup,
+  { projectId, name, signal, restore, provisioned }: Startup,
   error: unknown,
 ): Promise<never> {
   const failure = signal.aborted
@@ -264,7 +276,7 @@ async function failStartup(
         'Workspace startup took too long. Retry to reconnect to the sandbox.',
       )
     : error;
-  forgetController(machine.name);
+  forgetController(name);
   await prisma.project
     .updateMany({
       where: { id: projectId },
@@ -284,7 +296,7 @@ async function failStartup(
     try {
       await provisioned.stop();
     } catch {
-      console.error('Could not stop failed Daytona machine', machine.name);
+      console.error('Could not stop failed Daytona machine', name);
     }
   }
   if (failure instanceof HttpError) {
@@ -303,7 +315,7 @@ async function setupWorkspace(
   inspect: InspectMachine,
   started: number,
 ) {
-  const { projectId, project, existing, machine, restore } = startup;
+  const { projectId, project, existing, name, restore } = startup;
   const checksStarted = Date.now();
   const [reservation, access, account] = await Promise.allSettled([
     existing?.state === 'started'
@@ -335,12 +347,12 @@ async function setupWorkspace(
         provision(startup, organizationId),
         issueToken
           ? issueToken()
-              .then(token => setRepositorySecret(machine.name, token))
+              .then(token => setRepositorySecret(name, token))
               .then(() => Date.now() - checked)
           : 0,
       ]);
     const setup = await configure(startup, sandbox);
-    machine.startup = {
+    const timing: WorkspaceStartup = {
       action: restore ? 'restore' : existing ? 'wake' : 'create',
       lookupMs: checksStarted - started,
       checksMs: checked - checksStarted,
@@ -357,22 +369,23 @@ async function setupWorkspace(
       waitForDaytonaMs: createMs + readyMs,
       ...setup,
     };
-    console.info('Workspace startup', { projectId, ...machine.startup });
+    console.info('Workspace startup', { projectId, ...timing });
+    return { sandbox, startup: timing };
   } catch (error) {
-    await failStartup(startup, error);
+    return failStartup(startup, error);
   }
 }
 
 export async function bootDaytona(
   projectId: string,
-  machine: SessionMachine,
   inspect: InspectMachine,
   { restore = false, onStart }: { restore?: boolean; onStart?: OnMachineStart },
 ) {
   const started = Date.now();
   const signal = AbortSignal.timeout(200_000);
-  const { name } = machine;
-  return withMachineLease(
+  const name = machineName(projectId);
+  const machine = { kind: 'daytona' as const, name, workspace: WORKSPACE };
+  return withMachineLease<SessionMachine>(
     name,
     async store => {
       const project = await machineProject(projectId);
@@ -398,6 +411,7 @@ export async function bootDaytona(
         project.sandboxId;
       const refreshReader =
         repository && (!running || !(await store.get(reader)));
+      let result: SessionMachine;
       if (running) {
         if (refreshReader) {
           const issueToken = await prepareRepositoryReader(
@@ -406,25 +420,28 @@ export async function bootDaytona(
           );
           await setRepositorySecret(name, await issueToken());
         }
-        await daytonaToolbox(name, existing);
+        result = { ...machine, sandbox: await activeDaytona(name, existing) };
       } else {
         if (existing?.state !== 'started') {
           onStart?.(existing ? 'wake' : 'create');
         }
         forgetController(name);
-        await setupWorkspace(
-          { projectId, project, existing, machine, signal, restore },
+        const ready = await setupWorkspace(
+          { projectId, project, existing, name, signal, restore },
           inspect,
           started,
         );
+        result = { ...machine, ...ready };
       }
       await Promise.all([
         store.set(readyKey(name), '1', { EX: 15 }),
         refreshReader && store.set(reader, '1', { EX: 45 * 60 }),
       ]);
-      return machine;
+      return result;
     },
     signal,
-    restore ? undefined : machine,
+    restore
+      ? undefined
+      : async () => ({ ...machine, sandbox: await activeDaytona(name) }),
   );
 }

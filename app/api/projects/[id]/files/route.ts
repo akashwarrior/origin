@@ -17,14 +17,14 @@ import {
   MAX_READ_BYTES,
   readFile,
   readFileBytes,
+  writeFile,
 } from '@/lib/sessions/container';
 import {
   backupWorkspace,
   listMachineFiles,
   runningMachine,
   searchMachineFiles,
-  writeMachineFile,
-  WORKSPACE,
+  ensureMachine,
 } from '@/lib/sessions/machine.server';
 import { errorMessage } from '@/lib/utils';
 
@@ -127,9 +127,9 @@ export const PUT = projectRoute(async (request, project) => {
   }
   const { path, content, revision } = await parseJson(request, saveSchema);
   try {
-    const saved = await writeMachineFile(
-      project.id,
-      WORKSPACE + '/' + path,
+    const saved = await writeFile(
+      await ensureMachine(project.id, request.signal),
+      path,
       content,
       request.signal,
       revision,

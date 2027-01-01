@@ -11,8 +11,11 @@ import {
   listStoredObjects,
   putAssetObject,
 } from '@/lib/storage';
-import { shellQuote, type Container } from './container';
-import { daytonaToolbox } from './daytona';
+import type { Sandbox } from '@daytona/sdk/v2';
+import { WORKSPACE } from './machine-image';
+import { waitWithSignal } from './machine-runtime';
+import { shellQuote } from './container';
+import { readBytes, withTempFile } from './daytona';
 import { repositoryUrl } from './git.server';
 
 const prefix = (projectId: string) => `workspace-backups/${projectId}/`;
@@ -75,7 +78,7 @@ function command(action: 'save' | 'restore', repository: string | null) {
 // sandbox-controlled files or run their Git commands on the application host.
 export async function saveBackup(
   projectId: string,
-  machine: Container,
+  sandbox: Sandbox,
   project: Pick<
     Project,
     'machineState' | 'restorePending' | 'backupAt' | 'repository' | 'sandboxId'
@@ -88,18 +91,21 @@ export async function saveBackup(
   const backupAt = new Date(
     Math.max(Date.now(), (project.backupAt?.getTime() ?? 0) + 1),
   );
-  const toolbox = await daytonaToolbox(machine.name);
-  if (toolbox.sandbox.id !== project.sandboxId) {
+  if (sandbox.id !== project.sandboxId) {
     throw new Error(
       'The active sandbox does not match the workspace being backed up.',
     );
   }
-  const archive = await toolbox.withTempFile(async file => {
-    const { exitCode } = await toolbox.execute(
-      `${command('save', project.repository)} > ${file}`,
-      180,
-      signal,
-      machine.workspace,
+  const archive = await withTempFile(sandbox, async file => {
+    const { exitCode } = await sandbox.process.run(
+      {
+        argv: [
+          'bash',
+          '-c',
+          `${command('save', project.repository)} > ${file}`,
+        ],
+      },
+      { cwd: WORKSPACE, executionTimeoutSeconds: 180, signal },
     );
     if (exitCode === 42) {
       throw new BackupTooLarge();
@@ -107,7 +113,7 @@ export async function saveBackup(
     if (exitCode !== 0) {
       throw new Error('Workspace backup unavailable.');
     }
-    const bytes = await toolbox.download(file, maxSize, signal);
+    const bytes = await readBytes(sandbox, file, maxSize, signal);
     if (!bytes) {
       throw new BackupTooLarge();
     }
@@ -141,7 +147,7 @@ export async function saveBackup(
 export async function restoreBackup(
   projectId: string,
   backupAt: Date,
-  machine: Container,
+  sandbox: Sandbox,
   repository: string | null,
   signal: AbortSignal,
 ) {
@@ -153,15 +159,12 @@ export async function restoreBackup(
     throw new BackupTooLarge();
   }
   verifyArchive(bytes);
-  const toolbox = await daytonaToolbox(machine.name);
-  await toolbox.withTempFile(async file => {
-    await toolbox.upload(file, bytes, signal);
+  await withTempFile(sandbox, async file => {
+    await waitWithSignal(sandbox.fs.writeBytes(file, bytes), signal);
     const restore = `${command('restore', repository)} ${file}`;
-    const { exitCode } = await toolbox.execute(
-      restore,
-      180,
-      signal,
-      machine.workspace,
+    const { exitCode } = await sandbox.process.run(
+      { argv: ['bash', '-c', restore] },
+      { cwd: WORKSPACE, executionTimeoutSeconds: 180, signal },
     );
     if (exitCode !== 0) {
       throw new Error(

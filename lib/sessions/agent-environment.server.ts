@@ -17,25 +17,43 @@ import prisma from '@/lib/prisma';
 import { saveProjectAsset } from '@/lib/projects/uploads.server';
 import { getAssetObjectBytes } from '@/lib/storage';
 import { deleteMemoryNote, notesFor, saveMemoryNote } from './memory.server';
-import {
-  exec,
-  readFile,
-  readFileBytes,
-  startBackground,
-  stopBackground,
-} from './container';
+import { workspaceTools } from './container';
+import type { SessionMachine } from './machine.server';
 import { sessionBrowserHost } from './browser.server';
 import { publishBranch, repositoryUrl } from './git.server';
 import { withSessionLink } from './pr-body';
-import {
-  ensureMachine,
-  runOnMachine,
-  WORKSPACE,
-  writeMachineFile,
-} from './machine.server';
+
+export function sessionAssets(projectId: string): AssetStore {
+  return {
+    describe: ids =>
+      prisma.asset.findMany({
+        where: { projectId, id: { in: ids }, status: AssetStatus.READY },
+        select: { id: true, filename: true, mediaType: true },
+      }),
+    async read(id) {
+      const { objectKey } = await prisma.asset.findFirstOrThrow({
+        where: { projectId, id, status: AssetStatus.READY },
+        select: { objectKey: true },
+      });
+      return getAssetObjectBytes(objectKey);
+    },
+    async save({ filename, mediaType, bytes }) {
+      if (!isSupportedChatAttachmentType(mediaType)) {
+        throw new Error(`Unsupported asset media type: ${mediaType}`);
+      }
+      return saveProjectAsset(projectId, {
+        filename: filename.slice(0, 200) || 'image',
+        mediaType,
+        bytes,
+      });
+    },
+  };
+}
 
 export function sessionEnvironment(
   projectId: string,
+  machine: SessionMachine,
+  assets: AssetStore,
   deadline?: number,
 ): AgentEnvironment & { assets: AssetStore; memory: MemoryStore } {
   let ownerId: Promise<string> | undefined;
@@ -44,31 +62,7 @@ export function sessionEnvironment(
       .findUniqueOrThrow({ where: { id: projectId }, select: { userId: true } })
       .then(p => p.userId));
   return {
-    workspace: WORKSPACE,
-    shellTimeoutSeconds: deadline ? 120 : undefined,
-    run: (command, options) =>
-      runOnMachine(projectId, command, options, deadline),
-    startBackground: async (name, command, options) =>
-      startBackground(await ensureMachine(projectId), name, command, options),
-    stopBackground: async name =>
-      stopBackground(await ensureMachine(projectId), name),
-    inspect: async (script, options) =>
-      exec(await ensureMachine(projectId, options?.signal), script, {
-        ...options,
-        timeoutMs: 30_000,
-      }),
-    readFile: async (path, signal) =>
-      readFile(await ensureMachine(projectId, signal), path, signal),
-    readFileBytes: async (path, limit, signal) =>
-      readFileBytes(
-        await ensureMachine(projectId, signal),
-        path,
-        limit,
-        signal,
-      ),
-    writeFile: (path, content, signal, revision) =>
-      writeMachineFile(projectId, path, content, signal, revision),
-
+    ...workspaceTools(machine, deadline),
     async savePlan(items) {
       await prisma.project.update({
         where: { id: projectId },
@@ -121,7 +115,7 @@ export function sessionEnvironment(
       );
       const base = existing?.base ?? requestedBase ?? defaultBranch;
       await publishBranch(
-        await ensureMachine(projectId, signal),
+        machine,
         repository,
         repoPath,
         branch,
@@ -144,31 +138,7 @@ export function sessionEnvironment(
       };
     },
 
-    assets: {
-      describe: ids =>
-        prisma.asset.findMany({
-          where: { projectId, id: { in: ids }, status: AssetStatus.READY },
-          select: { id: true, filename: true, mediaType: true },
-        }),
-      async read(id) {
-        const { objectKey } = await prisma.asset.findFirstOrThrow({
-          where: { projectId, id, status: AssetStatus.READY },
-          select: { objectKey: true },
-        });
-        return getAssetObjectBytes(objectKey);
-      },
-      async save({ filename, mediaType, bytes }) {
-        if (!isSupportedChatAttachmentType(mediaType)) {
-          throw new Error(`Unsupported asset media type: ${mediaType}`);
-        }
-        return saveProjectAsset(projectId, {
-          filename: filename.slice(0, 200) || 'image',
-          mediaType,
-          bytes,
-        });
-      },
-    },
-
+    assets,
     memory: {
       list: async repositories => notesFor(await owner(), repositories),
       save: async ({ id, repository, content }) =>
@@ -181,6 +151,6 @@ export function sessionEnvironment(
       delete: async id => deleteMemoryNote(await owner(), id),
     },
 
-    browser: sessionBrowserHost(projectId),
+    browser: sessionBrowserHost(projectId, machine),
   };
 }

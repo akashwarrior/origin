@@ -1,22 +1,16 @@
 import 'server-only';
 
-import type { Sandbox } from '@daytona/sdk/v2';
+import type { Workspace } from './container';
 import type { Prisma } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
 import { chatStreams } from '@/lib/project-chat/streams.server';
 import { forgetController } from './controller';
-import {
-  daytonaToolbox,
-  findSandbox,
-  forgetToolbox,
-  sandboxState,
-} from './daytona';
+import { findSandbox, sandboxState } from './daytona';
 import {
   DAYTONA_BOOT_GRACE_MS,
   IDLE_SLEEP_MS,
   machineName,
   readyKey,
-  usesDaytona,
 } from './machine-runtime';
 
 export const syncFields = {
@@ -129,13 +123,11 @@ export async function syncSandbox(project: Observation) {
   return machineState;
 }
 
-// The first worker already has a toolbox. A resumed worker may need to open it once.
-export function keepRunAwake(projectId: string, signal: AbortSignal) {
-  if (!usesDaytona || signal.aborted) {
+// Keep the same sandbox alive for the whole worker, even if its lookup cache expires.
+export function keepRunAwake(machine: Workspace, signal: AbortSignal) {
+  if (machine.kind !== 'daytona' || signal.aborted) {
     return;
   }
-  const name = machineName(projectId);
-  let sandbox: Sandbox | undefined;
   const interval = Math.min(60_000, Math.max(15_000, IDLE_SLEEP_MS / 3));
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
@@ -144,14 +136,9 @@ export function keepRunAwake(projectId: string, signal: AbortSignal) {
       return;
     }
     try {
-      sandbox ??= (await daytonaToolbox(name)).sandbox;
-      if (!stopped && !signal.aborted) {
-        await sandbox.resetIdleTimer();
-      }
+      await machine.sandbox.resetIdleTimer();
     } catch (error) {
-      sandbox = undefined;
-      forgetToolbox(name);
-      console.error('Could not refresh active sandbox', projectId, error);
+      console.error('Could not refresh active sandbox', machine.name, error);
     }
     if (!stopped && !signal.aborted) {
       timer = setTimeout(ping, interval);

@@ -2,8 +2,16 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path/posix';
 import { buffer } from 'node:stream/consumers';
 
-import { BACKGROUND_NAME, type ShellOptions } from '@/ai/environment';
-import { daytonaToolbox } from './daytona';
+import {
+  BACKGROUND_NAME,
+  type AgentEnvironment,
+  type ShellOptions,
+} from '@/ai/environment';
+import type { Sandbox as DaytonaSandbox } from '@daytona/sdk/v2';
+import type { Sandbox as DockerSandbox } from '@docker/sandbox-sdk';
+import { activeDaytona, readBytes, withTempFile } from './daytona';
+import { WORKSPACE } from './machine-image';
+import { usesDaytona, waitWithSignal } from './machine-runtime';
 import {
   Tail,
   type ProcessOptions,
@@ -11,20 +19,25 @@ import {
 } from './workspace/process';
 import { execSandbox, localSandbox } from './docker-machine.server';
 
-/** A Docker or Daytona workspace. Session lifecycle is managed in machine.server.ts. */
-export interface Container {
-  name: string;
-  workspace: string;
-  remote?: boolean;
-  execute?: (script: string, options: ProcessOptions) => Promise<ProcessResult>;
+export type Workspace = { name: string; workspace: string } & (
+  | { kind: 'docker'; sandbox: DockerSandbox }
+  | { kind: 'daytona'; sandbox: DaytonaSandbox }
+);
+
+export async function activeWorkspace(name: string): Promise<Workspace> {
+  const machine = { name, workspace: WORKSPACE };
+  return usesDaytona
+    ? { ...machine, kind: 'daytona', sandbox: await activeDaytona(name) }
+    : { ...machine, kind: 'docker', sandbox: await localSandbox(name) };
 }
 
-interface CommandOutcome {
-  exitCode: number;
-  output: string;
-  timedOut: boolean;
-  truncated: boolean;
-}
+export type Container =
+  | Workspace
+  | {
+      kind: 'eval';
+      workspace: string;
+      execute(script: string, options: ProcessOptions): Promise<ProcessResult>;
+    };
 
 const OUTPUT_LIMIT = 64 * 1024;
 export const MAX_READ_BYTES = 2 * 1024 * 1024;
@@ -46,11 +59,10 @@ bash -c ${shellQuote(script)} ${input} 2> >(tail -c ${limit} >&2) | tail -c ${li
 }
 
 async function execDaytona(
-  name: string,
+  sandbox: DaytonaSandbox,
   script: string,
   options: ProcessOptions,
 ) {
-  const toolbox = await daytonaToolbox(name);
   const {
     cwd,
     env,
@@ -63,7 +75,16 @@ async function execDaytona(
 
   async function run(input = '/dev/null'): Promise<ProcessResult> {
     const command = limitedOutput(script, outputLimit, `< ${input}`);
-    const result = await toolbox.execute(command, seconds, signal, cwd, env);
+    const result = await sandbox.process.run(
+      { argv: ['bash', '-c', command] },
+      {
+        cwd,
+        env,
+        signal,
+        executionTimeoutSeconds: seconds,
+        timeoutSeconds: seconds + 5,
+      },
+    );
     const stdout = Buffer.from(result.stdout);
     const stderr = Buffer.from(result.stderr);
     const timedOut = result.reason === 'timed_out';
@@ -79,8 +100,11 @@ async function execDaytona(
   if (stdin === undefined) {
     return run();
   }
-  return toolbox.withTempFile(async file => {
-    await toolbox.upload(file, Buffer.from(stdin), signal);
+  return withTempFile(sandbox, async file => {
+    await waitWithSignal(
+      sandbox.fs.writeBytes(file, Buffer.from(stdin)),
+      signal,
+    );
     return run(file);
   });
 }
@@ -91,19 +115,19 @@ export function exec(
   options: ProcessOptions = {},
 ) {
   const cwd = resolvePath(container, options.cwd);
-  if (container.remote) {
-    return execDaytona(container.name, script, { ...options, cwd });
+  if (container.kind === 'daytona') {
+    return execDaytona(container.sandbox, script, { ...options, cwd });
   }
-  if (container.execute) {
+  if (container.kind === 'eval') {
     return container.execute(script, { ...options, cwd });
   }
   const command = options.stdout
     ? script
     : limitedOutput(script, options.outputLimit);
-  return execSandbox(container.name, command, { ...options, cwd });
+  return execSandbox(container.sandbox, command, { ...options, cwd });
 }
 
-// A cancelled Docker or Toolbox request can leave its children running in the workspace.
+// A cancelled SDK request can leave its children running in the workspace.
 function stopGroup(pidFile: string) {
   return `p=$(cat ${pidFile} 2>/dev/null)
 if [[ "$p" =~ ^[1-9][0-9]*$ ]] && kill -TERM -- -"$p" 2>/dev/null; then
@@ -120,7 +144,16 @@ export async function runCommand(
   container: Container,
   command: string,
   options: ShellOptions,
-): Promise<CommandOutcome> {
+  deadline?: number,
+) {
+  // Leave time for cancellation before the worker ends.
+  const remaining =
+    deadline === undefined ? Infinity : deadline - Date.now() - 15_000;
+  if (remaining < 1000) {
+    throw new Error(
+      'Too little time left for a command. Retry on the next step.',
+    );
+  }
   const pidFile = `/tmp/agent/cmd-${randomUUID()}.pid`;
   const log = options.logFile ? ` | tee -- ${shellQuote(options.logFile)}` : '';
   const kill = () =>
@@ -144,7 +177,7 @@ exit "$status"`,
           GIT_PAGER: 'cat',
           PAGER: 'cat',
         },
-        timeoutMs: options.timeoutMs,
+        timeoutMs: Math.min(remaining, options.timeoutMs),
         signal: options.signal,
         outputLimit: OUTPUT_LIMIT,
       },
@@ -195,13 +228,12 @@ export async function startBackground(
   const prepare = `mkdir -p /tmp/agent
 ${stopGroup(pidFile)}`;
   let setup = '';
-  if (container.remote || container.execute) {
+  if (container.kind !== 'docker') {
     setup = `${prepare}
 setsid bash -c '${launch}' ${redirect} &`;
   } else {
     // The SDK starts the shell in its own process group.
-    const sandbox = await localSandbox(container.name);
-    await sandbox
+    await container.sandbox
       .command('bash', '-c', `${prepare}\n${launch} ${redirect}`)
       .start({
         tag: 'origin-job',
@@ -281,11 +313,10 @@ export async function readFileBytes(
   signal?: AbortSignal,
 ) {
   const file = resolvePath(container, target);
-  if (!container.remote) {
+  if (container.kind !== 'daytona') {
     return buffer(localFileChunks(container, file, limit, signal));
   }
-  const toolbox = await daytonaToolbox(container.name);
-  const bytes = await toolbox.download(file, limit, signal);
+  const bytes = await readBytes(container.sandbox, file, limit, signal);
   if (!bytes) {
     throw new Error(
       `File exceeds ${limit} bytes. Read it in parts or resize it.`,
@@ -368,4 +399,25 @@ mv -fT -- "$tmp" "$file"`,
     throw new Error(result.stderr.trim() || `Could not write ${file}`);
   }
   return { path: file, revision };
+}
+
+export function workspaceTools(
+  machine: Container,
+  deadline?: number,
+): AgentEnvironment {
+  return {
+    workspace: machine.workspace,
+    shellTimeoutSeconds: deadline ? 120 : undefined,
+    run: (command, options) => runCommand(machine, command, options, deadline),
+    startBackground: startBackground.bind(null, machine),
+    stopBackground: stopBackground.bind(null, machine),
+    inspect: (script, options) =>
+      exec(machine, script, {
+        ...options,
+        timeoutMs: machine.kind === 'eval' ? 120_000 : 30_000,
+      }),
+    readFile: readFile.bind(null, machine),
+    readFileBytes: readFileBytes.bind(null, machine),
+    writeFile: writeFile.bind(null, machine),
+  };
 }

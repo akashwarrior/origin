@@ -14,10 +14,9 @@ import {
   parseSearchParams,
   privateJson,
 } from '@/lib/http.server';
-import { daytonaToolbox, signedAccessUrl } from './daytona';
+import { activeDaytona, signedAccessUrl } from './daytona';
 import { localSandbox } from './docker-machine.server';
-import { WORKSPACE } from './machine-image';
-import { usesDaytona } from './machine-runtime';
+import type { Workspace } from './container';
 
 const size = z.int().min(1).max(1_000);
 export const openTerminalSchema = z.strictObject({ cols: size, rows: size });
@@ -31,9 +30,11 @@ const terminalInputSchema = z.union([
 
 const SHELL_TAG = 'origin-shell';
 
-export async function sessionTerminals(name: string, signal: AbortSignal) {
-  if (usesDaytona) {
-    const { sandbox } = await daytonaToolbox(name);
+export async function sessionTerminals(
+  { kind, sandbox, workspace }: Workspace,
+  signal: AbortSignal,
+) {
+  if (kind === 'daytona') {
     const { items } = await sandbox.pty.list();
     return {
       terminals: items
@@ -43,11 +44,10 @@ export async function sessionTerminals(name: string, signal: AbortSignal) {
         sandbox.pty.start('bash -i', {
           tag: SHELL_TAG,
           terminal,
-          cwd: WORKSPACE,
+          cwd: workspace,
         }),
     };
   }
-  const sandbox = await localSandbox(name);
   const shells = sandbox.processes({
     tag: SHELL_TAG,
     status: 'running',
@@ -62,7 +62,7 @@ export async function sessionTerminals(name: string, signal: AbortSignal) {
       sandbox.command('bash', '-i').start({
         tag: SHELL_TAG,
         pty,
-        workingDir: WORKSPACE,
+        workingDir: workspace,
         signal,
       }),
   };
@@ -73,7 +73,7 @@ export async function hostedTerminal(
   id: string,
   request: Request,
 ) {
-  const { sandbox } = await daytonaToolbox(name);
+  const sandbox = await activeDaytona(name);
   const shell = sandbox.pty.connect(id);
   try {
     const info = await shell.get();

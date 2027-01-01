@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getAssetObjectBytes } from '@/lib/storage';
-import { forgetToolbox } from './daytona';
+import type { Sandbox } from '@daytona/sdk/v2';
 import { restoreBackup, saveBackup } from './backup.server';
 
 const store = vi.hoisted(() => new Map<string, Uint8Array>());
@@ -38,66 +38,47 @@ vi.mock('@/lib/storage', () => ({
     keys.forEach(key => store.delete(key)),
 }));
 
-const findByName = vi.hoisted(() => vi.fn());
-vi.mock('@daytona/sdk', () => ({
-  Daytona: class {
-    v2 = { findByName };
-  },
-}));
-function mockToolbox(name: string) {
+function mockSandbox(workspace: string) {
   const uploads: string[] = [];
   const removed: string[] = [];
-  vi.stubEnv('DAYTONA_API_KEY', 'test-key');
-  findByName.mockResolvedValue([
-    {
-      id: project.sandboxId,
-      name,
-      labels: { origin: name },
-      persistent: true,
-      state: 'started',
-      fs: {
-        async writeBytes(file: string, bytes: Uint8Array) {
-          uploads.push(file);
-          writeFileSync(file, bytes, { flag: 'wx' });
-        },
-        async readBytes(file: string) {
-          return readFileSync(file);
-        },
-        async remove(file: string) {
-          removed.push(file);
-          rmSync(file, { force: true });
-        },
+  const sandbox = {
+    id: project.sandboxId,
+    fs: {
+      async writeBytes(file: string, bytes: Uint8Array) {
+        uploads.push(file);
+        writeFileSync(file, bytes, { flag: 'wx' });
       },
-      process: {
-        async run({ argv }: { argv: string[] }, { cwd }: { cwd: string }) {
-          return {
-            exitCode:
-              uploads.length > 1
-                ? 1
-                : spawnSync(argv[0], argv.slice(1), { cwd }).status,
-          };
-        },
+      async readBytes(file: string): Promise<Uint8Array> {
+        return readFileSync(file);
+      },
+      async remove(file: string) {
+        removed.push(file);
+        rmSync(file, { force: true });
       },
     },
-  ]);
-  return { uploads, removed };
+    process: {
+      async run({ argv }: { argv: string[] }) {
+        return {
+          exitCode:
+            uploads.length > 1
+              ? 1
+              : spawnSync(argv[0], argv.slice(1), { cwd: workspace }).status,
+        };
+      },
+    },
+  } as Sandbox;
+  return { sandbox, uploads, removed };
 }
 
 afterEach(() => {
-  vi.unstubAllEnvs();
   store.clear();
 });
 
 it('retains the last snapshot across a corrupt upload and a failed database write, then cleans up on retry', async () => {
   const workspace = mkdtempSync(join(tmpdir(), 'origin-storage-'));
-  mockToolbox('machine');
+  const { sandbox } = mockSandbox(workspace);
   const save = () =>
-    saveBackup(
-      'session',
-      { name: 'machine', workspace },
-      project,
-      AbortSignal.timeout(5000),
-    );
+    saveBackup('session', sandbox, project, AbortSignal.timeout(5000));
   const previous = project.backupAt;
   const key = 'workspace-backups/session/' + previous.getTime() + '.zip';
   const original = Buffer.from('previous');
@@ -120,7 +101,6 @@ it('retains the last snapshot across a corrupt upload and a failed database writ
       'workspace-backups/session/' + project.backupAt.getTime() + '.zip',
     ]);
   } finally {
-    forgetToolbox('machine');
     rmSync(workspace, { recursive: true, force: true });
   }
 });
@@ -129,28 +109,19 @@ it('restores a multi-megabyte archive in one upload and cleans up when verificat
   const workspace = mkdtempSync(join(tmpdir(), 'origin-restore-'));
   const source = mkdtempSync(join(tmpdir(), 'origin-source-'));
   const signal = AbortSignal.timeout(10000);
-  const name = 'restore-test';
   const bytes = randomBytes(2 * 1024 * 1024);
-  const { uploads, removed } = mockToolbox(name);
+  const { sandbox, uploads, removed } = mockSandbox(workspace);
   try {
     writeFileSync(join(source, 'data'), bytes);
-    await saveBackup('restore', { name, workspace: source }, project, signal);
+    await saveBackup('restore', mockSandbox(source).sandbox, project, signal);
     const restore = () =>
-      restoreBackup(
-        'restore',
-        project.backupAt,
-        { name, workspace },
-        null,
-        signal,
-      );
+      restoreBackup('restore', project.backupAt, sandbox, null, signal);
     await restore();
     expect(readFileSync(join(workspace, 'data')).equals(bytes)).toBe(true);
     expect(uploads).toHaveLength(1);
     await expect(restore()).rejects.toThrow('Could not verify');
-    expect(removed.slice(1)).toEqual(uploads);
+    expect(removed).toEqual(uploads);
   } finally {
-    forgetToolbox(name);
-
     for (const file of uploads) {
       rmSync(file, { force: true });
     }
@@ -161,19 +132,13 @@ it('restores a multi-megabyte archive in one upload and cleans up when verificat
 });
 
 it('refuses to replace a backup with files from a different sandbox', async () => {
-  const name = 'mismatched-sandbox';
-  mockToolbox(name);
-  try {
-    await expect(
-      saveBackup(
-        'one',
-        { name, workspace: '/workspace' },
-        { ...project, sandboxId: 'other' },
-        AbortSignal.timeout(1000),
-      ),
-    ).rejects.toThrow('does not match');
-    expect(store.size).toBe(0);
-  } finally {
-    forgetToolbox(name);
-  }
+  await expect(
+    saveBackup(
+      'one',
+      mockSandbox('/workspace').sandbox,
+      { ...project, sandboxId: 'other' },
+      AbortSignal.timeout(1000),
+    ),
+  ).rejects.toThrow('does not match');
+  expect(store.size).toBe(0);
 });

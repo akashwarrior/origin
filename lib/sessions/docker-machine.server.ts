@@ -1,6 +1,11 @@
 import { createReadStream } from 'node:fs';
 import { availableParallelism, totalmem } from 'node:os';
-import { Client, ProcessExitError, SandboxError } from '@docker/sandbox-sdk';
+import {
+  Client,
+  ProcessExitError,
+  SandboxError,
+  type Sandbox,
+} from '@docker/sandbox-sdk';
 
 import { workspaceSetup, sandboxTools } from './machine-image';
 import { workspaceCache } from './machine-runtime';
@@ -27,7 +32,7 @@ export async function localSandbox(name: string) {
   return sandbox;
 }
 
-async function findLocal(name: string) {
+export async function findLocal(name: string) {
   try {
     return await localSandbox(name);
   } catch (error) {
@@ -38,9 +43,8 @@ async function findLocal(name: string) {
   }
 }
 
-export async function dockerState(name: string) {
-  const sandbox = await findLocal(name);
-  const status = sandbox?.info().status;
+export function dockerState(sandbox: Sandbox | null) {
+  const status = sandbox?.status;
   switch (status) {
     case undefined:
       return 'MISSING';
@@ -84,7 +88,7 @@ ${workspaceSetup(false)}`,
         signal: AbortSignal.timeout(120_000),
       });
     await sandbox.createPort(CONTROL_PORT);
-    return { cpus, memoryGb, sandboxId: sandbox.id };
+    return { sandbox, size: { cpus, memoryGb, sandboxId: sandbox.id } };
   } catch (error) {
     await sandbox.delete();
     throw error;
@@ -93,8 +97,7 @@ ${workspaceSetup(false)}`,
 
 const desktops = workspaceCache<void>(5 * 60_000);
 
-export async function prepareLocalDesktop(name: string) {
-  const sandbox = await localSandbox(name);
+export async function prepareLocalDesktop(sandbox: Sandbox) {
   await desktops.get(sandbox.id, async () => {
     const installed = await sandbox.exec([
       'test',
@@ -119,23 +122,8 @@ export async function prepareLocalDesktop(name: string) {
   });
 }
 
-export async function wakeDocker(name: string) {
-  await (await localSandbox(name)).start();
-}
-
-export async function sleepDocker(name: string) {
-  const sandbox = await findLocal(name);
-  if (sandbox && sandbox.info().status !== 'stopped') {
-    await sandbox.stop();
-  }
-}
-
-export async function removeDocker(name: string) {
-  await (await findLocal(name))?.delete();
-}
-
 export async function execSandbox(
-  name: string,
+  sandbox: Sandbox,
   script: string,
   options: ProcessOptions = {},
 ): Promise<ProcessResult> {
@@ -148,7 +136,6 @@ export async function execSandbox(
     outputLimit = 256 * 1024,
   } = options;
   signal?.throwIfAborted();
-  const sandbox = await localSandbox(name);
   const timeout = AbortSignal.timeout(timeoutMs);
   const stdout = options.stdout ?? new Tail(outputLimit);
   const stderr = new Tail(outputLimit);
@@ -181,9 +168,9 @@ export async function execSandbox(
   };
 }
 
-export async function dockerPorts(name: string, signal?: AbortSignal) {
+export async function dockerPorts(sandbox: Sandbox, signal?: AbortSignal) {
   const result = await execSandbox(
-    name,
+    sandbox,
     `awk '$4 == "0A" {print $2}' /proc/net/tcp /proc/net/tcp6`,
     { timeoutMs: 4000, signal },
   );

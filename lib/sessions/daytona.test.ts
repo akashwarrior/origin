@@ -5,9 +5,9 @@ import {
   createDaytona,
   daytonaPrices,
   daytonaPreview,
-  daytonaToolbox,
+  activeDaytona,
   ensureDesktop,
-  forgetToolbox,
+  forgetDaytona,
   findSandbox,
   setRepositorySecret,
   signedAccessUrl,
@@ -48,7 +48,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', api);
 });
 afterEach(() => {
-  forgetToolbox(name);
+  forgetDaytona(name);
   vi.resetAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -161,7 +161,7 @@ it('waits for startup when the label read lags the started event', async () => {
   const signal = AbortSignal.timeout(1000);
   const handle = await createDaytona(name, { cpus: 2, memoryGb: 4 }, signal);
   await startDaytona(handle, signal);
-  expect((await daytonaToolbox(name, handle)).sandbox).toBe(handle);
+  expect(await activeDaytona(name, handle)).toBe(handle);
 });
 
 it('keeps credentials out of workspace errors', async () => {
@@ -172,7 +172,6 @@ it('keeps credentials out of workspace errors', async () => {
 });
 
 it('keeps binary Git output separate from bounded diagnostics', async () => {
-  const machine = { name, workspace: '/tmp', remote: true };
   const run = vi
     .fn()
     .mockImplementationOnce(({ argv }, { cwd, env }) => {
@@ -193,6 +192,12 @@ it('keeps binary Git output separate from bounded diagnostics', async () => {
       stderr: '',
     });
   provider.findByName.mockResolvedValueOnce([{ ...sandbox, process: { run } }]);
+  const machine = {
+    name,
+    workspace: '/tmp',
+    kind: 'daytona' as const,
+    sandbox: await activeDaytona(name),
+  };
   const result = await exec(
     machine,
     `printf '%s\\0' "$FILE"; printf 'warning' >&2; exit 42`,
@@ -266,16 +271,16 @@ it('signs desktop access on the VNC endpoint without process attachment paramete
   });
 });
 
-it('keeps the desktop running across ordinary toolbox refreshes and restarts it after sleep', async () => {
+it('keeps the desktop running across ordinary sandbox refreshes and restarts it after sleep', async () => {
   const start = vi.fn();
   const running = { ...sandbox, computerUse: { start } };
   provider.findByName.mockResolvedValue([running]);
-  const current = await daytonaToolbox(name);
-  await ensureDesktop(name);
-  await daytonaToolbox(name, current.sandbox);
-  await ensureDesktop(name);
+  const current = await activeDaytona(name);
+  await ensureDesktop(name, current);
+  await activeDaytona(name, current);
+  await ensureDesktop(name, current);
   expect(start).toHaveBeenCalledOnce();
-  forgetToolbox(name);
-  await ensureDesktop(name);
+  forgetDaytona(name);
+  await ensureDesktop(name, current);
   expect(start).toHaveBeenCalledTimes(2);
 });
