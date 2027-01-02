@@ -81,6 +81,7 @@ import {
 } from './messages.server';
 import {
   claim,
+  beginExecution,
   enqueue,
   queuedRuns,
   queueLease,
@@ -94,6 +95,7 @@ import {
 } from './protocol';
 import {
   canRetryRun,
+  expireInterruptedRun,
   latestRunOrder,
   liveRun,
   nextChatRunLease,
@@ -810,6 +812,7 @@ export async function consumeAgentJob(ticket: string) {
       },
     });
     if (!record) {
+      await expireInterruptedRun(runId);
       return;
     }
     const worker = {
@@ -862,6 +865,10 @@ export async function consumeAgentJob(ticket: string) {
       }
       if (!claimed.value.count || Date.now() >= lease.getTime()) {
         throw new Error('Run stopped before starting.');
+      }
+      if (!(await beginExecution(ticket, job.owner, runId))) {
+        local.close();
+        return;
       }
       if (thread.kind === 'MAIN' && !checkpoint) {
         await prisma.project.updateMany({

@@ -1,29 +1,20 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { enqueue, claim, queueLease } from './queue.server';
+import { enqueue, claim, queueLease, beginExecution } from './queue.server';
+import { fakeRedis } from './queue-fixture';
 
-const { entries, send } = vi.hoisted(() => ({
-  entries: new Map<string, { data: Buffer; expires: number }>(),
+const { send } = vi.hoisted(() => ({
   send: vi.fn(),
 }));
 vi.mock('server-only', () => ({}));
-vi.mock('@vercel/queue', () => ({ send }));
-vi.mock('./streams.server', () => ({
-  chatStreams: async () => ({
-    redis: {
-      set: async (key: string, data: Buffer, { EX }: { EX: number }) =>
-        entries.set(key, { data, expires: Date.now() + 1000 * EX }),
-      getDel: async (_options: unknown, key: string) => {
-        const data = entries.get(key);
-        entries.delete(key);
-        return data && data.expires > Date.now() ? data.data : null;
-      },
-      del: async (key: string) => Number(entries.delete(key)),
-    },
-  }),
+vi.mock('@/lib/prisma', () => ({
+  default: { chatRun: { findFirst: async () => null } },
 }));
+vi.mock('@vercel/queue', () => ({ send }));
+const redis = fakeRedis();
+vi.mock('./streams.server', () => ({ chatStreams: async () => ({ redis }) }));
 afterEach(() => {
   vi.useRealTimers();
-  entries.clear();
+  redis.entries.clear();
   send.mockReset();
 });
 
@@ -33,7 +24,11 @@ it('gives the run to exactly one worker on concurrent queue deliveries', async (
   const { ticket } = send.mock.calls[0][1];
   expect(JSON.stringify(send.mock.calls)).not.toContain(job.runId);
   const results = await Promise.all([claim(ticket), claim(ticket)]);
-  expect(results).toEqual([job, null]);
+  expect(results.filter(Boolean)).toEqual([expect.objectContaining(job)]);
+  const winner = results.find(Boolean)!;
+  expect(await beginExecution(ticket, 'other', job.runId)).toBe(false);
+  expect(await beginExecution(ticket, winner.owner, job.runId)).toBe(true);
+  expect(await claim(ticket)).toBeNull();
 });
 
 it('discards undelivered work but recognizes a worker that received the job before a timeout', async () => {
@@ -41,7 +36,7 @@ it('discards undelivered work but recognizes a worker that received the job befo
   await expect(enqueue({ runId: 'one', continuation: false })).rejects.toThrow(
     'offline',
   );
-  expect(entries.size).toBe(0);
+  expect(redis.entries.size).toBe(0);
   send.mockImplementationOnce(async (_topic, { ticket }) => {
     await claim(ticket);
     throw new Error('timeout');
@@ -60,5 +55,5 @@ it('can resume a delayed job through the end of the queue delivery window', asyn
   const [, { ticket }, { retentionSeconds }] = send.mock.calls[0];
   vi.setSystemTime(Date.now() + retentionSeconds * 1000 - 1);
   expect(lease.getTime()).toBeGreaterThan(Date.now());
-  expect(await claim(ticket)).toEqual(job);
+  expect(await claim(ticket)).toMatchObject(job);
 });

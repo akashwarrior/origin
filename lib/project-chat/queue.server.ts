@@ -5,6 +5,7 @@ import { send } from '@vercel/queue';
 
 import type { Inbox } from '@/ai/loop';
 import { compressJson, decompressJson } from './compression';
+import { expireInterruptedRun, RUN_LEASE_MS } from './runs.server';
 import { chatStreams } from './streams.server';
 import type { RunCheckpoint } from './run.server';
 
@@ -17,7 +18,7 @@ interface Job {
   checkpoint?: RunCheckpoint;
 }
 
-const jobKey = (ticket: string) => 'origin:agent:job:' + ticket;
+const jobKey = (ticket: string) => 'origin:agent:job:{' + ticket + '}';
 const inboxKey = (runId: string) => 'origin:agent:inbox:' + runId;
 const RETENTION_SECONDS = 30 * 60;
 // Allow for the time between reserving a run, publishing the ticket and delivery.
@@ -43,19 +44,63 @@ export async function enqueue(job: Job) {
     );
   } catch (error) {
     // A network timeout can occur after delivery. Only fail a run we still own.
-    if (await redis.del(jobKey(ticket))) {
+    const key = jobKey(ticket);
+    if (
+      await redis.eval(
+        "if redis.call('EXISTS', KEYS[2]) == 0 then return redis.call('DEL', KEYS[1]) end return 0",
+        { keys: [key, key + ':owner'], arguments: [] },
+      )
+    ) {
       throw error;
     }
   }
 }
 
-export async function claim(ticket: string): Promise<Job | null> {
+// Reserve the compressed job while looking up its run. Until execution begins a
+// replacement worker can recover this exact checkpoint after the reservation expires.
+export async function claim(ticket: string) {
   const { redis } = await chatStreams();
-  const raw = await redis.getDel(
-    commandOptions({ returnBuffers: true }),
-    jobKey(ticket),
+  const key = jobKey(ticket);
+  const raw = await redis.get(commandOptions({ returnBuffers: true }), key);
+  if (!raw) {
+    const receipt = await redis.get(key + ':owner');
+    if (receipt?.startsWith('started:')) {
+      await expireInterruptedRun(receipt.slice('started:'.length));
+    }
+    return null;
+  }
+  const owner = crypto.randomUUID();
+  const acquired = await redis.set(key + ':owner', owner, {
+    NX: true,
+    PX: RUN_LEASE_MS,
+  });
+  if (!acquired) {
+    return null;
+  }
+  return { ...((await decompressJson(raw)) as Job), owner };
+}
+
+// Replace the payload with a receipt before any tool can run. A redelivery can
+// settle an expired run, but cannot repeat a command whose effects are unknown.
+export async function beginExecution(
+  ticket: string,
+  owner: string,
+  runId: string,
+) {
+  const { redis } = await chatStreams();
+  const key = jobKey(ticket);
+  return Boolean(
+    await redis.eval(
+      `if redis.call('GET', KEYS[2]) ~= ARGV[1] then return 0 end
+     if redis.call('DEL', KEYS[1]) == 0 then return 0 end
+     redis.call('SET', KEYS[2], 'started:' .. ARGV[2], 'EX', ARGV[3])
+     return 1`,
+      {
+        keys: [key, key + ':owner'],
+        arguments: [owner, runId, String(TICKET_SECONDS)],
+      },
+    ),
   );
-  return raw ? ((await decompressJson(raw)) as Job) : null;
 }
 
 // The brief/report remains in Postgres until the receiving turn commits. Redis lets a

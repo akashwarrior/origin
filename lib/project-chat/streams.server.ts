@@ -13,10 +13,7 @@ import { liveRun } from './runs.server';
 import { observeResumedStream } from './resumed-stream';
 
 interface StreamConnection {
-  redis: Pick<
-    ReturnType<typeof createClient>,
-    'eval' | 'set' | 'get' | 'getDel' | 'del'
-  >;
+  redis: Pick<ReturnType<typeof createClient>, 'eval' | 'set' | 'get' | 'del'>;
   context: ReturnType<typeof createResumableStreamContext>;
   signal: AbortSignal;
 }

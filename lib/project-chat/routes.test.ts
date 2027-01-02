@@ -7,6 +7,7 @@ import { POST as power } from '@/app/api/projects/[id]/machine/route';
 import {
   GET as chat,
   POST as submit,
+  PATCH as revoke,
 } from '@/app/api/projects/[id]/chat/route';
 import { POST as stop } from '@/app/api/projects/[id]/chat/stop/route';
 import {
@@ -18,8 +19,10 @@ import { FileConflict } from '@/lib/sessions/container';
 import { compressMessages, decompressMessages } from './compression';
 import { chatSubmission } from './message';
 import { assembleReply } from './messages.server';
+import { fakeRedis } from './queue-fixture';
 import { consumeAgentJob } from './run.server';
 import {
+  RUN_LEASE_MS,
   activeChatRun,
   recoverInterruptedRuns,
   registerChatRun,
@@ -51,6 +54,9 @@ const mocks = vi.hoisted(() => ({
   after: vi.fn(),
   enqueue: vi.fn(),
   claim: vi.fn(),
+  send: vi.fn(),
+  begin: vi.fn(),
+  environment: vi.fn(),
   createRun: vi.fn(),
   changeRuns: vi.fn(),
   lookupRun: vi.fn(),
@@ -145,7 +151,7 @@ vi.mock('@/lib/sessions/machine.server', () => ({
 }));
 vi.mock('@/lib/sessions/agent-environment.server', () => ({
   sessionAssets: () => ({}),
-  sessionEnvironment: () => ({ workspace: '/workspace' }),
+  sessionEnvironment: mocks.environment,
 }));
 vi.mock('@/lib/sessions/session-context.server', () => ({
   buildSessionContext: vi.fn(),
@@ -169,6 +175,10 @@ vi.mock('@/lib/storage', () => ({
   deleteStoredObjects: mocks.deleteObjects,
   UPLOAD_RECHECK_MS: 360_000,
 }));
+vi.mock('@vercel/queue', () => ({ send: mocks.send }));
+vi.mock('@/lib/sessions/git.server', () => ({
+  checkoutRepository: async () => {},
+}));
 vi.mock('./queue.server', async original => ({
   ...(await original<typeof import('./queue.server')>()),
   get queuedRuns() {
@@ -176,6 +186,7 @@ vi.mock('./queue.server', async original => ({
   },
   enqueue: mocks.enqueue,
   claim: mocks.claim,
+  beginExecution: mocks.begin,
 }));
 vi.mock('./streams.server', async original => ({
   ...(await original<typeof import('./streams.server')>()),
@@ -191,6 +202,8 @@ const request = (method: string, body?: unknown) =>
   });
 
 beforeEach(() => {
+  mocks.begin.mockResolvedValue(true);
+  mocks.environment.mockReturnValue({ workspace: '/workspace' });
   mocks.claimThread.mockImplementation(({ where }) =>
     where.project?.userId === 'user' &&
     where.projectId === 'project' &&
@@ -217,6 +230,7 @@ beforeEach(() => {
   ]);
 });
 afterEach(() => {
+  vi.useRealTimers();
   mocks.queued = false;
   vi.resetAllMocks();
   vi.restoreAllMocks();
@@ -386,6 +400,134 @@ it.each([
     expect(mocks.createRun.mock.calls[0][0].data.publishIntent).toBe(expected);
   },
 );
+
+async function queueRun() {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  mockChatTurn();
+  const queue =
+    await vi.importActual<typeof import('./queue.server')>('./queue.server');
+  mocks.claim.mockImplementation(queue.claim);
+  mocks.enqueue.mockImplementation(queue.enqueue);
+  mocks.begin.mockImplementation(queue.beginExecution);
+  mocks.chatStreams.mockResolvedValue({
+    redis: fakeRedis(),
+    context: {
+      createNewResumableStream: (_: string, open: () => ReadableStream) =>
+        open(),
+    },
+  });
+  const saved = {
+    id,
+    threadId: 'main',
+    createdAt: new Date(),
+    status: 'RUNNING',
+    publishIntent: 'DRAFT',
+    targetMessage: { id: 'target', createdAt: new Date() },
+    thread: {
+      id: 'main',
+      kind: 'MAIN',
+      projectId: 'project',
+      project: {
+        repository: 'acme/app',
+        userId: 'user',
+        user: { compactAt: null, subagentDepth: 1 },
+      },
+    },
+    leaseExpiresAt: queue.queueLease(),
+  };
+  mocks.findRun.mockImplementation(({ where }) => {
+    const expired = saved.leaseExpiresAt <= new Date();
+    if ((where.OR || where.AND) && !expired) {
+      return null;
+    }
+    if (where.leaseExpiresAt?.gt && expired) {
+      return null;
+    }
+    return { ...saved };
+  });
+  mocks.changeRuns.mockImplementation(async ({ where, data }) => {
+    if (where.stopRequestedAt?.not === null || saved.status !== 'RUNNING') {
+      return { count: 0 };
+    }
+    Object.assign(saved, data);
+    return { count: 1 };
+  });
+  await queue.enqueue({ runId: id, continuation: false });
+  return { saved, queue, ticket: mocks.send.mock.calls[0][1].ticket as string };
+}
+
+it.each([false, true])(
+  'recovers a lost reservation once (checkpoint %s)',
+  async paused => {
+    const { queue, saved, ticket } = await queueRun();
+    let lost = ticket;
+    if (paused) {
+      mocks.runAgent.mockResolvedValueOnce({
+        paused: { progress: { messages: [] } },
+      });
+      await consumeAgentJob(ticket);
+      expect(mocks.environment.mock.calls[0][3]).toMatchObject({
+        intent: 'DRAFT',
+        runId: id,
+      });
+      lost = mocks.send.mock.calls[1][1].ticket;
+      const revoked = await revoke(request('PATCH', { runId: id }), { params });
+      expect(revoked.status).toBe(204);
+      expect(saved.publishIntent).toBeNull();
+    }
+    const abandoned = await queue.claim(lost);
+    expect(abandoned?.runId).toBe(id);
+    await consumeAgentJob(lost);
+    expect(mocks.runAgent).toHaveBeenCalledTimes(paused ? 1 : 0);
+    vi.setSystemTime(Date.now() + RUN_LEASE_MS + 1);
+    await consumeAgentJob(lost);
+    await consumeAgentJob(ticket);
+    await consumeAgentJob(lost);
+    expect(saved.status).toBe('COMMITTED');
+    expect(mocks.runAgent).toHaveBeenCalledTimes(paused ? 2 : 1);
+    if (paused) {
+      expect(mocks.environment.mock.calls[1][3]).toBeUndefined();
+      expect(mocks.runAgent.mock.calls[1][0].checkpoint.progress).toEqual({
+        messages: [],
+      });
+    }
+  },
+);
+
+it('expires an interrupted write and never replays the tool on redelivery', async () => {
+  const { ticket, saved } = await queueRun();
+  const started = Promise.withResolvers<void>();
+  const lost = Promise.withResolvers<void>();
+  const write = vi.fn(() => {
+    started.resolve();
+    return lost.promise;
+  });
+  mocks.runAgent.mockImplementation(async () => {
+    await write();
+    return { text: 'Done', finishReason: 'stop', responseMessages: [] };
+  });
+  const worker = consumeAgentJob(ticket);
+  try {
+    await started.promise;
+    await consumeAgentJob(ticket);
+    expect(saved.status).toBe('RUNNING');
+    vi.setSystemTime(Date.now() + RUN_LEASE_MS + 1);
+    await consumeAgentJob(ticket);
+    expect(saved).toMatchObject({
+      status: 'FAILED',
+      leaseExpiresAt: null,
+      error: expect.stringContaining('Check workspace changes'),
+    });
+    expect(mocks.updateThreads).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: 'IDLE' } }),
+    );
+    expect(write).toHaveBeenCalledOnce();
+  } finally {
+    lost.resolve();
+    await worker;
+  }
+  expect(saved.status).toBe('FAILED');
+});
 
 it('stores four queued messages in order and gives the agent one turn', async () => {
   const messages = mockChatTurn();

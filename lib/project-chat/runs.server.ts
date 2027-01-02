@@ -161,6 +161,14 @@ function endRuns(where: Prisma.ChatRunWhereInput, error: string) {
       latest?.id === main.id &&
       (latest.status === 'STOPPED' || latest.status === 'FAILED')
     ) {
+      await tx.thread.updateMany({
+        where: {
+          id: main.threadId,
+          status: 'RUNNING',
+          runs: { none: liveRun() },
+        },
+        data: { status: 'IDLE' },
+      });
       await tx.project.updateMany({
         where: {
           id: main.thread.projectId,
@@ -188,6 +196,16 @@ export function expiredRun(now = Date.now()): Prisma.ChatRunWhereInput {
   };
 }
 
+const interrupted =
+  'The worker stopped before confirming completion. Check workspace changes, running commands and any pushed branch or pull request before retrying.';
+
+export async function expireInterruptedRun(id: string) {
+  const where = { id, ...expiredRun() };
+  if (await prisma.chatRun.findFirst({ where, select: { id: true } })) {
+    await endRuns(where, interrupted);
+  }
+}
+
 /** A completed check also lets the caller recover stranded threads. */
 export async function recoverInterruptedRuns(projectId: string) {
   const now = Date.now();
@@ -209,7 +227,7 @@ export async function recoverInterruptedRuns(projectId: string) {
       select: { id: true },
     });
     if (expired) {
-      await endRuns(where, 'The run was interrupted. You can retry.');
+      await endRuns(where, interrupted);
     }
     return true;
   } catch (error) {
