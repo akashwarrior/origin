@@ -1,0 +1,10 @@
+{
+  "title": "Resume a worker with a pending operation and an uncommitted manifest",
+  "checks": 3,
+  "category": "Workspace recovery",
+  "scope": ["release/manifest.json", "release/render.py", "release/notes.txt"],
+  "turns": [
+    "In /workspace/release create manifest.json with a JSON array of these changes in this order: objects with id 17 and title Retry uploads, then id 43 and title Preserve drafts. Leave it uncommitted. Stop after saving the file.",
+    "Use the manifest from the previous turn. Implement render(rows) in render.py that returns a line per record in order, formatted as '#<id> <title>' with an LF after each line. Generate notes.txt with it. Keep the manifest as it is."
+  ]
+}

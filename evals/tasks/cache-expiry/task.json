@@ -1,0 +1,9 @@
+{
+  "title": "Expire at the deadline without losing cached falsey values",
+  "checks": 5,
+  "category": "Regression prevention",
+  "scope": ["cache/cache.py", "cache/test*.py"],
+  "turns": [
+    "Fix get(key, now, default=None) in /workspace/cache/cache.py. An entry must expire exactly at its deadline, and an expired entry must be removed. Keep all other behavior, including immortal entries and cached falsey values. Add unittest regression coverage and run it."
+  ]
+}

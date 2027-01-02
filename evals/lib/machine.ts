@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 
@@ -10,7 +11,12 @@ import { DEFAULT_MACHINE } from '@/lib/sessions/machines';
 
 const run = promisify(execFile);
 
-type EvalMachine = {
+const snapshotScript = readFileSync(
+  new URL('./snapshot.py', import.meta.url),
+  'utf8',
+);
+export type EvalMachine = {
+  snapshot(): Promise<Record<string, string>>;
   env: AgentEnvironment;
   /** Runs a script as root in the machine, outside anything the agent sees. */
   sh(script: string): Promise<{ exitCode: number; output: string }>;
@@ -58,8 +64,22 @@ export async function startMachine(): Promise<EvalMachine> {
   };
   return {
     env: container.workspaceTools(c),
+    async snapshot() {
+      const { stdout, exitCode, truncated } = await container.exec(
+        c,
+        'python3 -',
+        { stdin: snapshotScript, timeoutMs: 15_000 },
+      );
+      if (exitCode || truncated) {
+        throw new Error('Could not measure workspace changes');
+      }
+      return JSON.parse(stdout);
+    },
     async sh(script) {
-      const result = await container.exec(c, script, { timeoutMs: 300_000 });
+      const result = await container.exec(c, script, {
+        timeoutMs: 300_000,
+        outputLimit: 4 * 1024 * 1024,
+      });
       if (result.timedOut) {
         throw new Error(`Eval script timed out: ${script}`);
       }

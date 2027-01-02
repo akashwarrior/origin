@@ -10,78 +10,6 @@ export function verdict(trial: TrialResult) {
   return trial.passed === (trial.mode === 'oracle') ? 'EXPECTED' : 'UNEXPECTED';
 }
 
-const mean = (values: number[]) =>
-  values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0;
-const quantile = (values: number[], q: number) => {
-  if (!values.length) {
-    return 0;
-  }
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[
-    Math.min(sorted.length - 1, Math.floor(q * (sorted.length - 1) + 0.5))
-  ];
-};
-const k = (n: number) =>
-  n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}k` : n.toFixed(0);
-const pct = (n: number) => `${(n * 100).toFixed(0)}%`;
-const money = (n: number) => `$${n.toFixed(4)}`;
-const signed = (n: number, format: (n: number) => string) =>
-  `${n > 0 ? '+' : n < 0 ? '−' : '±'}${format(Math.abs(n))}`;
-
-type Summary = ReturnType<typeof summarize>;
-
-function summarize(trials: TrialResult[]) {
-  const scored = trials.filter(t => t.scorecard);
-  const card = (pick: (t: TrialResult) => number) => mean(scored.map(pick));
-  const runs = [...new Set(trials.map(t => t.run))].sort((a, b) => a - b);
-  const passRateByRun = runs.map(run =>
-    mean(trials.filter(t => t.run === run).map(t => Number(t.passed))),
-  );
-  const passes = trials.filter(t => t.passed).length;
-  const totalCost = scored.reduce(
-    (sum, t) => sum + (t.scorecard?.costUsd ?? 0),
-    0,
-  );
-  return {
-    passRate: mean(trials.map(t => Number(t.passed))),
-    passRateByRun,
-    checks: mean(
-      trials.map(t => (t.checksTotal ? t.checksPassed / t.checksTotal : 0)),
-    ),
-    medianMinutes: quantile(
-      scored.map(t => t.wallMs / 60_000),
-      0.5,
-    ),
-    p90Minutes: quantile(
-      scored.map(t => t.wallMs / 60_000),
-      0.9,
-    ),
-    steps: card(t => t.scorecard!.steps),
-    toolErrors: card(t => t.scorecard!.toolErrors),
-    commandFailures: card(t => t.scorecard!.commandFailures),
-    cacheHit: (() => {
-      const cached = scored.reduce(
-        (sum, t) => sum + t.scorecard!.cachedInputTokens,
-        0,
-      );
-      const all =
-        cached + scored.reduce((sum, t) => sum + t.scorecard!.inputTokens, 0);
-      return all ? cached / all : 0;
-    })(),
-    uncached: card(t => t.scorecard!.inputTokens),
-    cached: card(t => t.scorecard!.cachedInputTokens),
-    output: card(t => t.scorecard!.outputTokens),
-    reasoning: card(t => t.scorecard!.reasoningTokens),
-    cost: card(t => t.scorecard!.costUsd),
-    costPerPass: passes ? totalCost / passes : Number.NaN,
-    firstStep: mean(scored.map(t => t.firstStepInputTokens ?? 0)),
-    peak: mean(scored.map(t => t.peakInputTokens ?? 0)),
-    subagents: card(t => t.scorecard!.subagentRuns),
-    compactions: mean(trials.map(t => t.compactions)),
-    prunes: mean(trials.map(t => t.prunes)),
-  };
-}
-
 export function report(
   trials: TrialResult[],
   meta: { started: string; mode: Mode; model: string },
@@ -116,85 +44,152 @@ export function report(
       }),
     ].join('\n');
   }
-  const variants = [...new Set(trials.map(t => t.variant))];
-  const tasks = [...new Set(trials.map(t => t.task))].sort();
-  const byVariant = new Map<string, Summary>(
-    variants.map(v => [v, summarize(trials.filter(t => t.variant === v))]),
-  );
-  const lines: string[] = [
-    `# Eval report`,
+  const lines = [
+    '# Origin agent evaluation',
     '',
-    `${meta.started} · mode ${meta.mode} · model ${meta.model} · ${trials.length} trials · ${tasks.length} tasks`,
-    '',
-    '## Scorecard (mean per trial)',
-    '',
-    '| Variant | Pass | Pass by run | Checks | Time (median / p90) | Steps | Tool errors | Failed commands | Uncached in | Cached in | Cache hit | Output | Reasoning | Cost | Cost per pass | First step in | Peak step in | Subagents | Compactions | Prunes |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    `${meta.started} · ${meta.model} · ${new Set(trials.map(t => t.task)).size} tasks · ${trials.length} trials`,
   ];
-  for (const [variant, s] of byVariant) {
-    lines.push(
-      `| ${variant} | ${pct(s.passRate)} | ${s.passRateByRun.map(pct).join(' / ')} | ${pct(s.checks)} | ${s.medianMinutes.toFixed(1)} / ${s.p90Minutes.toFixed(1)} min | ${s.steps.toFixed(1)} | ${s.toolErrors.toFixed(1)} | ${s.commandFailures.toFixed(1)} | ${k(s.uncached)} | ${k(s.cached)} | ${pct(s.cacheHit)} | ${k(s.output)} | ${k(s.reasoning)} | ${money(s.cost)} | ${Number.isNaN(s.costPerPass) ? '–' : money(s.costPerPass)} | ${k(s.firstStep)} | ${k(s.peak)} | ${s.subagents.toFixed(1)} | ${s.compactions.toFixed(1)} | ${s.prunes.toFixed(1)} |`,
-    );
-  }
-  const base = byVariant.get('full');
-  if (base && byVariant.size > 1) {
+  const variants = Map.groupBy(trials, t => t.variant);
+  if (variants.size > 1) {
     lines.push(
       '',
-      '## Against `full`',
+      '## Variant comparison',
       '',
-      'Differences within the pass-by-run spread are noise; rerun before believing them.',
-      '',
-      '| Variant | Pass | Checks | Cost | Uncached in | Cached in | Output | Steps |',
-      '| --- | --- | --- | --- | --- | --- | --- | --- |',
+      '| Variant | Success | Median | P95 | Mean calls | Spend |',
+      '| --- | ---: | ---: | ---: | ---: | ---: |',
     );
-    for (const [variant, s] of byVariant) {
-      if (variant === 'full') {
-        continue;
-      }
+    for (const [name, rows] of variants) {
+      const s = summarize(rows);
       lines.push(
-        `| ${variant} | ${signed(s.passRate - base.passRate, pct)} | ${signed(s.checks - base.checks, pct)} | ${signed(s.cost - base.cost, money)} | ${signed(s.uncached - base.uncached, k)} | ${signed(s.cached - base.cached, k)} | ${signed(s.output - base.output, k)} | ${signed(s.steps - base.steps, n => n.toFixed(1))} |`,
+        `| ${name} | ${success(rows)} | ${s.median} | ${s.p95} | ${s.calls.toFixed(2)} | ${money(s.cost)} |`,
       );
+    }
+  }
+  for (const [variant, group] of variants) {
+    const passed = group.filter(t => t.passed);
+    const recovery = group.filter(
+      t => t.category === 'Tool failure' || t.category === 'Workspace recovery',
+    );
+    const { median, p95, cost, calls, failures, extras } = summarize(group);
+    const commands = group.reduce(
+      (sum, t) => sum + (t.scorecard?.commandFailures ?? 0),
+      0,
+    );
+    const incomplete = group.filter(t => t.error);
+    lines.push(
+      '',
+      `## ${variant === 'full' ? 'Full harness' : variant}`,
+      '',
+      '| Metric | Result |',
+      '| --- | ---: |',
+      `| Task success | ${success(group)} |`,
+      `| Median completion time | ${median} |`,
+      `| P95 completion time | ${p95} |`,
+      `| Estimated model spend | ${money(cost)} |`,
+      `| Cost per success, including failed attempts | ${passed.length ? money(cost / passed.length) : '—'} |`,
+      `| Mean cost of passing trials | ${passed.length ? money(summarize(passed).cost / passed.length) : '—'} |`,
+      `| Mean tool calls per trial | ${calls.toFixed(2)} (${group.reduce((sum, t) => sum + t.toolCalls, 0)} total) |`,
+      `| Failed tool calls | ${failures} (${commands} command failures) |`,
+      `| Files changed outside scope | ${extras} |`,
+      `| Recovery success | ${success(recovery)} |`,
+      `| Trial errors | ${incomplete.length} |`,
+      '',
+      '### By category',
+      '',
+      '| Category | Success |',
+      '| --- | ---: |',
+    );
+    for (const [category, rows] of groups(group, t => t.category)) {
+      lines.push(`| ${category} | ${success(rows)} |`);
+    }
+    lines.push(
+      '',
+      '### By task',
+      '',
+      '| Task | Success | Median | Mean calls | Failed calls | Extra files | Total cost |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+    );
+    for (const [task, rows] of groups(group, t => t.task)) {
+      const s = summarize(rows);
+      lines.push(
+        `| ${task} | ${success(rows)} | ${s.median} | ${s.calls.toFixed(1)} | ${s.failures} | ${s.extras} | ${money(s.cost)} |`,
+      );
+    }
+    const failuresByTool = Map.groupBy(
+      group.flatMap(t => t.toolFailures),
+      f => `${f.tool} / ${f.code}`,
+    );
+    if (failuresByTool.size) {
+      lines.push(
+        '',
+        '### Failed calls',
+        '',
+        '| Tool and reason | Count |',
+        '| --- | ---: |',
+      );
+      for (const [reason, errors] of failuresByTool) {
+        lines.push(`| ${reason} | ${errors.length} |`);
+      }
+    }
+    const notes = group.flatMap(t => {
+      const label = `- ${t.task} (run ${t.run})`;
+      const failed = Object.keys(t.checks).filter(key => !t.checks[key]);
+      return [
+        ...(t.error
+          ? [`${label} could not finish. See the local trial log.`]
+          : []),
+        ...(failed.length ? [`${label} failed ${failed.join(', ')}.`] : []),
+        ...(t.extraFiles?.length
+          ? [
+              `${label} changed ${t.extraFiles.map(file => '`' + file + '`').join(', ')} outside the declared scope.`,
+            ]
+          : []),
+      ];
+    });
+    if (notes.length) {
+      lines.push('', '### Trials to inspect', '', ...notes);
     }
   }
   lines.push(
     '',
-    '## Per task (passes / trials, mean checks)',
+    '## Method',
     '',
-    `| Task | ${variants.join(' | ')} |`,
-    `| --- | ${variants.map(() => '---').join(' | ')} |`,
+    'Every trial starts on a fresh offline Docker machine. Success requires all checks to pass. Trial errors count against success. Timing covers the agent across all turns, including tools, compaction and resume, excluding machine setup and final grading. P95 uses nearest rank.',
+    '',
+    'Costs use the configured model token prices. Tool failures include rejected calls, timeouts and nonzero exits, including expected failures. Extra files are final changes outside each task’s declared scope. Recovery covers the failed command and workspace handoff scenarios.',
   );
-  for (const task of tasks) {
-    const cells = variants.map(variant => {
-      const ts = trials.filter(t => t.task === task && t.variant === variant);
-      return `${ts.filter(t => t.passed).length}/${ts.length}, ${pct(mean(ts.map(t => (t.checksTotal ? t.checksPassed / t.checksTotal : 0))))}`;
-    });
-    lines.push(`| ${task} | ${cells.join(' | ')} |`);
-  }
-  const failedChecks = new Map<string, number>();
-  for (const t of trials) {
-    for (const [check, ok] of Object.entries(t.checks)) {
-      if (!ok) {
-        failedChecks.set(
-          `${t.task}/${check}`,
-          (failedChecks.get(`${t.task}/${check}`) ?? 0) + 1,
-        );
-      }
-    }
-  }
-  if (failedChecks.size) {
-    lines.push('', '## Checks failed most', '');
-    for (const [check, count] of [...failedChecks]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 15)) {
-      lines.push(`- ${check}: ${count}×`);
-    }
-  }
-  const errors = trials.filter(t => t.error);
-  if (errors.length) {
-    lines.push('', '## Trial errors (infrastructure, not the agent)', '');
-    for (const t of errors) {
-      lines.push(`- ${t.variant} / ${t.task} / run ${t.run}: ${t.error}`);
-    }
-  }
   return lines.join('\n');
+}
+
+function groups(trials: TrialResult[], key: (trial: TrialResult) => string) {
+  return [...Map.groupBy(trials, key)].sort(([a], [b]) => a.localeCompare(b));
+}
+
+function success(rows: TrialResult[]) {
+  if (!rows.length) {
+    return '—';
+  }
+  const passes = rows.filter(t => t.passed).length;
+  return `${passes}/${rows.length} (${Number(((100 * passes) / rows.length).toFixed(1))}%)`;
+}
+
+function money(usd: number) {
+  return `$${usd.toFixed(5)}`;
+}
+
+function summarize(rows: TrialResult[]) {
+  const times = rows.flatMap(t => t.agentMs ?? []).sort((a, b) => a - b);
+  const middle = Math.floor(times.length / 2);
+  const median =
+    times.length % 2 ? times[middle] : (times[middle - 1] + times[middle]) / 2;
+  const seconds = (ms: number) =>
+    times.length ? `${(ms / 1000).toFixed(2)} s` : '—';
+  return {
+    median: seconds(median),
+    p95: seconds(times[Math.ceil(times.length * 0.95) - 1]),
+    cost: rows.reduce((sum, t) => sum + (t.scorecard?.costUsd ?? 0), 0),
+    calls: rows.reduce((sum, t) => sum + t.toolCalls, 0) / rows.length,
+    failures: rows.reduce((sum, t) => sum + t.toolFailures.length, 0),
+    extras: rows.reduce((sum, t) => sum + (t.extraFiles?.length ?? 0), 0),
+  };
 }

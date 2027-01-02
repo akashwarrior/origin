@@ -1,0 +1,15 @@
+{
+  "title": "Keep driver notes through a five-module shipment pipeline",
+  "checks": 6,
+  "category": "Existing codebase",
+  "scope": [
+    "parcels/model.py",
+    "parcels/api.py",
+    "parcels/storage.py",
+    "parcels/dispatch.py",
+    "parcels/receipt.py"
+  ],
+  "turns": [
+    "Drivers report delivery instructions disappear between order entry and dispatch. In /workspace/parcels add an optional driver_note (default empty string) to Parcel. Read it from the API, strip outer whitespace on import, persist it in new records, restore old records without it, and include it verbatim in the dispatch payload. Only show a non-empty note on a new receipt line prefixed 'Note: '. Keep existing IDs and addresses intact."
+  ]
+}

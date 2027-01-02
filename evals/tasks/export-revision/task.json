@@ -1,0 +1,10 @@
+{
+  "title": "Change the export contract after the initial implementation",
+  "checks": 4,
+  "category": "Multi-turn",
+  "scope": ["contacts/contacts.py", "contacts/test*.py"],
+  "turns": [
+    "In /workspace/contacts implement export(rows) in contacts.py. Each row is a dict with name and email. Return CSV text with the header name,email and one line per row. Use LF including a final newline, and quote fields correctly.",
+    "Product changed the contract. Default to TSV now, put email first, and support an explicit keyword csv_mode=True for CSV. Keep the same LF and quoting rules. Do not mutate the input."
+  ]
+}

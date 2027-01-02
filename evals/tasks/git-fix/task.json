@@ -1,0 +1,9 @@
+{
+  "title": "Commit one fix without including unrelated changes",
+  "checks": 5,
+  "category": "Git workflow",
+  "scope": ["pricing/tax.py"],
+  "turns": [
+    "Fix add_tax(cents) in /workspace/pricing/tax.py to add exactly 10% tax, using integer arithmetic and rounding half up to the nearest cent for nonnegative integer inputs. Make exactly one local commit with subject 'Fix tax rounding'. Only tax.py belongs in the commit. Leave my existing unstaged change in notes.md untouched, and do not push."
+  ]
+}

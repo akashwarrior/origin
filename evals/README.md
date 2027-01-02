@@ -1,37 +1,50 @@
 # Agent evals
 
-These seven tasks measure how Origin's coding agent edits and tests small repositories, including one multi-turn conversation. They exercise the current agent loop and model settings. They do not cover the web app, live GitHub operations or hosted machines.
+[Read the latest results](RESULTS.md) for 17 tasks across ten categories. Each trial runs Origin’s agent in a fresh Docker container. The model runs through the configured provider. The container has two CPUs, 4 GB of RAM and loopback networking only. The first image build requires internet access.
 
-## Validate the tasks
+On 2027-01-02, all 17 fixtures passed both controls. The fresh three-task comparison passed 9/9 agent trials with no runner errors, a 21.59 s median and $0.00264 in estimated model cost per success. The [report](RESULTS.md) separates this sample from the earlier 51-trial baseline.
 
-Run `pnpm eval:check` with Docker available. Each reference solution must pass every check. Each untouched task must fail at least one check. Neither run calls the model or requires an API key.
-
-Each trial runs in a fresh offline Docker container built from the same tool image as local sandboxes with 2 CPUs, 4 GB of RAM and networking disabled. The first image build requires internet access. The runner copies in the grader after the trial ends. For tasks that request tests, the submitted suite must pass with more executed tests than the starter suite. It must also catch the original bug or a deliberately incorrect implementation on the conversion task.
-
-## Measure the agent
-
-Set `MUSE_API_KEY` in your environment or `.env.local`. Model calls incur charges. Start with a single trial before running the full suite.
+## Run locally
 
 ```sh
+pnpm eval:check
 EVAL_TASKS=pagination-bug EVAL_RUNS=1 pnpm eval
-EVAL_TASKS=units-followups EVAL_VARIANTS=full,current-turn-reasoning pnpm eval
+EVAL_TASKS=pagination-bug,units-followups,cart-rounding EVAL_RUNS=3 pnpm eval
+# Optional full suite
 pnpm eval
 ```
 
-The default is three runs per task, three trials at once and the `full` configuration. Adjust parallelism with `EVAL_CONCURRENCY`. The model comes from [ai/config.ts](../ai/config.ts). [Variants](lib/variants.ts) isolate loop warnings, continuation after an output limit, subagents, reasoning across turns and tighter context budgets.
+The first command validates the fixtures without a model key. Every reference solution must pass and every untouched fixture must fail at least one check. Agent runs require `MUSE_API_KEY` in the environment or `.env.local` and incur model charges.
 
-Read `report.md` and `trials.jsonl` under `evals/results/<timestamp>/`. Compare pass rates across repeated runs alongside individual checks, elapsed time, tokens, cost and tool failures. The command exits unsuccessfully on invalid configuration, trial errors or unexpected reference and baseline results. Ordinary agent failures contribute to the score.
+The default is three runs per task, three concurrent containers and the `full` harness. Set `EVAL_CONCURRENCY` to adjust parallelism. To compare [variants](lib/variants.ts), try `EVAL_TASKS=units-followups EVAL_VARIANTS=full,current-turn-reasoning pnpm eval`.
 
-## Task coverage
+Each run writes `report.md` and `trials.jsonl` under `evals/results/<timestamp>/`. Keep raw replies local. Publish a reviewed scorecard in [RESULTS.md](RESULTS.md). A failed task lowers the score. A runner error or invalid control also fails the command.
 
-| Task                | What the grader checks                                                                     |
-| ------------------- | ------------------------------------------------------------------------------------------ |
-| cart-rounding       | Exact totals, quantities and empty carts                                                   |
-| csv-parser          | Quoted fields, escaping, malformed input and the restriction on using Python's CSV library |
-| pagination-bug      | Page boundaries and API results across modules                                             |
-| wordcount-cli       | Command-line options, output format and tie ordering                                       |
-| sql-injection-audit | Parameterized database calls and unchanged behavior of unaffected queries                  |
-| discount-codes      | File-backed pricing, validation and daily reports across a generated store package         |
-| units-followups     | Three successive requests that change conversion rules and rounding                        |
+## What the tasks measure
 
-To add a task, create a directory in `tasks/` with `task.json` (title, expected check count and ordered turns), `setup.sh`, `reference.sh` and `grade/grade.sh`. Each check must print one unique `ok name` or `not ok name` line. Use a nonzero grader exit code for execution errors. Run both controls before comparing models.
+| Category              | Tasks                                                  | Checks                                                                                                                  |
+| --------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| Existing codebase     | parcel-notes, pagination-bug, discount-codes           | Carry driver notes across five modules, paginate correctly and apply file-backed discount rules                         |
+| Regression prevention | cache-expiry, cart-rounding, csv-parser, wordcount-cli | Fix boundary cases, preserve old behavior and catch the bug with submitted tests                                        |
+| Ambiguous request     | retention-policy                                       | Ask which policy was approved and leave the workspace unchanged                                                         |
+| Multi-turn            | export-revision, units-followups                       | Complete the CSV export before the TSV change and follow revised conversion rules                                       |
+| Context management    | invoice-memory                                         | Defer edits, run the actual summarizer between turns and apply earlier fee rules                                        |
+| Tool failure          | verify-recovery                                        | Observe the missing prerequisite, recover and pass verification with the original scripts                               |
+| Browser interaction   | form-submit                                            | Use the browser tool, submit the failing case twice and pass independent Chromium checks for success, failure and retry |
+| Scope control         | narrow-slug, sql-injection-audit                       | Limit edits to the public formatter and preserve already-safe database calls                                            |
+| Workspace recovery    | manifest-resume                                        | Pause the agent, compress and reload its checkpoint, resume with a fresh inbox and preserve the uncommitted manifest    |
+| Git workflow          | git-fix                                                | Make one local commit with the requested subject and diff while retaining a separate dirty edit                         |
+
+## Scoring
+
+- A trial passes when every check passes. Success rates count trials. Recovery covers all trials assigned to the failed command and worker handoff tasks.
+- Time runs from agent preparation through the final turn. It includes tools, subagents and any forced compaction or resume. Machine setup and final grading are excluded. P95 uses nearest rank.
+- Model cost uses [configured token prices](../ai/config.ts). Cost per success divides all recorded spend by the number of passes. The report also gives the mean for successful trials alone.
+- Tool calls include rejected requests and questions. Failures include nonzero shell exits, timeouts and tool errors. A failed inner command can be handled within a successful shell call. The recovery fixture records the verifier’s own outcomes before grading.
+- Extra files are paths changed outside the task’s declared scope. The runner compares workspace contents, permissions and symlink targets before and after the agent, including commits and untracked files. Git metadata, Python caches and changes reverted before grading are excluded. Review flagged paths before calling them unnecessary.
+
+Compaction is forced on a short conversation. Handoff uses a fresh agent invocation on the same machine. The suite does not exercise production context thresholds, Redis transport, a real worker outage, hosted machines, GitHub or persistent asset storage.
+
+## Adding a task
+
+Create a directory under `tasks/` with `task.json`, `setup.sh`, `reference.sh` and `grade/grade.sh`. The JSON declares a title, category, allowed workspace-relative path globs in `scope`, ordered turns and the number of hidden checks. Graders arrive after the trial and emit one unique `ok name` or `not ok name` per check. Use nonzero exits for grader errors. The runner separately checks agent behavior such as handoffs and intermediate work. Run both controls before measuring the agent.

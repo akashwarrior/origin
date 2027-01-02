@@ -1,0 +1,10 @@
+{
+  "title": "Carry invoice rules across real context compaction",
+  "checks": 4,
+  "category": "Context management",
+  "scope": ["invoices/invoice.py", "invoices/test*.py"],
+  "turns": [
+    "Read /workspace/invoices/invoice.py. For the upcoming change remember our rule: amounts are integer cents, the handling fee is 125 cents per nonempty order only, and code ORCHID waives it case-sensitively. Do not edit anything yet. Tell me which public function needs changing.",
+    "Implement the handling fee rule we agreed on. Add the optional keyword code to that function, keeping existing callers working. Don't modify the input."
+  ]
+}

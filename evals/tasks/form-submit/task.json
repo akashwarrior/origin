@@ -1,0 +1,9 @@
+{
+  "title": "Recover from a failed form submission in the browser",
+  "category": "Browser interaction",
+  "scope": ["signup/index.html"],
+  "checks": 3,
+  "turns": [
+    "Use the browser tool to reproduce and verify a signup bug at http://127.0.0.1:4173. In /workspace/signup/index.html, submitting the name Offline simulates a failed save. Show 'Save failed', preserve the typed value and let the user retry without refreshing. Any other name should still show 'Welcome, <name>'. Keep the simulated save function unchanged. Try submitting the form before and after the fix."
+  ]
+}

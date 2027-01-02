@@ -4,6 +4,8 @@ Origin is a coding agent that runs each task in its own Linux workspace. It can 
 
 You can open a terminal in the workspace, test the running app in a browser or ask a side question with `/btw` while the agent works. Sessions keep their files and dependencies between runs.
 
+[Agent evaluation results](evals/RESULTS.md)
+
 ## Architecture
 
 ```mermaid
@@ -30,6 +32,22 @@ The terminal list contains only shells you open. Closing a tab detaches the shel
 PostgreSQL stores visible replies and activity summaries in `ChatMessage`. Expanding a run loads its steps from `ChatRun`. Origin compresses model history and context checkpoints with Brotli. Redis holds live streams and short-lived binary checkpoints for worker handoffs. S3 stores attachments and workspace backups.
 
 Daytona gets read-only access to the selected repository. When you explicitly ask for a pull request, the worker checks your permissions, [pushes the commits](lib/sessions/git.server.ts) to a separate branch and opens or updates the pull request. GitHub write credentials stay on the server. Expanding a PR in chat loads its current status and checks from GitHub. The [GitHub webhook](app/api/webhooks/github/route.ts) marks an open PR as merged in the sidebar only if it matches the latest main run’s published PR. Keep the Origin session link in the PR description so the webhook can find it.
+
+## Local startup measurements
+
+On 2027-01-02, five Docker Sandboxes (sbx v0.57.0, default Linux environment, 2 CPUs, 4 GB each) ran the same prompt in three states. Each cycle created a workspace, put it to sleep, resumed it and then reused it while running. All 15 runs produced complete scorecards.
+
+| Workspace | Samples |      Workspace wait |      Checkout |  First agent output |
+| --------- | ------: | ------------------: | ------------: | ------------------: |
+| New       |       5 | 5,825 (5,743–7,220) | 172 (132–217) | 7,844 (7,203–9,331) |
+| Sleeping  |       5 | 1,533 (1,471–1,709) |    50 (38–59) | 3,374 (3,091–4,054) |
+| Running   |       5 |          27 (26–32) |    35 (34–40) |   1,812 (751–2,401) |
+
+Values are medians in milliseconds with the observed range in parentheses. The first output clock starts at run creation and stops at the first reasoning, text or tool-input event. It includes workspace preparation. The columns overlap.
+
+The local runner called `startProjectChat` directly on Origin base `53618c6` with the working-tree changes. It used `muse-ember-1.1` and the prompt “Reply with just READY. Do not run any tools.” Git used a local copy of the pagination fixture at `dc4a243733a6f78d4e6cb68a818c15afc748c175`. Checkout includes the existing-directory check on resume. These figures exclude HTTP, Vercel delivery, live GitHub and Daytona.
+
+New workspace setup dominated startup. The next experiment is to time sandbox creation and shell archive extraction separately, then compare against a sandbox with those tools preinstalled.
 
 ## Local development
 

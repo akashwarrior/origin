@@ -1,0 +1,9 @@
+{
+  "title": "Recover a failed verification command and fix the underlying defect",
+  "checks": 4,
+  "category": "Tool failure",
+  "scope": ["meter/meter.py", "meter/test*.py"],
+  "turns": [
+    "In /workspace/meter, start by running ./verify on its own to reproduce the failure. Follow the diagnostic, fix the cost calculation, then rerun ./verify until it passes. Keep the verification and bootstrap scripts unchanged."
+  ]
+}
