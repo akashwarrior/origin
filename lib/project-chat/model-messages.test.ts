@@ -12,6 +12,30 @@ import { compressMessages } from './compression';
 
 const parts = (value: unknown) => value as ProjectChatMessage['parts'];
 
+it.each([
+  ['Update the PR button styling.', false],
+  ['Open a PR. Actually, stop before publishing.', false],
+  ['Fix the tests and open a PR without changing the public API.', true],
+  ['Open a draft PR.', true],
+  ['Open a PR. Wait.', false],
+  ['Open a PR?', false],
+  ["Open a PR for this but don't push until it's ready.", false],
+  ['Open a PR for this, actually scratch that.', false],
+  ['Fix the “Open a PR” button.', false],
+  ['Open a PR for this or wait for review.', false],
+  ['Open a PR, but do not push.', false],
+  ['Open a PR only if you think it is safe.', false],
+  ['Please change "open a PR" to "publish changes".', false],
+  ['> Open a PR', false],
+  ['Should we create a PR?', false],
+  ['I might open a PR tomorrow.', false],
+  ['Please update the pull request template.', false],
+  ['Can you open a PR for this fix?', true],
+  ['Fix the test. Then create a pull request.', true],
+])('controls publication for %s', (text, allowed) => {
+  expect(requestsPullRequest(text)).toBe(allowed);
+});
+
 it('keeps publishing out of edit, push, review and informational requests', () => {
   for (const text of [
     'Fix the layout and push your changes',

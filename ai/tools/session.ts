@@ -129,7 +129,7 @@ export const openPullRequest = (env: AgentEnvironment, signal: AbortSignal) =>
         return toolFailure(
           'PULL_REQUEST_FAILED',
           error,
-          'Tell the user what failed; do not retry more than once.',
+          'Report the confirmed branch or PR state. Stop on cancellation, conflict or unknown outcome. Ask for clarification before publishing again.',
         );
       }
     },

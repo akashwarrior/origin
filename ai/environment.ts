@@ -27,7 +27,7 @@ export type PlanItem = {
   status: 'pending' | 'in_progress' | 'done';
 };
 
-interface PullRequestRequest {
+export interface PullRequestRequest {
   repoPath: string;
   signal: AbortSignal;
   /** "owner/name" on GitHub. */

@@ -105,9 +105,12 @@ export async function existingSessionPull(
     Array<{
       number: number;
       body: string | null;
+      title: string;
+      html_url: string;
+      draft: boolean;
       user: { login: string } | null;
       base: { ref: string };
-      head: { ref: string; repo: { full_name: string } | null };
+      head: { ref: string; sha: string; repo: { full_name: string } | null };
     }>
   >(token, `/repos/${fullName}/pulls?${params}`);
   const pulls = data.filter(
@@ -127,7 +130,16 @@ export async function existingSessionPull(
       'This branch already has an open PR that cannot be matched to this session. Use a new agent branch.',
     );
   }
-  return { number: pulls[0].number, base: pulls[0].base.ref };
+  const [pull] = pulls;
+  return {
+    number: pull.number,
+    base: pull.base.ref,
+    head: pull.head.sha,
+    title: pull.title,
+    body: pull.body,
+    url: pull.html_url,
+    state: pull.draft ? ('DRAFT' as const) : ('OPEN' as const),
+  };
 }
 
 interface PublishedPull {
@@ -143,13 +155,19 @@ export async function publishPullRequest(
   input: { title: string; body: string } & (
     { number: number } | { head: string; base: string; draft?: boolean }
   ),
+  beforeWrite: () => Promise<void>,
+  signal: AbortSignal,
 ) {
   const path = `/repos/${fullName}/pulls`;
   const update = 'number' in input;
+  const token = await publishingToken(fullName);
+  await beforeWrite();
+  signal.throwIfAborted();
   const { data } = await github<PublishedPull>(
-    await publishingToken(fullName),
+    token,
     update ? `${path}/${input.number}` : path,
     {
+      signal,
       method: update ? 'PATCH' : 'POST',
       body: update ? { title: input.title, body: input.body } : input,
     },

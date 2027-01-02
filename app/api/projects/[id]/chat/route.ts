@@ -17,6 +17,7 @@ import {
   chatRequestSchema,
   startProjectChat,
 } from '@/lib/project-chat/run.server';
+import prisma from '@/lib/prisma';
 import { recoverInterruptedRuns } from '@/lib/project-chat/runs.server';
 import { recoverSubagents } from '@/lib/project-chat/subagents.server';
 import {
@@ -73,5 +74,27 @@ export const POST = route(
       throw new HttpError(400, "This conversation doesn't take messages.");
     }
     return startProjectChat(userId, thread, body, request.signal);
+  },
+);
+
+// A queued follow-up supersedes the active request before the next turn can start.
+export const PATCH = route(
+  async (request, { params }: RouteContext<'/api/projects/[id]/chat'>) => {
+    const userId = await requireUserId(request);
+    const { runId } = await parseJson(
+      request,
+      z.strictObject({ runId: z.uuid() }),
+      'Invalid run ID',
+    );
+    const thread = await requireThread(userId, (await params).id);
+    await prisma.chatRun.updateMany({
+      where: {
+        id: runId,
+        threadId: thread.id,
+        status: { in: ['RUNNING', 'FAILED'] },
+      },
+      data: { publishIntent: null },
+    });
+    return new Response(null, { status: 204 });
   },
 );

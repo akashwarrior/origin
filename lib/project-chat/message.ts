@@ -28,17 +28,43 @@ export function getMessageText(message: Parts) {
     .join('\n\n');
 }
 
-// Only the user's own request can make publishing available. The agent still checks
-// intent, including any corrections, before calling the tool.
+// Accept a direct instruction only. Quoted examples and a later qualification cannot grant access.
 export function requestsPullRequest(text: string) {
-  const action =
-    /\b(open|create|raise|make|submit|send|publish|file|draft|update)\s+(?:(?:a|the|my|this|our|new|draft|existing)\s+){0,2}(pr|pull request)\b/i;
-  const indirect =
-    /\b(don['’]?t|not|never|avoid|without|should|how (do|can|to)|why|explain|whether)\b/i;
-  const request = text.replace(/```[^]*?```|`[^`\n]*`|^>.*$/gm, '');
-  return request
-    .split(/[.!?;\n]/)
-    .some(sentence => action.test(sentence) && !indirect.test(sentence));
+  const request = text
+    .replace(
+      /```[^]*?(?:```|$)|`[^`\n]*`|^\s*>.*$|“[^”]*”|"[^"]*"|(?<!\w)'[^'\n]*'(?!\w)/gm,
+      ' ',
+    )
+    .trim();
+  const last = request
+    .split(/[.!?;\n]+/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .at(-1);
+  if (
+    !last ||
+    /\b(?:don['’]?t|never|not|avoid|stop|wait|hold|instead|cancel|unless|if|maybe|should|explain|whether|before|later|only|or|unsure|pause|skip|except|refrain|example|phrase|instruction|actually|scratch|withdraw|postpone|defer)\b/i.test(
+      last,
+    )
+  ) {
+    return false;
+  }
+  const action = last
+    .replace(
+      /^(?:fix|implement|add|change|test|run|refactor|commit|finish|resolve|address|build|write|remove)\b.+?(?:\band\b|,|\bthen\b)\s+/i,
+      '',
+    )
+    .replace(/^then\s+/i, '');
+  if (request.endsWith('?') && !/^(?:can|could|would) you\b/i.test(action)) {
+    return false;
+  }
+  const direct = action.replace(
+    /^(?:(?:can|could|would) you\s+)?(?:please\s+)?/i,
+    '',
+  );
+  return /^(?:open|create|raise|make|submit|send|publish|file|draft|update)\s+(?:(?:a|the|my|this|our|new|draft|existing)\s+){0,3}(?:pr|pull request)(?:\s+(?:for|with|against|explaining|describing|without changing|without modifying|to)\s+.+)?$/i.test(
+    direct,
+  );
 }
 
 export function getMessageFiles(message: Pick<ProjectChatMessage, 'parts'>) {

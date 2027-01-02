@@ -128,10 +128,11 @@ model Project {
   /// Session activity. Pinning and machine lifecycle events leave it unchanged.
   updatedAt        DateTime      @default(now())
 
-  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  threads     Thread[]
-  assets      Asset[]
-  memoryNotes MemoryNote[]
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  threads      Thread[]
+  assets       Asset[]
+  memoryNotes  MemoryNote[]
+  publications PullPublication[]
 
   @@index([userId, updatedAt])
 }
@@ -246,6 +247,39 @@ model ChatMessage {
   @@index([threadId, createdAt, id])
 }
 
+enum PublishIntent {
+  PR
+  DRAFT
+}
+
+enum PublishProgress {
+  PREPARED
+  PUSHING
+  PUSHED
+  SUBMITTING
+  PUBLISHED
+}
+
+/// A retry of the same user message must reconcile exactly the original commit.
+model PullPublication {
+  messageId    String          @id
+  projectId    String
+  project      Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  repository   String
+  branch       String
+  base         String
+  head         String
+  previousHead String?
+  number       Int?
+  title        String
+  body         String
+  draft        Boolean
+  progress     PublishProgress @default(PREPARED)
+  updatedAt    DateTime        @updatedAt
+
+  @@index([projectId, branch])
+}
+
 enum ChatRunStatus {
   RUNNING
   COMMITTED
@@ -256,10 +290,10 @@ enum ChatRunStatus {
 /// One agent turn on a thread, streamed through its own resumable stream. A thread has at most one
 /// running run.
 model ChatRun {
-  id                String        @id @default(uuid())
+  id                String         @id @default(uuid())
   threadId          String
   requestId         String
-  status            ChatRunStatus @default(RUNNING)
+  status            ChatRunStatus  @default(RUNNING)
   targetMessageId   String?
   responseMessageId String?
   /// What the person sent, so a failed or stopped run can be retried.
@@ -268,10 +302,11 @@ model ChatRun {
   activity          Json?
   error             String?
   leaseExpiresAt    DateTime?
+  publishIntent     PublishIntent?
   stopRequestedAt   DateTime?
   finishedAt        DateTime?
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
 
   thread          Thread       @relation(fields: [threadId], references: [id], onDelete: Cascade)
   responseMessage ChatMessage? @relation("RunResponse", fields: [responseMessageId], references: [id], onDelete: Cascade)

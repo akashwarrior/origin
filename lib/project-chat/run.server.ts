@@ -26,7 +26,11 @@ import { validateUserInputResponse } from '@/ai/tools/request-user-input';
 import { TraceLogger } from '@/ai/trace-logger';
 import { sseStream, type UIChunk } from '@/ai/ui-stream';
 import { Prisma } from '@/generated/prisma/client';
-import { ChatMessageRole, type SessionStatus } from '@/generated/prisma/enums';
+import {
+  ChatMessageRole,
+  type PublishIntent,
+  type SessionStatus,
+} from '@/generated/prisma/enums';
 import { filePartSchema } from '@/lib/assets';
 import { HttpError } from '@/lib/http.server';
 import prisma from '@/lib/prisma';
@@ -155,7 +159,12 @@ export const chatRequestSchema = z.union([
 ]);
 
 type SubmittedTurn =
-  | { kind: 'new' | 'retry'; messages: ProjectChatMessage[] }
+  | { kind: 'new'; messages: ProjectChatMessage[] }
+  | {
+      kind: 'retry';
+      messages: ProjectChatMessage[];
+      publishIntent: PublishIntent | null;
+    }
   | { kind: 'answers'; messages: [ProjectChatMessage]; updatedAt: Date };
 
 export async function startProjectChat(
@@ -226,6 +235,7 @@ async function submittedTurn(
 ): Promise<SubmittedTurn> {
   const retry = 'retryRunId' in request;
   let submission: Submission;
+  let publishIntent: PublishIntent | null = null;
   if (retry) {
     const latest = await prisma.chatRun.findFirst({
       where: { threadId: thread.id },
@@ -234,6 +244,7 @@ async function submittedTurn(
         id: true,
         status: true,
         targetMessageId: true,
+        publishIntent: true,
         submission: true,
       },
     });
@@ -243,6 +254,9 @@ async function submittedTurn(
         : null;
     if (!saved?.success) {
       throw new HttpError(409, 'This turn is no longer available to retry.');
+    }
+    if (latest?.status === 'FAILED') {
+      publishIntent = latest.publishIntent;
     }
     submission = saved.data;
   } else {
@@ -260,7 +274,9 @@ async function submittedTurn(
     if (!normalized) {
       throw new HttpError(400, 'Invalid message');
     }
-    return { kind: retry ? 'retry' : 'new', messages: normalized };
+    return retry
+      ? { kind: 'retry', messages: normalized, publishIntent }
+      : { kind: 'new', messages: normalized };
   }
   const stored = await prisma.chatMessage.findFirst({
     where: {
@@ -335,7 +351,13 @@ async function startRun(
   const messages = turn?.messages ?? null;
   const submitted = messages?.at(-1);
   const launched = await launchRun(
-    { userId, threadId: thread.id, requestId, messages },
+    {
+      userId,
+      threadId: thread.id,
+      requestId,
+      messages,
+      retryIntent: turn?.kind === 'retry' ? turn.publishIntent : undefined,
+    },
     async tx => {
       const machineState = await lockWorkspace(tx, thread.projectId);
       if (machineState === 'MISSING') {
@@ -501,12 +523,14 @@ async function launchRun(
     threadId,
     requestId,
     messages,
+    retryIntent,
     newSession = false,
   }: {
     userId: string;
     threadId: string;
     requestId: string;
     messages: ProjectChatMessage[] | null;
+    retryIntent?: PublishIntent | null;
     newSession?: boolean;
   },
   reserve: (
@@ -527,6 +551,16 @@ async function launchRun(
         return null;
       }
       const { thread, target } = reservation;
+      const latest = messages?.at(-1);
+      const prompt = latest?.role === 'user' ? getMessageText(latest) : '';
+      let publishIntent = retryIntent ?? null;
+      if (
+        retryIntent === undefined &&
+        thread.kind === 'MAIN' &&
+        requestsPullRequest(prompt)
+      ) {
+        publishIntent = /\bdraft\b/i.test(prompt) ? 'DRAFT' : 'PR';
+      }
       const runRecord = await tx.chatRun.create({
         data: {
           id: runId,
@@ -534,12 +568,14 @@ async function launchRun(
           requestId,
           leaseExpiresAt,
           targetMessageId: target,
+          publishIntent,
           submission: messages
             ? (chatSubmission(messages) as Prisma.InputJsonValue)
             : Prisma.DbNull,
         },
         select: {
           createdAt: true,
+          publishIntent: true,
           targetMessage: { select: { id: true, createdAt: true } },
         },
       });
@@ -585,6 +621,7 @@ async function launchRun(
       runId,
       requestId,
       submittedMessages: messages,
+      publishIntent: runRecord.publishIntent,
       startedAt: runRecord.createdAt,
       target: runRecord.targetMessage,
       settings: Promise.resolve(
@@ -668,6 +705,7 @@ interface Execution {
   userId: string;
   thread: ThreadRef;
   submittedMessages: ProjectChatMessage[] | null;
+  publishIntent: PublishIntent | null;
   runId: string;
   startedAt: Date;
   target: MessageBoundary | null;
@@ -764,6 +802,7 @@ export async function consumeAgentJob(ticket: string) {
         },
         createdAt: true,
         submission: !checkpoint || job.continuation,
+        publishIntent: true,
         stopRequestedAt: true,
         thread: {
           select: { ...threadSelect, project: { select: settingsSelect } },
@@ -859,6 +898,7 @@ export async function consumeAgentJob(ticket: string) {
         startedAt,
         target: record.targetMessage,
         submittedMessages,
+        publishIntent: record.publishIntent,
         settings: Promise.resolve(thread.project),
         checkpoint,
         worker,
@@ -1085,7 +1125,6 @@ async function execute(params: Execution, { run, write: send }: Producer) {
       env: {
         ...env,
         subagents: subagentHost(thread, runId, user.subagentDepth),
-        openPullRequest: prepared.canPublish ? env.openPullRequest : undefined,
       },
       role: agentRole(thread),
       ...prepared,
@@ -1214,7 +1253,6 @@ interface Prepared {
   storedModelParts: ModelMessage[];
   checkpointed: boolean;
   instructions: string;
-  canPublish: boolean;
   turnContext?: string;
   requiredAssetIds: string[];
   features: { budget: ContextBudget };
@@ -1227,6 +1265,8 @@ async function prepareContext(
     submittedMessages,
     target,
     settings: project,
+    runId,
+    publishIntent,
     worker,
     checkpoint,
   }: Execution,
@@ -1256,6 +1296,9 @@ async function prepareContext(
     thread.projectId,
     machine,
     assets,
+    thread.kind === 'MAIN' && settings.repository && target && publishIntent
+      ? { runId, messageId: target.id, intent: publishIntent }
+      : undefined,
     worker?.deadline,
   );
   if ('agent' in turn) {
@@ -1316,12 +1359,6 @@ async function prepareContext(
     storedModelParts,
     checkpointed,
     instructions,
-    canPublish:
-      thread.kind === 'MAIN' &&
-      !!submittedMessages &&
-      !!settings.repository &&
-      latestUser?.role === ChatMessageRole.USER &&
-      prompts.some(prompt => requestsPullRequest(getMessageText(prompt))),
     turnContext: currentTurnContext,
     requiredAssetIds: messageAssetIds(prompts),
     features: { budget: budgetFor(compactAt) },

@@ -265,6 +265,32 @@ export async function importCommits(
   await hostGit(dir, ['merge-base', '--is-ancestor', base, head]);
 }
 
+export async function remoteBranchHead(
+  repository: string,
+  branch: string,
+  token: string,
+  signal: AbortSignal,
+) {
+  const ref = 'refs/heads/' + branch;
+  return withBareRepo(async dir => {
+    await hostGit(dir, ['check-ref-format', '--branch', branch]);
+    const line = await hostGit(
+      dir,
+      ['ls-remote', '--refs', repositoryUrl(repository), ref],
+      token,
+      signal,
+    );
+    if (!line) {
+      return null;
+    }
+    const [sha, name] = line.split('\t');
+    if (!/^[a-f0-9]{40}$/.test(sha) || name !== ref) {
+      throw new Error('Could not verify the remote branch head.');
+    }
+    return sha;
+  });
+}
+
 export async function publishBranch(
   machine: Workspace,
   repo: string,
@@ -272,7 +298,9 @@ export async function publishBranch(
   branch: string,
   base: string,
   token: string,
-  signal?: AbortSignal,
+  signal: AbortSignal,
+  expected: { head: string; previousHead: string | null },
+  beforePush: () => Promise<void>,
 ) {
   const url = repositoryUrl(repo);
   if (branch === base || !branch.startsWith(BRAND.branchPrefix + '/')) {
@@ -294,6 +322,7 @@ export async function publishBranch(
     if (
       refs.exitCode ||
       ![head, parent].every(id => /^[a-f0-9]{40}$/.test(id)) ||
+      head !== expected.head ||
       head === parent
     ) {
       throw new Error(
@@ -323,10 +352,26 @@ export async function publishBranch(
       ),
     ]);
     await importCommits(dir, file, parent, head);
-    signal?.throwIfAborted();
+    // Require both fast-forward ancestry and the exact ref we inspected, including an absent ref.
+    if (expected.previousHead) {
+      await hostGit(dir, [
+        'merge-base',
+        '--is-ancestor',
+        expected.previousHead,
+        head,
+      ]);
+    }
+    const ref = 'refs/heads/' + branch;
+    await beforePush();
+    signal.throwIfAborted();
     await hostGit(
       dir,
-      ['push', url, head + ':refs/heads/' + branch],
+      [
+        'push',
+        '--force-with-lease=' + ref + ':' + (expected.previousHead ?? ''),
+        url,
+        head + ':' + ref,
+      ],
       token,
       signal,
     );

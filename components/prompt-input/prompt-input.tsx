@@ -262,6 +262,7 @@ interface PromptInputProps extends PromptFileOptions {
   icons?: typeof chatIcons;
   status?: PromptStatus;
   onStop?: () => void;
+  onQueue?: () => void;
   maxLength: number;
   draftKey: string;
   globalDrop?: boolean;
@@ -276,6 +277,7 @@ export function PromptInput({
   onSubmit,
   status = 'ready',
   onStop,
+  onQueue,
   maxLength,
   draftKey,
   globalDrop = false,
@@ -423,6 +425,7 @@ export function PromptInput({
     setText('');
     if (busy) {
       const item = { ...message, id: randomUuid() };
+      onQueue?.();
       setQueue(list => [...list, item]);
       announce('Message queued. It sends when the reply finishes.');
     } else {

@@ -135,7 +135,7 @@ it('applies signed merges only to the latest publication of the last main turn',
 it("checks exact head branches and refuses to overwrite another session's PR", async () => {
   const pr = {
     user: { login: 'origin[bot]' },
-    head: { ref: 'agent/a+b', repo: { full_name: 'acme/web' } },
+    head: { ref: 'agent/a+b', sha: 'abc', repo: { full_name: 'acme/web' } },
     base: { ref: 'release' },
     number: 9,
     body: link,
@@ -147,7 +147,11 @@ it("checks exact head branches and refuses to overwrite another session's PR", a
     .mockResolvedValueOnce({ data: [] });
   const lookup = (id: string) =>
     existingSessionPull('token', 'acme/web', 'agent/a+b', id);
-  await expect(lookup('mine')).resolves.toEqual({ number: 9, base: 'release' });
+  await expect(lookup('mine')).resolves.toMatchObject({
+    number: 9,
+    base: 'release',
+    head: 'abc',
+  });
   expect(mocks.github.mock.calls[0][1]).toContain('head=acme%3Aagent%2Fa%2Bb');
   await expect(lookup('other')).rejects.toThrow('cannot be matched');
   await expect(lookup('mine')).rejects.toThrow('cannot be matched');

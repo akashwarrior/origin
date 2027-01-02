@@ -35,7 +35,7 @@ async function requestError(response: Response) {
     .filter(Boolean)
     .join(': ');
   return new HttpError(
-    status === 403 || status === 409 ? status : 502,
+    [403, 409, 422].includes(status) ? status : 502,
     message,
   );
 }

@@ -369,6 +369,24 @@ function mockChatTurn() {
   }));
 }
 
+it.each([
+  ['Open a draft PR.', 'Stop before publishing.', null],
+  ['Review this.', 'Open a draft PR.', 'DRAFT'],
+])(
+  'uses only the last queued request after "%s"',
+  async (first, last, expected) => {
+    const messages = mockChatTurn().slice(0, 2);
+    messages[0].parts[0].text = first!;
+    messages[1].parts[0].text = last!;
+    const response = await submit(
+      request('POST', { requestId: id, submission: { messages } }),
+      { params },
+    );
+    await response.text();
+    expect(mocks.createRun.mock.calls[0][0].data.publishIntent).toBe(expected);
+  },
+);
+
 it('stores four queued messages in order and gives the agent one turn', async () => {
   const messages = mockChatTurn();
   const response = await submit(
@@ -784,33 +802,43 @@ it('identifies a repeated submission even if a newer turn is running', async () 
   expect(mocks.createRun).not.toHaveBeenCalled();
 });
 
-it('retries a saved batch without inserting its messages again', async () => {
-  const messages = mockChatTurn();
-  mocks.findRun.mockImplementation(({ select }) =>
-    select.submission
-      ? {
-          id,
-          status: 'FAILED',
-          targetMessageId: 'two',
-          submission: { messages },
-        }
-      : null,
-  );
-  mocks.latestMessage.mockResolvedValue({ id: 'two' });
-  mocks.history.mockResolvedValue(
-    messages.map(message => ({ ...message, role: 'USER' })),
-  );
+it.each([
+  ['FAILED', null, null],
+  ['STOPPED', 'PR', null],
+  ['FAILED', 'PR', 'PR'],
+] as const)(
+  'retries a %s batch with saved permission %s without inserting its messages again',
+  async (status, publishIntent, expected) => {
+    const messages = mockChatTurn();
+    messages[3].parts[0].text = 'Open a PR.';
+    mocks.findRun.mockImplementation(({ select }) =>
+      select.submission
+        ? {
+            id,
+            status,
+            publishIntent,
+            targetMessageId: 'two',
+            submission: { messages },
+          }
+        : null,
+    );
+    mocks.latestMessage.mockResolvedValue({ id: 'two' });
+    mocks.history.mockResolvedValue(
+      messages.map(message => ({ ...message, role: 'USER' })),
+    );
 
-  const response = await submit(
-    request('POST', { requestId: crypto.randomUUID(), retryRunId: id }),
-    { params },
-  );
-  expect(response.status).toBe(200);
-  await response.text();
+    const response = await submit(
+      request('POST', { requestId: crypto.randomUUID(), retryRunId: id }),
+      { params },
+    );
+    expect(response.status).toBe(200);
+    await response.text();
 
-  expect(mocks.saveMessages).not.toHaveBeenCalled();
-  expect(mocks.runAgent.mock.calls[0][0].messages).toHaveLength(4);
-});
+    expect(mocks.saveMessages).not.toHaveBeenCalled();
+    expect(mocks.createRun.mock.calls[0][0].data.publishIntent).toBe(expected);
+    expect(mocks.runAgent.mock.calls[0][0].messages).toHaveLength(4);
+  },
+);
 
 it('rejects a user message presented as a subagent report', async () => {
   const message = {

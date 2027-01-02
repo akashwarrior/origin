@@ -211,6 +211,24 @@ export function useThreadChat({
     [base, query],
   );
 
+  const pendingRevoke = useRef<string | null>(null);
+  const revoke = useCallback(
+    (runId: string) => {
+      void sendJson(
+        base,
+        'PATCH',
+        { runId },
+        'Could not revoke publishing.',
+      ).catch(() => {
+        toast.error(
+          'Could not confirm cancellation of publishing. Requesting a stop.',
+        );
+        void requestStop(runId);
+      });
+    },
+    [base, requestStop],
+  );
+
   const recordRun = useCallback(
     (run: Pick<ChatRun, 'id' | 'requestId'> | null, running: boolean) => {
       activeRunId.current = running && run ? run.id : null;
@@ -218,6 +236,12 @@ export function useThreadChat({
         return;
       }
       connection.accept(run.requestId);
+      if (pendingRevoke.current === run.requestId) {
+        pendingRevoke.current = null;
+        if (running) {
+          revoke(run.id);
+        }
+      }
       // Stop may be pressed before the stream supplies a run ID.
       if (pendingStop.current === run.requestId) {
         pendingStop.current = null;
@@ -226,7 +250,7 @@ export function useThreadChat({
         }
       }
     },
-    [connection, requestStop],
+    [connection, requestStop, revoke],
   );
 
   const chat = useChat<ProjectChatMessage>({
@@ -608,6 +632,15 @@ export function useThreadChat({
     thread: snapshot.thread,
     send,
     stop,
+    revokePublishing() {
+      const current =
+        activeRunId.current ?? (running ? snapshot.run?.id : null);
+      if (current) {
+        revoke(current);
+      } else {
+        pendingRevoke.current = connection.receipt()?.id ?? null;
+      }
+    },
     retry,
     answer,
   };

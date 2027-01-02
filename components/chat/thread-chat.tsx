@@ -456,6 +456,7 @@ function Composer({
         key={draftKey}
         status={status}
         onStop={chat.loaded ? stop : undefined}
+        onQueue={threadId ? undefined : chat.revokePublishing}
         onSubmit={submit}
         maxFiles={MAX_CHAT_ATTACHMENTS}
         maxFileSize={MAX_CHAT_ATTACHMENT_SIZE}
